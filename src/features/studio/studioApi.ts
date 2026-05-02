@@ -23,6 +23,7 @@ export type SkillInfo = {
   compatibility: string | null
   metadata: Record<string, string>
   allowed_tools: string | null
+  group: string
 }
 
 export type McpServiceSummary = {
@@ -32,6 +33,7 @@ export type McpServiceSummary = {
   transport_type: string
   enabled: boolean
   connected: boolean
+  group: string
 }
 
 export type PromptSnippet = {
@@ -58,8 +60,101 @@ export function listSkills() {
   return requestJson<SkillInfo[]>("/api/skills")
 }
 
+export function setSkillGroup(skillId: string, group: string) {
+  return requestJson<{ status: string; message: string }>(`/api/skills/${encodeURIComponent(skillId)}/group`, {
+    method: "PATCH",
+    body: { group },
+  })
+}
+
+export function getSkillContent(skillId: string) {
+  return requestJson<{ skill_id: string; content: string }>(`/api/skills/${encodeURIComponent(skillId)}/content`)
+}
+
+export type McpServiceDetail = {
+  service_id: string
+  name: string
+  description: string | null
+  transport: Record<string, unknown>
+  enabled: boolean
+  connected: boolean
+  group: string
+  usage_guide: string | null
+}
+
 export function listMcpServices() {
   return requestJson<McpServiceSummary[]>("/api/mcp-config/")
+}
+
+export function getMcpService(serviceId: string) {
+  return requestJson<McpServiceDetail>(`/api/mcp-config/${encodeURIComponent(serviceId)}`)
+}
+
+export function addMcpService(body: {
+  service_id: string
+  name: string
+  transport: Record<string, unknown>
+  description?: string | null
+  enabled?: boolean
+  group?: string
+  usage_guide?: string | null
+}) {
+  return requestJson<{ status: string; message: string }>("/api/mcp-config/", { method: "POST", body })
+}
+
+export function updateMcpService(
+  serviceId: string,
+  body: { name?: string; description?: string | null; transport?: Record<string, unknown>; group?: string | null; usage_guide?: string | null },
+) {
+  return requestJson<{ status: string; message: string }>(`/api/mcp-config/${encodeURIComponent(serviceId)}`, {
+    method: "PATCH",
+    body,
+  })
+}
+
+export function deleteMcpService(serviceId: string) {
+  return requestJson<{ status: string; message: string }>(`/api/mcp-config/${encodeURIComponent(serviceId)}`, {
+    method: "DELETE",
+  })
+}
+
+export function enableMcpService(serviceId: string) {
+  return requestJson<{ status: string; message: string }>(`/api/mcp-config/${encodeURIComponent(serviceId)}/enable`, {
+    method: "POST",
+  })
+}
+
+export function disableMcpService(serviceId: string) {
+  return requestJson<{ status: string; message: string }>(`/api/mcp-config/${encodeURIComponent(serviceId)}/disable`, {
+    method: "POST",
+  })
+}
+
+export function connectMcpService(serviceId: string) {
+  return requestJson<{ status: string; message: string }>(`/api/mcp-config/${encodeURIComponent(serviceId)}/connect`, {
+    method: "POST",
+  })
+}
+
+export type McpServerInfo = {
+  supports_tools: boolean
+  supports_resources: boolean
+  server_name: string
+  server_version: string
+  instructions: string | null
+}
+
+export type McpToolSummary2 = {
+  name: string
+  description: string | null
+}
+
+export function inspectMcpService(serviceId: string) {
+  return requestJson<McpServerInfo>(`/api/mcp/${encodeURIComponent(serviceId)}/inspect`)
+}
+
+export function listMcpTools(serviceId: string) {
+  return requestJson<McpToolSummary2[]>(`/api/mcp/${encodeURIComponent(serviceId)}/tools`)
 }
 
 export function listPromptSnippets() {
@@ -84,6 +179,22 @@ export function deletePromptSnippet(name: string) {
   return requestJson<null>(`/api/prompt-snippets/${encodeURIComponent(name)}`, { method: "DELETE" })
 }
 
+export type ToolDetail = {
+  tool_name: string
+  description: string
+  group: string
+  public: boolean
+  wiki: string | null
+  category: "business" | "lifecycle" | "system"
+  always_enabled: boolean
+  allowed_loop_decisions: string[]
+  schemas: Record<string, Record<string, unknown>>
+}
+
 export function listTools() {
   return requestJson<ToolSummary[]>("/api/tools/")
+}
+
+export function getToolDetail(name: string) {
+  return requestJson<ToolDetail>(`/api/tools/${encodeURIComponent(name)}`)
 }
