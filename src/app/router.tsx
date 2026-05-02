@@ -4,6 +4,7 @@ import { AgentsPage } from "@/features/agents/AgentsPage"
 import { ChatPage } from "@/features/chat/components/ChatPage"
 import { LlmPage } from "@/features/llm/LlmPage"
 import { McpPage } from "@/features/mcp/McpPage"
+import { PromptsPage } from "@/features/prompts/PromptsPage"
 
 import { SettingsPage } from "@/features/settings/SettingsPage"
 import { SkillsPage } from "@/features/skills/SkillsPage"
@@ -17,7 +18,9 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: <Navigate to="/chat" replace /> },
       { path: "chat", element: <ChatPage /> },
-      { path: "agents", element: <AgentsPage /> },
+      { path: "agents", element: <Navigate to="/agents/definitions" replace /> },
+      { path: "agents/definitions", element: <AgentsPage /> },
+      { path: "agents/prompts", element: <PromptsPage /> },
       { path: "mcp", element: <McpPage /> },
       { path: "skills", element: <SkillsPage /> },
       { path: "llm", element: <LlmPage /> },

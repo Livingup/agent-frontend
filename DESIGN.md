@@ -1,0 +1,135 @@
+---
+version: alpha
+name: Spread AI Console
+description: A dark, developer-focused operating console for managing AgentRuntime resources with consistent navigation, filtering, cards, and detail views.
+colors:
+  app-bg: "#101112"
+  shell-bg: "#141719"
+  topbar-bg: "#1A1C1E"
+  footer-bg: "#0D0F10"
+  panel-bg: "rgba(255,255,255,0.03)"
+  panel-bg-hover: "rgba(255,255,255,0.06)"
+  border-muted: "rgba(255,255,255,0.10)"
+  border-strong: "rgba(255,255,255,0.20)"
+  text-primary: "#F1F5F9"
+  text-secondary: "#CBD5E1"
+  text-muted: "#64748B"
+  text-subtle: "#475569"
+  accent: "#2563EB"
+  accent-hover: "#3B82F6"
+  success: "#22C55E"
+  warning: "#F59E0B"
+  danger: "#EF4444"
+  purple: "#A855F7"
+typography:
+  page-title:
+    fontFamily: Inter, ui-sans-serif, system-ui, sans-serif
+    fontSize: 1.125rem
+    fontWeight: "600"
+    lineHeight: "1.75rem"
+  section-title:
+    fontFamily: Inter, ui-sans-serif, system-ui, sans-serif
+    fontSize: 0.875rem
+    fontWeight: "600"
+    lineHeight: "1.25rem"
+  body:
+    fontFamily: Inter, ui-sans-serif, system-ui, sans-serif
+    fontSize: 0.875rem
+    fontWeight: "400"
+    lineHeight: "1.5rem"
+  caption:
+    fontFamily: Inter, ui-sans-serif, system-ui, sans-serif
+    fontSize: 0.75rem
+    fontWeight: "400"
+    lineHeight: "1rem"
+  code:
+    fontFamily: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace
+    fontSize: 0.75rem
+    fontWeight: "400"
+    lineHeight: "1.25rem"
+rounded:
+  sm: 0.25rem
+  md: 0.5rem
+  lg: 0.75rem
+  pill: 9999px
+spacing:
+  xs: 0.25rem
+  sm: 0.5rem
+  md: 0.75rem
+  lg: 1rem
+  xl: 1.25rem
+  xxl: 1.5rem
+components:
+  nav-icon:
+    backgroundColor: transparent
+    textColor: "{colors.text-muted}"
+    rounded: "{rounded.md}"
+    padding: 0.375rem
+  nav-icon-active:
+    backgroundColor: "rgba(255,255,255,0.12)"
+    textColor: "{colors.text-primary}"
+    rounded: "{rounded.md}"
+    padding: 0.375rem
+  subnav-item:
+    backgroundColor: transparent
+    textColor: "{colors.text-muted}"
+    rounded: "{rounded.md}"
+    padding: 0.5rem
+  subnav-item-active:
+    backgroundColor: "rgba(255,255,255,0.10)"
+    textColor: "{colors.text-primary}"
+    rounded: "{rounded.md}"
+    padding: 0.5rem
+  filter-chip-active:
+    backgroundColor: "rgba(255,255,255,0.15)"
+    textColor: "{colors.text-primary}"
+    rounded: "{rounded.pill}"
+    padding: 0.375rem 1rem
+  card:
+    backgroundColor: "{colors.panel-bg}"
+    textColor: "{colors.text-primary}"
+    rounded: "{rounded.md}"
+    padding: 1rem
+  card-hover:
+    backgroundColor: "{colors.panel-bg-hover}"
+    textColor: "{colors.text-primary}"
+    rounded: "{rounded.md}"
+    padding: 1rem
+  compact-list:
+    backgroundColor: "{colors.app-bg}"
+    textColor: "{colors.text-secondary}"
+    rounded: "{rounded.md}"
+    padding: 0.75rem
+  detail-stage:
+    backgroundColor: "{colors.app-bg}"
+    textColor: "{colors.text-primary}"
+    rounded: "{rounded.md}"
+    padding: 1.5rem
+---
+
+## Overview
+Spread AI Console 是一个深色、紧凑、面向开发者的 AgentRuntime 资源管理工作台。界面气质应该像技术控制台：默认克制、必要时高信息密度，并在所有资源管理页面保持一致的导航、筛选、卡片和详情体验。
+
+## Navigation
+多级菜单采用奇偶交错策略，避免同一方向无限嵌套导致层级压迫。一级菜单使用左侧垂直图标栏，表达产品顶层业务域，例如 Agent、MCP、Skill、LLM、工具。二级菜单使用内容区顶部水平导航，表达当前业务域下的管理面，例如 Agent 业务域下的 Agent 定义和提示词模板。三级菜单如果未来出现，应回到局部垂直或侧向结构，继续保持方向交错。Agent 管理同时拥有 Agent 定义和提示词模板，因此它们应该作为 Agent 业务域下的顶部二级入口，而不是彼此无关的一级页面。
+
+## Resource List Model
+所有管理页使用同一种列表交互模型：页面标题、总数、可选主操作、搜索框、一级标签过滤、可选二级标签过滤，以及响应式卡片网格。分组只作为过滤器表达，不默认渲染成展开树。这样即使资源存在一级或二级分组，页面仍然保持可扫描、可快速定位。
+
+## Adaptive Master Detail
+资源管理页必须根据用户当前操作目的切换信息主体。初始列表态时，用户目标是浏览和发现资源，因此主舞台应该是平铺卡片列表，利用宽度展示更多资源并提供搜索与过滤。进入详情态后，用户目标变为理解和操作某一个资源，因此详情内容成为右侧主舞台；原资源列表不能消失，而是压缩为左侧窄单列导航，用于保留上下文、快速切换相邻资源和返回列表态。这个主从关系变化体现信息表达张力：当前任务拥有最大空间，辅助导航保持可用但降低视觉权重。
+
+## Filters
+选中的过滤标签使用柔和灰色胶囊，并展示当前匹配数量。未选中的过滤项使用低强调文字按钮。搜索需要和过滤条件组合生效，并尽量匹配资源名称、技术 ID、描述、分组、分类、状态等字段。
+
+## Cards
+资源卡片是可点击的低对比矩形卡片。每张卡片包含标题、技术标识、可选描述和元数据徽标。卡片不应该变成小型详情页，只提供足够帮助用户选中正确资源的信息。
+
+## Details
+长内容或结构化内容应该使用详情主舞台，并提供返回列表态的操作。Skill Markdown、MCP 配置、工具 Schema、提示词编辑内容以及未来的 Agent 编辑内容，都应该在详情主舞台中获得充足宽度，而不是放在狭窄侧栏里。详情态左侧压缩列表只承担导航和上下文保持，不承载完整卡片信息。
+
+## Hierarchy
+单层资源使用一行过滤标签。双层资源使用一级过滤标签表示大类，再使用二级过滤标签表示子分组或状态。工具页使用 `category` 作为一级过滤，工具 `group` 作为二级过滤。MCP 页使用服务 `group` 作为一级过滤，状态和传输类型作为二级过滤。Agent 页使用 `group` 作为一级过滤，启用状态作为二级过滤。Skill 页使用 `group` 作为一级过滤。提示词模板页使用 `category` 作为一级过滤。
+
+## Accessibility
+可点击卡片和过滤标签必须使用可键盘聚焦的按钮或链接。激活状态不能只依赖颜色，还要通过形状或背景变化体现。深色背景上的文本对比度必须保持可读。

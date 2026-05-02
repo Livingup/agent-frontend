@@ -1,9 +1,17 @@
-import { Bot, BookOpen, Brain, ChevronDown, FolderOpen, MessageSquareText, Plug, Plus, Settings, Wrench } from "lucide-react"
-import { NavLink, Outlet } from "react-router-dom"
+﻿import { Bot, BookOpen, Brain, ChevronDown, FileText, FolderOpen, MessageSquareText, Plug, Plus, Settings, Sparkles, Wrench } from "lucide-react"
+import { NavLink, Outlet, useLocation } from "react-router-dom"
 
 const mainNavItems = [
   { to: "/chat", label: "对话", icon: MessageSquareText },
-  { to: "/agents", label: "Agent", icon: Bot },
+  {
+    to: "/agents",
+    label: "Agent",
+    icon: Bot,
+    children: [
+      { to: "/agents/definitions", label: "Agent 定义", icon: Sparkles },
+      { to: "/agents/prompts", label: "提示词模板", icon: FileText },
+    ],
+  },
   { to: "/mcp", label: "MCP", icon: Plug },
   { to: "/skills", label: "Skill", icon: BookOpen },
   { to: "/llm", label: "LLM", icon: Brain },
@@ -11,6 +19,12 @@ const mainNavItems = [
 ]
 
 export function AppShell() {
+  const location = useLocation()
+  const activeMain = mainNavItems.find((item) => {
+    if (item.children?.some((child) => location.pathname === child.to || location.pathname.startsWith(`${child.to}/`))) return true
+    return location.pathname === item.to || location.pathname.startsWith(`${item.to}/`)
+  })
+
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-[#101112] text-slate-100">
       <header className="flex h-9 shrink-0 items-center border-b border-white/10 bg-[#1a1c1e] px-3 text-xs">
@@ -30,33 +44,27 @@ export function AppShell() {
       <div className="flex min-h-0 flex-1">
         <aside className="flex w-12 shrink-0 flex-col items-center border-r border-white/10 bg-[#141719] py-2">
           <nav className="flex flex-1 flex-col gap-1">
-          {mainNavItems.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              className={({ isActive }) =>
-                [
+            {mainNavItems.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.children?.[0]?.to ?? item.to}
+                className={[
                   "group flex flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 transition",
-                  isActive
-                    ? "bg-white/12 text-white"
-                    : "text-slate-500 hover:bg-white/8 hover:text-white",
-                ].join(" ")
-              }
-              title={item.label}
-            >
-              <item.icon size={18} />
-              <span className="text-[9px] leading-none">{item.label}</span>
-            </NavLink>
-          ))}
+                  activeMain?.to === item.to ? "bg-white/12 text-white" : "text-slate-500 hover:bg-white/8 hover:text-white",
+                ].join(" ")}
+                title={item.label}
+              >
+                <item.icon size={18} />
+                <span className="text-[9px] leading-none">{item.label}</span>
+              </NavLink>
+            ))}
           </nav>
           <NavLink
             to="/settings"
             className={({ isActive }) =>
               [
                 "group flex flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 transition",
-                isActive
-                  ? "bg-white/12 text-white"
-                  : "text-slate-500 hover:bg-white/8 hover:text-white",
+                isActive ? "bg-white/12 text-white" : "text-slate-500 hover:bg-white/8 hover:text-white",
               ].join(" ")
             }
             title="设置"
@@ -66,8 +74,29 @@ export function AppShell() {
           </NavLink>
         </aside>
 
-        <main className="min-w-0 flex-1 overflow-hidden">
-          <Outlet />
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          {activeMain?.children && (
+            <div className="flex h-10 shrink-0 items-center gap-1 border-b border-white/10 bg-[#101112] px-4">
+              {activeMain.children.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  className={({ isActive }) =>
+                    [
+                      "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs transition",
+                      isActive ? "bg-white/10 text-slate-100" : "text-slate-500 hover:bg-white/8 hover:text-slate-200",
+                    ].join(" ")
+                  }
+                >
+                  <item.icon size={14} />
+                  {item.label}
+                </NavLink>
+              ))}
+            </div>
+          )}
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <Outlet />
+          </div>
         </main>
       </div>
 
@@ -82,4 +111,3 @@ export function AppShell() {
     </div>
   )
 }
-
