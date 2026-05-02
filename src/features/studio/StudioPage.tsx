@@ -1,41 +1,123 @@
-import { Bot, Boxes, FileText, PlugZap, Wrench } from "lucide-react"
+import { useQuery } from "@tanstack/react-query"
 
+import { listAgents, listMcpServices, listPromptSnippets, listSkills, listTools } from "@/features/studio/studioApi"
 import { Badge } from "@/shared/components/Badge"
-import { Panel, PanelHeader } from "@/shared/components/Panel"
-
-const sections = [
-  { title: "Agent 定义", description: "创建、编辑、启用和禁用 AgentDefinition。", endpoint: "/api/agents", icon: Bot },
-  { title: "Skill 查看", description: "查看已发现的 Skill 仓库和元数据。", endpoint: "/api/skills", icon: Boxes },
-  { title: "MCP 服务", description: "配置 MCP 服务并检查工具和资源能力。", endpoint: "/api/mcp-config", icon: PlugZap },
-  { title: "提示词模板", description: "管理系统提示词片段和可复用模板。", endpoint: "/api/prompt-snippets", icon: FileText },
-  { title: "工具目录", description: "查看本地工具、Schema、生命周期元数据。", endpoint: "/api/tools", icon: Wrench },
-]
+import { ResourceCard } from "@/shared/components/ResourceCard"
 
 export function StudioPage() {
+  const agentsQuery = useQuery({ queryKey: ["studio", "agents"], queryFn: listAgents })
+  const skillsQuery = useQuery({ queryKey: ["studio", "skills"], queryFn: listSkills })
+  const mcpQuery = useQuery({ queryKey: ["studio", "mcp-services"], queryFn: listMcpServices })
+  const snippetsQuery = useQuery({ queryKey: ["studio", "prompt-snippets"], queryFn: listPromptSnippets })
+  const toolsQuery = useQuery({ queryKey: ["studio", "tools"], queryFn: listTools })
+
   return (
     <div className="h-full overflow-auto px-8 py-7">
       <header className="mb-7">
-        <Badge tone="purple">AI Studio</Badge>
-        <h1 className="mt-3 text-3xl font-semibold tracking-tight">AI Studio</h1>
-        <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">
-          Studio 负责 Agent 定义管理、Skill 查看、MCP 服务配置、系统提示词模板配置和工具目录查看。
-        </p>
+        <h1 className="text-3xl font-semibold tracking-tight">Studio</h1>
       </header>
 
       <div className="grid grid-cols-2 gap-5 2xl:grid-cols-3">
-        {sections.map((section) => (
-          <Panel key={section.title} className="overflow-hidden">
-            <PanelHeader title={section.title} description={section.description} />
-            <div className="flex items-center justify-between p-5">
-              <div className="flex size-12 items-center justify-center rounded-2xl bg-white/8 text-purple-200">
-                <section.icon size={22} />
+        <ResourceCard
+          title="Agent"
+          items={agentsQuery.data}
+          isLoading={agentsQuery.isLoading}
+          error={agentsQuery.error}
+          emptyText="暂无 Agent"
+          getItemKey={(agent) => agent.agent_id}
+          renderItem={(agent) => (
+            <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-medium text-slate-100">{agent.name ?? agent.agent_id}</div>
+                  <div className="mt-1 truncate font-mono text-xs text-slate-500">{agent.agent_id}</div>
+                </div>
+                <Badge tone={agent.disabled ? "red" : "green"}>{agent.disabled ? "disabled" : "enabled"}</Badge>
               </div>
-              <code className="rounded-xl border border-white/10 bg-slate-950/50 px-3 py-2 text-xs text-slate-300">
-                {section.endpoint}
-              </code>
+              <div className="mt-3 flex gap-4 text-xs text-slate-400">
+                <span>{agent.group}</span>
+                <span>工具 {agent.tool_ids.length}</span>
+                <span>Skill {agent.skill_ids.length}</span>
+              </div>
             </div>
-          </Panel>
-        ))}
+          )}
+        />
+
+        <ResourceCard
+          title="Skill"
+          items={skillsQuery.data}
+          isLoading={skillsQuery.isLoading}
+          error={skillsQuery.error}
+          emptyText="暂无 Skill"
+          getItemKey={(skill) => skill.skill_id}
+          renderItem={(skill) => (
+            <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+              <div className="text-sm font-medium text-slate-100">{skill.name}</div>
+              <div className="mt-1 truncate font-mono text-xs text-slate-500">{skill.skill_id}</div>
+            </div>
+          )}
+        />
+
+        <ResourceCard
+          title="MCP"
+          items={mcpQuery.data}
+          isLoading={mcpQuery.isLoading}
+          error={mcpQuery.error}
+          emptyText="暂无 MCP"
+          getItemKey={(service) => service.service_id}
+          renderItem={(service) => (
+            <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-medium text-slate-100">{service.name}</div>
+                  <div className="mt-1 truncate font-mono text-xs text-slate-500">{service.service_id}</div>
+                </div>
+                <Badge tone={service.connected ? "green" : service.enabled ? "amber" : "slate"}>{service.connected ? "connected" : service.enabled ? "enabled" : "disabled"}</Badge>
+              </div>
+              <div className="mt-3 text-xs text-slate-400">{service.transport_type}</div>
+            </div>
+          )}
+        />
+
+        <ResourceCard
+          title="Prompt"
+          items={snippetsQuery.data}
+          isLoading={snippetsQuery.isLoading}
+          error={snippetsQuery.error}
+          emptyText="暂无 Prompt"
+          getItemKey={(snippet) => snippet.name}
+          renderItem={(snippet) => (
+            <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-medium text-slate-100">{snippet.name}</div>
+                  <div className="mt-1 text-xs text-slate-500">{snippet.category}</div>
+                </div>
+                <Badge tone="purple">{snippet.text.length}</Badge>
+              </div>
+            </div>
+          )}
+        />
+
+        <ResourceCard
+          title="工具"
+          items={toolsQuery.data}
+          isLoading={toolsQuery.isLoading}
+          error={toolsQuery.error}
+          emptyText="暂无工具"
+          getItemKey={(tool) => tool.tool_name}
+          renderItem={(tool) => (
+            <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="truncate font-mono text-sm font-medium text-slate-100">{tool.tool_name}</div>
+                  <div className="mt-1 truncate text-xs text-slate-500">{tool.group}</div>
+                </div>
+                <Badge tone={tool.category === "lifecycle" ? "amber" : tool.category === "system" ? "purple" : "blue"}>{tool.category}</Badge>
+              </div>
+            </div>
+          )}
+        />
       </div>
     </div>
   )

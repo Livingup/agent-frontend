@@ -1,19 +1,18 @@
 import { Terminal } from "lucide-react"
 
 import type { TerminalSession } from "@/features/chat/model/chatTypes"
-import { Badge } from "@/shared/components/Badge"
 
 export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
   const activeSession = sessions[0]
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-3xl border border-white/10 bg-black/55 shadow-glow">
-      <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+    <aside className="flex min-h-0 flex-col overflow-hidden bg-[#0d0f10] text-slate-100">
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/10 px-4">
         <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
           <Terminal size={17} />
-          终端输出
+          终端
         </div>
-        {activeSession ? <Badge tone={activeSession.status === "running" ? "amber" : activeSession.status === "failed" ? "red" : "green"}>{activeSession.status}</Badge> : null}
+        {activeSession ? <span className="text-xs text-slate-400">{activeSession.status}</span> : null}
       </div>
 
       {activeSession ? (
@@ -33,9 +32,9 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
         </>
       ) : (
         <div className="flex flex-1 items-center justify-center px-6 text-center text-sm leading-6 text-slate-500">
-          命令工具启动后，右侧终端会通过 terminal_session_id 独立接收输出流。
+          命令运行后在这里显示输出。
         </div>
       )}
-    </div>
+    </aside>
   )
 }

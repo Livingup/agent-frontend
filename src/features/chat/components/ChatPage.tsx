@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef } from "react"
 
-import { ActivityTimeline } from "@/features/chat/components/ActivityTimeline"
 import { Composer } from "@/features/chat/components/Composer"
 import { MessageList } from "@/features/chat/components/MessageList"
 import { TerminalPanel } from "@/features/chat/components/TerminalPanel"
+import { WorkspaceTree } from "@/features/chat/components/WorkspaceTree"
 import { mockAgentEvents } from "@/features/chat/model/mockEvents"
 import { useChatStore } from "@/features/chat/model/chatStore"
-import { Badge } from "@/shared/components/Badge"
 
 export function ChatPage() {
   const timerRef = useRef<number | null>(null)
@@ -43,42 +42,32 @@ export function ChatPage() {
   }, [appendEvent, clearTimer, reset])
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-5 px-6 py-5">
-      <header className="flex shrink-0 items-start justify-between gap-5">
-        <div>
-          <div className="mb-3 flex items-center gap-2">
-            <Badge tone="blue">Tool-centric Chat</Badge>
-            <Badge tone={runStatus === "paused" ? "amber" : runStatus === "running" ? "green" : "slate"}>{runStatus}</Badge>
-          </div>
-          <h1 className="text-2xl font-semibold tracking-tight">AI 对话工作台</h1>
-          <p className="mt-2 max-w-4xl text-sm leading-6 text-slate-400">
-            主链路以完整工具调用事件、生命周期消息和独立终端流为中心；不会渲染半个 tool_use，也不会把命令输出塞入 Markdown 聊天气泡。
-          </p>
-        </div>
-        <div className="grid grid-cols-3 gap-3 text-center text-xs text-slate-400">
-          <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-            <div className="text-lg font-semibold text-slate-100">{messages.length}</div>
-            消息
-          </div>
-          <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-            <div className="text-lg font-semibold text-slate-100">{activities.length}</div>
-            工具
-          </div>
-          <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-            <div className="text-lg font-semibold text-slate-100">{terminalSessions.length}</div>
-            终端
-          </div>
-        </div>
-      </header>
+    <div className="grid h-full min-h-0 grid-cols-[250px_minmax(0,1fr)_390px] bg-[#f5efe5]">
+      <WorkspaceTree />
 
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1.3fr)_390px_520px] gap-5">
-        <section className="flex min-h-0 flex-col gap-4">
-          <MessageList messages={messages} pendingInteraction={pendingInteraction} />
+      <section className="flex min-h-0 flex-col border-r border-stone-300/80 bg-[#f7f1e8] text-stone-950">
+        <header className="flex h-10 shrink-0 items-center justify-between border-b border-stone-300/70 px-5">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-sm font-semibold">research_assistant</span>
+            <span className="inline-flex items-center gap-1 text-xs text-emerald-700">
+              <span className="size-1.5 rounded-full bg-emerald-600" />
+              {runStatus === "running" ? "运行中" : runStatus === "paused" ? "等待中" : "就绪"}
+            </span>
+          </div>
+          <div className="flex items-center gap-4 text-[11px] text-stone-400">
+            <span>消息 {messages.length}</span>
+            <span>工具 {activities.length}</span>
+            <span>终端 {terminalSessions.length}</span>
+          </div>
+        </header>
+
+        <div className="flex min-h-0 flex-1 flex-col px-5 py-3">
+          <MessageList messages={messages} activities={activities} pendingInteraction={pendingInteraction} />
           <Composer onRunMock={runMockStream} onReset={() => { clearTimer(); reset() }} />
-        </section>
-        <ActivityTimeline activities={activities} />
-        <TerminalPanel sessions={terminalSessions} />
-      </div>
+        </div>
+      </section>
+
+      <TerminalPanel sessions={terminalSessions} />
     </div>
   )
 }

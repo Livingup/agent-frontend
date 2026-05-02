@@ -1,8 +1,13 @@
 import { Navigate, createBrowserRouter } from "react-router-dom"
 
+import { AgentsPage } from "@/features/agents/AgentsPage"
 import { ChatPage } from "@/features/chat/components/ChatPage"
+import { LlmPage } from "@/features/llm/LlmPage"
+import { McpPage } from "@/features/mcp/McpPage"
+
 import { SettingsPage } from "@/features/settings/SettingsPage"
-import { StudioPage } from "@/features/studio/StudioPage"
+import { SkillsPage } from "@/features/skills/SkillsPage"
+import { ToolsPage } from "@/features/tools/ToolsPage"
 import { AppShell } from "@/shared/layout/AppShell"
 
 export const router = createBrowserRouter([
@@ -12,8 +17,14 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: <Navigate to="/chat" replace /> },
       { path: "chat", element: <ChatPage /> },
-      { path: "studio", element: <StudioPage /> },
+      { path: "agents", element: <AgentsPage /> },
+      { path: "mcp", element: <McpPage /> },
+      { path: "skills", element: <SkillsPage /> },
+      { path: "llm", element: <LlmPage /> },
+
+      { path: "tools", element: <ToolsPage /> },
       { path: "settings", element: <SettingsPage /> },
+      { path: "*", element: <Navigate to="/chat" replace /> },
     ],
   },
 ])
