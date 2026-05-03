@@ -372,6 +372,7 @@ function ProviderEditor({
   const [headers, setHeaders] = useState<KeyValueRow[]>(() => objectToRows(original?.custom_headers ?? {}))
   const [apiKeys, setApiKeys] = useState<ApiKeyRow[]>(() => (original?.api_keys?.length ? original.api_keys.map((item) => ({ ...item, uiId: crypto.randomUUID() })) : []))
   const [retry, setRetry] = useState<LlmRetryPolicy>(original?.retry ?? DEFAULT_RETRY)
+  const [retryStatusCodesText, setRetryStatusCodesText] = useState(() => (original?.retry ?? DEFAULT_RETRY).retryable_status_codes.join(","))
   const [bindings, setBindings] = useState<BindingRow[]>(() => (original?.models?.length ? original.models.map(bindingToRow) : []))
   const [localError, setLocalError] = useState("")
   const providerTitle = isCreate ? "新增服务商" : original?.provider_id
@@ -395,12 +396,13 @@ function ProviderEditor({
       if (!apiBaseUrl.trim()) throw new Error("API Base URL 不能为空")
       const normalizedApiKeys = normalizeApiKeys(apiKeys)
       if (normalizedApiKeys.length === 0) throw new Error("默认 API Keys 不能为空")
+      const normalizedRetry: LlmRetryPolicy = { ...retry, retryable_status_codes: parseRetryableStatusCodes(retryStatusCodesText) }
       const body: LlmProviderDefinitionBody = {
         group: group.trim(),
         api_base_url: apiBaseUrl.trim(),
         custom_headers: rowsToObject(headers),
         api_keys: normalizedApiKeys,
-        retry,
+        retry: normalizedRetry,
         models: normalizeBindings(bindings),
       }
       saveMut.mutate({ id: providerId.trim(), body })
@@ -427,7 +429,7 @@ function ProviderEditor({
             <KeyValueEditor title="自定义请求头" rows={headers} onChange={setHeaders} compact />
             <ApiKeyEditor title="默认 API Keys" rows={apiKeys} onChange={setApiKeys} compact required error={defaultApiKeysError} />
           </div>
-          <RetryEditor value={retry} onChange={setRetry} compact required />
+          <RetryEditor value={retry} statusCodesText={retryStatusCodesText} onStatusCodesTextChange={setRetryStatusCodesText} onChange={setRetry} compact required />
         </ProviderEditorBlock>
         <BindingEditor rows={bindings} models={models} modelById={modelById} apiFormats={apiFormats} onChange={setBindings} />
       </div>
@@ -617,7 +619,7 @@ function ApiKeyEditor({ title = "API Keys", rows, onChange, compact, required, e
   )
 }
 
-function RetryEditor({ value, onChange, compact, required }: { value: LlmRetryPolicy; onChange: (value: LlmRetryPolicy) => void; compact?: boolean; required?: boolean }) {
+function RetryEditor({ value, statusCodesText, onStatusCodesTextChange, onChange, compact, required }: { value: LlmRetryPolicy; statusCodesText: string; onStatusCodesTextChange: (value: string) => void; onChange: (value: LlmRetryPolicy) => void; compact?: boolean; required?: boolean }) {
   return (
     <section className={compact ? "" : "rounded-lg border border-white/10 bg-white/[0.02] p-4"}>
       <div className="mb-3 text-sm font-medium text-slate-200">
@@ -628,7 +630,7 @@ function RetryEditor({ value, onChange, compact, required }: { value: LlmRetryPo
         <NumberField label="单 Key 重试次数（0 表示不重试）" value={value.max_retries_per_key} onChange={(next) => onChange({ ...value, max_retries_per_key: next || 0 })} />
         <NumberField label="初始延迟秒" value={value.initial_delay_seconds} onChange={(next) => onChange({ ...value, initial_delay_seconds: next || 0 })} />
         <NumberField label="最大延迟秒" value={value.max_delay_seconds} onChange={(next) => onChange({ ...value, max_delay_seconds: next || 0 })} />
-        <TextField label="可重试状态码" value={value.retryable_status_codes.join(",")} onChange={(next) => onChange({ ...value, retryable_status_codes: next.split(",").map((item) => Number(item.trim())).filter(Boolean) })} mono />
+        <TextField label="可重试状态码" value={statusCodesText} onChange={onStatusCodesTextChange} mono />
       </div>
     </section>
   )
@@ -795,6 +797,22 @@ function rowsToObject(rows: KeyValueRow[]) {
 
 function normalizeApiKeys(rows: ApiKeyRow[]) {
   return rows.filter((row) => row.key.trim()).map(({ key, name }) => ({ key: key.trim(), name: name?.trim() || null }))
+}
+
+function parseRetryableStatusCodes(value: string) {
+  const codes: number[] = []
+  const seen = new Set<number>()
+  for (const item of value.split(",")) {
+    const trimmed = item.trim()
+    if (!trimmed) continue
+    if (!/^\d+$/.test(trimmed)) throw new Error(`可重试状态码必须是整数: ${trimmed}`)
+    const code = Number(trimmed)
+    if (code < 100 || code > 599) throw new Error(`可重试状态码必须在 100-599 之间: ${code}`)
+    if (seen.has(code)) throw new Error(`可重试状态码重复: ${code}`)
+    seen.add(code)
+    codes.push(code)
+  }
+  return codes
 }
 
 function bindingToRow(binding: LlmProviderModelBinding): BindingRow {
