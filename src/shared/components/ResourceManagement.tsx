@@ -67,8 +67,8 @@ export function ResourceManagementLayout({
 
   return (
     <div className="h-full overflow-auto bg-[#101112] px-6 py-5">
-      <div className="mb-5 grid grid-cols-[minmax(18rem,26rem)_minmax(0,1fr)_auto] items-start gap-2.5">
-        <div className="relative min-w-0">
+      <div className="mb-5 flex flex-wrap items-start gap-2.5">
+        <div className="relative min-w-[18rem] flex-[0_1_22rem]">
           <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-600" />
           <input
             value={searchValue}
@@ -77,10 +77,10 @@ export function ResourceManagementLayout({
             className="h-9 w-full rounded-lg border border-white/10 bg-white/[0.03] py-2 pl-9 pr-3 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-white/25"
           />
         </div>
-        <div className="min-w-0 pt-1">
+        <div className="min-w-[14rem] flex-[1_1_24rem] pt-1">
           {filterSections.length > 0 && <FilterChipGroups sections={filterSections} />}
         </div>
-        {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
+        {action && <div className="ml-auto flex shrink-0 items-center gap-2">{action}</div>}
       </div>
       {children}
     </div>
@@ -192,7 +192,7 @@ function FilterChipGroups({ sections }: { sections: FilterChipSection[] }) {
                 active ? "bg-white/15 text-slate-100" : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-200",
               ].join(" ")}
             >
-              <span className="min-w-0 truncate">{entry.option.label}</span>
+              <span>{entry.option.label}</span>
               {active && typeof entry.option.count === "number" ? <span className="shrink-0">{entry.option.count}</span> : null}
             </button>
           )
@@ -221,7 +221,7 @@ function FilterChipGroups({ sections }: { sections: FilterChipSection[] }) {
               active ? "bg-white/15 text-slate-100" : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-200",
             ].join(" ")}
           >
-            <span className="min-w-0 truncate">{entry.option.label}</span>
+            <span>{entry.option.label}</span>
             {active && typeof entry.option.count === "number" ? <span className="shrink-0">{entry.option.count}</span> : null}
           </button>
         )
@@ -254,7 +254,7 @@ function FilterChipGroups({ sections }: { sections: FilterChipSection[] }) {
                     active ? "bg-white/15 text-slate-100" : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-200",
                   ].join(" ")}
                 >
-                  <span className="min-w-0 truncate">{entry.option.label}</span>
+                  <span>{entry.option.label}</span>
                   {active && typeof entry.option.count === "number" ? <span className="shrink-0">{entry.option.count}</span> : null}
                 </button>
               )
@@ -268,16 +268,14 @@ function FilterChipGroups({ sections }: { sections: FilterChipSection[] }) {
 
 function getFilterChipClassName(compact?: boolean) {
   return [
-    "inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs",
-    compact ? "max-w-24" : "max-w-28",
+    "inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs whitespace-nowrap",
     "transition",
   ].join(" ")
 }
 
 function getFilterPopupChipClassName(compact?: boolean) {
   return [
-    "inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs transition",
-    compact ? "max-w-56" : "max-w-[18rem]",
+    "inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs whitespace-nowrap transition",
   ].join(" ")
 }
 
