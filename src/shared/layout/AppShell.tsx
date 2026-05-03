@@ -14,7 +14,15 @@ const mainNavItems = [
   },
   { to: "/mcp", label: "MCP", icon: Plug },
   { to: "/skills", label: "Skill", icon: BookOpen },
-  { to: "/llm", label: "LLM", icon: Brain },
+  {
+    to: "/llm",
+    label: "LLM",
+    icon: Brain,
+    children: [
+      { to: "/llm/providers", label: "服务商定义", icon: Plug },
+      { to: "/llm/models", label: "模型定义", icon: Brain },
+    ],
+  },
   { to: "/tools", label: "工具", icon: Wrench },
 ]
 

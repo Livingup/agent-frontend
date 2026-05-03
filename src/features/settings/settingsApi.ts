@@ -11,14 +11,51 @@ export type LlmModelMetadata = {
   supported_input_modalities: string[]
 }
 
+export type LlmApiKey = {
+  key: string
+  name: string | null
+}
+
+export type LlmRetryPolicy = {
+  max_retries_per_key: number
+  initial_delay_seconds: number
+  max_delay_seconds: number
+  retryable_status_codes: number[]
+}
+
+export type LlmProviderModelBinding = {
+  id: string
+  model_id: string
+  model_alias: string
+  api_format: string
+  tool_choice: string | null
+  thinking: string | null
+  custom_request_params: string | null
+  api_base_url: string | null
+  custom_headers: Record<string, string>
+  api_keys: LlmApiKey[]
+}
+
 export type LlmProviderDefinition = {
   provider_id: string
   name: string | null
   api_base_url: string
   custom_headers: Record<string, string>
-  api_keys: Array<Record<string, unknown>>
-  retry: Record<string, unknown>
-  models: Array<Record<string, unknown>>
+  api_keys: LlmApiKey[]
+  retry: LlmRetryPolicy
+  models: LlmProviderModelBinding[]
+}
+
+export type LlmModelMetadataBody = Omit<LlmModelMetadata, "model_id">
+export type LlmProviderDefinitionBody = Omit<LlmProviderDefinition, "provider_id">
+
+export type LlmRegistryMetadata = {
+  api_formats: string[]
+  input_modalities: string[]
+}
+
+export function getLlmRegistryMetadata() {
+  return requestJson<LlmRegistryMetadata>("/api/llm-registry/metadata")
 }
 
 export function listLlmModels() {
@@ -27,4 +64,26 @@ export function listLlmModels() {
 
 export function listLlmProviders() {
   return requestJson<LlmProviderDefinition[]>("/api/llm-registry/providers")
+}
+
+export function saveLlmModel(modelId: string, body: LlmModelMetadataBody) {
+  return requestJson<LlmModelMetadata>(`/api/llm-registry/models/${encodeURIComponent(modelId)}`, {
+    method: "PUT",
+    body,
+  })
+}
+
+export function deleteLlmModel(modelId: string) {
+  return requestJson<null>(`/api/llm-registry/models/${encodeURIComponent(modelId)}`, { method: "DELETE" })
+}
+
+export function saveLlmProvider(providerId: string, body: LlmProviderDefinitionBody) {
+  return requestJson<LlmProviderDefinition>(`/api/llm-registry/providers/${encodeURIComponent(providerId)}`, {
+    method: "PUT",
+    body,
+  })
+}
+
+export function deleteLlmProvider(providerId: string) {
+  return requestJson<null>(`/api/llm-registry/providers/${encodeURIComponent(providerId)}`, { method: "DELETE" })
 }
