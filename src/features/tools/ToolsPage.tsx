@@ -5,8 +5,8 @@ import { getToolDetail, listTools, type ToolDetail, type ToolSummary } from "@/f
 import { Badge } from "@/shared/components/Badge"
 import {
   AdaptiveResourceLayout,
-  CompactResourceList,
   DetailLayout,
+  GroupedCompactResourceList,
   ResourceCard,
   ResourceGrid,
   ResourceManagementLayout,
@@ -49,7 +49,7 @@ export function ToolsPage() {
   const filtered = useMemo(
     () =>
       categoryFiltered.filter((tool) => {
-        if (activeGroup && tool.group !== activeGroup) return false
+        if (activeGroup && (tool.group || "default") !== activeGroup) return false
         const meta = CATEGORY_META[tool.category]
         return matchesQuery(
           [tool.tool_name, tool.description, tool.group, tool.category, meta?.label, tool.always_enabled ? "always enabled" : "", tool.allowed_loop_decisions.join(" ")],
@@ -66,18 +66,17 @@ export function ToolsPage() {
     return (
       <AdaptiveResourceLayout
         list={
-          <CompactResourceList
-            title="本地工具"
+          <GroupedCompactResourceList
             items={compactItems}
             selectedKey={selectedTool.tool_name}
             onSelect={(tool) => setSelected(tool.tool_name)}
             getKey={(tool) => tool.tool_name}
             getTitle={(tool) => tool.tool_name}
-            getSubtitle={(tool) => CATEGORY_META[tool.category]?.label ?? tool.group}
+            getGroup={(tool) => tool.group || "default"}
             onBack={() => setSelected(null)}
           />
         }
-        detail={<ToolDetailStage name={selectedTool.tool_name} onBack={() => setSelected(null)} />}
+        detail={<ToolDetailStage name={selectedTool.tool_name} />}
       />
     )
   }
@@ -127,10 +126,10 @@ function ToolCard({ tool, onSelect }: { tool: ToolSummary; onSelect: () => void 
   )
 }
 
-function ToolDetailStage({ name, onBack }: { name: string; onBack: () => void }) {
+function ToolDetailStage({ name }: { name: string }) {
   const { data, isLoading, error } = useQuery({ queryKey: ["tool-detail", name], queryFn: () => getToolDetail(name) })
   return (
-    <DetailLayout backLabel="返回平铺列表" title={name} identifier="Local Tool" onBack={onBack}>
+    <DetailLayout title={name}>
       <StatusText isLoading={isLoading} error={error} empty={false} />
       {data && <ToolDetailContent data={data} />}
     </DetailLayout>

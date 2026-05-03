@@ -11,8 +11,8 @@ import {
 } from "@/features/studio/studioApi"
 import {
   AdaptiveResourceLayout,
-  CompactResourceList,
   DetailLayout,
+  GroupedCompactResourceList,
   ResourceCard,
   ResourceGrid,
   ResourceManagementLayout,
@@ -63,14 +63,13 @@ export function PromptsPage() {
     return (
       <AdaptiveResourceLayout
         list={
-          <CompactResourceList
-            title="提示词模板"
+          <GroupedCompactResourceList
             items={filtered}
             selectedKey={selectedKey}
             onSelect={(snippet) => setEditing({ mode: "edit", original: snippet })}
             getKey={(snippet) => snippet.name}
             getTitle={(snippet) => snippet.name}
-            getSubtitle={(snippet) => snippet.category || "default"}
+            getGroup={(snippet) => snippet.category || "default"}
             onBack={() => setEditing(null)}
           />
         }
@@ -167,10 +166,7 @@ function SnippetEditor({ editing, onClose }: { editing: EditingSnippet; onClose:
 
   return (
     <DetailLayout
-      backLabel="返回提示词列表"
-      title={isCreate ? "新建提示词片段" : "编辑提示词片段"}
       identifier={isCreate ? undefined : original?.name}
-      onBack={onClose}
       actions={
         <>
           {errorMsg && <span className="text-xs text-red-400">{errorMsg}</span>}

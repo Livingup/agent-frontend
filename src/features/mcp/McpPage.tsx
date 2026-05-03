@@ -19,8 +19,8 @@ import {
 import { Badge } from "@/shared/components/Badge"
 import {
   AdaptiveResourceLayout,
-  CompactResourceList,
   DetailLayout,
+  GroupedCompactResourceList,
   ResourceCard,
   ResourceGrid,
   ResourceManagementLayout,
@@ -93,14 +93,13 @@ export function McpPage() {
     return (
       <AdaptiveResourceLayout
         list={
-          <CompactResourceList
-            title="MCP 服务"
+          <GroupedCompactResourceList
             items={compactItems}
             selectedKey={selectedId}
             onSelect={(service) => setView({ kind: "detail", serviceId: service.service_id })}
             getKey={(service) => service.service_id}
             getTitle={(service) => service.name}
-            getSubtitle={(service) => service.group || service.transport_type}
+            getGroup={(service) => service.group || "default"}
             onBack={() => setView({ kind: "list" })}
           />
         }
@@ -108,7 +107,6 @@ export function McpPage() {
           view.kind === "detail" ? (
             <McpDetailStage
               serviceId={view.serviceId}
-              onBack={() => setView({ kind: "list" })}
               onEdit={() => setView({ kind: "edit", serviceId: view.serviceId })}
               onDelete={() => {
                 if (confirm("确定删除该 MCP 服务？")) deleteMut.mutate(view.serviceId)
@@ -211,17 +209,15 @@ function McpServiceCard({ service, onSelect, onToggle, onConnect }: { service: M
   )
 }
 
-function McpDetailStage({ serviceId, onBack, onEdit, onDelete }: { serviceId: string; onBack: () => void; onEdit: () => void; onDelete: () => void }) {
+function McpDetailStage({ serviceId, onEdit, onDelete }: { serviceId: string; onEdit: () => void; onDelete: () => void }) {
   const { data, isLoading, error } = useQuery({ queryKey: ["mcp-detail", serviceId], queryFn: () => getMcpService(serviceId) })
   const { data: serverInfo } = useQuery({ queryKey: ["mcp-inspect", serviceId], queryFn: () => inspectMcpService(serviceId), enabled: !!data?.connected })
   const { data: tools } = useQuery({ queryKey: ["mcp-tools", serviceId], queryFn: () => listMcpTools(serviceId), enabled: !!data?.connected })
 
   return (
     <DetailLayout
-      backLabel="返回平铺列表"
       title={data?.name ?? serviceId}
       identifier={serviceId}
-      onBack={onBack}
       actions={
         <>
           <button type="button" onClick={onEdit} className="rounded px-2 py-1 text-xs text-slate-400 hover:bg-white/10 hover:text-white">

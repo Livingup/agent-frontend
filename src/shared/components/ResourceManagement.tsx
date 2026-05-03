@@ -387,51 +387,87 @@ export function AdaptiveResourceLayout({
   )
 }
 
-export function CompactResourceList<TItem>({
-  title,
+export function GroupedCompactResourceList<TItem>({
   items,
   selectedKey,
   onSelect,
   getKey,
   getTitle,
-  getSubtitle,
+  getGroup,
   onBack,
 }: {
-  title: string
   items: TItem[]
   selectedKey: string
   onSelect: (item: TItem) => void
   getKey: (item: TItem) => string
   getTitle: (item: TItem) => ReactNode
-  getSubtitle?: (item: TItem) => ReactNode
+  getGroup: (item: TItem) => string
   onBack: () => void
 }) {
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set())
+  const grouped = useMemo(() => {
+    const groups = new Map<string, TItem[]>()
+    for (const item of items) {
+      const group = getGroup(item) || "default"
+      groups.set(group, [...(groups.get(group) ?? []), item])
+    }
+    return [...groups.entries()].sort(([a], [b]) => {
+      if (a === "default") return 1
+      if (b === "default") return -1
+      return a.localeCompare(b)
+    })
+  }, [getGroup, items])
+
   return (
     <div>
       <button type="button" onClick={onBack} className="mb-3 inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-300">
         <ArrowLeft size={13} />
         返回平铺列表
       </button>
-      <div className="mb-3 px-1 text-xs font-medium text-slate-500">{title}</div>
-      <div className="space-y-1.5">
-        {items.map((item) => {
-          const key = getKey(item)
-          const selected = key === selectedKey
+      <div className="space-y-4">
+        {grouped.map(([group, groupItems]) => {
+          const collapsed = collapsedGroups.has(group)
           return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => onSelect(item)}
-              className={[
-                "w-full rounded-lg border px-3 py-2 text-left transition",
-                selected
-                  ? "border-blue-500/40 bg-blue-500/10"
-                  : "border-transparent bg-white/[0.02] hover:border-white/10 hover:bg-white/[0.05]",
-              ].join(" ")}
-            >
-              <div className="truncate text-xs font-medium text-slate-200">{getTitle(item)}</div>
-              {getSubtitle && <div className="mt-0.5 truncate font-mono text-[11px] text-slate-600">{getSubtitle(item)}</div>}
-            </button>
+            <section key={group}>
+              <button
+                type="button"
+                onClick={() =>
+                  setCollapsedGroups((current) => {
+                    const next = new Set(current)
+                    if (next.has(group)) next.delete(group)
+                    else next.add(group)
+                    return next
+                  })
+                }
+                className="mb-1.5 flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left text-[11px] font-medium text-slate-600 transition hover:bg-white/[0.04] hover:text-slate-400"
+                title={group}
+              >
+                <span className="truncate">{group}</span>
+                <span className="shrink-0 text-[10px] text-slate-700">{collapsed ? "+" : "−"}</span>
+              </button>
+              {!collapsed && (
+                <div className="space-y-1">
+                  {groupItems.map((item) => {
+                    const key = getKey(item)
+                    const selected = key === selectedKey
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => onSelect(item)}
+                        title={String(getTitle(item) ?? "")}
+                        className={[
+                          "w-full truncate rounded-md px-2 py-1.5 text-left text-xs transition",
+                          selected ? "bg-blue-500/10 text-slate-100" : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-200",
+                        ].join(" ")}
+                      >
+                        {getTitle(item)}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </section>
           )
         })}
       </div>
@@ -440,37 +476,31 @@ export function CompactResourceList<TItem>({
 }
 
 export function DetailLayout({
-  backLabel,
   title,
   identifier,
   actions,
   children,
-  onBack,
-  hideBackButton,
 }: {
-  backLabel: string
-  title: ReactNode
+  title?: ReactNode
   identifier?: ReactNode
   actions?: ReactNode
   children: ReactNode
-  onBack: () => void
-  hideBackButton?: boolean
 }) {
+  const shouldRenderHeader = Boolean(title || identifier || actions)
+
   return (
     <div className="h-full overflow-auto bg-[#101112] px-6 py-5">
-      {!hideBackButton && (
-        <button type="button" onClick={onBack} className="mb-4 inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-300">
-          <ArrowLeft size={13} />
-          {backLabel}
-        </button>
-      )}
-      <div className="mb-6 flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="truncate text-xl font-semibold text-slate-100">{title}</h1>
-          {identifier && <div className="mt-1 font-mono text-xs text-slate-500">{identifier}</div>}
+      {shouldRenderHeader && (
+        <div className="mb-6 flex items-start justify-between gap-4">
+          {(title || identifier) && (
+            <div className="min-w-0">
+              {title && <h1 className="truncate text-xl font-semibold text-slate-100">{title}</h1>}
+              {identifier && <div className="mt-1 font-mono text-xs text-slate-500">{identifier}</div>}
+            </div>
+          )}
+          {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
         </div>
-        {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
-      </div>
+      )}
       {children}
     </div>
   )
