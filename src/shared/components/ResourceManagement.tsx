@@ -477,24 +477,31 @@ export function GroupedCompactResourceList<TItem>({
 
 export function DetailLayout({
   title,
+  titleMeta,
   identifier,
   actions,
   children,
 }: {
   title?: ReactNode
+  titleMeta?: ReactNode
   identifier?: ReactNode
   actions?: ReactNode
   children: ReactNode
 }) {
-  const shouldRenderHeader = Boolean(title || identifier || actions)
+  const shouldRenderHeader = Boolean(title || titleMeta || identifier || actions)
 
   return (
     <div className="h-full overflow-auto bg-[#101112] px-6 py-5">
       {shouldRenderHeader && (
         <div className="mb-6 flex items-start justify-between gap-4">
-          {(title || identifier) && (
+          {(title || titleMeta || identifier) && (
             <div className="min-w-0">
-              {title && <h1 className="truncate text-xl font-semibold text-slate-100">{title}</h1>}
+              {(title || titleMeta) && (
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  {title && <h1 className="min-w-0 truncate text-xl font-semibold text-slate-100">{title}</h1>}
+                  {titleMeta && <div className="flex shrink-0 flex-wrap items-center gap-2">{titleMeta}</div>}
+                </div>
+              )}
               {identifier && <div className="mt-1 font-mono text-xs text-slate-500">{identifier}</div>}
             </div>
           )}

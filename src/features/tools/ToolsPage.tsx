@@ -129,23 +129,28 @@ function ToolCard({ tool, onSelect }: { tool: ToolSummary; onSelect: () => void 
 function ToolDetailStage({ name }: { name: string }) {
   const { data, isLoading, error } = useQuery({ queryKey: ["tool-detail", name], queryFn: () => getToolDetail(name) })
   return (
-    <DetailLayout title={name}>
+    <DetailLayout title={name} titleMeta={data ? <ToolDetailBadges data={data} /> : undefined}>
       <StatusText isLoading={isLoading} error={error} empty={false} />
       {data && <ToolDetailContent data={data} />}
     </DetailLayout>
   )
 }
 
-function ToolDetailContent({ data }: { data: ToolDetail }) {
+function ToolDetailBadges({ data }: { data: ToolDetail }) {
   const meta = CATEGORY_META[data.category] ?? { label: data.category, tone: "blue" as const }
   return (
+    <>
+      <Badge tone={meta.tone}>{meta.label}</Badge>
+      <span className="text-xs text-slate-500">{data.group}</span>
+      {data.public && <Badge tone="green">public</Badge>}
+      {data.always_enabled && <Badge tone="green">always enabled</Badge>}
+    </>
+  )
+}
+
+function ToolDetailContent({ data }: { data: ToolDetail }) {
+  return (
     <div className="space-y-5 pb-8">
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge tone={meta.tone}>{meta.label}</Badge>
-        <span className="text-xs text-slate-500">{data.group}</span>
-        {data.public && <Badge tone="green">public</Badge>}
-        {data.always_enabled && <Badge tone="green">always enabled</Badge>}
-      </div>
       <InfoSection title="描述">
         <div className="text-sm leading-relaxed text-slate-300">{data.description}</div>
       </InfoSection>
@@ -163,14 +168,49 @@ function ToolDetailContent({ data }: { data: ToolDetail }) {
       </InfoSection>
       {data.schemas && Object.keys(data.schemas).length > 0 && (
         <InfoSection title="参数 Schema">
-          {Object.entries(data.schemas).map(([platform, schema]) => (
-            <div key={platform} className="mb-3">
-              <div className="mb-1 font-mono text-xs text-slate-400">{platform}</div>
-              <pre className="overflow-auto rounded border border-white/10 bg-black/30 p-3 font-mono text-xs leading-relaxed text-slate-300">{JSON.stringify(schema, null, 2)}</pre>
-            </div>
-          ))}
+          <ToolSchemaTabs schemas={data.schemas} />
         </InfoSection>
       )}
+    </div>
+  )
+}
+
+function ToolSchemaTabs({ schemas }: { schemas: NonNullable<ToolDetail["schemas"]> }) {
+  const platforms = useMemo(() => {
+    const preferred = ["openai", "anthropic", "gemini"]
+    return Object.keys(schemas).sort((a, b) => {
+      const ai = preferred.indexOf(a)
+      const bi = preferred.indexOf(b)
+      if (ai !== -1 || bi !== -1) return (ai === -1 ? preferred.length : ai) - (bi === -1 ? preferred.length : bi)
+      return a.localeCompare(b)
+    })
+  }, [schemas])
+  const [activePlatform, setActivePlatform] = useState(platforms[0] ?? "")
+  const selectedPlatform = platforms.includes(activePlatform) ? activePlatform : platforms[0]
+
+  if (!selectedPlatform) return null
+
+  return (
+    <div>
+      <div className="mb-2 flex flex-wrap items-center gap-1.5">
+        {platforms.map((platform) => {
+          const active = platform === selectedPlatform
+          return (
+            <button
+              key={platform}
+              type="button"
+              onClick={() => setActivePlatform(platform)}
+              className={[
+                "rounded-md border px-2.5 py-1 font-mono text-xs transition",
+                active ? "border-blue-400/40 bg-blue-500/15 text-blue-100" : "border-white/10 bg-white/[0.03] text-slate-500 hover:bg-white/[0.06] hover:text-slate-300",
+              ].join(" ")}
+            >
+              {platform}
+            </button>
+          )
+        })}
+      </div>
+      <pre className="overflow-auto rounded border border-white/10 bg-black/30 p-3 font-mono text-xs leading-relaxed text-slate-300">{JSON.stringify(schemas[selectedPlatform], null, 2)}</pre>
     </div>
   )
 }
