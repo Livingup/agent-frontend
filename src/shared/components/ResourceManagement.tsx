@@ -1,5 +1,5 @@
 ﻿import { ArrowLeft, Search } from "lucide-react"
-import type { ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 
 type FilterOption = {
   value: string
@@ -35,8 +35,8 @@ export function ResourceManagementLayout({
 }) {
   return (
     <div className="h-full overflow-auto bg-[#101112] px-6 py-5">
-      <div className="mb-5 flex flex-wrap items-center gap-2.5">
-        <div className="relative min-w-[18rem] flex-[1_1_24rem] max-w-xl">
+      <div className="mb-5 grid grid-cols-[minmax(18rem,26rem)_minmax(0,1fr)_auto] items-start gap-2.5">
+        <div className="relative min-w-0">
           <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-600" />
           <input
             value={searchValue}
@@ -45,13 +45,17 @@ export function ResourceManagementLayout({
             className="h-9 w-full rounded-lg border border-white/10 bg-white/[0.03] py-2 pl-9 pr-3 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-white/25"
           />
         </div>
-        {primaryFilters && onPrimaryChange && (
-          <FilterChips options={primaryFilters} activeValue={activePrimary ?? null} onChange={onPrimaryChange} />
-        )}
-        {secondaryFilters && onSecondaryChange && secondaryFilters.length > 0 && (
-          <FilterChips options={secondaryFilters} activeValue={activeSecondary ?? null} onChange={onSecondaryChange} compact />
-        )}
-        {action && <div className="ml-auto flex shrink-0 items-center gap-2">{action}</div>}
+        <div className="min-w-0 pt-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            {primaryFilters && onPrimaryChange && (
+              <FilterChips options={primaryFilters} activeValue={activePrimary ?? null} onChange={onPrimaryChange} maxVisible={3} />
+            )}
+            {secondaryFilters && onSecondaryChange && secondaryFilters.length > 0 && (
+              <FilterChips options={secondaryFilters} activeValue={activeSecondary ?? null} onChange={onSecondaryChange} compact maxVisible={4} />
+            )}
+          </div>
+        </div>
+        {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
       </div>
       {children}
     </div>
@@ -63,35 +67,94 @@ export function FilterChips({
   activeValue,
   onChange,
   compact,
+  maxVisible,
 }: {
   options: FilterOption[]
   activeValue: string | null
   onChange: (value: string | null) => void
   compact?: boolean
+  maxVisible?: number
 }) {
+  const [open, setOpen] = useState(false)
+  const maxVisibleCount = maxVisible ?? (compact ? 7 : 5)
+  const activeOption = options.find((option) => (option.value === "__all" ? activeValue === null : option.value === activeValue))
+  const visibleOptions = uniqueFilterOptions([...options.slice(0, maxVisibleCount), ...(activeOption ? [activeOption] : [])])
+  const visibleValues = new Set(visibleOptions.map((option) => option.value))
+  const hiddenOptions = options.filter((option) => !visibleValues.has(option.value))
+
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      {options.map((option) => {
+    <div className="relative flex min-w-0 shrink-0 items-center gap-1.5">
+      {visibleOptions.map((option) => {
         const active = option.value === "__all" ? activeValue === null : option.value === activeValue
         return (
           <button
             key={option.value}
             type="button"
-            onClick={() => onChange(option.value === "__all" ? null : option.value)}
+            onClick={() => {
+              onChange(option.value === "__all" ? null : option.value)
+              setOpen(false)
+            }}
+            title={option.label}
             className={[
-              "text-xs",
+              "inline-flex h-7 max-w-28 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs",
               "transition",
               active
-                ? "rounded-full bg-white/15 px-2.5 py-1 text-slate-100"
-                : "text-slate-400 hover:text-slate-200",
+                ? "bg-white/15 text-slate-100"
+                : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-200",
             ].join(" ")}
           >
-            {option.label}{active && typeof option.count === "number" ? ` ${option.count}` : ""}
+            <span className="min-w-0 truncate">{option.label}</span>
+            {active && typeof option.count === "number" ? <span className="shrink-0">{option.count}</span> : null}
           </button>
         )
       })}
+      {hiddenOptions.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setOpen((value) => !value)}
+          className="inline-flex h-7 shrink-0 items-center rounded-full px-2.5 text-xs text-slate-500 transition hover:bg-white/[0.06] hover:text-slate-300"
+        >
+          更多
+        </button>
+      )}
+      {open && hiddenOptions.length > 0 && (
+        <div className="absolute left-0 top-8 z-30 max-h-64 w-80 overflow-auto rounded-xl border border-white/10 bg-[#18191b] p-2 shadow-2xl shadow-black/40">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {hiddenOptions.map((option) => {
+              const active = option.value === "__all" ? activeValue === null : option.value === activeValue
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => {
+                    onChange(option.value === "__all" ? null : option.value)
+                    setOpen(false)
+                  }}
+                  title={option.label}
+                  className={[
+                    "inline-flex h-7 max-w-[18rem] items-center gap-1 rounded-full px-2.5 text-xs transition",
+                    active ? "bg-white/15 text-slate-100" : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-200",
+                  ].join(" ")}
+                >
+                  <span className="min-w-0 truncate">{option.label}</span>
+                  {active && typeof option.count === "number" ? <span className="shrink-0">{option.count}</span> : null}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
     </div>
   )
+}
+
+function uniqueFilterOptions(options: FilterOption[]) {
+  const seen = new Set<string>()
+  return options.filter((option) => {
+    if (seen.has(option.value)) return false
+    seen.add(option.value)
+    return true
+  })
 }
 
 export function ResourceGrid({ children }: { children: ReactNode }) {
