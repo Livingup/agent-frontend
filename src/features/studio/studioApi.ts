@@ -149,12 +149,25 @@ export type McpToolSummary2 = {
   description: string | null
 }
 
+export type McpToolDetail = {
+  name: string
+  description: string | null
+  input_schema: Record<string, unknown>
+}
+
 export function inspectMcpService(serviceId: string) {
   return requestJson<McpServerInfo>(`/api/mcp/${encodeURIComponent(serviceId)}/inspect`)
 }
 
 export function listMcpTools(serviceId: string) {
   return requestJson<McpToolSummary2[]>(`/api/mcp/${encodeURIComponent(serviceId)}/tools`)
+}
+
+export function getMcpToolDetail(serviceId: string, toolNames: string[]) {
+  return requestJson<McpToolDetail[]>(`/api/mcp/${encodeURIComponent(serviceId)}/tool-detail`, {
+    method: "POST",
+    body: { tool_names: toolNames },
+  })
 }
 
 export function listPromptSnippets() {

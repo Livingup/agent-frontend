@@ -9,6 +9,7 @@ import {
   disableMcpService,
   enableMcpService,
   getMcpService,
+  getMcpToolDetail,
   inspectMcpService,
   listMcpServices,
   listMcpTools,
@@ -217,7 +218,7 @@ function McpDetailStage({ serviceId, onEdit, onDelete }: { serviceId: string; on
   return (
     <DetailLayout
       title={data?.name ?? serviceId}
-      identifier={serviceId}
+      titleMeta={data ? <McpDetailBadges data={data} /> : undefined}
       actions={
         <>
           <button type="button" onClick={onEdit} className="rounded px-2 py-1 text-xs text-slate-400 hover:bg-white/10 hover:text-white">
@@ -238,11 +239,6 @@ function McpDetailStage({ serviceId, onEdit, onDelete }: { serviceId: string; on
 function McpDetailContent({ data, serverInfo, tools }: { data: McpServiceDetail; serverInfo?: Awaited<ReturnType<typeof inspectMcpService>>; tools?: Awaited<ReturnType<typeof listMcpTools>> }) {
   return (
     <div className="space-y-5 pb-8">
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge tone={data.enabled ? "green" : "slate"}>{data.enabled ? "已启用" : "已禁用"}</Badge>
-        <Badge tone={data.connected ? "green" : "amber"}>{data.connected ? "已连接" : "未连接"}</Badge>
-        {!data.connected && data.enabled && <ConnectButton serviceId={data.service_id} />}
-      </div>
       <div className="grid grid-cols-1 gap-4 rounded-lg border border-white/10 bg-white/[0.02] p-5 text-sm lg:grid-cols-2">
         <Field label="Service ID">{data.service_id}</Field>
         <Field label="分组">{data.group}</Field>
@@ -271,19 +267,79 @@ function McpDetailContent({ data, serverInfo, tools }: { data: McpServiceDetail;
               {serverInfo.instructions && <div className="whitespace-pre-wrap text-xs leading-relaxed text-slate-400">{serverInfo.instructions}</div>}
             </div>
           )}
-          {tools && tools.length > 0 && (
-            <div>
-              <div className="mb-2 text-xs font-medium text-slate-500">工具 ({tools.length})</div>
-              <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
-                {tools.map((tool) => (
-                  <div key={tool.name} className="rounded border border-white/5 bg-white/[0.02] px-2.5 py-1.5">
-                    <div className="font-mono text-xs font-medium text-slate-200">{tool.name}</div>
-                    {tool.description && <div className="mt-0.5 text-xs text-slate-500">{tool.description}</div>}
-                  </div>
-                ))}
+          {tools && tools.length > 0 && <McpToolList serviceId={data.service_id} tools={tools} />}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function McpDetailBadges({ data }: { data: McpServiceDetail }) {
+  const transportType = typeof data.transport.type === "string" ? data.transport.type : null
+  return (
+    <>
+      <Badge tone={data.enabled ? "green" : "slate"}>{data.enabled ? "已启用" : "已禁用"}</Badge>
+      <Badge tone={data.connected ? "green" : "amber"}>{data.connected ? "已连接" : "未连接"}</Badge>
+      {transportType && <span className="rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5 font-mono text-xs text-slate-400">{transportType}</span>}
+      {!data.connected && data.enabled && <ConnectButton serviceId={data.service_id} />}
+    </>
+  )
+}
+
+function McpToolList({ serviceId, tools }: { serviceId: string; tools: Awaited<ReturnType<typeof listMcpTools>> }) {
+  const [selectedToolName, setSelectedToolName] = useState<string | null>(null)
+  const selectedTool = selectedToolName ? tools.find((tool) => tool.name === selectedToolName) : undefined
+  const detailQuery = useQuery({
+    queryKey: ["mcp-tool-detail", serviceId, selectedToolName],
+    queryFn: () => getMcpToolDetail(serviceId, [selectedToolName!]),
+    enabled: !!selectedToolName,
+  })
+  const toolDetail = detailQuery.data?.[0]
+
+  useEffect(() => {
+    if (selectedToolName && !selectedTool) setSelectedToolName(null)
+  }, [selectedTool, selectedToolName])
+
+  return (
+    <div>
+      <div className="mb-2 text-xs font-medium text-slate-500">工具 ({tools.length})</div>
+      <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+        {tools.map((tool) => {
+          const selected = tool.name === selectedToolName
+          return (
+            <button
+              key={tool.name}
+              type="button"
+              onClick={() => setSelectedToolName(tool.name)}
+              className={[
+                "rounded border px-2.5 py-1.5 text-left transition",
+                selected ? "border-blue-400/30 bg-blue-500/10" : "border-white/5 bg-white/[0.02] hover:border-white/10 hover:bg-white/[0.04]",
+              ].join(" ")}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate font-mono text-xs font-medium text-slate-200">{tool.name}</span>
+                <span className="shrink-0 text-[10px] text-slate-600">Schema</span>
               </div>
+              {tool.description && <div className="mt-0.5 text-xs text-slate-500">{tool.description}</div>}
+            </button>
+          )
+        })}
+      </div>
+      {selectedToolName && (
+        <div className="mt-3 rounded-lg border border-white/10 bg-black/20">
+          <div className="flex items-start justify-between gap-3 border-b border-white/10 px-3 py-2">
+            <div className="min-w-0">
+              <div className="truncate font-mono text-xs font-medium text-slate-200">{selectedToolName}</div>
+              {(toolDetail?.description || selectedTool?.description) && <div className="mt-1 text-xs text-slate-500">{toolDetail?.description ?? selectedTool?.description}</div>}
             </div>
-          )}
+            <button type="button" onClick={() => setSelectedToolName(null)} className="shrink-0 rounded px-2 py-0.5 text-xs text-slate-500 hover:bg-white/10 hover:text-slate-300">
+              关闭
+            </button>
+          </div>
+          <div className="p-3">
+            <StatusText isLoading={detailQuery.isLoading} error={detailQuery.error} empty={!detailQuery.isLoading && !detailQuery.error && !toolDetail} />
+            {toolDetail && <pre className="overflow-auto rounded border border-white/10 bg-black/30 p-3 font-mono text-xs leading-relaxed text-slate-300">{JSON.stringify(toolDetail.input_schema, null, 2)}</pre>}
+          </div>
         </div>
       )}
     </div>
