@@ -316,10 +316,26 @@ export function ResourceCard({
           <div className="truncate text-sm font-medium text-slate-100">{title}</div>
           {identifier && <div className="mt-1 truncate font-mono text-xs text-slate-500">{identifier}</div>}
         </div>
-        {actions && <div className="shrink-0">{actions}</div>}
+        {actions && (
+          <div
+            className="shrink-0"
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+          >
+            {actions}
+          </div>
+        )}
       </div>
       {description && <div className="mt-3 line-clamp-2 text-xs leading-relaxed text-slate-400">{description}</div>}
-      {badges && <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">{badges}</div>}
+      {badges && (
+        <div
+          className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-500"
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          {badges}
+        </div>
+      )}
     </>
   )
 
