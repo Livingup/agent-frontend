@@ -184,7 +184,7 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
               <ResourceCard
                 key={model.model_id}
                 title={model.name}
-                identifier={model.model_id}
+                identifier={model.name === model.model_id ? undefined : model.model_id}
                 onClick={() => setEditing({ resource: "model", mode: "edit", original: model })}
                 actions={
                   <button
@@ -204,6 +204,7 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
                     {model.supports_structured_output && <Badge tone="green">structured</Badge>}
                     <span>上下文 {fmt(model.context_window)}</span>
                     <span>输出 {fmt(model.max_output_tokens)}</span>
+                    <span>压缩 {fmtOptional(model.compression_threshold)}</span>
                   </>
                 }
               />
@@ -228,6 +229,8 @@ function ModelEditor({ editing, inputModalities, onClose }: { editing: Extract<E
   const [supportsStructuredOutput, setSupportsStructuredOutput] = useState(original?.supports_structured_output ?? false)
   const [modalities, setModalities] = useState<string[]>(original?.supported_input_modalities?.length ? original.supported_input_modalities : inputModalities[0] ? [inputModalities[0]] : [])
   const [localError, setLocalError] = useState("")
+  const modelTitle = isCreate ? "新增模型定义" : name || original?.name
+  const modelIdentifier = !isCreate && original?.model_id && original.model_id !== modelTitle ? original.model_id : undefined
   const saveMut = useMutation({
     mutationFn: ({ id, body }: { id: string; body: LlmModelMetadataBody }) => saveLlmModel(id, body),
     onSuccess: () => {
@@ -259,8 +262,8 @@ function ModelEditor({ editing, inputModalities, onClose }: { editing: Extract<E
 
   return (
     <DetailLayout
-      title={isCreate ? "新增模型定义" : name || original?.name}
-      identifier={isCreate ? undefined : original?.model_id}
+      title={modelTitle}
+      identifier={modelIdentifier}
       titleMeta={
         <>
           <Badge tone={supportsToolCalling ? "blue" : "slate"}>{supportsToolCalling ? "tool" : "text"}</Badge>
@@ -655,4 +658,8 @@ function mutationError(error: unknown) {
 
 function fmt(n: number) {
   return new Intl.NumberFormat("zh-CN").format(n)
+}
+
+function fmtOptional(n: number | null) {
+  return n == null ? "未设" : fmt(n)
 }
