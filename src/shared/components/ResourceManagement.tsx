@@ -8,7 +8,6 @@ type FilterOption = {
 }
 
 export function ResourceManagementLayout({
-  count,
   action,
   searchValue,
   onSearchChange,
@@ -36,18 +35,14 @@ export function ResourceManagementLayout({
 }) {
   return (
     <div className="h-full overflow-auto bg-[#101112] px-6 py-5">
-      <div className="mb-5 space-y-4">
-        <div className="flex items-center gap-3">
-          {typeof count === "number" && <span className="text-xs text-slate-500">{count} 个</span>}
-          {action}
-        </div>
-        <div className="relative max-w-2xl">
+      <div className="mb-5 flex flex-wrap items-center gap-2.5">
+        <div className="relative min-w-[18rem] flex-[1_1_24rem] max-w-xl">
           <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-600" />
           <input
             value={searchValue}
             onChange={(event) => onSearchChange(event.target.value)}
             placeholder={searchPlaceholder}
-            className="w-full rounded-lg border border-white/10 bg-white/[0.03] py-2 pl-9 pr-3 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-white/25"
+            className="h-9 w-full rounded-lg border border-white/10 bg-white/[0.03] py-2 pl-9 pr-3 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-white/25"
           />
         </div>
         {primaryFilters && onPrimaryChange && (
@@ -56,6 +51,7 @@ export function ResourceManagementLayout({
         {secondaryFilters && onSecondaryChange && secondaryFilters.length > 0 && (
           <FilterChips options={secondaryFilters} activeValue={activeSecondary ?? null} onChange={onSecondaryChange} compact />
         )}
+        {action && <div className="ml-auto flex shrink-0 items-center gap-2">{action}</div>}
       </div>
       {children}
     </div>
@@ -74,7 +70,7 @@ export function FilterChips({
   compact?: boolean
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-4">
+    <div className="flex flex-wrap items-center gap-2">
       {options.map((option) => {
         const active = option.value === "__all" ? activeValue === null : option.value === activeValue
         return (
@@ -83,10 +79,10 @@ export function FilterChips({
             type="button"
             onClick={() => onChange(option.value === "__all" ? null : option.value)}
             className={[
-              compact ? "text-xs" : "text-sm",
+              "text-xs",
               "transition",
               active
-                ? "rounded-full bg-white/15 px-4 py-1.5 text-slate-100"
+                ? "rounded-full bg-white/15 px-2.5 py-1 text-slate-100"
                 : "text-slate-400 hover:text-slate-200",
             ].join(" ")}
           >
