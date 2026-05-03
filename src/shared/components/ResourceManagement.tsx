@@ -1,4 +1,4 @@
-import { ArrowLeft, Search } from "lucide-react"
+﻿import { ArrowLeft, Search } from "lucide-react"
 import type { ReactNode } from "react"
 
 type FilterOption = {
@@ -178,7 +178,7 @@ export function AdaptiveResourceLayout({
 }) {
   return (
     <div className="flex h-full bg-[#101112]">
-      <aside className="h-full w-72 shrink-0 overflow-auto border-r border-white/10 bg-[#101112] px-3 py-4">
+      <aside className="h-full w-44 shrink-0 overflow-auto border-r border-white/10 bg-[#101112] px-2 py-4">
         {list}
       </aside>
       <section className="min-w-0 flex-1 overflow-auto">{detail}</section>
@@ -245,6 +245,7 @@ export function DetailLayout({
   actions,
   children,
   onBack,
+  hideBackButton,
 }: {
   backLabel: string
   title: ReactNode
@@ -252,13 +253,16 @@ export function DetailLayout({
   actions?: ReactNode
   children: ReactNode
   onBack: () => void
+  hideBackButton?: boolean
 }) {
   return (
     <div className="h-full overflow-auto bg-[#101112] px-6 py-5">
-      <button type="button" onClick={onBack} className="mb-4 inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-300">
-        <ArrowLeft size={13} />
-        {backLabel}
-      </button>
+      {!hideBackButton && (
+        <button type="button" onClick={onBack} className="mb-4 inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-300">
+          <ArrowLeft size={13} />
+          {backLabel}
+        </button>
+      )}
       <div className="mb-6 flex items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="truncate text-xl font-semibold text-slate-100">{title}</h1>
@@ -298,3 +302,4 @@ export function matchesQuery(values: Array<unknown>, query: string) {
   if (!normalized) return true
   return values.some((value) => String(value ?? "").toLowerCase().includes(normalized))
 }
+
