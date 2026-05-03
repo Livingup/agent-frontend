@@ -1,10 +1,23 @@
 ﻿import { ArrowLeft, Search } from "lucide-react"
-import { useState, type ReactNode } from "react"
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
 type FilterOption = {
   value: string
   label: string
   count?: number
+}
+
+type FilterChipSection = {
+  id: string
+  options: FilterOption[]
+  activeValue: string | null
+  onChange: (value: string | null) => void
+  compact?: boolean
+}
+
+type FilterChipEntry = FilterChipSection & {
+  key: string
+  option: FilterOption
 }
 
 export function ResourceManagementLayout({
@@ -33,6 +46,25 @@ export function ResourceManagementLayout({
   onSecondaryChange?: (value: string | null) => void
   children: ReactNode
 }) {
+  const filterSections: FilterChipSection[] = []
+  if (primaryFilters && onPrimaryChange) {
+    filterSections.push({
+      id: "primary",
+      options: primaryFilters,
+      activeValue: activePrimary ?? null,
+      onChange: onPrimaryChange,
+    })
+  }
+  if (secondaryFilters && onSecondaryChange && secondaryFilters.length > 0) {
+    filterSections.push({
+      id: "secondary",
+      options: secondaryFilters,
+      activeValue: activeSecondary ?? null,
+      onChange: onSecondaryChange,
+      compact: true,
+    })
+  }
+
   return (
     <div className="h-full overflow-auto bg-[#101112] px-6 py-5">
       <div className="mb-5 grid grid-cols-[minmax(18rem,26rem)_minmax(0,1fr)_auto] items-start gap-2.5">
@@ -46,14 +78,7 @@ export function ResourceManagementLayout({
           />
         </div>
         <div className="min-w-0 pt-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            {primaryFilters && onPrimaryChange && (
-              <FilterChips options={primaryFilters} activeValue={activePrimary ?? null} onChange={onPrimaryChange} maxVisible={3} />
-            )}
-            {secondaryFilters && onSecondaryChange && secondaryFilters.length > 0 && (
-              <FilterChips options={secondaryFilters} activeValue={activeSecondary ?? null} onChange={onSecondaryChange} compact maxVisible={4} />
-            )}
-          </div>
+          {filterSections.length > 0 && <FilterChipGroups sections={filterSections} />}
         </div>
         {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
       </div>
@@ -67,48 +92,141 @@ export function FilterChips({
   activeValue,
   onChange,
   compact,
-  maxVisible,
 }: {
   options: FilterOption[]
   activeValue: string | null
   onChange: (value: string | null) => void
   compact?: boolean
-  maxVisible?: number
 }) {
+  return <FilterChipGroups sections={[{ id: "default", options, activeValue, onChange, compact }]} />
+}
+
+function FilterChipGroups({ sections }: { sections: FilterChipSection[] }) {
   const [open, setOpen] = useState(false)
-  const maxVisibleCount = maxVisible ?? (compact ? 7 : 5)
-  const activeOption = options.find((option) => (option.value === "__all" ? activeValue === null : option.value === activeValue))
-  const visibleOptions = uniqueFilterOptions([...options.slice(0, maxVisibleCount), ...(activeOption ? [activeOption] : [])])
-  const visibleValues = new Set(visibleOptions.map((option) => option.value))
-  const hiddenOptions = options.filter((option) => !visibleValues.has(option.value))
+  const containerRef = useRef<HTMLDivElement>(null)
+  const measurementRef = useRef<HTMLDivElement>(null)
+  const [containerWidth, setContainerWidth] = useState(0)
+  const entries = useMemo(
+    () =>
+      sections.flatMap((section) =>
+        section.options.map((option) => ({
+          ...section,
+          key: `${section.id}:${option.value}`,
+          option,
+        })),
+      ),
+    [sections],
+  )
+  const [visibleKeys, setVisibleKeys] = useState<string[]>(() => entries.map((entry) => entry.key))
+  const allKeys = useMemo(() => entries.map((entry) => entry.key), [entries])
+  const activeEntries = useMemo(() => entries.filter((entry) => isFilterOptionActive(entry.option, entry.activeValue)), [entries])
+
+  useLayoutEffect(() => {
+    const element = containerRef.current
+    if (!element) return
+
+    const updateWidth = () => setContainerWidth(element.getBoundingClientRect().width)
+    updateWidth()
+
+    if (typeof ResizeObserver === "undefined") return
+
+    const observer = new ResizeObserver(([entry]) => setContainerWidth(entry.contentRect.width))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  useLayoutEffect(() => {
+    const measurementElement = measurementRef.current
+    if (!measurementElement || containerWidth <= 0) {
+      setVisibleKeys((current) => (areStringArraysEqual(current, allKeys) ? current : allKeys))
+      return
+    }
+
+    const chipWidths = new Map<string, number>()
+    measurementElement.querySelectorAll<HTMLElement>("[data-filter-chip-key]").forEach((element) => {
+      if (element.dataset.filterChipKey) chipWidths.set(element.dataset.filterChipKey, element.offsetWidth)
+    })
+
+    const moreButtonWidth = measurementElement.querySelector<HTMLElement>("[data-filter-more]")?.offsetWidth ?? 0
+    const totalWidth = entries.reduce((sum, entry, index) => sum + (chipWidths.get(entry.key) ?? 0) + (index > 0 ? 6 : 0), 0)
+    if (totalWidth <= containerWidth) {
+      setVisibleKeys((current) => (areStringArraysEqual(current, allKeys) ? current : allKeys))
+      return
+    }
+
+    const usableWidth = Math.max(containerWidth - moreButtonWidth - 6, 0)
+    const visibleKeySet = new Set<string>()
+    let usedWidth = 0
+    const addVisibleEntry = (entry: FilterChipEntry, force = false) => {
+      if (visibleKeySet.has(entry.key)) return
+      const nextWidth = usedWidth + (chipWidths.get(entry.key) ?? 0) + (visibleKeySet.size > 0 ? 6 : 0)
+      if (!force && nextWidth > usableWidth) return
+      visibleKeySet.add(entry.key)
+      usedWidth = nextWidth
+    }
+
+    activeEntries.forEach((entry) => addVisibleEntry(entry, true))
+    entries.forEach((entry) => addVisibleEntry(entry))
+
+    const nextVisibleKeys = entries.filter((entry) => visibleKeySet.has(entry.key)).map((entry) => entry.key)
+    setVisibleKeys((current) => (areStringArraysEqual(current, nextVisibleKeys) ? current : nextVisibleKeys))
+  }, [activeEntries, allKeys, containerWidth, entries])
+
+  const visibleKeySet = useMemo(() => new Set(visibleKeys), [visibleKeys])
+  const visibleEntries = entries.filter((entry) => visibleKeySet.has(entry.key))
+  const hiddenEntries = entries.filter((entry) => !visibleKeySet.has(entry.key))
 
   return (
-    <div className="relative flex min-w-0 shrink-0 items-center gap-1.5">
-      {visibleOptions.map((option) => {
-        const active = option.value === "__all" ? activeValue === null : option.value === activeValue
+    <div ref={containerRef} className="relative flex min-w-0 flex-1 items-center gap-1.5">
+      <div ref={measurementRef} className="pointer-events-none invisible absolute -left-[9999px] top-0 flex items-center gap-1.5 whitespace-nowrap">
+        {entries.map((entry) => {
+          const active = isFilterOptionActive(entry.option, entry.activeValue)
+          return (
+            <button
+              key={entry.key}
+              type="button"
+              data-filter-chip-key={entry.key}
+              title={entry.option.label}
+              className={[
+                getFilterChipClassName(entry.compact),
+                active ? "bg-white/15 text-slate-100" : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-200",
+              ].join(" ")}
+            >
+              <span className="min-w-0 truncate">{entry.option.label}</span>
+              {active && typeof entry.option.count === "number" ? <span className="shrink-0">{entry.option.count}</span> : null}
+            </button>
+          )
+        })}
+        <button
+          type="button"
+          data-filter-more
+          className="inline-flex h-7 shrink-0 items-center rounded-full px-2.5 text-xs text-slate-500 transition hover:bg-white/[0.06] hover:text-slate-300"
+        >
+          更多
+        </button>
+      </div>
+      {visibleEntries.map((entry) => {
+        const active = isFilterOptionActive(entry.option, entry.activeValue)
         return (
           <button
-            key={option.value}
+            key={entry.key}
             type="button"
             onClick={() => {
-              onChange(option.value === "__all" ? null : option.value)
+              entry.onChange(entry.option.value === "__all" ? null : entry.option.value)
               setOpen(false)
             }}
-            title={option.label}
+            title={entry.option.label}
             className={[
-              "inline-flex h-7 max-w-28 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs",
-              "transition",
-              active
-                ? "bg-white/15 text-slate-100"
-                : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-200",
+              getFilterChipClassName(entry.compact),
+              active ? "bg-white/15 text-slate-100" : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-200",
             ].join(" ")}
           >
-            <span className="min-w-0 truncate">{option.label}</span>
-            {active && typeof option.count === "number" ? <span className="shrink-0">{option.count}</span> : null}
+            <span className="min-w-0 truncate">{entry.option.label}</span>
+            {active && typeof entry.option.count === "number" ? <span className="shrink-0">{entry.option.count}</span> : null}
           </button>
         )
       })}
-      {hiddenOptions.length > 0 && (
+      {hiddenEntries.length > 0 && (
         <button
           type="button"
           onClick={() => setOpen((value) => !value)}
@@ -117,27 +235,27 @@ export function FilterChips({
           更多
         </button>
       )}
-      {open && hiddenOptions.length > 0 && (
+      {open && hiddenEntries.length > 0 && (
         <div className="absolute left-0 top-8 z-30 max-h-64 w-80 overflow-auto rounded-xl border border-white/10 bg-[#18191b] p-2 shadow-2xl shadow-black/40">
           <div className="flex flex-wrap items-center gap-1.5">
-            {hiddenOptions.map((option) => {
-              const active = option.value === "__all" ? activeValue === null : option.value === activeValue
+            {hiddenEntries.map((entry) => {
+              const active = isFilterOptionActive(entry.option, entry.activeValue)
               return (
                 <button
-                  key={option.value}
+                  key={entry.key}
                   type="button"
                   onClick={() => {
-                    onChange(option.value === "__all" ? null : option.value)
+                    entry.onChange(entry.option.value === "__all" ? null : entry.option.value)
                     setOpen(false)
                   }}
-                  title={option.label}
+                  title={entry.option.label}
                   className={[
-                    "inline-flex h-7 max-w-[18rem] items-center gap-1 rounded-full px-2.5 text-xs transition",
+                    getFilterPopupChipClassName(entry.compact),
                     active ? "bg-white/15 text-slate-100" : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-200",
                   ].join(" ")}
                 >
-                  <span className="min-w-0 truncate">{option.label}</span>
-                  {active && typeof option.count === "number" ? <span className="shrink-0">{option.count}</span> : null}
+                  <span className="min-w-0 truncate">{entry.option.label}</span>
+                  {active && typeof entry.option.count === "number" ? <span className="shrink-0">{entry.option.count}</span> : null}
                 </button>
               )
             })}
@@ -148,13 +266,28 @@ export function FilterChips({
   )
 }
 
-function uniqueFilterOptions(options: FilterOption[]) {
-  const seen = new Set<string>()
-  return options.filter((option) => {
-    if (seen.has(option.value)) return false
-    seen.add(option.value)
-    return true
-  })
+function getFilterChipClassName(compact?: boolean) {
+  return [
+    "inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs",
+    compact ? "max-w-24" : "max-w-28",
+    "transition",
+  ].join(" ")
+}
+
+function getFilterPopupChipClassName(compact?: boolean) {
+  return [
+    "inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs transition",
+    compact ? "max-w-56" : "max-w-[18rem]",
+  ].join(" ")
+}
+
+function isFilterOptionActive(option: FilterOption, activeValue: string | null) {
+  return option.value === "__all" ? activeValue === null : option.value === activeValue
+}
+
+function areStringArraysEqual(left: string[], right: string[]) {
+  if (left.length !== right.length) return false
+  return left.every((value, index) => value === right[index])
 }
 
 export function ResourceGrid({ children }: { children: ReactNode }) {
