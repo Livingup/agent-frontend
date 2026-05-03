@@ -2,7 +2,7 @@ import { requestJson } from "@/shared/api/httpClient"
 
 export type LlmModelMetadata = {
   model_id: string
-  name: string
+  group: string
   context_window: number
   max_output_tokens: number
   compression_threshold: number | null
@@ -38,7 +38,7 @@ export type LlmProviderModelBinding = {
 
 export type LlmProviderDefinition = {
   provider_id: string
-  name: string | null
+  group: string
   api_base_url: string
   custom_headers: Record<string, string>
   api_keys: LlmApiKey[]

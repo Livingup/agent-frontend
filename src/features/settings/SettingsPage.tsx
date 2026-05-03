@@ -25,8 +25,7 @@ export function SettingsPage() {
             <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="truncate text-sm font-medium text-slate-100">{model.name}</div>
-                  <div className="mt-1 truncate font-mono text-xs text-slate-500">{model.model_id}</div>
+                  <div className="truncate font-mono text-sm font-medium text-slate-100">{model.model_id}</div>
                 </div>
                 <span className="text-xs text-slate-400">{model.supports_tool_calling ? "tool" : "text"}</span>
               </div>
@@ -49,13 +48,11 @@ export function SettingsPage() {
             <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="truncate text-sm font-medium text-slate-100">{provider.name ?? provider.provider_id}</div>
-                  <div className="mt-1 truncate font-mono text-xs text-slate-500">{provider.provider_id}</div>
+                  <div className="truncate font-mono text-sm font-medium text-slate-100">{provider.provider_id}</div>
+                  <div className="mt-1 truncate font-mono text-xs text-slate-500">{provider.group || "default"}</div>
                 </div>
-                <span className="text-xs text-slate-400">{provider.models.length} models</span>
               </div>
               <div className="mt-3 truncate text-xs text-slate-400">{provider.api_base_url}</div>
-              <div className="mt-2 text-xs text-slate-500">Key {provider.api_keys.length}</div>
             </div>
           )}
         />

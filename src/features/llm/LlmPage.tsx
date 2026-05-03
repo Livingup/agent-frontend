@@ -1,6 +1,6 @@
-import { useMemo, useState, type ReactNode } from "react"
+﻿import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Plus, Trash2 } from "lucide-react"
+import { FileText, Image, Plus, Trash2, Type } from "lucide-react"
 
 import {
   deleteLlmModel,
@@ -18,7 +18,6 @@ import {
   type LlmProviderModelBinding,
   type LlmRetryPolicy,
 } from "@/features/settings/settingsApi"
-import { Badge } from "@/shared/components/Badge"
 import {
   AdaptiveResourceLayout,
   DetailLayout,
@@ -42,6 +41,9 @@ const DEFAULT_RETRY: LlmRetryPolicy = {
   retryable_status_codes: [429, 500, 502, 503, 504],
 }
 
+const INPUT_MODALITY_LABELS: Record<string, string> = { text: "文本", image: "图片", pdf: "pdf" }
+const INPUT_MODALITY_ORDER = ["text", "image", "pdf"]
+
 export function LlmPage({ resource }: { resource: ActiveResource }) {
   const qc = useQueryClient()
   const metadataQuery = useQuery({ queryKey: ["llm", "metadata"], queryFn: getLlmRegistryMetadata })
@@ -53,22 +55,34 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
   const providers = providersQuery.data ?? []
   const apiFormats = metadataQuery.data?.api_formats ?? []
   const inputModalities = metadataQuery.data?.input_modalities ?? []
+  const modelById = useMemo(() => new Map(models.map((model) => [model.model_id, model])), [models])
 
-  const modelFilters = useMemo(() => filterOptionsFromCounts(countBy(models, (model) => (model.supports_tool_calling ? "tool" : "text")), models.length), [models])
+  const providerFilters = useMemo(() => filterOptionsFromCounts(countBy(providers, (provider) => provider.group || "default"), providers.length), [providers])
+  const modelFilters = useMemo(() => filterOptionsFromCounts(countBy(models, (model) => model.group || "default"), models.length), [models])
+  const [activeProviderGroup, setActiveProviderGroup] = useState<string | null>(null)
   const [activeModelGroup, setActiveModelGroup] = useState<string | null>(null)
   const filteredProviders = useMemo(
     () =>
       providers.filter((provider) => {
-        return matchesQuery([provider.provider_id, provider.name, provider.api_base_url, provider.models.map((model) => `${model.id} ${model.model_id} ${model.model_alias}`).join(" ")], search)
+        const group = provider.group || "default"
+        if (activeProviderGroup && group !== activeProviderGroup) return false
+        return matchesQuery([
+          provider.provider_id,
+          provider.group,
+          provider.api_base_url,
+          Object.keys(provider.custom_headers).join(" "),
+          provider.api_keys.map((key) => key.name).join(" "),
+          provider.models.map((model) => `${model.id} ${model.model_id} ${model.model_alias} ${model.api_format}`).join(" "),
+        ], search)
       }),
-    [providers, search],
+    [activeProviderGroup, providers, search],
   )
   const filteredModels = useMemo(
     () =>
       models.filter((model) => {
-        const group = model.supports_tool_calling ? "tool" : "text"
+        const group = model.group || "default"
         if (activeModelGroup && group !== activeModelGroup) return false
-        return matchesQuery([model.model_id, model.name, model.supports_structured_output ? "structured" : "", model.supported_input_modalities.join(" ")], search)
+        return matchesQuery([model.model_id, model.group, model.supports_structured_output ? "structured" : "", model.supported_input_modalities.join(" ")], search)
       }),
     [activeModelGroup, models, search],
   )
@@ -96,8 +110,8 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
               selectedKey={selectedKey}
               onSelect={(provider) => setEditing({ resource: "provider", mode: "edit", original: provider })}
               getKey={(provider) => provider.provider_id}
-              getTitle={(provider) => provider.name ?? provider.provider_id}
-              getGroup={() => "服务商"}
+              getTitle={(provider) => provider.provider_id}
+              getGroup={(provider) => provider.group || "default"}
               onBack={() => setEditing(null)}
             />
           ) : (
@@ -106,15 +120,15 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
               selectedKey={selectedKey}
               onSelect={(model) => setEditing({ resource: "model", mode: "edit", original: model })}
               getKey={(model) => model.model_id}
-              getTitle={(model) => model.name}
-              getGroup={(model) => (model.supports_tool_calling ? "tool" : "text")}
+              getTitle={(model) => model.model_id}
+              getGroup={(model) => model.group || "default"}
               onBack={() => setEditing(null)}
             />
           )
         }
         detail={
           editing.resource === "provider" ? (
-            <ProviderEditor key={selectedKey} editing={editing} models={models} apiFormats={apiFormats} onClose={() => setEditing(null)} />
+            <ProviderEditor key={selectedKey} editing={editing} models={models} modelById={modelById} apiFormats={apiFormats} onClose={() => setEditing(null)} />
           ) : (
             <ModelEditor key={selectedKey} editing={editing} inputModalities={inputModalities} onClose={() => setEditing(null)} />
           )
@@ -127,10 +141,10 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
     <ResourceManagementLayout
       searchValue={search}
       onSearchChange={setSearch}
-      searchPlaceholder={resource === "providers" ? "搜索服务商 / URL / 模型..." : "搜索模型 ID / 名称 / 能力..."}
-      primaryFilters={resource === "models" ? modelFilters : undefined}
-      activePrimary={resource === "models" ? activeModelGroup : null}
-      onPrimaryChange={resource === "models" ? setActiveModelGroup : undefined}
+      searchPlaceholder={resource === "providers" ? "搜索服务商 / URL / 模型..." : "搜索模型 ID / 能力..."}
+      primaryFilters={resource === "models" ? modelFilters : providerFilters}
+      activePrimary={resource === "models" ? activeModelGroup : activeProviderGroup}
+      onPrimaryChange={resource === "models" ? setActiveModelGroup : setActiveProviderGroup}
       action={
         <button
           type="button"
@@ -149,8 +163,7 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
             {filteredProviders.map((provider) => (
               <ResourceCard
                 key={provider.provider_id}
-                title={provider.name ?? provider.provider_id}
-                identifier={provider.provider_id}
+                title={provider.provider_id}
                 description={provider.api_base_url}
                 onClick={() => setEditing({ resource: "provider", mode: "edit", original: provider })}
                 actions={
@@ -166,11 +179,7 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
                   </button>
                 }
                 badges={
-                  <>
-                    <span>{provider.models.length} 模型</span>
-                    <span>{provider.api_keys.length} Key</span>
-                    <span>{Object.keys(provider.custom_headers).length} Header</span>
-                  </>
+                  <ProviderCardMeta provider={provider} />
                 }
               />
             ))}
@@ -179,40 +188,89 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
       ) : (
         <>
           <StatusText isLoading={modelsQuery.isLoading || metadataQuery.isLoading} error={modelsQuery.error || metadataQuery.error || deleteModelMut.error} empty={!modelsQuery.isLoading && !modelsQuery.error && filteredModels.length === 0} />
-          <ResourceGrid>
-            {filteredModels.map((model) => (
-              <ResourceCard
-                key={model.model_id}
-                title={model.name}
-                identifier={model.name === model.model_id ? undefined : model.model_id}
-                onClick={() => setEditing({ resource: "model", mode: "edit", original: model })}
-                actions={
+          {filteredModels.length > 0 && (
+            <ModelTable
+              models={filteredModels}
+              onEdit={(model) => setEditing({ resource: "model", mode: "edit", original: model })}
+              onDelete={(model) => {
+                if (confirm(`确认删除模型「${model.model_id}」？`)) deleteModelMut.mutate(model.model_id)
+              }}
+            />
+          )}
+        </>
+      )}
+    </ResourceManagementLayout>
+  )
+}
+
+function ModelTable({ models, onEdit, onDelete }: { models: LlmModelMetadata[]; onEdit: (model: LlmModelMetadata) => void; onDelete: (model: LlmModelMetadata) => void }) {
+  return (
+    <div className="overflow-hidden rounded-lg border border-white/10 bg-white/[0.02]">
+      <div className="overflow-x-auto">
+        <table className="min-w-full text-left text-xs">
+          <thead className="border-b border-white/10 bg-white/[0.03] text-slate-500">
+            <tr>
+              <th rowSpan={2} className="px-4 py-3 font-medium">id</th>
+              <th rowSpan={2} className="px-4 py-3 font-medium">分组</th>
+              <th colSpan={3} className="border-l border-white/10 px-4 py-2 text-center font-medium">上下文</th>
+              <th colSpan={3} className="border-l border-white/10 px-4 py-2 text-center font-medium">多模态</th>
+              <th rowSpan={2} className="border-l border-white/10 px-4 py-3 font-medium">工具调用</th>
+              <th rowSpan={2} className="px-4 py-3 font-medium">结构化输出</th>
+              <th rowSpan={2} className="px-4 py-3 text-right font-medium">操作</th>
+            </tr>
+            <tr className="border-t border-white/10">
+              <th className="border-l border-white/10 px-4 py-2 font-medium">最大上下文</th>
+              <th className="px-4 py-2 font-medium">最大输出</th>
+              <th className="px-4 py-2 font-medium">压缩阈值</th>
+              <th className="border-l border-white/10 px-4 py-2 font-medium">文本</th>
+              <th className="px-4 py-2 font-medium">图片</th>
+              <th className="px-4 py-2 font-medium">pdf</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-white/10">
+            {models.map((model) => (
+              <tr key={model.model_id} onClick={() => onEdit(model)} className="cursor-pointer text-slate-300 transition hover:bg-white/[0.04]">
+                <td className="max-w-[260px] truncate px-4 py-3 font-mono text-sm text-slate-100">{model.model_id}</td>
+                <td className="px-4 py-3">
+                  <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[11px] text-slate-300">{model.group || "default"}</span>
+                </td>
+                <td className="border-l border-white/10 px-4 py-3 font-mono text-[11px]">{fmt(model.context_window)}</td>
+                <td className="px-4 py-3 font-mono text-[11px]">{fmt(model.max_output_tokens)}</td>
+                <td className="px-4 py-3 font-mono text-[11px]">{fmtOptional(model.compression_threshold)}</td>
+                <td className="border-l border-white/10 px-4 py-3">
+                  <BooleanStatus active={model.supported_input_modalities.includes("text")} />
+                </td>
+                <td className="px-4 py-3">
+                  <BooleanStatus active={model.supported_input_modalities.includes("image")} />
+                </td>
+                <td className="px-4 py-3">
+                  <BooleanStatus active={model.supported_input_modalities.includes("pdf")} />
+                </td>
+                <td className="border-l border-white/10 px-4 py-3">
+                  <BooleanStatus active={model.supports_tool_calling} />
+                </td>
+                <td className="px-4 py-3">
+                  <BooleanStatus active={model.supports_structured_output} />
+                </td>
+                <td className="px-4 py-3 text-right">
                   <button
                     type="button"
-                    onClick={() => {
-                      if (confirm(`确认删除模型「${model.model_id}」？`)) deleteModelMut.mutate(model.model_id)
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      onDelete(model)
                     }}
                     className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300"
                   >
                     <Trash2 size={12} />
                     删除
                   </button>
-                }
-                badges={
-                  <>
-                    <Badge tone={model.supports_tool_calling ? "blue" : "slate"}>{model.supports_tool_calling ? "tool" : "text"}</Badge>
-                    {model.supports_structured_output && <Badge tone="green">structured</Badge>}
-                    <span>上下文 {fmt(model.context_window)}</span>
-                    <span>输出 {fmt(model.max_output_tokens)}</span>
-                    <span>压缩 {fmtOptional(model.compression_threshold)}</span>
-                  </>
-                }
-              />
+                </td>
+              </tr>
             ))}
-          </ResourceGrid>
-        </>
-      )}
-    </ResourceManagementLayout>
+          </tbody>
+        </table>
+      </div>
+    </div>
   )
 }
 
@@ -221,7 +279,7 @@ function ModelEditor({ editing, inputModalities, onClose }: { editing: Extract<E
   const original = editing.original
   const isCreate = editing.mode === "create"
   const [modelId, setModelId] = useState(original?.model_id ?? "")
-  const [name, setName] = useState(original?.name ?? "")
+  const [group, setGroup] = useState(original?.group ?? "default")
   const [contextWindow, setContextWindow] = useState(original?.context_window ?? 128000)
   const [maxOutputTokens, setMaxOutputTokens] = useState(original?.max_output_tokens ?? 8192)
   const [compressionThreshold, setCompressionThreshold] = useState<number | "">(original?.compression_threshold ?? "")
@@ -229,8 +287,7 @@ function ModelEditor({ editing, inputModalities, onClose }: { editing: Extract<E
   const [supportsStructuredOutput, setSupportsStructuredOutput] = useState(original?.supports_structured_output ?? false)
   const [modalities, setModalities] = useState<string[]>(original?.supported_input_modalities?.length ? original.supported_input_modalities : inputModalities[0] ? [inputModalities[0]] : [])
   const [localError, setLocalError] = useState("")
-  const modelTitle = isCreate ? "新增模型定义" : name || original?.name
-  const modelIdentifier = !isCreate && original?.model_id && original.model_id !== modelTitle ? original.model_id : undefined
+  const modelTitle = isCreate ? "新增模型定义" : modelId || original?.model_id
   const saveMut = useMutation({
     mutationFn: ({ id, body }: { id: string; body: LlmModelMetadataBody }) => saveLlmModel(id, body),
     onSuccess: () => {
@@ -243,13 +300,13 @@ function ModelEditor({ editing, inputModalities, onClose }: { editing: Extract<E
   function handleSave() {
     setLocalError("")
     if (!modelId.trim()) { setLocalError("模型 ID 不能为空"); return }
-    if (!name.trim()) { setLocalError("模型名称不能为空"); return }
+    if (!group.trim()) { setLocalError("模型分组不能为空"); return }
     if (contextWindow <= 0 || maxOutputTokens <= 0) { setLocalError("Token 容量必须大于 0"); return }
     if (!modalities.length) { setLocalError("至少选择一个输入模态"); return }
     saveMut.mutate({
       id: modelId.trim(),
       body: {
-        name: name.trim(),
+        group: group.trim(),
         context_window: contextWindow,
         max_output_tokens: maxOutputTokens,
         compression_threshold: compressionThreshold === "" ? null : compressionThreshold,
@@ -263,22 +320,15 @@ function ModelEditor({ editing, inputModalities, onClose }: { editing: Extract<E
   return (
     <DetailLayout
       title={modelTitle}
-      identifier={modelIdentifier}
-      titleMeta={
-        <>
-          <Badge tone={supportsToolCalling ? "blue" : "slate"}>{supportsToolCalling ? "tool" : "text"}</Badge>
-          {supportsStructuredOutput && <Badge tone="green">structured</Badge>}
-        </>
-      }
       actions={<EditorActions saving={saveMut.isPending} error={localError || mutationError(saveMut.error)} onCancel={onClose} onSave={handleSave} />}
     >
       <div className="space-y-5">
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <TextField label="模型 ID" value={modelId} onChange={setModelId} disabled={!isCreate} mono />
-          <TextField label="名称" value={name} onChange={setName} />
+          <TextField label="分组" value={group} onChange={setGroup} />
           <NumberField label="上下文窗口" value={contextWindow} onChange={(value) => setContextWindow(value || 0)} />
           <NumberField label="最大输出" value={maxOutputTokens} onChange={(value) => setMaxOutputTokens(value || 0)} />
-          <NumberField label="压缩阈值" value={compressionThreshold} onChange={setCompressionThreshold} optional />
+          <NumberField label="上下文压缩阈值（需要留35k用于压缩输出，建议阈值不要超过300k）" value={compressionThreshold} onChange={setCompressionThreshold} optional />
         </div>
         <FieldBlock label="能力">
           <div className="flex flex-wrap gap-3 text-xs text-slate-300">
@@ -300,18 +350,35 @@ function ModelEditor({ editing, inputModalities, onClose }: { editing: Extract<E
   )
 }
 
-function ProviderEditor({ editing, models, apiFormats, onClose }: { editing: Extract<Editing, { resource: "provider" }>; models: LlmModelMetadata[]; apiFormats: string[]; onClose: () => void }) {
+function ProviderEditor({
+  editing,
+  models,
+  modelById,
+  apiFormats,
+  onClose,
+}: {
+  editing: Extract<Editing, { resource: "provider" }>
+  models: LlmModelMetadata[]
+  modelById: Map<string, LlmModelMetadata>
+  apiFormats: string[]
+  onClose: () => void
+}) {
   const qc = useQueryClient()
   const original = editing.original
   const isCreate = editing.mode === "create"
   const [providerId, setProviderId] = useState(original?.provider_id ?? "")
-  const [name, setName] = useState(original?.name ?? "")
+  const [group, setGroup] = useState(original?.group ?? "default")
   const [apiBaseUrl, setApiBaseUrl] = useState(original?.api_base_url ?? "")
   const [headers, setHeaders] = useState<KeyValueRow[]>(() => objectToRows(original?.custom_headers ?? {}))
   const [apiKeys, setApiKeys] = useState<ApiKeyRow[]>(() => (original?.api_keys?.length ? original.api_keys.map((item) => ({ ...item, uiId: crypto.randomUUID() })) : []))
   const [retry, setRetry] = useState<LlmRetryPolicy>(original?.retry ?? DEFAULT_RETRY)
   const [bindings, setBindings] = useState<BindingRow[]>(() => (original?.models?.length ? original.models.map(bindingToRow) : []))
   const [localError, setLocalError] = useState("")
+  const providerTitle = isCreate ? "新增服务商" : original?.provider_id
+  const providerIdError = providerId.trim() ? "" : "服务商 ID 必填"
+  const groupError = group.trim() ? "" : "分组必填"
+  const apiBaseUrlError = apiBaseUrl.trim() ? "" : "默认 API Base URL 必填"
+  const defaultApiKeysError = normalizeApiKeys(apiKeys).length > 0 ? "" : "默认 API Keys 必填"
   const saveMut = useMutation({
     mutationFn: ({ id, body }: { id: string; body: LlmProviderDefinitionBody }) => saveLlmProvider(id, body),
     onSuccess: () => {
@@ -324,12 +391,15 @@ function ProviderEditor({ editing, models, apiFormats, onClose }: { editing: Ext
     setLocalError("")
     try {
       if (!providerId.trim()) throw new Error("服务商 ID 不能为空")
+      if (!group.trim()) throw new Error("分组不能为空")
       if (!apiBaseUrl.trim()) throw new Error("API Base URL 不能为空")
+      const normalizedApiKeys = normalizeApiKeys(apiKeys)
+      if (normalizedApiKeys.length === 0) throw new Error("默认 API Keys 不能为空")
       const body: LlmProviderDefinitionBody = {
-        name: name.trim() || null,
+        group: group.trim(),
         api_base_url: apiBaseUrl.trim(),
         custom_headers: rowsToObject(headers),
-        api_keys: normalizeApiKeys(apiKeys),
+        api_keys: normalizedApiKeys,
         retry,
         models: normalizeBindings(bindings),
       }
@@ -341,28 +411,25 @@ function ProviderEditor({ editing, models, apiFormats, onClose }: { editing: Ext
 
   return (
     <DetailLayout
-      title={isCreate ? "新增服务商定义" : name || original?.name || original?.provider_id}
-      identifier={isCreate ? undefined : original?.provider_id}
-      titleMeta={
-        <>
-          <Badge tone="blue">{bindings.length} 模型</Badge>
-          <Badge tone="slate">{apiKeys.length} Key</Badge>
-        </>
-      }
+      title={providerTitle}
       actions={<EditorActions saving={saveMut.isPending} error={localError || mutationError(saveMut.error)} onCancel={onClose} onSave={handleSave} />}
     >
       <div className="space-y-5">
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <TextField label="服务商 ID" value={providerId} onChange={setProviderId} disabled={!isCreate} mono />
-          <TextField label="名称" value={name} onChange={setName} />
-          <div className="lg:col-span-2">
-            <TextField label="API Base URL" value={apiBaseUrl} onChange={setApiBaseUrl} mono />
+        <ProviderEditorBlock title="服务商级别配置">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <TextField label="服务商 ID" value={providerId} onChange={setProviderId} disabled={!isCreate} mono required error={providerIdError} />
+            <TextField label="分组" value={group} onChange={setGroup} mono required error={groupError} />
+            <div className="lg:col-span-2">
+              <TextField label="默认 API Base URL" value={apiBaseUrl} onChange={setApiBaseUrl} mono required error={apiBaseUrlError} />
+            </div>
           </div>
-        </div>
-        <KeyValueEditor title="Headers" rows={headers} onChange={setHeaders} />
-        <ApiKeyEditor rows={apiKeys} onChange={setApiKeys} />
-        <RetryEditor value={retry} onChange={setRetry} />
-        <BindingEditor rows={bindings} models={models} apiFormats={apiFormats} onChange={setBindings} />
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            <KeyValueEditor title="自定义请求头" rows={headers} onChange={setHeaders} compact />
+            <ApiKeyEditor title="默认 API Keys" rows={apiKeys} onChange={setApiKeys} compact required error={defaultApiKeysError} />
+          </div>
+          <RetryEditor value={retry} onChange={setRetry} compact required />
+        </ProviderEditorBlock>
+        <BindingEditor rows={bindings} models={models} modelById={modelById} apiFormats={apiFormats} onChange={setBindings} />
       </div>
     </DetailLayout>
   )
@@ -370,67 +437,129 @@ function ProviderEditor({ editing, models, apiFormats, onClose }: { editing: Ext
 
 type KeyValueRow = { uiId: string; key: string; value: string }
 type ApiKeyRow = LlmApiKey & { uiId: string }
-type BindingRow = Omit<LlmProviderModelBinding, "custom_headers" | "api_keys"> & {
+type BindingRow = Omit<LlmProviderModelBinding, "custom_headers" | "api_keys" | "api_base_url" | "tool_choice" | "thinking" | "custom_request_params"> & {
   uiId: string
+  api_base_url: string | null
+  tool_choice: string | null
+  thinking: string | null
+  custom_request_params: string | null
   custom_headers: KeyValueRow[]
   api_keys: ApiKeyRow[]
 }
 
-function BindingEditor({ rows, models, apiFormats, onChange }: { rows: BindingRow[]; models: LlmModelMetadata[]; apiFormats: string[]; onChange: (rows: BindingRow[]) => void }) {
+function ProviderEditorBlock({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="rounded-lg border border-white/10 bg-white/[0.02] p-4">
+      <div className="mb-4 text-sm font-medium text-slate-200">{title}</div>
+      <div className="space-y-4">{children}</div>
+    </section>
+  )
+}
+
+function BindingEditor({ rows, models, modelById, apiFormats, onChange }: { rows: BindingRow[]; models: LlmModelMetadata[]; modelById: Map<string, LlmModelMetadata>; apiFormats: string[]; onChange: (rows: BindingRow[]) => void }) {
+  const [selectedUiId, setSelectedUiId] = useState(rows[0]?.uiId ?? "")
+  const selectedRow = rows.find((row) => row.uiId === selectedUiId) ?? rows[0]
+
   function addBinding() {
     const model = models[0]
-    onChange([
-      ...rows,
-      {
-        uiId: crypto.randomUUID(),
-        id: "",
-        model_id: model?.model_id ?? "",
-        model_alias: model?.model_id ?? "",
-        api_format: apiFormats[0] ?? "",
-        tool_choice: null,
-        thinking: null,
-        custom_request_params: null,
-        api_base_url: null,
-        custom_headers: [],
-        api_keys: [],
-      },
-    ])
+    const modelId = model?.model_id ?? ""
+    const nextRow: BindingRow = {
+      uiId: crypto.randomUUID(),
+      id: createUniqueBindingId(modelId || "model", rows),
+      model_id: modelId,
+      model_alias: modelId,
+      api_format: apiFormats[0] ?? "",
+      tool_choice: null,
+      thinking: null,
+      custom_request_params: null,
+      api_base_url: null,
+      custom_headers: [],
+      api_keys: [],
+    }
+    setSelectedUiId(nextRow.uiId)
+    onChange([...rows, nextRow])
   }
+
+  function deleteBinding(uiId: string, index: number) {
+    const nextRows = rows.filter((item) => item.uiId !== uiId)
+    onChange(nextRows)
+    if (selectedRow?.uiId === uiId) setSelectedUiId(nextRows[Math.min(index, nextRows.length - 1)]?.uiId ?? "")
+  }
+
+  function patchSelected(patch: Partial<BindingRow>) {
+    if (!selectedRow) return
+    patchBinding(rows, selectedRow.uiId, patch, onChange)
+  }
+  const selectedIdError = selectedRow && !selectedRow.id.trim() ? "自定义 ID 必填" : ""
+  const selectedModelError = selectedRow && !selectedRow.model_id.trim() ? "模型型号必填" : ""
+  const selectedAliasError = selectedRow && !selectedRow.model_alias.trim() ? "API 请求时模型名必填" : ""
+  const selectedApiFormatError = selectedRow && !selectedRow.api_format.trim() ? "API 协议必填" : ""
+  const selectedToolChoiceError = selectedRow && !selectedRow.tool_choice?.trim() ? "Tool Choice JSON 必填" : ""
+  const selectedThinkingError = selectedRow && !selectedRow.thinking?.trim() ? "Thinking JSON 必填" : ""
 
   return (
     <section className="rounded-lg border border-white/10 bg-white/[0.02] p-4">
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <div className="text-sm font-medium text-slate-200">模型接入项</div>
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <div className="text-sm font-medium text-slate-200">模型接入列表</div>
         <button type="button" onClick={addBinding} className="rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10">
           新增接入
         </button>
       </div>
-      <div className="space-y-4">
-        {rows.map((row, index) => (
-          <div key={row.uiId} className="rounded-lg border border-white/10 p-3">
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <div className="font-mono text-xs text-slate-500">{row.id || `binding_${index + 1}`}</div>
-              <button type="button" onClick={() => onChange(rows.filter((item) => item.uiId !== row.uiId))} className="text-xs text-red-400 hover:text-red-300">
-                删除
-              </button>
-            </div>
-            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-              <TextField label="接入 ID" value={row.id} onChange={(value) => patchBinding(rows, row.uiId, { id: value }, onChange)} mono />
-              <SelectField label="模型定义" value={row.model_id} onChange={(value) => patchBinding(rows, row.uiId, { model_id: value }, onChange)} options={models.map((model) => ({ value: model.model_id, label: model.name }))} />
-              <TextField label="模型别名" value={row.model_alias} onChange={(value) => patchBinding(rows, row.uiId, { model_alias: value }, onChange)} mono />
-              <SelectField label="API Format" value={row.api_format} onChange={(value) => patchBinding(rows, row.uiId, { api_format: value }, onChange)} options={apiFormats.map((item) => ({ value: item, label: item }))} />
-              <TextField label="专属 Base URL" value={row.api_base_url ?? ""} onChange={(value) => patchBinding(rows, row.uiId, { api_base_url: value || null }, onChange)} mono />
-              <TextField label="Tool Choice JSON" value={row.tool_choice ?? ""} onChange={(value) => patchBinding(rows, row.uiId, { tool_choice: value || null }, onChange)} mono />
-              <TextField label="Thinking JSON" value={row.thinking ?? ""} onChange={(value) => patchBinding(rows, row.uiId, { thinking: value || null }, onChange)} mono />
-              <TextField label="请求参数 JSON" value={row.custom_request_params ?? ""} onChange={(value) => patchBinding(rows, row.uiId, { custom_request_params: value || null }, onChange)} mono />
-            </div>
-            <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-2">
-              <KeyValueEditor title="接入 Headers" rows={row.custom_headers} onChange={(value) => patchBinding(rows, row.uiId, { custom_headers: value }, onChange)} compact />
-              <ApiKeyEditor rows={row.api_keys} onChange={(value) => patchBinding(rows, row.uiId, { api_keys: value }, onChange)} compact />
-            </div>
+      {rows.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-white/10 p-4 text-xs text-slate-500">暂无模型接入项</div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-[240px_minmax(0,1fr)]">
+          <div className="space-y-2">
+            {rows.map((row) => {
+              const selected = row.uiId === selectedRow?.uiId
+              return (
+                <button
+                  key={row.uiId}
+                  type="button"
+                  onClick={() => setSelectedUiId(row.uiId)}
+                  className={[
+                    "block w-full rounded-lg border p-3 text-left transition",
+                    selected ? "border-blue-500/40 bg-blue-500/10" : "border-white/10 bg-white/[0.03] hover:border-white/20 hover:bg-white/[0.06]",
+                  ].join(" ")}
+                >
+                  <div className="truncate font-mono text-sm text-slate-100">{row.id || "未命名接入"}</div>
+                </button>
+              )
+            })}
           </div>
-        ))}
-      </div>
+          {selectedRow && (
+            <div className="rounded-lg border border-white/10 bg-black/10 p-4">
+              <div className="mb-4 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="truncate font-mono text-sm text-slate-100">{selectedRow.id || "未命名接入"}</div>
+                  <BindingMeta binding={selectedRow} model={modelById.get(selectedRow.model_id)} />
+                </div>
+                <button type="button" onClick={() => deleteBinding(selectedRow.uiId, rows.findIndex((item) => item.uiId === selectedRow.uiId))} className="shrink-0 text-xs text-red-400 hover:text-red-300">
+                  删除
+                </button>
+              </div>
+              <div className="space-y-5">
+                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                  <TextField label="自定义 ID" value={selectedRow.id} onChange={(value) => patchSelected({ id: value })} mono required error={selectedIdError} />
+                  <SelectField label="模型型号" value={selectedRow.model_id} onChange={(value) => patchBindingModel(rows, selectedRow.uiId, value, onChange)} options={models.map((model) => ({ value: model.model_id, label: model.model_id }))} required error={selectedModelError} />
+                  <TextField label="API 请求时模型名" value={selectedRow.model_alias} onChange={(value) => patchSelected({ model_alias: value })} mono required error={selectedAliasError} />
+                  <SelectField label="API 协议" value={selectedRow.api_format} onChange={(value) => patchSelected({ api_format: value })} options={apiFormats.map((item) => ({ value: item, label: item }))} required error={selectedApiFormatError} />
+                </div>
+                <TextField label="专属 Base URL（不填则使用服务商的 base url）" value={selectedRow.api_base_url ?? ""} onChange={(value) => patchSelected({ api_base_url: value || null })} mono />
+                <div className="grid grid-cols-1 gap-3">
+                  <MultilineField label="Tool Choice JSON" value={selectedRow.tool_choice ?? ""} onChange={(value) => patchSelected({ tool_choice: value || null })} required error={selectedToolChoiceError} />
+                  <MultilineField label="Thinking JSON" value={selectedRow.thinking ?? ""} onChange={(value) => patchSelected({ thinking: value || null })} required error={selectedThinkingError} />
+                  <MultilineField label="自定义请求参数（用于兼容非标准参数）" value={selectedRow.custom_request_params ?? ""} onChange={(value) => patchSelected({ custom_request_params: value || null })} />
+                </div>
+                <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                  <KeyValueEditor title="自定义请求头（同名会覆盖服务商请求头）" rows={selectedRow.custom_headers} onChange={(value) => patchSelected({ custom_headers: value })} compact />
+                  <ApiKeyEditor title="模型专用 API Keys（不设置则使用服务商 API Keys）" rows={selectedRow.api_keys} onChange={(value) => patchSelected({ api_keys: value })} compact />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   )
 }
@@ -446,7 +575,7 @@ function KeyValueEditor({ title, rows, onChange, compact }: { title: string; row
       </div>
       <div className="space-y-2">
         {rows.map((row) => (
-          <div key={row.uiId} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_auto] gap-2">
+          <div key={row.uiId} className="grid grid-cols-1 gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_auto]">
             <input value={row.key} onChange={(event) => onChange(rows.map((item) => (item.uiId === row.uiId ? { ...item, key: event.target.value } : item)))} placeholder="Key" className={inputClass(true)} />
             <input value={row.value} onChange={(event) => onChange(rows.map((item) => (item.uiId === row.uiId ? { ...item, value: event.target.value } : item)))} placeholder="Value" className={inputClass(true)} />
             <button type="button" onClick={() => onChange(rows.filter((item) => item.uiId !== row.uiId))} className="rounded px-2 text-xs text-red-400 hover:bg-red-500/10">
@@ -459,18 +588,23 @@ function KeyValueEditor({ title, rows, onChange, compact }: { title: string; row
   )
 }
 
-function ApiKeyEditor({ rows, onChange, compact }: { rows: ApiKeyRow[]; onChange: (rows: ApiKeyRow[]) => void; compact?: boolean }) {
+function ApiKeyEditor({ title = "API Keys", rows, onChange, compact, required, error }: { title?: string; rows: ApiKeyRow[]; onChange: (rows: ApiKeyRow[]) => void; compact?: boolean; required?: boolean; error?: string }) {
+  const hasError = Boolean(error)
   return (
     <section className={compact ? "" : "rounded-lg border border-white/10 bg-white/[0.02] p-4"}>
       <div className="mb-2 flex items-center justify-between gap-3">
-        <div className="text-sm font-medium text-slate-200">API Keys</div>
+        <div className="text-sm font-medium text-slate-200">
+          {title}
+          {required && <span className="ml-1 text-red-300">*</span>}
+        </div>
         <button type="button" onClick={() => onChange([...rows, { uiId: crypto.randomUUID(), key: "", name: null }])} className="rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10">
           新增
         </button>
       </div>
+      {hasError && <div className="mb-2 text-xs text-red-300">{error}</div>}
       <div className="space-y-2">
         {rows.map((row) => (
-          <div key={row.uiId} className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.6fr)_auto] gap-2">
+          <div key={row.uiId} className="grid grid-cols-1 gap-2 md:grid-cols-[minmax(0,0.8fr)_minmax(0,1.6fr)_auto]">
             <input value={row.name ?? ""} onChange={(event) => onChange(rows.map((item) => (item.uiId === row.uiId ? { ...item, name: event.target.value || null } : item)))} placeholder="Name" className={inputClass(false)} />
             <input value={row.key} onChange={(event) => onChange(rows.map((item) => (item.uiId === row.uiId ? { ...item, key: event.target.value } : item)))} placeholder="${ENV_NAME} 或 sk-..." className={inputClass(true)} />
             <button type="button" onClick={() => onChange(rows.filter((item) => item.uiId !== row.uiId))} className="rounded px-2 text-xs text-red-400 hover:bg-red-500/10">
@@ -483,12 +617,15 @@ function ApiKeyEditor({ rows, onChange, compact }: { rows: ApiKeyRow[]; onChange
   )
 }
 
-function RetryEditor({ value, onChange }: { value: LlmRetryPolicy; onChange: (value: LlmRetryPolicy) => void }) {
+function RetryEditor({ value, onChange, compact, required }: { value: LlmRetryPolicy; onChange: (value: LlmRetryPolicy) => void; compact?: boolean; required?: boolean }) {
   return (
-    <section className="rounded-lg border border-white/10 bg-white/[0.02] p-4">
-      <div className="mb-3 text-sm font-medium text-slate-200">重试策略</div>
+    <section className={compact ? "" : "rounded-lg border border-white/10 bg-white/[0.02] p-4"}>
+      <div className="mb-3 text-sm font-medium text-slate-200">
+        重试策略
+        {required && <span className="ml-1 text-red-300">*</span>}
+      </div>
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-4">
-        <NumberField label="单 Key 重试" value={value.max_retries_per_key} onChange={(next) => onChange({ ...value, max_retries_per_key: next || 0 })} />
+        <NumberField label="单 Key 重试次数（0 表示不重试）" value={value.max_retries_per_key} onChange={(next) => onChange({ ...value, max_retries_per_key: next || 0 })} />
         <NumberField label="初始延迟秒" value={value.initial_delay_seconds} onChange={(next) => onChange({ ...value, initial_delay_seconds: next || 0 })} />
         <NumberField label="最大延迟秒" value={value.max_delay_seconds} onChange={(next) => onChange({ ...value, max_delay_seconds: next || 0 })} />
         <TextField label="可重试状态码" value={value.retryable_status_codes.join(",")} onChange={(next) => onChange({ ...value, retryable_status_codes: next.split(",").map((item) => Number(item.trim())).filter(Boolean) })} mono />
@@ -511,11 +648,33 @@ function EditorActions({ saving, error, onCancel, onSave }: { saving: boolean; e
   )
 }
 
-function TextField({ label, value, onChange, disabled, mono }: { label: string; value: string; onChange: (value: string) => void; disabled?: boolean; mono?: boolean }) {
+function TextField({ label, value, onChange, disabled, mono, required, error }: { label: string; value: string; onChange: (value: string) => void; disabled?: boolean; mono?: boolean; required?: boolean; error?: string }) {
+  const hasError = Boolean(error)
   return (
     <label className="block">
-      <span className="mb-1.5 block text-xs text-slate-500">{label}</span>
-      <input value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled} className={inputClass(mono)} />
+      <FieldLabel label={label} required={required} />
+      <input value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled} aria-invalid={hasError || undefined} className={inputClass(mono, hasError)} />
+      {hasError && <div className="mt-1 text-xs text-red-300">{error}</div>}
+    </label>
+  )
+}
+
+function MultilineField({ label, value, onChange, minRows = 2, required, error }: { label: string; value: string; onChange: (value: string) => void; minRows?: number; required?: boolean; error?: string }) {
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const hasError = Boolean(error)
+
+  useEffect(() => {
+    const textarea = textareaRef.current
+    if (!textarea) return
+    textarea.style.height = "auto"
+    textarea.style.height = `${textarea.scrollHeight}px`
+  }, [value])
+
+  return (
+    <label className="block">
+      <FieldLabel label={label} required={required} />
+      <textarea ref={textareaRef} value={value} onChange={(event) => onChange(event.target.value)} rows={minRows} aria-invalid={hasError || undefined} className={`${inputClass(true, hasError)} resize-y overflow-hidden leading-5`} />
+      {hasError && <div className="mt-1 text-xs text-red-300">{error}</div>}
     </label>
   )
 }
@@ -523,7 +682,7 @@ function TextField({ label, value, onChange, disabled, mono }: { label: string; 
 function NumberField({ label, value, onChange, optional }: { label: string; value: number | ""; onChange: (value: number | "") => void; optional?: boolean }) {
   return (
     <label className="block">
-      <span className="mb-1.5 block text-xs text-slate-500">{label}</span>
+      <FieldLabel label={label} />
       <input
         type="number"
         value={value}
@@ -534,26 +693,67 @@ function NumberField({ label, value, onChange, optional }: { label: string; valu
   )
 }
 
-function SelectField({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: Array<{ value: string; label: string }> }) {
+function SelectField({ label, value, onChange, options, required, error }: { label: string; value: string; onChange: (value: string) => void; options: Array<{ value: string; label: string }>; required?: boolean; error?: string }) {
+  const [open, setOpen] = useState(false)
+  const displayOptions = options.some((option) => option.value === value) ? options : [{ value, label: value || "未选择" }, ...options]
+  const selectedLabel = displayOptions.find((option) => option.value === value)?.label ?? value
+  const hasError = Boolean(error)
   return (
-    <label className="block">
-      <span className="mb-1.5 block text-xs text-slate-500">{label}</span>
-      <select value={value} onChange={(event) => onChange(event.target.value)} className={inputClass(false)}>
-        {!options.some((option) => option.value === value) && <option value={value}>{value || "未选择"}</option>}
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    </label>
+    <div
+      className="block"
+      onBlur={(event) => {
+        const nextTarget = event.relatedTarget as Node | null
+        if (!nextTarget || !event.currentTarget.contains(nextTarget)) setOpen(false)
+      }}
+    >
+      <FieldLabel label={label} required={required} />
+      <div className="relative">
+        <button type="button" onClick={() => setOpen((next) => !next)} className={`${inputClass(false, hasError)} flex items-center justify-between gap-2 text-left font-mono`} aria-expanded={open} aria-invalid={hasError || undefined}>
+          <span className="min-w-0 truncate">{selectedLabel || "未选择"}</span>
+          <span className="text-slate-500">⌄</span>
+        </button>
+        {open && (
+          <div className="absolute z-50 mt-1 max-h-64 w-full overflow-auto rounded-lg border border-white/10 bg-slate-950 p-1 shadow-2xl shadow-black/60">
+            {displayOptions.map((option) => {
+              const selected = option.value === value
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => {
+                    onChange(option.value)
+                    setOpen(false)
+                  }}
+                  className={[
+                    "block w-full truncate rounded px-3 py-2 text-left font-mono text-sm",
+                    selected ? "bg-blue-500/25 text-blue-100" : "text-slate-200 hover:bg-white/10 hover:text-white",
+                  ].join(" ")}
+                >
+                  {option.label}
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </div>
+      {hasError && <div className="mt-1 text-xs text-red-300">{error}</div>}
+    </div>
+  )
+}
+
+function FieldLabel({ label, required }: { label: string; required?: boolean }) {
+  return (
+    <span className="mb-1.5 block text-xs text-slate-500">
+      {label}
+      {required && <span className="ml-1 text-red-300">*</span>}
+    </span>
   )
 }
 
 function FieldBlock({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div>
-      <div className="mb-1.5 text-xs text-slate-500">{label}</div>
+      <FieldLabel label={label} />
       {children}
     </div>
   )
@@ -576,8 +776,8 @@ function ToggleChip({ active, onClick, children }: { active: boolean; onClick: (
   )
 }
 
-function inputClass(mono?: boolean) {
-  return ["w-full rounded border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-white/25 disabled:cursor-not-allowed disabled:opacity-60", mono ? "font-mono" : ""].join(" ")
+function inputClass(mono?: boolean, error?: boolean) {
+  return ["w-full rounded border bg-white/5 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-600 disabled:cursor-not-allowed disabled:opacity-60", error ? "border-red-400/60 focus:border-red-300" : "border-white/10 focus:border-white/25", mono ? "font-mono" : ""].join(" ")
 }
 
 function getEditingKey(editing: Editing) {
@@ -585,8 +785,8 @@ function getEditingKey(editing: Editing) {
   return editing.resource === "provider" ? editing.original?.provider_id ?? "__missing" : editing.original?.model_id ?? "__missing"
 }
 
-function objectToRows(value: Record<string, string>) {
-  return Object.entries(value).map(([key, rowValue]) => ({ uiId: crypto.randomUUID(), key, value: rowValue }))
+function objectToRows(value: Record<string, string> | null | undefined) {
+  return Object.entries(value ?? {}).map(([key, rowValue]) => ({ uiId: crypto.randomUUID(), key, value: rowValue }))
 }
 
 function rowsToObject(rows: KeyValueRow[]) {
@@ -599,27 +799,40 @@ function normalizeApiKeys(rows: ApiKeyRow[]) {
 
 function bindingToRow(binding: LlmProviderModelBinding): BindingRow {
   return {
-    ...binding,
     uiId: crypto.randomUUID(),
+    id: binding.id,
+    model_id: binding.model_id,
+    model_alias: binding.model_alias,
+    api_format: binding.api_format,
+    tool_choice: binding.tool_choice ?? null,
+    thinking: binding.thinking ?? null,
+    custom_request_params: binding.custom_request_params ?? null,
+    api_base_url: binding.api_base_url ?? null,
     custom_headers: objectToRows(binding.custom_headers),
-    api_keys: binding.api_keys.map((item) => ({ ...item, uiId: crypto.randomUUID() })),
+    api_keys: (binding.api_keys ?? []).map((item) => ({ ...item, uiId: crypto.randomUUID() })),
   }
 }
 
 function normalizeBindings(rows: BindingRow[]) {
+  const seenIds = new Set<string>()
   return rows.map((row) => {
-    if (!row.id.trim()) throw new Error("模型接入 ID 不能为空")
-    if (!row.model_id.trim()) throw new Error(`模型接入「${row.id}」必须选择模型定义`)
-    if (!row.model_alias.trim()) throw new Error(`模型接入「${row.id}」必须填写模型别名`)
-    if (!row.api_format.trim()) throw new Error(`模型接入「${row.id}」必须选择 API Format`)
+    const id = row.id.trim()
+    if (!id) throw new Error("模型接入自定义 ID 不能为空")
+    if (seenIds.has(id)) throw new Error(`模型接入 ID 重复: ${id}`)
+    seenIds.add(id)
+    if (!row.model_id.trim()) throw new Error(`模型接入「${id}」必须选择模型型号`)
+    if (!row.model_alias.trim()) throw new Error(`模型接入「${id}」必须填写 API 请求时模型名`)
+    if (!row.api_format.trim()) throw new Error(`模型接入「${id}」必须选择 API 协议`)
+    if (!row.tool_choice?.trim()) throw new Error(`模型接入「${id}」Tool Choice JSON 不能为空`)
+    if (!row.thinking?.trim()) throw new Error(`模型接入「${id}」Thinking JSON 不能为空`)
     return {
-      id: row.id.trim(),
+      id,
       model_id: row.model_id.trim(),
       model_alias: row.model_alias.trim(),
       api_format: row.api_format.trim(),
-      tool_choice: normalizeJsonText(row.tool_choice, `模型接入「${row.id}」Tool Choice`),
-      thinking: normalizeJsonText(row.thinking, `模型接入「${row.id}」Thinking`),
-      custom_request_params: normalizeJsonText(row.custom_request_params, `模型接入「${row.id}」请求参数`),
+      tool_choice: normalizeJsonText(row.tool_choice, `模型接入「${id}」Tool Choice`),
+      thinking: normalizeJsonText(row.thinking, `模型接入「${id}」Thinking`),
+      custom_request_params: normalizeJsonText(row.custom_request_params, `模型接入「${id}」请求参数`),
       api_base_url: row.api_base_url?.trim() || null,
       custom_headers: rowsToObject(row.custom_headers),
       api_keys: normalizeApiKeys(row.api_keys),
@@ -640,6 +853,35 @@ function normalizeJsonText(value: string | null, label: string) {
 
 function patchBinding(rows: BindingRow[], uiId: string, patch: Partial<BindingRow>, onChange: (rows: BindingRow[]) => void) {
   onChange(rows.map((row) => (row.uiId === uiId ? { ...row, ...patch } : row)))
+}
+
+function patchBindingModel(rows: BindingRow[], uiId: string, modelId: string, onChange: (rows: BindingRow[]) => void) {
+  onChange(
+    rows.map((row) => {
+      if (row.uiId !== uiId) return row
+      const previousModelId = row.model_id
+      return {
+        ...row,
+        id: row.id.trim() ? row.id : createUniqueBindingId(modelId || "model", rows.filter((item) => item.uiId !== uiId)),
+        model_id: modelId,
+        model_alias: !row.model_alias.trim() || row.model_alias === previousModelId ? modelId : row.model_alias,
+      }
+    }),
+  )
+}
+
+function createUniqueBindingId(modelId: string, rows: BindingRow[]) {
+  const base = toRegistryId(modelId)
+  const used = new Set(rows.map((row) => row.id.trim()).filter(Boolean))
+  if (!used.has(base)) return base
+  let index = 2
+  while (used.has(`${base}-${index}`)) index += 1
+  return `${base}-${index}`
+}
+
+function toRegistryId(value: string) {
+  const normalized = value.trim().replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 128)
+  return normalized || "model"
 }
 
 function toggleValue(values: string[], value: string) {
@@ -663,3 +905,86 @@ function fmt(n: number) {
 function fmtOptional(n: number | null) {
   return n == null ? "未设" : fmt(n)
 }
+
+function formatInputModality(value: string) {
+  return INPUT_MODALITY_LABELS[value] ?? value
+}
+
+function ProviderCardMeta({ provider }: { provider: LlmProviderDefinition }) {
+  return (
+    <div className="flex w-full flex-col gap-2">
+      <div className="flex w-full flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-slate-300">
+        <ModelInlineMetric label="分组" value={provider.group || "default"} />
+        <ModelInlineMetric label="模型接入" value={`${provider.models.length} 个`} />
+      </div>
+      {provider.models.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {provider.models.slice(0, 4).map((binding) => (
+            <span key={binding.id} className="max-w-full truncate rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-slate-400">
+              {binding.id}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function BindingMeta({ binding, model }: { binding: BindingRow; model?: LlmModelMetadata }) {
+  return (
+    <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+      {model ? (
+        <>
+          <span>上下文 {fmt(model.context_window)}</span>
+          <span>最大输出 {fmt(model.max_output_tokens)}</span>
+          <span>压缩阈值 {fmtOptional(model.compression_threshold)}</span>
+          <ModelModalityIcons modalities={model.supported_input_modalities} />
+        </>
+      ) : binding.model_id ? (
+        <span className="text-amber-300">模型定义不存在</span>
+      ) : null}
+    </div>
+  )
+}
+
+function ModelModalityIcons({ modalities }: { modalities: string[] }) {
+  const supported = new Set(modalities)
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      {INPUT_MODALITY_ORDER.map((item) => {
+        const active = supported.has(item)
+        const Icon = item === "image" ? Image : item === "pdf" ? FileText : Type
+        return (
+          <span
+            key={item}
+            title={`${formatInputModality(item)}：${active ? "支持" : "不支持"}`}
+            className={[
+              "inline-flex h-5 w-5 items-center justify-center rounded border",
+              active ? "border-blue-500/35 bg-blue-500/10 text-blue-200" : "border-white/10 bg-white/[0.02] text-slate-700",
+            ].join(" ")}
+          >
+            <Icon size={12} />
+          </span>
+        )
+      })}
+    </div>
+  )
+}
+
+function ModelInlineMetric({ label, value }: { label: string; value: string }) {
+  return (
+    <span className="whitespace-nowrap">
+      <span className="mr-1 font-sans text-slate-500">{label}</span>
+      {value}
+    </span>
+  )
+}
+
+function BooleanStatus({ active }: { active: boolean }) {
+  return (
+    <span aria-label={active ? "支持" : "不支持"} title={active ? "支持" : "不支持"} className={active ? "text-base font-semibold text-emerald-300" : "text-base font-semibold text-slate-600"}>
+      {active ? "✓" : "×"}
+    </span>
+  )
+}
+
