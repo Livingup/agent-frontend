@@ -300,6 +300,15 @@ function McpToolList({ serviceId, tools }: { serviceId: string; tools: Awaited<R
     if (selectedToolName && !selectedTool) setSelectedToolName(null)
   }, [selectedTool, selectedToolName])
 
+  useEffect(() => {
+    if (!selectedToolName) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSelectedToolName(null)
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [selectedToolName])
+
   return (
     <div>
       <div className="mb-2 text-xs font-medium text-slate-500">工具 ({tools.length})</div>
@@ -326,19 +335,20 @@ function McpToolList({ serviceId, tools }: { serviceId: string; tools: Awaited<R
         })}
       </div>
       {selectedToolName && (
-        <div className="mt-3 rounded-lg border border-white/10 bg-black/20">
-          <div className="flex items-start justify-between gap-3 border-b border-white/10 px-3 py-2">
+        <div className="fixed bottom-6 right-0 top-9 z-40 flex w-[min(560px,calc(100vw-3rem))] min-w-[min(420px,calc(100vw-3rem))] flex-col border-l border-white/10 bg-[#0d0f11] shadow-2xl shadow-black/60">
+          <div className="flex items-start justify-between gap-3 border-b border-white/10 px-4 py-3">
             <div className="min-w-0">
-              <div className="truncate font-mono text-xs font-medium text-slate-200">{selectedToolName}</div>
-              {(toolDetail?.description || selectedTool?.description) && <div className="mt-1 text-xs text-slate-500">{toolDetail?.description ?? selectedTool?.description}</div>}
+              <div className="text-xs font-medium uppercase tracking-wider text-slate-500">MCP Tool Schema</div>
+              <div className="mt-1 truncate font-mono text-sm font-semibold text-slate-100">{selectedToolName}</div>
+              {(toolDetail?.description || selectedTool?.description) && <div className="mt-1 text-xs leading-relaxed text-slate-500">{toolDetail?.description ?? selectedTool?.description}</div>}
             </div>
-            <button type="button" onClick={() => setSelectedToolName(null)} className="shrink-0 rounded px-2 py-0.5 text-xs text-slate-500 hover:bg-white/10 hover:text-slate-300">
+            <button type="button" onClick={() => setSelectedToolName(null)} className="shrink-0 rounded px-2 py-1 text-xs text-slate-500 hover:bg-white/10 hover:text-slate-300">
               关闭
             </button>
           </div>
-          <div className="p-3">
+          <div className="min-h-0 flex-1 overflow-auto p-4">
             <StatusText isLoading={detailQuery.isLoading} error={detailQuery.error} empty={!detailQuery.isLoading && !detailQuery.error && !toolDetail} />
-            {toolDetail && <pre className="overflow-auto rounded border border-white/10 bg-black/30 p-3 font-mono text-xs leading-relaxed text-slate-300">{JSON.stringify(toolDetail.input_schema, null, 2)}</pre>}
+            {toolDetail && <pre className="min-h-full overflow-auto rounded border border-white/10 bg-black/30 p-3 font-mono text-xs leading-relaxed text-slate-300">{JSON.stringify(toolDetail.input_schema, null, 2)}</pre>}
           </div>
         </div>
       )}
