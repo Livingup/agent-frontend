@@ -55,7 +55,6 @@ export function AgentsPage() {
 
   return (
     <ResourceManagementLayout
-      title="Agent 定义"
       count={agents.length}
       searchValue={search}
       onSearchChange={setSearch}

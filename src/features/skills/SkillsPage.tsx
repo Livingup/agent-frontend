@@ -67,7 +67,6 @@ export function SkillsPage() {
 
   return (
     <ResourceManagementLayout
-      title="Skill 管理"
       count={skills.length}
       searchValue={search}
       onSearchChange={setSearch}
@@ -113,6 +112,7 @@ function GroupedSkillCompactList({
   onSelect: (skill: SkillInfo) => void
   onBack: () => void
 }) {
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set())
   const grouped = useMemo(() => {
     const groups = new Map<string, SkillInfo[]>()
     for (const skill of skills) {
@@ -132,30 +132,50 @@ function GroupedSkillCompactList({
         返回平铺列表
       </button>
       <div className="space-y-4">
-        {grouped.map(([group, groupSkills]) => (
-          <section key={group}>
-            <div className="mb-1.5 truncate px-1 text-[11px] font-medium text-slate-600">{group}</div>
-            <div className="space-y-1">
-              {groupSkills.map((skill) => {
-                const selected = skill.skill_id === selectedId
-                return (
-                  <button
-                    key={skill.skill_id}
-                    type="button"
-                    onClick={() => onSelect(skill)}
-                    title={skill.metadata?.["display-name"] || skill.name}
-                    className={[
-                      "w-full truncate rounded-md px-2 py-1.5 text-left text-xs transition",
-                      selected ? "bg-blue-500/10 text-slate-100" : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-200",
-                    ].join(" ")}
-                  >
-                    {skill.metadata?.["display-name"] || skill.name}
-                  </button>
-                )
-              })}
-            </div>
-          </section>
-        ))}
+        {grouped.map(([group, groupSkills]) => {
+          const collapsed = collapsedGroups.has(group)
+          return (
+            <section key={group}>
+              <button
+                type="button"
+                onClick={() =>
+                  setCollapsedGroups((current) => {
+                    const next = new Set(current)
+                    if (next.has(group)) next.delete(group)
+                    else next.add(group)
+                    return next
+                  })
+                }
+                className="mb-1.5 flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left text-[11px] font-medium text-slate-600 transition hover:bg-white/[0.04] hover:text-slate-400"
+                title={group}
+              >
+                <span className="truncate">{group}</span>
+                <span className="shrink-0 text-[10px] text-slate-700">{collapsed ? "+" : "−"}</span>
+              </button>
+              {!collapsed && (
+                <div className="space-y-1">
+                  {groupSkills.map((skill) => {
+                    const selected = skill.skill_id === selectedId
+                    return (
+                      <button
+                        key={skill.skill_id}
+                        type="button"
+                        onClick={() => onSelect(skill)}
+                        title={skill.metadata?.["display-name"] || skill.name}
+                        className={[
+                          "w-full truncate rounded-md px-2 py-1.5 text-left text-xs transition",
+                          selected ? "bg-blue-500/10 text-slate-100" : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-200",
+                        ].join(" ")}
+                      >
+                        {skill.metadata?.["display-name"] || skill.name}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </section>
+          )
+        })}
       </div>
     </div>
   )

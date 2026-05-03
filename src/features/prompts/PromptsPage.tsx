@@ -81,7 +81,6 @@ export function PromptsPage() {
 
   return (
     <ResourceManagementLayout
-      title="提示词模板"
       count={snippets.length}
       action={
         <button

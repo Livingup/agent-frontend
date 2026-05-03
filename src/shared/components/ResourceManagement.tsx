@@ -8,7 +8,6 @@ type FilterOption = {
 }
 
 export function ResourceManagementLayout({
-  title,
   count,
   action,
   searchValue,
@@ -22,7 +21,6 @@ export function ResourceManagementLayout({
   onSecondaryChange,
   children,
 }: {
-  title: string
   count?: number
   action?: ReactNode
   searchValue: string
@@ -38,14 +36,11 @@ export function ResourceManagementLayout({
 }) {
   return (
     <div className="h-full overflow-auto bg-[#101112] px-6 py-5">
-      <header className="mb-5 flex items-center justify-between gap-4">
-        <h1 className="text-lg font-semibold text-slate-100">{title}</h1>
+      <div className="mb-5 space-y-4">
         <div className="flex items-center gap-3">
           {typeof count === "number" && <span className="text-xs text-slate-500">{count} 个</span>}
           {action}
         </div>
-      </header>
-      <div className="mb-5 space-y-4">
         <div className="relative max-w-2xl">
           <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-600" />
           <input

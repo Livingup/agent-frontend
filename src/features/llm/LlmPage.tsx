@@ -8,10 +8,6 @@ export function LlmPage() {
 
   return (
     <div className="h-full overflow-auto bg-[#101112] px-6 py-5">
-      <header className="mb-5">
-        <h1 className="text-lg font-semibold text-slate-100">LLM 服务商与模型</h1>
-      </header>
-
       <section className="mb-6">
         <h2 className="mb-3 text-sm font-medium text-slate-300">
           服务商 <span className="text-slate-500">{providersQuery.data ? `${providersQuery.data.length} 个` : ""}</span>

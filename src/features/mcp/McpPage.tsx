@@ -129,7 +129,6 @@ export function McpPage() {
 
   return (
     <ResourceManagementLayout
-      title="MCP 服务管理"
       count={services.length}
       action={
         <button

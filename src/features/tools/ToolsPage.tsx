@@ -84,7 +84,6 @@ export function ToolsPage() {
 
   return (
     <ResourceManagementLayout
-      title="本地工具"
       count={tools.length}
       searchValue={search}
       onSearchChange={setSearch}
