@@ -20,7 +20,9 @@ import {
   type McpServiceSummary,
   type McpToolBinding,
   type PromptSnippet,
+  type SkillInfo,
   type SystemPromptSegment,
+  type ToolSummary,
 } from "@/features/studio/studioApi"
 import { Badge } from "@/shared/components/Badge"
 import {
@@ -57,6 +59,16 @@ type AgentFormState = {
   builtin_background_agent: boolean
   disabled: boolean
 }
+
+type EditorPanelId = "basic" | "prompt" | "tools" | "mcp" | "skills" | "subAgents"
+
+type EditorPanelDefinition = {
+  id: EditorPanelId
+  label: string
+  value: string
+}
+
+type AgentFormPatch = (next: Partial<AgentFormState>) => void
 
 export function AgentsPage() {
   const qc = useQueryClient()
@@ -126,8 +138,20 @@ export function AgentsPage() {
     },
   })
 
-  if (view.kind !== "list") {
-    const selectedKey = view.kind === "detail" || view.kind === "edit" ? view.agentId : "__create"
+  if (view.kind === "create" || view.kind === "edit") {
+    return (
+      <AgentEditor
+        mode={view.kind === "create" ? "create" : "edit"}
+        agentId={view.kind === "edit" ? view.agentId : undefined}
+        agents={agents}
+        onClose={() => (view.kind === "edit" ? setView({ kind: "detail", agentId: view.agentId }) : setView({ kind: "list" }))}
+        onSaved={(agentId) => setView({ kind: "detail", agentId })}
+      />
+    )
+  }
+
+  if (view.kind === "detail") {
+    const selectedKey = view.agentId
     const compactItems = selectedKey !== "__create" && filtered.some((agent) => agent.agent_id === selectedKey) ? filtered : agents
     return (
       <AdaptiveResourceLayout
@@ -143,24 +167,14 @@ export function AgentsPage() {
           />
         }
         detail={
-          view.kind === "detail" ? (
-            <AgentDetailStage
-              agentId={view.agentId}
-              onEdit={() => setView({ kind: "edit", agentId: view.agentId })}
-              onToggle={(agent) => (agent.disabled ? enableMut.mutate(agent.agent_id) : disableMut.mutate(agent.agent_id))}
-              onDelete={() => {
-                if (confirm(`确认删除 Agent 定义「${view.agentId}」？`)) deleteMut.mutate(view.agentId)
-              }}
-            />
-          ) : (
-            <AgentEditor
-              mode={view.kind === "create" ? "create" : "edit"}
-              agentId={view.kind === "edit" ? view.agentId : undefined}
-              agents={agents}
-              onClose={() => (view.kind === "edit" ? setView({ kind: "detail", agentId: view.agentId }) : setView({ kind: "list" }))}
-              onSaved={(agentId) => setView({ kind: "detail", agentId })}
-            />
-          )
+          <AgentDetailStage
+            agentId={view.agentId}
+            onEdit={() => setView({ kind: "edit", agentId: view.agentId })}
+            onToggle={(agent) => (agent.disabled ? enableMut.mutate(agent.agent_id) : disableMut.mutate(agent.agent_id))}
+            onDelete={() => {
+              if (confirm(`确认删除 Agent 定义「${view.agentId}」？`)) deleteMut.mutate(view.agentId)
+            }}
+          />
         }
       />
     )
@@ -420,6 +434,7 @@ function AgentEditor({
   const { data: promptSnippets = [] } = useQuery({ queryKey: ["prompts"], queryFn: listPromptSnippets })
   const [form, setForm] = useState<AgentFormState>(() => emptyAgentForm())
   const [errMsg, setErrMsg] = useState("")
+  const [activePanel, setActivePanel] = useState<EditorPanelId>("basic")
 
   useEffect(() => {
     if (mode === "edit" && existing) setForm(agentToForm(existing))
@@ -464,10 +479,23 @@ function AgentEditor({
   }
 
   const saving = createMut.isPending || updateMut.isPending
+  const availableSubAgents = useMemo(() => agents.filter((agent) => agent.agent_id !== form.agent_id), [agents, form.agent_id])
+  const panels = useMemo<EditorPanelDefinition[]>(
+    () => [
+      { id: "basic", label: "基础", value: form.group || "default" },
+      { id: "prompt", label: "提示词", value: String(form.system_prompt.length) },
+      { id: "tools", label: "本地工具", value: `${form.tool_ids.length}/${tools.length}` },
+      { id: "mcp", label: "MCP", value: String(form.mcp_tools.reduce((sum, binding) => sum + binding.tool_ids.length, 0)) },
+      { id: "skills", label: "Skill", value: `${form.skill_ids.length}/${skills.length}` },
+      { id: "subAgents", label: "子 Agent", value: `${form.available_sub_agent_ids.length}/${availableSubAgents.length}` },
+    ],
+    [availableSubAgents.length, form.available_sub_agent_ids.length, form.group, form.mcp_tools, form.skill_ids.length, form.system_prompt.length, form.tool_ids.length, skills.length, tools.length],
+  )
+  const activePanelInfo = panels.find((panel) => panel.id === activePanel) ?? panels[0]
 
   return (
-    <form onSubmit={handleSubmit} className="flex min-h-full flex-col px-6 py-5">
-      <div className="mb-5 flex items-center justify-between gap-4">
+    <form onSubmit={handleSubmit} className="flex h-full min-h-0 flex-col bg-[#101112]">
+      <div className="flex shrink-0 items-center justify-between gap-4 px-5 py-4">
         <div>
           <h2 className="text-base font-semibold text-slate-100">{isCreate ? "新建 Agent 定义" : "编辑 Agent 定义"}</h2>
           {!isCreate && agentId && <div className="mt-1 font-mono text-xs text-slate-500">{agentId}</div>}
@@ -482,75 +510,438 @@ function AgentEditor({
           </button>
         </div>
       </div>
-      <div className="min-h-0 flex-1 space-y-5 overflow-auto pb-8">
-        <EditorSection title="基础信息">
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {isCreate && (
-              <FormField label="Agent ID">
-                <input value={form.agent_id} onChange={(event) => patch({ agent_id: event.target.value })} placeholder="research_assistant" className={inputClassName("font-mono")} />
-              </FormField>
-            )}
-            <FormField label="名称">
-              <input value={form.name} onChange={(event) => patch({ name: event.target.value })} placeholder="展示名称" className={inputClassName()} />
-            </FormField>
-            <FormField label="分组">
-              <input value={form.group} onChange={(event) => patch({ group: event.target.value })} placeholder="default" className={inputClassName()} />
-            </FormField>
-            <div className="flex items-end gap-4">
-              <Toggle checked={form.disabled} label="禁用" onChange={(checked) => patch({ disabled: checked })} />
-              <Toggle checked={form.builtin_background_agent} label="系统内置后台 Agent" onChange={(checked) => patch({ builtin_background_agent: checked })} />
+      <div className="min-h-0 flex-1 border-t border-white/10">
+        <div className="grid h-full min-h-0 grid-cols-[12rem_minmax(0,1fr)_20rem]">
+          <AgentEditorSidebar panels={panels} activePanel={activePanel} onSelect={setActivePanel} />
+          <main className="min-w-0 overflow-auto border-x border-white/10 px-5 py-4">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-100">{activePanelInfo.label}</h3>
+                <div className="mt-1 text-xs text-slate-500">当前值 {activePanelInfo.value}</div>
+              </div>
             </div>
-            <div className="lg:col-span-2">
-              <FormField label="描述">
-                <textarea value={form.description} onChange={(event) => patch({ description: event.target.value })} rows={3} placeholder="说明这个 Agent 的用途" className={textareaClassName()} />
-              </FormField>
-            </div>
-          </div>
-        </EditorSection>
-
-        <EditorSection title="系统提示词">
-          <PromptSegmentsEditor value={form.system_prompt} snippets={promptSnippets} onChange={(system_prompt) => patch({ system_prompt })} />
-        </EditorSection>
-
-        <EditorSection title="本地工具">
-          <SelectionGrid
-            items={tools}
-            selectedIds={form.tool_ids}
-            getId={(tool) => tool.tool_name}
-            getTitle={(tool) => tool.tool_name}
-            getMeta={(tool) => `${tool.group} · ${tool.category}${tool.always_enabled ? " · always" : ""}`}
-            onChange={(tool_ids) => patch({ tool_ids })}
+            <AgentEditorMainPanel
+              activePanel={activePanel}
+              isCreate={isCreate}
+              form={form}
+              patch={patch}
+              promptSnippets={promptSnippets}
+              tools={tools}
+              mcpServices={mcpServices}
+              skills={skills}
+              availableSubAgents={availableSubAgents}
+            />
+          </main>
+          <AgentEditorResourcePanel
+            activePanel={activePanel}
+            form={form}
+            patch={patch}
+            promptSnippets={promptSnippets}
+            tools={tools}
+            mcpServices={mcpServices}
+            skills={skills}
+            availableSubAgents={availableSubAgents}
           />
-        </EditorSection>
-
-        <EditorSection title="MCP 工具权限">
-          <McpBindingsEditor bindings={form.mcp_tools} services={mcpServices} onChange={(mcp_tools) => patch({ mcp_tools })} />
-        </EditorSection>
-
-        <EditorSection title="Skill">
-          <SelectionGrid
-            items={skills}
-            selectedIds={form.skill_ids}
-            getId={(skill) => skill.skill_id}
-            getTitle={(skill) => skill.metadata?.["display-name"] || skill.name}
-            getMeta={(skill) => `${skill.skill_id} · ${skill.group || "default"}`}
-            onChange={(skill_ids) => patch({ skill_ids })}
-          />
-        </EditorSection>
-
-        <EditorSection title="可用子 Agent">
-          <SelectionGrid
-            items={agents.filter((agent) => agent.agent_id !== form.agent_id)}
-            selectedIds={form.available_sub_agent_ids}
-            getId={(agent) => agent.agent_id}
-            getTitle={(agent) => agent.name ?? agent.agent_id}
-            getMeta={(agent) => `${agent.agent_id} · ${agent.group}${agent.disabled ? " · disabled" : ""}`}
-            onChange={(available_sub_agent_ids) => patch({ available_sub_agent_ids })}
-          />
-        </EditorSection>
+        </div>
       </div>
     </form>
   )
+}
+
+function AgentEditorSidebar({
+  panels,
+  activePanel,
+  onSelect,
+}: {
+  panels: EditorPanelDefinition[]
+  activePanel: EditorPanelId
+  onSelect: (panelId: EditorPanelId) => void
+}) {
+  return (
+    <aside className="min-h-0 overflow-auto bg-[#0f1011] p-3">
+      <div className="mb-3 px-2 text-xs font-medium text-slate-500">配置域</div>
+      <div className="space-y-1">
+        {panels.map((panel) => {
+          const active = panel.id === activePanel
+          return (
+            <button
+              key={panel.id}
+              type="button"
+              onClick={() => onSelect(panel.id)}
+              className={[
+                "flex w-full items-center justify-between gap-2 rounded-md px-2 py-2 text-left text-xs transition",
+                active ? "bg-blue-500/12 text-slate-100" : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-200",
+              ].join(" ")}
+            >
+              <span className="truncate">{panel.label}</span>
+              <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-slate-500">{panel.value}</span>
+            </button>
+          )
+        })}
+      </div>
+    </aside>
+  )
+}
+
+function AgentEditorMainPanel({
+  activePanel,
+  isCreate,
+  form,
+  patch,
+  promptSnippets,
+  tools,
+  mcpServices,
+  skills,
+  availableSubAgents,
+}: {
+  activePanel: EditorPanelId
+  isCreate: boolean
+  form: AgentFormState
+  patch: AgentFormPatch
+  promptSnippets: PromptSnippet[]
+  tools: ToolSummary[]
+  mcpServices: McpServiceSummary[]
+  skills: SkillInfo[]
+  availableSubAgents: AgentDefinition[]
+}) {
+  if (activePanel === "basic") return <BasicInfoEditor isCreate={isCreate} form={form} patch={patch} />
+  if (activePanel === "prompt") return <PromptSegmentsEditor value={form.system_prompt} snippets={promptSnippets} onChange={(system_prompt) => patch({ system_prompt })} />
+  if (activePanel === "tools") {
+    return (
+      <SelectedResourceList
+        emptyText="未授权本地工具"
+        ids={form.tool_ids}
+        items={tools}
+        getId={(tool) => tool.tool_name}
+        getTitle={(tool) => tool.tool_name}
+        getMeta={(tool) => `${tool.group} · ${tool.category}${tool.always_enabled ? " · always" : ""}`}
+        getDescription={(tool) => tool.description}
+        onRemove={(toolId) => patch({ tool_ids: form.tool_ids.filter((id) => id !== toolId) })}
+      />
+    )
+  }
+  if (activePanel === "mcp") return <McpBindingsEditor bindings={form.mcp_tools} services={mcpServices} onChange={(mcp_tools) => patch({ mcp_tools })} />
+  if (activePanel === "skills") {
+    return (
+      <SelectedResourceList
+        emptyText="未选择 Skill"
+        ids={form.skill_ids}
+        items={skills}
+        getId={(skill) => skill.skill_id}
+        getTitle={getSkillDisplayName}
+        getMeta={(skill) => `${skill.skill_id} · ${skill.group || "default"}`}
+        getDescription={(skill) => skill.description}
+        onRemove={(skillId) => patch({ skill_ids: form.skill_ids.filter((id) => id !== skillId) })}
+      />
+    )
+  }
+  return (
+    <SelectedResourceList
+      emptyText="未配置可用子 Agent"
+      ids={form.available_sub_agent_ids}
+      items={availableSubAgents}
+      getId={(agent) => agent.agent_id}
+      getTitle={(agent) => agent.name ?? agent.agent_id}
+      getMeta={(agent) => `${agent.agent_id} · ${agent.group}${agent.disabled ? " · disabled" : ""}`}
+      getDescription={(agent) => agent.description ?? ""}
+      onRemove={(agentId) => patch({ available_sub_agent_ids: form.available_sub_agent_ids.filter((id) => id !== agentId) })}
+    />
+  )
+}
+
+function BasicInfoEditor({ isCreate, form, patch }: { isCreate: boolean; form: AgentFormState; patch: AgentFormPatch }) {
+  return (
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {isCreate && (
+        <FormField label="Agent ID">
+          <input value={form.agent_id} onChange={(event) => patch({ agent_id: event.target.value })} placeholder="research_assistant" className={inputClassName("font-mono")} />
+        </FormField>
+      )}
+      <FormField label="名称">
+        <input value={form.name} onChange={(event) => patch({ name: event.target.value })} placeholder="展示名称" className={inputClassName()} />
+      </FormField>
+      <FormField label="分组">
+        <input value={form.group} onChange={(event) => patch({ group: event.target.value })} placeholder="default" className={inputClassName()} />
+      </FormField>
+      <div className="flex items-end gap-4">
+        <Toggle checked={form.disabled} label="禁用" onChange={(checked) => patch({ disabled: checked })} />
+      </div>
+      <div className="lg:col-span-2">
+        <FormField label="描述">
+          <textarea value={form.description} onChange={(event) => patch({ description: event.target.value })} rows={5} placeholder="说明这个 Agent 的用途" className={textareaClassName()} />
+        </FormField>
+      </div>
+    </div>
+  )
+}
+
+function AgentEditorResourcePanel({
+  activePanel,
+  form,
+  patch,
+  promptSnippets,
+  tools,
+  mcpServices,
+  skills,
+  availableSubAgents,
+}: {
+  activePanel: EditorPanelId
+  form: AgentFormState
+  patch: AgentFormPatch
+  promptSnippets: PromptSnippet[]
+  tools: ToolSummary[]
+  mcpServices: McpServiceSummary[]
+  skills: SkillInfo[]
+  availableSubAgents: AgentDefinition[]
+}) {
+  if (activePanel === "basic") return <BasicResourcePanel form={form} />
+  if (activePanel === "prompt") {
+    return (
+      <PromptTemplateLibrary
+        snippets={promptSnippets}
+        referencedTemplateIds={form.system_prompt.map((segment) => segment.template_id).filter(Boolean)}
+        onInsert={(templateId) => patch({ system_prompt: [...form.system_prompt, { kind: "template", text: "", template_id: templateId }] })}
+      />
+    )
+  }
+  if (activePanel === "tools") {
+    return (
+      <ResourceLibraryList
+        title="本地工具库"
+        items={tools}
+        selectedIds={form.tool_ids}
+        getId={(tool) => tool.tool_name}
+        getTitle={(tool) => tool.tool_name}
+        getMeta={(tool) => `${tool.group} · ${tool.category}`}
+        getDescription={(tool) => tool.description}
+        onToggle={(toolId) => patch({ tool_ids: toggleId(form.tool_ids, toolId) })}
+      />
+    )
+  }
+  if (activePanel === "mcp") {
+    return (
+      <ResourceLibraryList
+        title="MCP 服务"
+        items={mcpServices}
+        selectedIds={form.mcp_tools.map((binding) => binding.service_id)}
+        getId={(service) => service.service_id}
+        getTitle={(service) => service.name}
+        getMeta={(service) => `${service.service_id} · ${service.connected ? "已连接" : "未连接"}`}
+        getDescription={(service) => service.description ?? ""}
+        onToggle={(serviceId) =>
+          patch({
+            mcp_tools: form.mcp_tools.some((binding) => binding.service_id === serviceId)
+              ? form.mcp_tools.filter((binding) => binding.service_id !== serviceId)
+              : [...form.mcp_tools, { service_id: serviceId, tool_ids: [] }],
+          })
+        }
+      />
+    )
+  }
+  if (activePanel === "skills") {
+    return (
+      <ResourceLibraryList
+        title="Skill 库"
+        items={skills}
+        selectedIds={form.skill_ids}
+        getId={(skill) => skill.skill_id}
+        getTitle={getSkillDisplayName}
+        getMeta={(skill) => `${skill.skill_id} · ${skill.group || "default"}`}
+        getDescription={(skill) => skill.description}
+        onToggle={(skillId) => patch({ skill_ids: toggleId(form.skill_ids, skillId) })}
+      />
+    )
+  }
+  return (
+    <ResourceLibraryList
+      title="Agent 定义"
+      items={availableSubAgents}
+      selectedIds={form.available_sub_agent_ids}
+      getId={(agent) => agent.agent_id}
+      getTitle={(agent) => agent.name ?? agent.agent_id}
+      getMeta={(agent) => `${agent.agent_id} · ${agent.group}${agent.disabled ? " · disabled" : ""}`}
+      getDescription={(agent) => agent.description ?? ""}
+      onToggle={(agentId) => patch({ available_sub_agent_ids: toggleId(form.available_sub_agent_ids, agentId) })}
+    />
+  )
+}
+
+function BasicResourcePanel({ form }: { form: AgentFormState }) {
+  return (
+    <ResourcePanelShell title="当前定义">
+      <div className="space-y-3">
+        <ResourceSummaryRow label="Agent ID" value={form.agent_id || "未填写"} />
+        <ResourceSummaryRow label="名称" value={form.name || "未填写"} />
+        <ResourceSummaryRow label="分组" value={form.group || "default"} />
+        <ResourceSummaryRow label="状态" value={form.disabled ? "禁用" : "启用"} />
+      </div>
+    </ResourcePanelShell>
+  )
+}
+
+function PromptTemplateLibrary({
+  snippets,
+  referencedTemplateIds,
+  onInsert,
+}: {
+  snippets: PromptSnippet[]
+  referencedTemplateIds: string[]
+  onInsert: (templateId: string) => void
+}) {
+  const [query, setQuery] = useState("")
+  const referenced = new Set(referencedTemplateIds)
+  const filtered = useMemo(() => snippets.filter((snippet) => matchesQuery([snippet.name, snippet.category, snippet.text], query)), [query, snippets])
+
+  return (
+    <ResourcePanelShell title="提示词模板">
+      <ResourceSearch value={query} onChange={setQuery} />
+      <div className="mt-3 space-y-2">
+        {filtered.length === 0 && <EmptyText />}
+        {filtered.map((snippet) => (
+          <button
+            key={snippet.name}
+            type="button"
+            onClick={() => onInsert(snippet.name)}
+            className="w-full rounded border border-white/10 bg-white/[0.02] p-3 text-left transition hover:border-white/20 hover:bg-white/[0.05]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="min-w-0 truncate font-mono text-xs text-slate-200">{snippet.name}</span>
+              <span className="shrink-0 text-[10px] text-slate-600">{referenced.has(snippet.name) ? "已引用" : "插入"}</span>
+            </div>
+            <div className="mt-1 truncate text-[11px] text-slate-500">{snippet.category}</div>
+            <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-slate-500">{snippet.text}</div>
+          </button>
+        ))}
+      </div>
+    </ResourcePanelShell>
+  )
+}
+
+function ResourceLibraryList<TItem>({
+  title,
+  items,
+  selectedIds,
+  getId,
+  getTitle,
+  getMeta,
+  getDescription,
+  onToggle,
+}: {
+  title: string
+  items: TItem[]
+  selectedIds: string[]
+  getId: (item: TItem) => string
+  getTitle: (item: TItem) => ReactNode
+  getMeta: (item: TItem) => ReactNode
+  getDescription: (item: TItem) => string
+  onToggle: (id: string) => void
+}) {
+  const [query, setQuery] = useState("")
+  const selected = new Set(selectedIds)
+  const filtered = useMemo(() => items.filter((item) => matchesQuery([getId(item), getTitle(item), getMeta(item), getDescription(item)], query)), [getDescription, getId, getMeta, getTitle, items, query])
+
+  return (
+    <ResourcePanelShell title={title}>
+      <ResourceSearch value={query} onChange={setQuery} />
+      <div className="mt-3 space-y-2">
+        {filtered.length === 0 && <EmptyText />}
+        {filtered.map((item) => {
+          const id = getId(item)
+          const active = selected.has(id)
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => onToggle(id)}
+              className={[
+                "w-full rounded border p-3 text-left transition",
+                active ? "border-blue-400/40 bg-blue-500/10" : "border-white/10 bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.05]",
+              ].join(" ")}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate text-xs font-medium text-slate-200">{getTitle(item)}</span>
+                <span className="shrink-0 text-[10px] text-slate-600">{active ? "已选" : "添加"}</span>
+              </div>
+              <div className="mt-1 truncate text-[11px] text-slate-500">{getMeta(item)}</div>
+              {getDescription(item) && <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-slate-500">{getDescription(item)}</div>}
+            </button>
+          )
+        })}
+      </div>
+    </ResourcePanelShell>
+  )
+}
+
+function SelectedResourceList<TItem>({
+  emptyText,
+  ids,
+  items,
+  getId,
+  getTitle,
+  getMeta,
+  getDescription,
+  onRemove,
+}: {
+  emptyText: string
+  ids: string[]
+  items: TItem[]
+  getId: (item: TItem) => string
+  getTitle: (item: TItem) => ReactNode
+  getMeta: (item: TItem) => ReactNode
+  getDescription: (item: TItem) => string
+  onRemove: (id: string) => void
+}) {
+  const itemMap = useMemo(() => new Map(items.map((item) => [getId(item), item])), [getId, items])
+  if (ids.length === 0) return <EmptyText />
+
+  return (
+    <div className="space-y-2">
+      {ids.map((id) => {
+        const item = itemMap.get(id)
+        return (
+          <div key={id} className="rounded border border-white/10 bg-white/[0.02] p-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="truncate text-xs font-medium text-slate-200">{item ? getTitle(item) : id}</div>
+                <div className="mt-1 truncate text-[11px] text-slate-500">{item ? getMeta(item) : "未在资源库中找到"}</div>
+              </div>
+              <button type="button" onClick={() => onRemove(id)} className="shrink-0 rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300">
+                移除
+              </button>
+            </div>
+            {item && getDescription(item) && <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-slate-500">{getDescription(item)}</div>}
+          </div>
+        )
+      })}
+      {ids.length === 0 && <div className="text-xs text-slate-600">{emptyText}</div>}
+    </div>
+  )
+}
+
+function ResourcePanelShell({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <aside className="min-w-0 overflow-auto bg-[#0f1011] px-3 py-4">
+      <div className="mb-3 px-1 text-xs font-medium text-slate-500">{title}</div>
+      {children}
+    </aside>
+  )
+}
+
+function ResourceSearch({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  return <input value={value} onChange={(event) => onChange(event.target.value)} placeholder="搜索..." className={inputClassName("h-8 text-xs")} />
+}
+
+function ResourceSummaryRow({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div className="rounded border border-white/10 bg-white/[0.02] px-3 py-2">
+      <div className="text-[11px] text-slate-600">{label}</div>
+      <div className="mt-1 truncate text-xs text-slate-300">{value}</div>
+    </div>
+  )
+}
+
+function getSkillDisplayName(skill: SkillInfo) {
+  return skill.metadata?.["display-name"] || skill.name
 }
 
 function PromptSegmentsEditor({ value, snippets, onChange }: { value: PromptDraft[]; snippets: PromptSnippet[]; onChange: (value: PromptDraft[]) => void }) {
@@ -602,62 +993,9 @@ function PromptSegmentsEditor({ value, snippets, onChange }: { value: PromptDraf
   )
 }
 
-function SelectionGrid<TItem>({
-  items,
-  selectedIds,
-  getId,
-  getTitle,
-  getMeta,
-  onChange,
-}: {
-  items: TItem[]
-  selectedIds: string[]
-  getId: (item: TItem) => string
-  getTitle: (item: TItem) => ReactNode
-  getMeta: (item: TItem) => ReactNode
-  onChange: (ids: string[]) => void
-}) {
-  const selected = new Set(selectedIds)
-  if (items.length === 0) return <EmptyText />
-  return (
-    <div className="grid grid-cols-1 gap-2 lg:grid-cols-2 xl:grid-cols-3">
-      {items.map((item) => {
-        const id = getId(item)
-        const active = selected.has(id)
-        return (
-          <button
-            key={id}
-            type="button"
-            onClick={() => onChange(toggleId(selectedIds, id))}
-            className={[
-              "rounded border px-3 py-2 text-left transition",
-              active ? "border-blue-400/40 bg-blue-500/10" : "border-white/10 bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.05]",
-            ].join(" ")}
-          >
-            <div className="flex items-center gap-2">
-              <span className={["flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border", active ? "border-blue-400 bg-blue-500" : "border-white/20"].join(" ")}>{active && <span className="h-1.5 w-1.5 rounded-full bg-white" />}</span>
-              <span className="min-w-0 truncate text-xs font-medium text-slate-200">{getTitle(item)}</span>
-            </div>
-            <div className="mt-1 truncate pl-5 text-[11px] text-slate-500">{getMeta(item)}</div>
-          </button>
-        )
-      })}
-    </div>
-  )
-}
-
 function McpBindingsEditor({ bindings, services, onChange }: { bindings: McpToolBinding[]; services: McpServiceSummary[]; onChange: (bindings: McpToolBinding[]) => void }) {
-  const availableServices = services.filter((service) => !bindings.some((binding) => binding.service_id === service.service_id))
-  const [serviceToAdd, setServiceToAdd] = useState("")
-
   function update(serviceId: string, toolIds: string[]) {
     onChange(bindings.map((binding) => (binding.service_id === serviceId ? { ...binding, tool_ids: uniqueStrings(toolIds) } : binding)))
-  }
-
-  function addService() {
-    if (!serviceToAdd) return
-    onChange([...bindings, { service_id: serviceToAdd, tool_ids: [] }])
-    setServiceToAdd("")
   }
 
   return (
@@ -680,19 +1018,6 @@ function McpBindingsEditor({ bindings, services, onChange }: { bindings: McpTool
           </div>
         )
       })}
-      <div className="flex flex-wrap gap-2">
-        <select value={serviceToAdd} onChange={(event) => setServiceToAdd(event.target.value)} className={selectClassName("min-w-64")}>
-          <option value="">选择 MCP 服务</option>
-          {availableServices.map((service) => (
-            <option key={service.service_id} value={service.service_id}>
-              {service.name} ({service.service_id})
-            </option>
-          ))}
-        </select>
-        <button type="button" onClick={addService} disabled={!serviceToAdd} className="rounded bg-white/5 px-2.5 py-1 text-xs text-slate-300 hover:bg-white/10 disabled:opacity-40">
-          添加服务
-        </button>
-      </div>
     </div>
   )
 }
@@ -752,15 +1077,6 @@ function ManualToolIdsField({ value, onChange }: { value: string[]; onChange: (v
         className={inputClassName("font-mono")}
       />
     </FormField>
-  )
-}
-
-function EditorSection({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="rounded-lg border border-white/10 bg-white/[0.02] p-4">
-      <h3 className="mb-4 text-xs font-semibold uppercase tracking-wider text-slate-500">{title}</h3>
-      {children}
-    </section>
   )
 }
 
