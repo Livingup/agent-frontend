@@ -13,6 +13,8 @@
 
 * {
   box-sizing: border-box;
+  scrollbar-color: rgba(148, 163, 184, 0.32) transparent;
+  scrollbar-width: thin;
 }
 
 html,
@@ -47,11 +49,32 @@ select {
   color: #292524;
 }
 
-.terminal-scrollbar::-webkit-scrollbar {
+*::-webkit-scrollbar {
   width: 10px;
+  height: 10px;
+  background: transparent;
 }
 
-.terminal-scrollbar::-webkit-scrollbar-thumb {
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-track-piece,
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+*::-webkit-scrollbar-thumb {
   border-radius: 999px;
-  background: rgba(148, 163, 184, 0.24);
+  border: 2px solid transparent;
+  background: rgba(148, 163, 184, 0.32);
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.46);
+  background-clip: content-box;
 }

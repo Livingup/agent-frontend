@@ -105,6 +105,11 @@ components:
     textColor: "{colors.text-primary}"
     rounded: "{rounded.md}"
     padding: 1.5rem
+  scrollbar:
+    trackColor: transparent
+    thumbColor: "rgba(148,163,184,0.32)"
+    thumbHoverColor: "rgba(148,163,184,0.46)"
+    rounded: "{rounded.pill}"
 ---
 
 ## Overview
@@ -127,6 +132,9 @@ Spread AI Console 是一个深色、紧凑、面向开发者的 AgentRuntime 资
 
 ## Details
 长内容或结构化内容应该使用详情主舞台。Skill Markdown、MCP 配置、工具 Schema、提示词编辑内容以及未来的 Agent 编辑内容，都应该在详情主舞台中获得充足宽度，而不是放在狭窄侧栏里。详情态左侧压缩列表只承担导航、上下文保持和返回列表态，不承载完整卡片信息；右侧详情主舞台不放返回平铺列表按钮，也不渲染“Local Tool”“编辑提示词片段”这类只说明页面类型的静态提示文本，避免重复操作入口和低价值信息占用主舞台。
+
+## Scrollbars
+所有滚动条保持低存在感。滚动条轨道必须透明，不渲染明显背景条、凹槽或上下箭头；默认只显示圆角滑块。滑块使用低对比灰色，hover 时可以略微增强，但不能形成持续可见的竖向背景块。
 
 ## Hierarchy
 单层资源使用一行过滤标签。双层资源使用一级过滤标签表示大类，再使用二级过滤标签表示子分组或状态。工具页使用 `category` 作为一级过滤，工具 `group` 作为二级过滤。MCP 页使用服务 `group` 作为一级过滤，状态和传输类型作为二级过滤。Agent 页使用 `group` 作为一级过滤，启用状态作为二级过滤。Skill 页使用 `group` 作为一级过滤。提示词模板页使用 `category` 作为一级过滤。
