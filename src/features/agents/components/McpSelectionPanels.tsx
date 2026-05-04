@@ -302,7 +302,7 @@ function filterMcpTools(tools: McpToolSummary2[], selected: Set<string>, query: 
       return true
     })
     .filter((tool) => matchesQuery([tool.name, tool.description ?? ""], query))
-    .sort((left, right) => Number(selected.has(right.name)) - Number(selected.has(left.name)) || left.name.localeCompare(right.name))
+    .sort((left, right) => left.name.localeCompare(right.name))
 }
 
 function buildServiceGroups(services: McpServiceSummary[], bindingMap: Map<string, McpToolBinding>) {
