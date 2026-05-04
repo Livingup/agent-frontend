@@ -48,10 +48,16 @@ type BindingJsonTemplate = { id: string; field: BindingJsonTemplateField; apiFor
 
 const BINDING_JSON_TEMPLATES: BindingJsonTemplate[] = [
   { id: "openai_chat_completions_tool_required", field: "tool_choice", apiFormat: "openai_chat_completions", label: "OpenAI Chat Completions · 必须调用工具", value: jsonTemplate({ tool_choice: "required" }) },
+  { id: "deepseek_v4_tool_required", field: "tool_choice", apiFormat: "openai_chat_completions", label: "DeepSeek V4 · 必须调用工具", value: jsonTemplate({ tool_choice: "required" }) },
+  { id: "kimi_k25_k26_tool_auto", field: "tool_choice", apiFormat: "openai_chat_completions", label: "Kimi K2.5/K2.6 · 自动工具选择（思考兼容）", value: jsonTemplate({ tool_choice: "auto" }) },
+  { id: "glm_51_tool_auto", field: "tool_choice", apiFormat: "openai_chat_completions", label: "GLM 5.1 · 自动工具选择", value: jsonTemplate({ tool_choice: "auto" }) },
   { id: "openai_responses_tool_required", field: "tool_choice", apiFormat: "openai_responses", label: "OpenAI Responses · 必须调用工具", value: jsonTemplate({ tool_choice: "required" }) },
   { id: "anthropic_messages_tool_auto", field: "tool_choice", apiFormat: "anthropic_messages", label: "Anthropic Messages · 自动工具选择（思考兼容）", value: jsonTemplate({ tool_choice: { type: "auto" } }) },
   { id: "gemini_generate_content_tool_any", field: "tool_choice", apiFormat: "gemini_generate_content", label: "Gemini generateContent · 必须调用工具", value: jsonTemplate({ toolConfig: { functionCallingConfig: { mode: "ANY" } } }) },
   { id: "openai_chat_completions_thinking_max", field: "thinking", apiFormat: "openai_chat_completions", label: "OpenAI Chat Completions · 开启最大思考", value: jsonTemplate({ reasoning_effort: "xhigh" }) },
+  { id: "deepseek_v4_thinking_max", field: "thinking", apiFormat: "openai_chat_completions", label: "DeepSeek V4 · 开启最大思考", value: jsonTemplate({ thinking: { type: "enabled" }, reasoning_effort: "max" }) },
+  { id: "kimi_k25_k26_thinking_enabled", field: "thinking", apiFormat: "openai_chat_completions", label: "Kimi K2.5/K2.6 · 开启思考", value: jsonTemplate({ thinking: { type: "enabled" } }) },
+  { id: "glm_51_thinking_enabled", field: "thinking", apiFormat: "openai_chat_completions", label: "GLM 5.1 · 开启思考", value: jsonTemplate({ thinking: { type: "enabled", clear_thinking: false } }) },
   { id: "openai_responses_thinking_max", field: "thinking", apiFormat: "openai_responses", label: "OpenAI Responses · 开启最大思考", value: jsonTemplate({ reasoning: { effort: "xhigh", summary: "auto" } }) },
   { id: "anthropic_messages_thinking_max", field: "thinking", apiFormat: "anthropic_messages", label: "Anthropic Messages · 开启最大思考", value: jsonTemplate({ thinking: { type: "adaptive" }, output_config: { effort: "max" } }) },
   { id: "gemini_generate_content_thinking_max", field: "thinking", apiFormat: "gemini_generate_content", label: "Gemini generateContent · 开启最大思考", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingLevel: "high" } } }) },
