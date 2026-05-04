@@ -238,8 +238,8 @@ function ModelTable({ models, onEdit, onDelete }: { models: LlmModelMetadata[]; 
               <th className="border-l border-white/10 px-4 py-2 font-medium">最大上下文</th>
               <th className="px-4 py-2 font-medium">最大输出</th>
               <th className="px-4 py-2 font-medium">压缩阈值</th>
-              <th className="border-l border-white/10 px-4 py-2 font-medium">文本</th>
-              <th className="px-4 py-2 font-medium">图片</th>
+              <th className="border-l border-white/10 px-4 py-2 font-medium">text</th>
+              <th className="px-4 py-2 font-medium">image</th>
               <th className="px-4 py-2 font-medium">pdf</th>
             </tr>
           </thead>
