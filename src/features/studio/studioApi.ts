@@ -1,18 +1,32 @@
 import { requestJson } from "@/shared/api/httpClient"
 
+export type SystemPromptSegment = {
+  text?: string
+  template_id?: string
+}
+
+export type McpToolBinding = {
+  service_id: string
+  tool_ids: string[]
+}
+
 export type AgentDefinition = {
   agent_id: string
   name: string | null
   description: string | null
   group: string
-  system_prompt: Array<Record<string, string>>
+  system_prompt: SystemPromptSegment[]
   tool_ids: string[]
-  mcp_tools: Array<Record<string, unknown>>
+  mcp_tools: McpToolBinding[]
   skill_ids: string[]
   available_sub_agent_ids: string[]
   builtin_background_agent: boolean
   disabled: boolean
 }
+
+export type AgentDefinitionCreateBody = AgentDefinition
+
+export type AgentDefinitionUpdateBody = Omit<AgentDefinition, "agent_id">
 
 export type SkillInfo = {
   skill_id: string
@@ -54,6 +68,30 @@ export type ToolSummary = {
 
 export function listAgents() {
   return requestJson<AgentDefinition[]>("/api/agents")
+}
+
+export function getAgentDefinition(agentId: string) {
+  return requestJson<AgentDefinition>(`/api/agents/${encodeURIComponent(agentId)}`)
+}
+
+export function createAgentDefinition(body: AgentDefinitionCreateBody) {
+  return requestJson<AgentDefinition>("/api/agents", { method: "POST", body })
+}
+
+export function updateAgentDefinition(agentId: string, body: AgentDefinitionUpdateBody) {
+  return requestJson<AgentDefinition>(`/api/agents/${encodeURIComponent(agentId)}`, { method: "PUT", body })
+}
+
+export function deleteAgentDefinition(agentId: string) {
+  return requestJson<null>(`/api/agents/${encodeURIComponent(agentId)}`, { method: "DELETE" })
+}
+
+export function enableAgentDefinition(agentId: string) {
+  return requestJson<AgentDefinition>(`/api/agents/${encodeURIComponent(agentId)}/enable`, { method: "POST" })
+}
+
+export function disableAgentDefinition(agentId: string) {
+  return requestJson<AgentDefinition>(`/api/agents/${encodeURIComponent(agentId)}/disable`, { method: "POST" })
 }
 
 export function listSkills() {
