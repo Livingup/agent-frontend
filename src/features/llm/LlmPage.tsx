@@ -47,22 +47,14 @@ type BindingJsonTemplateField = "tool_choice" | "thinking"
 type BindingJsonTemplate = { id: string; field: BindingJsonTemplateField; apiFormat: string; label: string; value: string }
 
 const BINDING_JSON_TEMPLATES: BindingJsonTemplate[] = [
-  { id: "openai_chat_completions_tool_auto", field: "tool_choice", apiFormat: "openai_chat_completions", label: "OpenAI Chat Completions · 自动", value: jsonTemplate({ tool_choice: "auto" }) },
   { id: "openai_chat_completions_tool_required", field: "tool_choice", apiFormat: "openai_chat_completions", label: "OpenAI Chat Completions · 必须调用工具", value: jsonTemplate({ tool_choice: "required" }) },
-  { id: "openai_chat_completions_tool_none", field: "tool_choice", apiFormat: "openai_chat_completions", label: "OpenAI Chat Completions · 不调用工具", value: jsonTemplate({ tool_choice: "none" }) },
-  { id: "openai_responses_tool_auto", field: "tool_choice", apiFormat: "openai_responses", label: "OpenAI Responses · 自动", value: jsonTemplate({ tool_choice: "auto" }) },
   { id: "openai_responses_tool_required", field: "tool_choice", apiFormat: "openai_responses", label: "OpenAI Responses · 必须调用工具", value: jsonTemplate({ tool_choice: "required" }) },
-  { id: "openai_responses_tool_none", field: "tool_choice", apiFormat: "openai_responses", label: "OpenAI Responses · 不调用工具", value: jsonTemplate({ tool_choice: "none" }) },
-  { id: "anthropic_messages_tool_auto", field: "tool_choice", apiFormat: "anthropic_messages", label: "Anthropic Messages · 自动", value: jsonTemplate({ tool_choice: { type: "auto" } }) },
-  { id: "anthropic_messages_tool_any", field: "tool_choice", apiFormat: "anthropic_messages", label: "Anthropic Messages · 必须调用任意工具", value: jsonTemplate({ tool_choice: { type: "any" } }) },
-  { id: "gemini_generate_content_tool_auto", field: "tool_choice", apiFormat: "gemini_generate_content", label: "Gemini generateContent · 自动", value: jsonTemplate({ toolConfig: { functionCallingConfig: { mode: "AUTO" } } }) },
+  { id: "anthropic_messages_tool_auto", field: "tool_choice", apiFormat: "anthropic_messages", label: "Anthropic Messages · 自动工具选择（思考兼容）", value: jsonTemplate({ tool_choice: { type: "auto" } }) },
   { id: "gemini_generate_content_tool_any", field: "tool_choice", apiFormat: "gemini_generate_content", label: "Gemini generateContent · 必须调用工具", value: jsonTemplate({ toolConfig: { functionCallingConfig: { mode: "ANY" } } }) },
-  { id: "gemini_generate_content_tool_none", field: "tool_choice", apiFormat: "gemini_generate_content", label: "Gemini generateContent · 不调用工具", value: jsonTemplate({ toolConfig: { functionCallingConfig: { mode: "NONE" } } }) },
-  { id: "openai_chat_completions_thinking_medium", field: "thinking", apiFormat: "openai_chat_completions", label: "OpenAI Chat Completions · 中等推理", value: jsonTemplate({ reasoning_effort: "medium" }) },
-  { id: "openai_responses_thinking_medium", field: "thinking", apiFormat: "openai_responses", label: "OpenAI Responses · 中等推理", value: jsonTemplate({ reasoning: { effort: "medium", summary: "auto" } }) },
-  { id: "anthropic_messages_thinking_enabled", field: "thinking", apiFormat: "anthropic_messages", label: "Anthropic Messages · 开启思考", value: jsonTemplate({ thinking: { type: "enabled", budget_tokens: 1024 } }) },
-  { id: "gemini_generate_content_thinking_auto", field: "thinking", apiFormat: "gemini_generate_content", label: "Gemini generateContent · 自动思考", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingBudget: -1 } } }) },
-  { id: "gemini_generate_content_thinking_disabled", field: "thinking", apiFormat: "gemini_generate_content", label: "Gemini generateContent · 关闭思考", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingBudget: 0 } } }) },
+  { id: "openai_chat_completions_thinking_max", field: "thinking", apiFormat: "openai_chat_completions", label: "OpenAI Chat Completions · 开启最大思考", value: jsonTemplate({ reasoning_effort: "high" }) },
+  { id: "openai_responses_thinking_max", field: "thinking", apiFormat: "openai_responses", label: "OpenAI Responses · 开启最大思考", value: jsonTemplate({ reasoning: { effort: "high", summary: "auto" } }) },
+  { id: "anthropic_messages_thinking_max", field: "thinking", apiFormat: "anthropic_messages", label: "Anthropic Messages · 开启最大思考", value: jsonTemplate({ thinking: { type: "enabled", budget_tokens: 32000 } }) },
+  { id: "gemini_generate_content_thinking_max", field: "thinking", apiFormat: "gemini_generate_content", label: "Gemini generateContent · 开启最大思考", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingBudget: -1 } } }) },
 ]
 
 export function LlmPage({ resource }: { resource: ActiveResource }) {
@@ -704,6 +696,7 @@ function MultilineField({ label, value, onChange, minRows = 2, required, error }
 
 function JsonTemplateField({ field, apiFormat, label, value, onChange, required, error }: { field: BindingJsonTemplateField; apiFormat: string; label: string; value: string; onChange: (value: string) => void; required?: boolean; error?: string }) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const [open, setOpen] = useState(false)
   const hasError = Boolean(error)
   const templates = getJsonTemplates(field, apiFormat)
 
@@ -716,23 +709,39 @@ function JsonTemplateField({ field, apiFormat, label, value, onChange, required,
 
   return (
     <div className="block">
-      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-        <FieldLabel label={label} required={required} />
-        <select
-          value=""
-          onChange={(event) => {
-            const template = templates.find((item) => item.id === event.target.value)
-            if (template) onChange(template.value)
-          }}
-          className="rounded border border-white/10 bg-white/5 px-2 py-1 font-mono text-[11px] text-slate-300 outline-none hover:border-white/20 focus:border-white/25"
-        >
-          <option value="">套用模板...</option>
-          {templates.map((template) => (
-            <option key={template.id} value={template.id}>
-              {template.label}
-            </option>
-          ))}
-        </select>
+      <div
+        className="mb-1.5 flex flex-wrap items-center gap-2"
+        onBlur={(event) => {
+          const nextTarget = event.relatedTarget as Node | null
+          if (!nextTarget || !event.currentTarget.contains(nextTarget)) setOpen(false)
+        }}
+      >
+        <span className="text-xs text-slate-500">
+          {label}
+          {required && <span className="ml-1 text-red-300">*</span>}
+        </span>
+        <div className="relative">
+          <button type="button" onClick={() => setOpen((next) => !next)} className="rounded border border-white/10 bg-white/5 px-2 py-1 font-mono text-[11px] text-slate-300 outline-none hover:border-white/20 hover:text-slate-100 focus:border-white/25" aria-expanded={open}>
+            套用模板...
+          </button>
+          {open && (
+            <div className="absolute left-0 z-50 mt-1 max-h-64 min-w-[280px] overflow-auto rounded-lg border border-white/10 bg-slate-950 p-1 shadow-2xl shadow-black/60">
+              {templates.map((template) => (
+                <button
+                  key={template.id}
+                  type="button"
+                  onClick={() => {
+                    onChange(template.value)
+                    setOpen(false)
+                  }}
+                  className="block w-full rounded px-3 py-2 text-left font-mono text-xs text-slate-200 hover:bg-white/10 hover:text-white"
+                >
+                  {template.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
       <textarea ref={textareaRef} value={value} onChange={(event) => onChange(event.target.value)} rows={2} aria-invalid={hasError || undefined} className={`${inputClass(true, hasError)} resize-y overflow-hidden leading-5`} />
       {hasError && <div className="mt-1 text-xs text-red-300">{error}</div>}
