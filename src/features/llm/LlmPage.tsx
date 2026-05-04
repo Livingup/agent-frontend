@@ -43,6 +43,27 @@ const DEFAULT_RETRY: LlmRetryPolicy = {
 
 const INPUT_MODALITY_LABELS: Record<string, string> = { text: "文本", image: "图片", pdf: "pdf" }
 const INPUT_MODALITY_ORDER = ["text", "image", "pdf"]
+type BindingJsonTemplateField = "tool_choice" | "thinking"
+type BindingJsonTemplate = { id: string; field: BindingJsonTemplateField; apiFormat: string; label: string; value: string }
+
+const BINDING_JSON_TEMPLATES: BindingJsonTemplate[] = [
+  { id: "openai_chat_completions_tool_auto", field: "tool_choice", apiFormat: "openai_chat_completions", label: "OpenAI Chat Completions · 自动", value: jsonTemplate({ tool_choice: "auto" }) },
+  { id: "openai_chat_completions_tool_required", field: "tool_choice", apiFormat: "openai_chat_completions", label: "OpenAI Chat Completions · 必须调用工具", value: jsonTemplate({ tool_choice: "required" }) },
+  { id: "openai_chat_completions_tool_none", field: "tool_choice", apiFormat: "openai_chat_completions", label: "OpenAI Chat Completions · 不调用工具", value: jsonTemplate({ tool_choice: "none" }) },
+  { id: "openai_responses_tool_auto", field: "tool_choice", apiFormat: "openai_responses", label: "OpenAI Responses · 自动", value: jsonTemplate({ tool_choice: "auto" }) },
+  { id: "openai_responses_tool_required", field: "tool_choice", apiFormat: "openai_responses", label: "OpenAI Responses · 必须调用工具", value: jsonTemplate({ tool_choice: "required" }) },
+  { id: "openai_responses_tool_none", field: "tool_choice", apiFormat: "openai_responses", label: "OpenAI Responses · 不调用工具", value: jsonTemplate({ tool_choice: "none" }) },
+  { id: "anthropic_messages_tool_auto", field: "tool_choice", apiFormat: "anthropic_messages", label: "Anthropic Messages · 自动", value: jsonTemplate({ tool_choice: { type: "auto" } }) },
+  { id: "anthropic_messages_tool_any", field: "tool_choice", apiFormat: "anthropic_messages", label: "Anthropic Messages · 必须调用任意工具", value: jsonTemplate({ tool_choice: { type: "any" } }) },
+  { id: "gemini_generate_content_tool_auto", field: "tool_choice", apiFormat: "gemini_generate_content", label: "Gemini generateContent · 自动", value: jsonTemplate({ toolConfig: { functionCallingConfig: { mode: "AUTO" } } }) },
+  { id: "gemini_generate_content_tool_any", field: "tool_choice", apiFormat: "gemini_generate_content", label: "Gemini generateContent · 必须调用工具", value: jsonTemplate({ toolConfig: { functionCallingConfig: { mode: "ANY" } } }) },
+  { id: "gemini_generate_content_tool_none", field: "tool_choice", apiFormat: "gemini_generate_content", label: "Gemini generateContent · 不调用工具", value: jsonTemplate({ toolConfig: { functionCallingConfig: { mode: "NONE" } } }) },
+  { id: "openai_chat_completions_thinking_medium", field: "thinking", apiFormat: "openai_chat_completions", label: "OpenAI Chat Completions · 中等推理", value: jsonTemplate({ reasoning_effort: "medium" }) },
+  { id: "openai_responses_thinking_medium", field: "thinking", apiFormat: "openai_responses", label: "OpenAI Responses · 中等推理", value: jsonTemplate({ reasoning: { effort: "medium", summary: "auto" } }) },
+  { id: "anthropic_messages_thinking_enabled", field: "thinking", apiFormat: "anthropic_messages", label: "Anthropic Messages · 开启思考", value: jsonTemplate({ thinking: { type: "enabled", budget_tokens: 1024 } }) },
+  { id: "gemini_generate_content_thinking_auto", field: "thinking", apiFormat: "gemini_generate_content", label: "Gemini generateContent · 自动思考", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingBudget: -1 } } }) },
+  { id: "gemini_generate_content_thinking_disabled", field: "thinking", apiFormat: "gemini_generate_content", label: "Gemini generateContent · 关闭思考", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingBudget: 0 } } }) },
+]
 
 export function LlmPage({ resource }: { resource: ActiveResource }) {
   const qc = useQueryClient()
@@ -549,8 +570,8 @@ function BindingEditor({ rows, models, modelById, apiFormats, onChange }: { rows
                 </div>
                 <TextField label="专属 Base URL（不填则使用服务商的 base url）" value={selectedRow.api_base_url ?? ""} onChange={(value) => patchSelected({ api_base_url: value || null })} mono />
                 <div className="grid grid-cols-1 gap-3">
-                  <MultilineField label="Tool Choice JSON" value={selectedRow.tool_choice ?? ""} onChange={(value) => patchSelected({ tool_choice: value || null })} required error={selectedToolChoiceError} />
-                  <MultilineField label="Thinking JSON" value={selectedRow.thinking ?? ""} onChange={(value) => patchSelected({ thinking: value || null })} required error={selectedThinkingError} />
+                  <JsonTemplateField field="tool_choice" apiFormat={selectedRow.api_format} label="Tool Choice JSON" value={selectedRow.tool_choice ?? ""} onChange={(value) => patchSelected({ tool_choice: value || null })} required error={selectedToolChoiceError} />
+                  <JsonTemplateField field="thinking" apiFormat={selectedRow.api_format} label="Thinking JSON" value={selectedRow.thinking ?? ""} onChange={(value) => patchSelected({ thinking: value || null })} required error={selectedThinkingError} />
                   <MultilineField label="自定义请求参数（用于兼容非标准参数）" value={selectedRow.custom_request_params ?? ""} onChange={(value) => patchSelected({ custom_request_params: value || null })} />
                 </div>
                 <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -681,6 +702,44 @@ function MultilineField({ label, value, onChange, minRows = 2, required, error }
   )
 }
 
+function JsonTemplateField({ field, apiFormat, label, value, onChange, required, error }: { field: BindingJsonTemplateField; apiFormat: string; label: string; value: string; onChange: (value: string) => void; required?: boolean; error?: string }) {
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const hasError = Boolean(error)
+  const templates = getJsonTemplates(field, apiFormat)
+
+  useEffect(() => {
+    const textarea = textareaRef.current
+    if (!textarea) return
+    textarea.style.height = "auto"
+    textarea.style.height = `${textarea.scrollHeight}px`
+  }, [value])
+
+  return (
+    <div className="block">
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+        <FieldLabel label={label} required={required} />
+        <select
+          value=""
+          onChange={(event) => {
+            const template = templates.find((item) => item.id === event.target.value)
+            if (template) onChange(template.value)
+          }}
+          className="rounded border border-white/10 bg-white/5 px-2 py-1 font-mono text-[11px] text-slate-300 outline-none hover:border-white/20 focus:border-white/25"
+        >
+          <option value="">套用模板...</option>
+          {templates.map((template) => (
+            <option key={template.id} value={template.id}>
+              {template.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <textarea ref={textareaRef} value={value} onChange={(event) => onChange(event.target.value)} rows={2} aria-invalid={hasError || undefined} className={`${inputClass(true, hasError)} resize-y overflow-hidden leading-5`} />
+      {hasError && <div className="mt-1 text-xs text-red-300">{error}</div>}
+    </div>
+  )
+}
+
 function NumberField({ label, value, onChange, optional }: { label: string; value: number | ""; onChange: (value: number | "") => void; optional?: boolean }) {
   return (
     <label className="block">
@@ -797,6 +856,15 @@ function rowsToObject(rows: KeyValueRow[]) {
 
 function normalizeApiKeys(rows: ApiKeyRow[]) {
   return rows.filter((row) => row.key.trim()).map(({ key, name }) => ({ key: key.trim(), name: name?.trim() || null }))
+}
+
+function jsonTemplate(value: unknown) {
+  return JSON.stringify(value, null, 2)
+}
+
+function getJsonTemplates(field: BindingJsonTemplateField, apiFormat: string) {
+  const templates = BINDING_JSON_TEMPLATES.filter((template) => template.field === field)
+  return [...templates.filter((template) => template.apiFormat === apiFormat), ...templates.filter((template) => template.apiFormat !== apiFormat)]
 }
 
 function parseRetryableStatusCodes(value: string) {
