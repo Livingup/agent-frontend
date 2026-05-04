@@ -76,7 +76,6 @@ const SERVICE_DOMAINS: ServiceDomainDefinition[] = [
         fields: [
           { path: ["file_resource_batch_limit"], label: "单次批量处理上限", hint: "限制一次请求最多处理多少个文件资源，避免批量上传或处理过载。", kind: "number" },
           { path: ["local_resource_storage_root_path"], label: "本地热存储根目录", hint: "文件先落到本机的缓存/热存储目录，便于服务本地读取和兜底访问。", kind: "path" },
-          { path: ["file_resource_public_base_url"], label: "文件资源公共访问前缀", hint: "前端或外部调用方访问文件资源时使用的 HTTP URL 前缀。", kind: "url" },
           { path: ["object_storage_gateway_provider"], label: "对象存储网关实现", hint: "选择当前使用哪一种对象存储后端，例如 memory 或 aliyun_oss。", kind: "provider" },
         ],
         nestedGroups: [
@@ -89,7 +88,7 @@ const SERVICE_DOMAINS: ServiceDomainDefinition[] = [
               { path: ["object_storage_endpoint"], label: "对象存储 Endpoint", hint: "对象存储 API 的服务地址，SDK 连接云存储时使用。", kind: "url" },
               { path: ["object_storage_region"], label: "对象存储区域", hint: "Bucket 所在地域，用于对象存储请求路由和区域约束。" },
               { path: ["object_storage_bucket_name"], label: "Bucket 名称", hint: "文件资源最终写入的对象存储桶。" },
-              { path: ["object_storage_public_base_url"], label: "对象公共访问地址", hint: "对象上传后生成可访问 URL 时使用的公网前缀。", kind: "url" },
+              { path: ["object_storage_public_base_url"], label: "资源公共访问前缀", hint: "文件上传到对象存储后返回给前端或模型访问的 URL 前缀；它不是服务监听地址，而是访问已上传资源时使用的外部地址。", kind: "url" },
               { path: ["object_storage_object_key_prefix"], label: "对象 Key 前缀", hint: "桶内的业务隔离目录，所有文件资源对象键都会放在此前缀下。", kind: "path" },
               { path: ["object_storage_access_key_id"], label: "AccessKey ID 来源", hint: "对象存储访问身份，从环境变量读取；页面只展示脱敏或变量名。", kind: "secret" },
               { path: ["object_storage_access_key_secret"], label: "AccessKey Secret 来源", hint: "对象存储访问密钥，从环境变量读取；页面只展示脱敏或变量名。", kind: "secret" },
