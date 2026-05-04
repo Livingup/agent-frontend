@@ -26,6 +26,7 @@ import {
 } from "@/features/studio/studioApi"
 import { PromptSegmentsEditor, type PromptDraft } from "@/features/agents/components/PromptSegmentsEditor"
 import { SystemPromptPreviewDrawer } from "@/features/agents/components/SystemPromptPreviewDrawer"
+import { SelectedToolsPanel, ToolLibraryPanel } from "@/features/agents/components/ToolSelectionPanels"
 import { Badge } from "@/shared/components/Badge"
 import {
   AdaptiveResourceLayout,
@@ -609,18 +610,7 @@ function AgentEditorMainPanel({
   if (activePanel === "basic") return <BasicInfoEditor isCreate={isCreate} form={form} patch={patch} />
   if (activePanel === "prompt") return <PromptSegmentsEditor value={form.system_prompt} snippets={promptSnippets} onChange={(system_prompt) => patch({ system_prompt })} />
   if (activePanel === "tools") {
-    return (
-      <SelectedResourceList
-        emptyText="未授权本地工具"
-        ids={form.tool_ids}
-        items={tools}
-        getId={(tool) => tool.tool_name}
-        getTitle={(tool) => tool.tool_name}
-        getMeta={(tool) => `${tool.group} · ${tool.category}${tool.always_enabled ? " · always" : ""}`}
-        getDescription={(tool) => tool.description}
-        onRemove={(toolId) => patch({ tool_ids: form.tool_ids.filter((id) => id !== toolId) })}
-      />
-    )
+    return <SelectedToolsPanel selectedToolIds={form.tool_ids} tools={tools} onChange={(tool_ids) => patch({ tool_ids })} />
   }
   if (activePanel === "mcp") return <McpBindingsEditor bindings={form.mcp_tools} services={mcpServices} onChange={(mcp_tools) => patch({ mcp_tools })} />
   if (activePanel === "skills") {
@@ -707,18 +697,7 @@ function AgentEditorResourcePanel({
     )
   }
   if (activePanel === "tools") {
-    return (
-      <ResourceLibraryList
-        title="本地工具库"
-        items={tools}
-        selectedIds={form.tool_ids}
-        getId={(tool) => tool.tool_name}
-        getTitle={(tool) => tool.tool_name}
-        getMeta={(tool) => `${tool.group} · ${tool.category}`}
-        getDescription={(tool) => tool.description}
-        onToggle={(toolId) => patch({ tool_ids: toggleId(form.tool_ids, toolId) })}
-      />
-    )
+    return <ToolLibraryPanel tools={tools} selectedToolIds={form.tool_ids} onChange={(tool_ids) => patch({ tool_ids })} />
   }
   if (activePanel === "mcp") {
     return (
