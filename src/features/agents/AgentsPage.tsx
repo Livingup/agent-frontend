@@ -906,10 +906,12 @@ function ResourceGroupSection({ name, totalCount, selectedCount, onSelectAll, ch
   const allSelected = totalCount > 0 && selectedCount >= totalCount
   return (
     <section className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2 rounded border border-white/10 bg-white/[0.03] px-2.5 py-1.5">
+      <div className="flex items-center gap-2 px-1 py-1">
+        <span className="h-3 w-0.5 shrink-0 rounded-full bg-blue-400/50" />
         <div className="min-w-0 truncate text-[11px] font-medium text-slate-400">
           {name} <span className="font-mono text-slate-600">{selectedCount}/{totalCount}</span>
         </div>
+        <div className="h-px min-w-4 flex-1 bg-white/10" />
         <button
           type="button"
           onClick={onSelectAll}
@@ -919,7 +921,7 @@ function ResourceGroupSection({ name, totalCount, selectedCount, onSelectAll, ch
           {allSelected ? "已全选" : "全选"}
         </button>
       </div>
-      <div className="space-y-1.5">{children}</div>
+      <div className="ml-1.5 space-y-1.5 border-l border-white/10 pl-3">{children}</div>
     </section>
   )
 }
