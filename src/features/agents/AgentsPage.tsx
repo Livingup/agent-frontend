@@ -904,14 +904,20 @@ function ResourceLibraryList<TItem>({
 
 function ResourceGroupSection({ name, totalCount, selectedCount, onSelectAll, children }: { name: string; totalCount: number; selectedCount: number; onSelectAll: () => void; children: ReactNode }) {
   const allSelected = totalCount > 0 && selectedCount >= totalCount
+  const [collapsed, setCollapsed] = useState(false)
   return (
     <section className="space-y-1.5">
       <div className="flex items-center gap-2 px-1 py-1">
-        <span className="h-3 w-0.5 shrink-0 rounded-full bg-blue-400/50" />
-        <div className="min-w-0 truncate text-[11px] font-medium text-slate-400">
-          {name} <span className="font-mono text-slate-600">{selectedCount}/{totalCount}</span>
-        </div>
-        <div className="h-px min-w-4 flex-1 bg-white/10" />
+        <button type="button" onClick={() => setCollapsed((value) => !value)} aria-expanded={!collapsed} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+          <svg viewBox="0 0 16 16" className={["h-3 w-3 shrink-0 text-slate-500 transition-transform", collapsed ? "-rotate-90" : "rotate-0"].join(" ")} fill="none" stroke="currentColor" strokeWidth="1.8">
+            <path d="M4 6l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <span className="h-3 w-0.5 shrink-0 rounded-full bg-blue-400/50" />
+          <span className="min-w-0 truncate text-[11px] font-medium text-slate-400">
+            {name} <span className="font-mono text-slate-600">{selectedCount}/{totalCount}</span>
+          </span>
+          <span className="h-px min-w-4 flex-1 bg-white/10" />
+        </button>
         <button
           type="button"
           onClick={onSelectAll}
@@ -921,7 +927,7 @@ function ResourceGroupSection({ name, totalCount, selectedCount, onSelectAll, ch
           {allSelected ? "已全选" : "全选"}
         </button>
       </div>
-      <div className="ml-1.5 space-y-1.5 border-l border-white/10 pl-3">{children}</div>
+      {!collapsed && <div className="ml-1.5 space-y-1.5 border-l border-white/10 pl-3">{children}</div>}
     </section>
   )
 }
