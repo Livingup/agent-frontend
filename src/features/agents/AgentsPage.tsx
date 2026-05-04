@@ -25,6 +25,7 @@ import {
   type ToolSummary,
 } from "@/features/studio/studioApi"
 import { PromptSegmentsEditor, type PromptDraft } from "@/features/agents/components/PromptSegmentsEditor"
+import { SystemPromptPreviewDrawer } from "@/features/agents/components/SystemPromptPreviewDrawer"
 import { Badge } from "@/shared/components/Badge"
 import {
   AdaptiveResourceLayout,
@@ -430,6 +431,7 @@ function AgentEditor({
   const [form, setForm] = useState<AgentFormState>(() => emptyAgentForm())
   const [errMsg, setErrMsg] = useState("")
   const [activePanel, setActivePanel] = useState<EditorPanelId>("basic")
+  const [promptPreviewOpen, setPromptPreviewOpen] = useState(false)
 
   useEffect(() => {
     if (mode === "edit" && existing) setForm(agentToForm(existing))
@@ -513,6 +515,11 @@ function AgentEditor({
               <div>
                 <h3 className="text-sm font-semibold text-slate-100">{activePanelInfo.label}</h3>
               </div>
+              {activePanel === "prompt" && (
+                <button type="button" onClick={() => setPromptPreviewOpen(true)} className="rounded bg-white/5 px-2.5 py-1 text-xs text-slate-300 hover:bg-white/10 hover:text-white">
+                  预览
+                </button>
+              )}
             </div>
             <AgentEditorMainPanel
               activePanel={activePanel}
@@ -538,6 +545,7 @@ function AgentEditor({
           />
         </div>
       </div>
+      {promptPreviewOpen && <SystemPromptPreviewDrawer segments={form.system_prompt} snippets={promptSnippets} onClose={() => setPromptPreviewOpen(false)} />}
     </form>
   )
 }
