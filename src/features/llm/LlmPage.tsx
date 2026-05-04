@@ -21,6 +21,7 @@ import {
 import {
   AdaptiveResourceLayout,
   DetailLayout,
+  FilterChips,
   GroupedCompactResourceList,
   ResourceCard,
   ResourceGrid,
@@ -51,14 +52,15 @@ const BINDING_JSON_TEMPLATES: BindingJsonTemplate[] = [
   { id: "openai_style_tool_auto", field: "tool_choice", apiFormats: ["openai_chat_completions", "openai_responses"], label: "OpenAI 风格 · 自动工具选择", value: jsonTemplate({ tool_choice: "auto" }), note: "适用于 OpenAI 兼容接口、Kimi K2.5/K2.6 思考模式、GLM 5.1；有工具时让模型自行决定是否调用。" },
   { id: "anthropic_messages_tool_auto", field: "tool_choice", apiFormats: ["anthropic_messages"], label: "Anthropic Messages · 自动工具选择", value: jsonTemplate({ tool_choice: { type: "auto" } }), note: "Claude extended thinking 只兼容 auto 或 none，不兼容 any / 指定 tool 的强制工具调用。" },
   { id: "gemini_generate_content_tool_any", field: "tool_choice", apiFormats: ["gemini_generate_content"], label: "Gemini generateContent · 必须调用工具", value: jsonTemplate({ toolConfig: { functionCallingConfig: { mode: "ANY" } } }), note: "Gemini 的工具选择放在 toolConfig.functionCallingConfig.mode，ANY 表示必须调用函数。" },
-  { id: "openai_chat_completions_thinking_max", field: "thinking", apiFormats: ["openai_chat_completions"], label: "OpenAI Chat Completions · 最大 reasoning effort", value: jsonTemplate({ reasoning_effort: "xhigh" }), note: "xhigh 是支持模型的最高 effort 档之一；具体可用值取决于模型。" },
-  { id: "deepseek_v4_thinking_max", field: "thinking", apiFormats: ["openai_chat_completions"], label: "DeepSeek V4 · 最大推理思考", value: jsonTemplate({ thinking: { type: "enabled" }, reasoning_effort: "max" }), note: "DeepSeek V4 使用 thinking.type 开关，reasoning_effort 支持 high / max；xhigh 会映射到 max。" },
-  { id: "openai_compatible_thinking_enabled", field: "thinking", apiFormats: ["openai_chat_completions"], label: "OpenAI 兼容 · 开启思考", value: jsonTemplate({ thinking: { type: "enabled" } }), note: "适用于 Kimi K2.5/K2.6；GLM 5.1 也支持。Kimi 开启思考时 tool_choice 只能 auto 或 none。" },
-  { id: "glm_51_preserved_thinking", field: "thinking", apiFormats: ["openai_chat_completions"], label: "GLM 5.1 · 开启保留思考", value: jsonTemplate({ thinking: { type: "enabled", clear_thinking: false } }), note: "clear_thinking:false 会保留历史 reasoning_content，用于 preserved / interleaved thinking 的多轮工具调用。" },
-  { id: "openai_responses_thinking_max", field: "thinking", apiFormats: ["openai_responses"], label: "OpenAI Responses · 开启最大思考", value: jsonTemplate({ reasoning: { effort: "xhigh", summary: "auto" } }), note: "Responses API 的 reasoning 配置放在 reasoning 对象内，summary:auto 会请求自动摘要。" },
-  { id: "anthropic_messages_thinking_max", field: "thinking", apiFormats: ["anthropic_messages"], label: "Anthropic Messages · 开启最大思考", value: jsonTemplate({ thinking: { type: "adaptive" }, output_config: { effort: "max" } }), note: "Claude 新模型推荐 adaptive thinking + output_config.effort:max；旧模型可能需要 enabled + budget_tokens。" },
-  { id: "gemini_25_thinking_dynamic", field: "thinking", apiFormats: ["gemini_generate_content"], label: "Gemini 2.5 generateContent · 开启动态思考", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingBudget: -1 } } }), note: "Gemini 2.5 不支持 thinkingLevel；thinkingBudget:-1 表示动态思考，不同 2.5 模型最大预算不同。" },
-  { id: "gemini_3_thinking_high", field: "thinking", apiFormats: ["gemini_generate_content"], label: "Gemini 3 generateContent · 开启最大思考", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingLevel: "high" } } }), note: "Gemini 3 起推荐 thinkingLevel，high 是最大思考层级。" },
+  { id: "openai_chat_completions_thinking_max", field: "thinking", apiFormats: ["openai_chat_completions"], label: "OpenAI Chat Completions · 开启最大推理", value: jsonTemplate({ reasoning_effort: "xhigh" }), note: "reasoning_effort 可取值依模型而定，官方列举包括 none / minimal / low / medium / high / xhigh；xhigh 是最高档。" },
+  { id: "deepseek_v4_thinking_max", field: "thinking", apiFormats: ["openai_chat_completions"], label: "DeepSeek V4 · 开启最大推理", value: jsonTemplate({ thinking: { type: "enabled" }, reasoning_effort: "max" }), note: "thinking.type 取值 enabled / disabled；reasoning_effort 取值 high / max，兼容 low/medium→high、xhigh→max；max 是最高档。" },
+  { id: "kimi_k25_k26_thinking_max", field: "thinking", apiFormats: ["openai_chat_completions"], label: "Kimi K2.5/K2.6 · 开启最大推理", value: jsonTemplate({ thinking: { type: "enabled" } }), note: "thinking.type 取值 enabled / disabled；官方未提供独立 max/effort/budget 档位，最大推理由模型默认思考策略和 max_tokens 共同决定；开启思考时 tool_choice 只能 auto 或 none。" },
+  { id: "glm_51_thinking_max", field: "thinking", apiFormats: ["openai_chat_completions"], label: "GLM 5.1 · 开启最大推理", value: jsonTemplate({ thinking: { type: "enabled", clear_thinking: false } }), note: "thinking.type 取值 enabled / disabled；clear_thinking 取值 true / false；官方未提供独立 max/effort 档位，clear_thinking:false 用于保留 reasoning_content 支持多轮工具推理。" },
+  { id: "openai_responses_thinking_max", field: "thinking", apiFormats: ["openai_responses"], label: "OpenAI Responses · 开启最大推理", value: jsonTemplate({ reasoning: { effort: "xhigh", summary: "auto" } }), note: "reasoning.effort 可取值依模型而定，官方列举包括 none / minimal / low / medium / high / xhigh；xhigh 是最高档。summary 可用 auto 请求自动摘要。" },
+  { id: "anthropic_messages_thinking_max", field: "thinking", apiFormats: ["anthropic_messages"], label: "Anthropic Messages · 开启最大推理", value: jsonTemplate({ thinking: { type: "adaptive" }, output_config: { effort: "max" } }), note: "thinking.type 新模型推荐 adaptive；output_config.effort 取值 low / medium / high / xhigh / max，max 是最高档；旧模型可能需要 enabled + budget_tokens。" },
+  { id: "gemini_25_pro_thinking_max", field: "thinking", apiFormats: ["gemini_generate_content"], label: "Gemini 2.5 Pro generateContent · 开启最大推理", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingBudget: 32768 } } }), note: "Gemini 2.5 不支持 thinkingLevel。2.5 Pro 的 thinkingBudget 范围是 128-32768，32768 是最高预算；-1 是动态思考，不是最大预算。" },
+  { id: "gemini_25_flash_thinking_max", field: "thinking", apiFormats: ["gemini_generate_content"], label: "Gemini 2.5 Flash/Lite generateContent · 开启最大推理", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingBudget: 24576 } } }), note: "Gemini 2.5 Flash / Flash Lite 等模型的 thinkingBudget 最高通常是 24576；Flash 范围 0-24576，Flash Lite 范围 512-24576；-1 是动态思考，不是最大预算。" },
+  { id: "gemini_3_thinking_high", field: "thinking", apiFormats: ["gemini_generate_content"], label: "Gemini 3 generateContent · 开启最大推理", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingLevel: "high" } } }), note: "Gemini 3 推荐 thinkingLevel，取值 minimal / low / medium / high；high 是最高思考层级。不要与 thinkingBudget 同时设置。" },
 ]
 
 export function LlmPage({ resource }: { resource: ActiveResource }) {
@@ -515,37 +517,25 @@ function BindingEditor({ rows, models, modelById, apiFormats, onChange }: { rows
   const selectedApiFormatError = selectedRow && !selectedRow.api_format.trim() ? "API 协议必填" : ""
   const selectedToolChoiceError = selectedRow && !selectedRow.tool_choice?.trim() ? "Tool Choice JSON 必填" : ""
   const selectedThinkingError = selectedRow && !selectedRow.thinking?.trim() ? "Thinking JSON 必填" : ""
+  const bindingOptions = rows.map((row) => ({ value: row.uiId, label: row.id || "未命名接入" }))
 
   return (
     <section className="rounded-lg border border-white/10 bg-white/[0.02] p-4">
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <div className="text-sm font-medium text-slate-200">模型接入列表</div>
-        <button type="button" onClick={addBinding} className="rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10">
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="shrink-0 text-sm font-medium text-slate-200">模型接入列表</div>
+        {bindingOptions.length > 0 && (
+          <div className="min-w-[12rem] flex-1">
+            <FilterChips options={bindingOptions} activeValue={selectedRow?.uiId ?? null} onChange={(value) => value && setSelectedUiId(value)} compact />
+          </div>
+        )}
+        <button type="button" onClick={addBinding} className="shrink-0 rounded-full px-3 py-1 text-xs text-blue-300 hover:bg-blue-500/10">
           新增接入
         </button>
       </div>
       {rows.length === 0 ? (
         <div className="rounded-lg border border-dashed border-white/10 p-4 text-xs text-slate-500">暂无模型接入项</div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-[240px_minmax(0,1fr)]">
-          <div className="space-y-2">
-            {rows.map((row) => {
-              const selected = row.uiId === selectedRow?.uiId
-              return (
-                <button
-                  key={row.uiId}
-                  type="button"
-                  onClick={() => setSelectedUiId(row.uiId)}
-                  className={[
-                    "block w-full rounded-lg border p-3 text-left transition",
-                    selected ? "border-blue-500/40 bg-blue-500/10" : "border-white/10 bg-white/[0.03] hover:border-white/20 hover:bg-white/[0.06]",
-                  ].join(" ")}
-                >
-                  <div className="truncate font-mono text-sm text-slate-100">{row.id || "未命名接入"}</div>
-                </button>
-              )
-            })}
-          </div>
+        <div>
           {selectedRow && (
             <div className="rounded-lg border border-white/10 bg-black/10 p-4">
               <div className="mb-4 flex items-start justify-between gap-3">
