@@ -1,11 +1,10 @@
-﻿import { useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 
 import { listMcpTools, type McpServiceSummary, type McpToolBinding, type McpToolSummary2 } from "@/features/studio/studioApi"
 import { matchesQuery } from "@/shared/components/ResourceManagement"
 
 type BindingFilter = "all" | "bound" | "unbound"
-type ConnectionFilter = "all" | "connected" | "unconnected"
 type ToolStatusFilter = "all" | "selected" | "unselected"
 
 export function McpBindingsWorkbench({
@@ -68,7 +67,6 @@ export function McpBindingsWorkbench({
               <div className="truncate text-xs font-medium text-slate-100">{service?.name || binding.service_id}</div>
               <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">
                 <span className="truncate font-mono">{binding.service_id}</span>
-                <StatusBadge service={service} />
               </div>
               <div className="mt-1 font-mono text-[11px] text-slate-600">已授权 {binding.tool_ids.length}</div>
             </button>
@@ -83,7 +81,6 @@ export function McpBindingsWorkbench({
               <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
                 <span className="font-mono">{activeBinding.service_id}</span>
                 {activeService && <McpBadge>{activeService.group}</McpBadge>}
-                <StatusBadge service={activeService} />
               </div>
             </div>
             <button type="button" onClick={() => removeBinding(activeBinding.service_id)} className="shrink-0 rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300">
@@ -114,7 +111,6 @@ export function McpServiceLibraryPanel({
 }) {
   const [query, setQuery] = useState("")
   const [bindingFilter, setBindingFilter] = useState<BindingFilter>("all")
-  const [connectionFilter, setConnectionFilter] = useState<ConnectionFilter>("all")
   const [activeGroup, setActiveGroup] = useState("__all")
   const bindingMap = useMemo(() => new Map(bindings.map((binding) => [binding.service_id, binding])), [bindings])
   const groups = useMemo(() => buildServiceGroups(services, bindingMap), [bindingMap, services])
@@ -129,14 +125,9 @@ export function McpServiceLibraryPanel({
           if (bindingFilter === "unbound") return !bound
           return true
         })
-        .filter((service) => {
-          if (connectionFilter === "connected") return service.connected
-          if (connectionFilter === "unconnected") return !service.connected
-          return true
-        })
-        .filter((service) => matchesQuery([service.name, service.service_id, service.group, service.description ?? "", service.connected ? "已连接 connected" : "未连接 disconnected"], query))
+        .filter((service) => matchesQuery([service.name, service.service_id, service.group, service.description ?? ""], query))
         .sort((left, right) => Number(bindingMap.has(right.service_id)) - Number(bindingMap.has(left.service_id)) || left.group.localeCompare(right.group) || left.name.localeCompare(right.name)),
-    [activeGroup, bindingFilter, bindingMap, connectionFilter, query, services],
+    [activeGroup, bindingFilter, bindingMap, query, services],
   )
 
   function selectService(serviceId: string) {
@@ -155,11 +146,6 @@ export function McpServiceLibraryPanel({
         <FilterButton active={bindingFilter === "all"} onClick={() => setBindingFilter("all")}>全部</FilterButton>
         <FilterButton active={bindingFilter === "unbound"} onClick={() => setBindingFilter("unbound")}>未绑定</FilterButton>
         <FilterButton active={bindingFilter === "bound"} onClick={() => setBindingFilter("bound")}>已绑定</FilterButton>
-      </div>
-      <div className="mt-2 grid grid-cols-3 gap-1 rounded bg-white/[0.03] p-1">
-        <FilterButton active={connectionFilter === "all"} onClick={() => setConnectionFilter("all")}>全部</FilterButton>
-        <FilterButton active={connectionFilter === "connected"} onClick={() => setConnectionFilter("connected")}>已连接</FilterButton>
-        <FilterButton active={connectionFilter === "unconnected"} onClick={() => setConnectionFilter("unconnected")}>未连接</FilterButton>
       </div>
       <div className="mt-3 flex flex-wrap gap-1.5">
         <GroupFilterChip active={activeGroup === "__all"} label="全部" count={services.length} selectedCount={knownBoundCount} onClick={() => setActiveGroup("__all")} />
@@ -188,7 +174,6 @@ export function McpServiceLibraryPanel({
                   <div className="truncate text-xs font-medium text-slate-100">{service.name}</div>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5">
                     <McpBadge>{service.group}</McpBadge>
-                    <StatusBadge service={service} />
                     {bound && <McpBadge>{`已授权 ${binding?.tool_ids.length ?? 0}`}</McpBadge>}
                   </div>
                 </div>
@@ -220,7 +205,7 @@ function McpToolPermissionPanel({ binding, service, onChange }: { binding: McpTo
   const filtered = useMemo(() => filterMcpTools(tools, selected, query, statusFilter), [query, selected, statusFilter, tools])
 
   if (!service?.connected || toolsQuery.isError || tools.length === 0) {
-    return <ManualMcpToolIdsField service={service} value={binding.tool_ids} onChange={onChange} />
+    return <ManualMcpToolIdsField value={binding.tool_ids} onChange={onChange} />
   }
 
   function toggleTool(toolName: string) {
@@ -287,7 +272,7 @@ function McpToolPermissionPanel({ binding, service, onChange }: { binding: McpTo
   )
 }
 
-function ManualMcpToolIdsField({ service, value, onChange }: { service?: McpServiceSummary; value: string[]; onChange: (value: string[]) => void }) {
+function ManualMcpToolIdsField({ value, onChange }: { value: string[]; onChange: (value: string[]) => void }) {
   const [text, setText] = useState(value.join(", "))
 
   useEffect(() => {
@@ -297,7 +282,7 @@ function ManualMcpToolIdsField({ service, value, onChange }: { service?: McpServ
   return (
     <div className="space-y-2">
       <div className="rounded border border-amber-400/20 bg-amber-500/5 px-3 py-2 text-xs text-amber-200">
-        {service?.connected ? "当前服务暂未返回可选工具列表，请手动填写允许的 Tool IDs。" : "当前服务未连接，先保留手动 Tool IDs 配置。"}
+        暂时无法读取可选工具列表，请手动填写允许的 Tool IDs。
       </div>
       <textarea
         value={text}
@@ -333,13 +318,6 @@ function buildServiceGroups(services: McpServiceSummary[], bindingMap: Map<strin
     groupMap.set(service.group, current)
   })
   return Array.from(groupMap.values()).sort((left, right) => right.boundCount - left.boundCount || left.name.localeCompare(right.name))
-}
-
-function StatusBadge({ service }: { service?: McpServiceSummary }) {
-  if (!service) return <McpBadge tone="warning">未在库中</McpBadge>
-  if (!service.enabled) return <McpBadge tone="warning">已禁用</McpBadge>
-  if (service.connected) return <McpBadge tone="success">已连接</McpBadge>
-  return <McpBadge tone="warning">未连接</McpBadge>
 }
 
 function FilterButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: string }) {

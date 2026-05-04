@@ -79,10 +79,10 @@ export function AgentsPage() {
   const groupOptions = useMemo(() => filterOptionsFromCounts(countBy(agents, (agent) => agent.group), agents.length), [agents])
   const stateOptions = useMemo(
     () => [
-      { value: "__all", label: "È«²¿×´Ì¬", count: agents.length },
-      { value: "enabled", label: "ÆôÓÃ", count: agents.filter((agent) => !agent.disabled).length },
-      { value: "disabled", label: "½ûÓÃ", count: agents.filter((agent) => agent.disabled).length },
-      { value: "builtin", label: "ÏµÍ³ÄÚÖÃ", count: agents.filter((agent) => agent.builtin_background_agent).length },
+      { value: "__all", label: "å…¨éƒ¨çŠ¶æ€", count: agents.length },
+      { value: "enabled", label: "å¯ç”¨", count: agents.filter((agent) => !agent.disabled).length },
+      { value: "disabled", label: "ç¦ç”¨", count: agents.filter((agent) => agent.disabled).length },
+      { value: "builtin", label: "ç³»ç»Ÿå†…ç½®", count: agents.filter((agent) => agent.builtin_background_agent).length },
     ],
     [agents],
   )
@@ -100,8 +100,8 @@ export function AgentsPage() {
             agent.name,
             agent.description,
             agent.group,
-            agent.disabled ? "½ûÓÃ disabled" : "ÆôÓÃ enabled",
-            agent.builtin_background_agent ? "ÏµÍ³ÄÚÖÃ builtin" : "",
+            agent.disabled ? "ç¦ç”¨ disabled" : "å¯ç”¨ enabled",
+            agent.builtin_background_agent ? "ç³»ç»Ÿå†…ç½® builtin" : "",
             agent.tool_ids.join(" "),
             agent.skill_ids.join(" "),
             agent.available_sub_agent_ids.join(" "),
@@ -169,7 +169,7 @@ export function AgentsPage() {
             onEdit={() => setView({ kind: "edit", agentId: view.agentId })}
             onToggle={(agent) => (agent.disabled ? enableMut.mutate(agent.agent_id) : disableMut.mutate(agent.agent_id))}
             onDelete={() => {
-              if (confirm(`È·ÈÏÉ¾³ı Agent ¶¨Òå¡¸${view.agentId}¡¹£¿`)) deleteMut.mutate(view.agentId)
+              if (confirm(`ç¡®è®¤åˆ é™¤ Agent å®šä¹‰ã€Œ${view.agentId}ã€ï¼Ÿ`)) deleteMut.mutate(view.agentId)
             }}
           />
         }
@@ -187,12 +187,12 @@ export function AgentsPage() {
           className="inline-flex items-center gap-1 rounded bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-500"
         >
           <Plus size={13} />
-          ĞÂ½¨
+          æ–°å»º
         </button>
       }
       searchValue={search}
       onSearchChange={setSearch}
-      searchPlaceholder="ËÑË÷ Agent Ãû³Æ / ID / ÃèÊö / ÄÜÁ¦..."
+      searchPlaceholder="æœç´¢ Agent åç§° / ID / æè¿° / èƒ½åŠ›..."
       primaryFilters={groupOptions}
       activePrimary={activeGroup}
       onPrimaryChange={setActiveGroup}
@@ -231,18 +231,18 @@ function AgentCard({ agent, onSelect, onToggle }: { agent: AgentDefinition; onSe
             agent.disabled ? "bg-slate-500/20 text-slate-400 hover:bg-slate-500/30" : "bg-green-500/20 text-green-400 hover:bg-green-500/30",
           ].join(" ")}
         >
-          {agent.disabled ? "ÒÑ½ûÓÃ" : "ÒÑÆôÓÃ"}
+          {agent.disabled ? "å·²ç¦ç”¨" : "å·²å¯ç”¨"}
         </button>
       }
       badges={
         <>
           <span>{agent.group}</span>
           <span>Prompt {agent.system_prompt.length}</span>
-          <span>¹¤¾ß {agent.tool_ids.length}</span>
+          <span>å·¥å…· {agent.tool_ids.length}</span>
           <span>MCP {agent.mcp_tools.length}</span>
           <span>Skill {agent.skill_ids.length}</span>
-          <span>×ÓAgent {agent.available_sub_agent_ids.length}</span>
-          {agent.builtin_background_agent && <Badge tone="purple">ÏµÍ³ÄÚÖÃ</Badge>}
+          <span>å­Agent {agent.available_sub_agent_ids.length}</span>
+          {agent.builtin_background_agent && <Badge tone="purple">ç³»ç»Ÿå†…ç½®</Badge>}
         </>
       }
     />
@@ -271,11 +271,11 @@ function AgentDetailStage({
         <>
           {data && (
             <button type="button" onClick={() => onToggle(data)} className="rounded px-2 py-1 text-xs text-slate-400 hover:bg-white/10 hover:text-white">
-              {data.disabled ? "ÆôÓÃ" : "½ûÓÃ"}
+              {data.disabled ? "å¯ç”¨" : "ç¦ç”¨"}
             </button>
           )}
           <button type="button" onClick={onEdit} className="rounded px-2 py-1 text-xs text-slate-400 hover:bg-white/10 hover:text-white">
-            ±à¼­
+            ç¼–è¾‘
           </button>
           <button type="button" onClick={onDelete} className="rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300">
             <Trash2 size={14} />
@@ -292,8 +292,8 @@ function AgentDetailStage({
 function AgentStatusBadges({ agent }: { agent: AgentDefinition }) {
   return (
     <>
-      <Badge tone={agent.disabled ? "red" : "green"}>{agent.disabled ? "ÒÑ½ûÓÃ" : "ÒÑÆôÓÃ"}</Badge>
-      {agent.builtin_background_agent && <Badge tone="purple">ÏµÍ³ÄÚÖÃ</Badge>}
+      <Badge tone={agent.disabled ? "red" : "green"}>{agent.disabled ? "å·²ç¦ç”¨" : "å·²å¯ç”¨"}</Badge>
+      {agent.builtin_background_agent && <Badge tone="purple">ç³»ç»Ÿå†…ç½®</Badge>}
       <span className="rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5 text-xs text-slate-400">{agent.group}</span>
     </>
   )
@@ -304,23 +304,23 @@ function AgentDetailContent({ agent }: { agent: AgentDefinition }) {
     <div className="space-y-5 pb-8">
       <div className="grid grid-cols-2 gap-3 rounded-lg border border-white/10 bg-white/[0.02] p-5 text-xs lg:grid-cols-6">
         <Metric label="Prompt" value={agent.system_prompt.length} />
-        <Metric label="±¾µØ¹¤¾ß" value={agent.tool_ids.length} />
-        <Metric label="MCP ·şÎñ" value={agent.mcp_tools.length} />
-        <Metric label="MCP ¹¤¾ß" value={agent.mcp_tools.reduce((sum, item) => sum + item.tool_ids.length, 0)} />
+        <Metric label="æœ¬åœ°å·¥å…·" value={agent.tool_ids.length} />
+        <Metric label="MCP æœåŠ¡" value={agent.mcp_tools.length} />
+        <Metric label="MCP å·¥å…·" value={agent.mcp_tools.reduce((sum, item) => sum + item.tool_ids.length, 0)} />
         <Metric label="Skill" value={agent.skill_ids.length} />
-        <Metric label="×Ó Agent" value={agent.available_sub_agent_ids.length} />
+        <Metric label="å­ Agent" value={agent.available_sub_agent_ids.length} />
         {agent.description && (
           <div className="col-span-2 lg:col-span-6">
-            <div className="text-slate-500">ÃèÊö</div>
+            <div className="text-slate-500">æè¿°</div>
             <div className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-slate-300">{agent.description}</div>
           </div>
         )}
       </div>
       <PromptPreview segments={agent.system_prompt} />
-      <IdSection title="±¾µØ¹¤¾ß" ids={agent.tool_ids} />
+      <IdSection title="æœ¬åœ°å·¥å…·" ids={agent.tool_ids} />
       <McpBindingPreview bindings={agent.mcp_tools} />
       <IdSection title="Skill" ids={agent.skill_ids} />
-      <IdSection title="¿ÉÓÃ×Ó Agent" ids={agent.available_sub_agent_ids} />
+      <IdSection title="å¯ç”¨å­ Agent" ids={agent.available_sub_agent_ids} />
     </div>
   )
 }
@@ -336,7 +336,7 @@ function Metric({ label, value }: { label: string; value: ReactNode }) {
 
 function PromptPreview({ segments }: { segments: SystemPromptSegment[] }) {
   return (
-    <Section title="ÏµÍ³ÌáÊ¾´Ê">
+    <Section title="ç³»ç»Ÿæç¤ºè¯">
       {segments.length === 0 ? (
         <EmptyText />
       ) : (
@@ -355,7 +355,7 @@ function PromptPreview({ segments }: { segments: SystemPromptSegment[] }) {
 
 function McpBindingPreview({ bindings }: { bindings: McpToolBinding[] }) {
   return (
-    <Section title="MCP ¹¤¾ßÈ¨ÏŞ">
+    <Section title="MCP å·¥å…·æƒé™">
       {bindings.length === 0 ? (
         <EmptyText />
       ) : (
@@ -402,7 +402,7 @@ function ChipList({ values }: { values: string[] }) {
 }
 
 function EmptyText() {
-  return <div className="text-xs text-slate-600">Î´ÅäÖÃ</div>
+  return <div className="text-xs text-slate-600">æœªé…ç½®</div>
 }
 
 function AgentEditor({
@@ -453,7 +453,7 @@ function AgentEditor({
       qc.invalidateQueries({ queryKey: ["agents"] })
       onSaved(agent.agent_id)
     },
-    onError: (error: Error) => setErrMsg(error.message || "´´½¨Ê§°Ü"),
+    onError: (error: Error) => setErrMsg(error.message || "åˆ›å»ºå¤±è´¥"),
   })
   const updateMut = useMutation({
     mutationFn: (body: AgentDefinitionUpdateBody) => updateAgentDefinition(agentId!, body),
@@ -462,7 +462,7 @@ function AgentEditor({
       qc.invalidateQueries({ queryKey: ["agent", agent.agent_id] })
       onSaved(agent.agent_id)
     },
-    onError: (error: Error) => setErrMsg(error.message || "±£´æÊ§°Ü"),
+    onError: (error: Error) => setErrMsg(error.message || "ä¿å­˜å¤±è´¥"),
   })
 
   function patch(next: Partial<AgentFormState>) {
@@ -473,7 +473,7 @@ function AgentEditor({
     event.preventDefault()
     setErrMsg("")
     if (isCreate && !form.agent_id.trim()) {
-      setErrMsg("Agent ID ²»ÄÜÎª¿Õ")
+      setErrMsg("Agent ID ä¸èƒ½ä¸ºç©º")
       return
     }
     const normalized = normalizeAgentForm(form)
@@ -488,12 +488,12 @@ function AgentEditor({
   const availableSubAgents = useMemo(() => agents.filter((agent) => agent.agent_id !== form.agent_id), [agents, form.agent_id])
   const panels = useMemo<EditorPanelDefinition[]>(
     () => [
-      { id: "basic", label: "»ù´¡", value: form.group || "default" },
-      { id: "prompt", label: "ÌáÊ¾´Ê", value: String(form.system_prompt.length) },
-      { id: "tools", label: "±¾µØ¹¤¾ß", value: `${form.tool_ids.length}/${tools.length}` },
+      { id: "basic", label: "åŸºç¡€", value: form.group || "default" },
+      { id: "prompt", label: "æç¤ºè¯", value: String(form.system_prompt.length) },
+      { id: "tools", label: "æœ¬åœ°å·¥å…·", value: `${form.tool_ids.length}/${tools.length}` },
       { id: "mcp", label: "MCP", value: String(form.mcp_tools.reduce((sum, binding) => sum + binding.tool_ids.length, 0)) },
       { id: "skills", label: "Skill", value: `${form.skill_ids.length}/${skills.length}` },
-      { id: "subAgents", label: "×Ó Agent", value: `${form.available_sub_agent_ids.length}/${availableSubAgents.length}` },
+      { id: "subAgents", label: "å­ Agent", value: `${form.available_sub_agent_ids.length}/${availableSubAgents.length}` },
     ],
     [availableSubAgents.length, form.available_sub_agent_ids.length, form.group, form.mcp_tools, form.skill_ids.length, form.system_prompt.length, form.tool_ids.length, skills.length, tools.length],
   )
@@ -503,16 +503,16 @@ function AgentEditor({
     <form onSubmit={handleSubmit} className="flex h-full min-h-0 flex-col bg-[#101112]">
       <div className="flex shrink-0 items-center justify-between gap-4 px-5 py-4">
         <div>
-          <h2 className="text-base font-semibold text-slate-100">{isCreate ? "ĞÂ½¨ Agent ¶¨Òå" : "±à¼­ Agent ¶¨Òå"}</h2>
+          <h2 className="text-base font-semibold text-slate-100">{isCreate ? "æ–°å»º Agent å®šä¹‰" : "ç¼–è¾‘ Agent å®šä¹‰"}</h2>
           {!isCreate && agentId && <div className="mt-1 font-mono text-xs text-slate-500">{agentId}</div>}
         </div>
         <div className="flex items-center gap-2">
           {errMsg && <span className="max-w-96 truncate text-xs text-red-400">{errMsg}</span>}
           <button type="button" onClick={onClose} className="rounded px-3 py-1.5 text-xs text-slate-400 hover:bg-white/10 hover:text-white">
-            È¡Ïû
+            å–æ¶ˆ
           </button>
           <button type="submit" disabled={saving || isLoading} className="rounded bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-50">
-            {saving ? "±£´æÖĞ" : "±£´æ"}
+            {saving ? "ä¿å­˜ä¸­" : "ä¿å­˜"}
           </button>
         </div>
       </div>
@@ -526,7 +526,7 @@ function AgentEditor({
               </div>
               {activePanel === "prompt" && (
                 <button type="button" onClick={() => setPromptPreviewOpen(true)} className="rounded bg-white/5 px-2.5 py-1 text-xs text-slate-300 hover:bg-white/10 hover:text-white">
-                  Ô¤ÀÀ
+                  é¢„è§ˆ
                 </button>
               )}
             </div>
@@ -574,7 +574,7 @@ function AgentEditorSidebar({
 }) {
   return (
     <aside className="min-h-0 overflow-auto bg-[#0f1011] p-3">
-      <div className="mb-3 px-2 text-xs font-medium text-slate-500">ÅäÖÃÓò</div>
+      <div className="mb-3 px-2 text-xs font-medium text-slate-500">é…ç½®åŸŸ</div>
       <div className="space-y-1">
         {panels.map((panel) => {
           const active = panel.id === activePanel
@@ -634,12 +634,12 @@ function AgentEditorMainPanel({
   if (activePanel === "skills") {
     return (
       <SelectedResourceList
-        emptyText="Î´Ñ¡Ôñ Skill"
+        emptyText="æœªé€‰æ‹© Skill"
         ids={form.skill_ids}
         items={skills}
         getId={(skill) => skill.skill_id}
         getTitle={getSkillDisplayName}
-        getMeta={(skill) => `${skill.skill_id} ¡¤ ${skill.group || "default"}`}
+        getMeta={(skill) => `${skill.skill_id} Â· ${skill.group || "default"}`}
         getDescription={(skill) => skill.description}
         onRemove={(skillId) => patch({ skill_ids: form.skill_ids.filter((id) => id !== skillId) })}
       />
@@ -647,12 +647,12 @@ function AgentEditorMainPanel({
   }
   return (
     <SelectedResourceList
-      emptyText="Î´ÅäÖÃ¿ÉÓÃ×Ó Agent"
+      emptyText="æœªé…ç½®å¯ç”¨å­ Agent"
       ids={form.available_sub_agent_ids}
       items={availableSubAgents}
       getId={(agent) => agent.agent_id}
       getTitle={(agent) => agent.name ?? agent.agent_id}
-      getMeta={(agent) => `${agent.agent_id} ¡¤ ${agent.group}${agent.disabled ? " ¡¤ disabled" : ""}`}
+      getMeta={(agent) => `${agent.agent_id} Â· ${agent.group}${agent.disabled ? " Â· disabled" : ""}`}
       getDescription={(agent) => agent.description ?? ""}
       onRemove={(agentId) => patch({ available_sub_agent_ids: form.available_sub_agent_ids.filter((id) => id !== agentId) })}
     />
@@ -667,18 +667,18 @@ function BasicInfoEditor({ isCreate, form, patch }: { isCreate: boolean; form: A
           <input value={form.agent_id} onChange={(event) => patch({ agent_id: event.target.value })} placeholder="research_assistant" className={inputClassName("font-mono")} />
         </FormField>
       )}
-      <FormField label="Ãû³Æ">
-        <input value={form.name} onChange={(event) => patch({ name: event.target.value })} placeholder="Õ¹Ê¾Ãû³Æ" className={inputClassName()} />
+      <FormField label="åç§°">
+        <input value={form.name} onChange={(event) => patch({ name: event.target.value })} placeholder="å±•ç¤ºåç§°" className={inputClassName()} />
       </FormField>
-      <FormField label="·Ö×é">
+      <FormField label="åˆ†ç»„">
         <input value={form.group} onChange={(event) => patch({ group: event.target.value })} placeholder="default" className={inputClassName()} />
       </FormField>
       <div className="flex items-end gap-4">
-        <Toggle checked={form.disabled} label="½ûÓÃ" onChange={(checked) => patch({ disabled: checked })} />
+        <Toggle checked={form.disabled} label="ç¦ç”¨" onChange={(checked) => patch({ disabled: checked })} />
       </div>
       <div className="lg:col-span-2">
-        <FormField label="ÃèÊö">
-          <textarea value={form.description} onChange={(event) => patch({ description: event.target.value })} rows={5} placeholder="ËµÃ÷Õâ¸ö Agent µÄÓÃÍ¾" className={textareaClassName()} />
+        <FormField label="æè¿°">
+          <textarea value={form.description} onChange={(event) => patch({ description: event.target.value })} rows={5} placeholder="è¯´æ˜è¿™ä¸ª Agent çš„ç”¨é€”" className={textareaClassName()} />
         </FormField>
       </div>
     </div>
@@ -735,12 +735,12 @@ function AgentEditorResourcePanel({
   if (activePanel === "skills") {
     return (
       <ResourceLibraryList
-        title="Skill ¿â"
+        title="Skill åº“"
         items={skills}
         selectedIds={form.skill_ids}
         getId={(skill) => skill.skill_id}
         getTitle={getSkillDisplayName}
-        getMeta={(skill) => `${skill.skill_id} ¡¤ ${skill.group || "default"}`}
+        getMeta={(skill) => `${skill.skill_id} Â· ${skill.group || "default"}`}
         getDescription={(skill) => skill.description}
         onToggle={(skillId) => patch({ skill_ids: toggleId(form.skill_ids, skillId) })}
       />
@@ -748,12 +748,12 @@ function AgentEditorResourcePanel({
   }
   return (
     <ResourceLibraryList
-      title="Agent ¶¨Òå"
+      title="Agent å®šä¹‰"
       items={availableSubAgents}
       selectedIds={form.available_sub_agent_ids}
       getId={(agent) => agent.agent_id}
       getTitle={(agent) => agent.name ?? agent.agent_id}
-      getMeta={(agent) => `${agent.agent_id} ¡¤ ${agent.group}${agent.disabled ? " ¡¤ disabled" : ""}`}
+      getMeta={(agent) => `${agent.agent_id} Â· ${agent.group}${agent.disabled ? " Â· disabled" : ""}`}
       getDescription={(agent) => agent.description ?? ""}
       onToggle={(agentId) => patch({ available_sub_agent_ids: toggleId(form.available_sub_agent_ids, agentId) })}
     />
@@ -762,12 +762,12 @@ function AgentEditorResourcePanel({
 
 function BasicResourcePanel({ form }: { form: AgentFormState }) {
   return (
-    <ResourcePanelShell title="µ±Ç°¶¨Òå">
+    <ResourcePanelShell title="å½“å‰å®šä¹‰">
       <div className="space-y-3">
-        <ResourceSummaryRow label="Agent ID" value={form.agent_id || "Î´ÌîĞ´"} />
-        <ResourceSummaryRow label="Ãû³Æ" value={form.name || "Î´ÌîĞ´"} />
-        <ResourceSummaryRow label="·Ö×é" value={form.group || "default"} />
-        <ResourceSummaryRow label="×´Ì¬" value={form.disabled ? "½ûÓÃ" : "ÆôÓÃ"} />
+        <ResourceSummaryRow label="Agent ID" value={form.agent_id || "æœªå¡«å†™"} />
+        <ResourceSummaryRow label="åç§°" value={form.name || "æœªå¡«å†™"} />
+        <ResourceSummaryRow label="åˆ†ç»„" value={form.group || "default"} />
+        <ResourceSummaryRow label="çŠ¶æ€" value={form.disabled ? "ç¦ç”¨" : "å¯ç”¨"} />
       </div>
     </ResourcePanelShell>
   )
@@ -787,7 +787,7 @@ function PromptTemplateLibrary({
   const filtered = useMemo(() => snippets.filter((snippet) => matchesQuery([snippet.name, snippet.category, snippet.text], query)), [query, snippets])
 
   return (
-    <ResourcePanelShell title="ÌáÊ¾´ÊÄ£°å">
+    <ResourcePanelShell title="æç¤ºè¯æ¨¡æ¿">
       <ResourceSearch value={query} onChange={setQuery} />
       <div className="mt-3 space-y-2">
         {filtered.length === 0 && <EmptyText />}
@@ -800,7 +800,7 @@ function PromptTemplateLibrary({
           >
             <div className="flex items-center justify-between gap-2">
               <span className="min-w-0 truncate font-mono text-xs text-slate-200">{snippet.name}</span>
-              <span className="shrink-0 text-[10px] text-slate-600">{referenced.has(snippet.name) ? "ÒÑÒıÓÃ" : "²åÈë"}</span>
+              <span className="shrink-0 text-[10px] text-slate-600">{referenced.has(snippet.name) ? "å·²å¼•ç”¨" : "æ’å…¥"}</span>
             </div>
             <div className="mt-1 truncate text-[11px] text-slate-500">{snippet.category}</div>
             <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-slate-500">{snippet.text}</div>
@@ -854,7 +854,7 @@ function ResourceLibraryList<TItem>({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="min-w-0 truncate text-xs font-medium text-slate-200">{getTitle(item)}</span>
-                <span className="shrink-0 text-[10px] text-slate-600">{active ? "ÒÑÑ¡" : "Ìí¼Ó"}</span>
+                <span className="shrink-0 text-[10px] text-slate-600">{active ? "å·²é€‰" : "æ·»åŠ "}</span>
               </div>
               <div className="mt-1 truncate text-[11px] text-slate-500">{getMeta(item)}</div>
               {getDescription(item) && <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-slate-500">{getDescription(item)}</div>}
@@ -897,10 +897,10 @@ function SelectedResourceList<TItem>({
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="truncate text-xs font-medium text-slate-200">{item ? getTitle(item) : id}</div>
-                <div className="mt-1 truncate text-[11px] text-slate-500">{item ? getMeta(item) : "Î´ÔÚ×ÊÔ´¿âÖĞÕÒµ½"}</div>
+                <div className="mt-1 truncate text-[11px] text-slate-500">{item ? getMeta(item) : "æœªåœ¨èµ„æºåº“ä¸­æ‰¾åˆ°"}</div>
               </div>
               <button type="button" onClick={() => onRemove(id)} className="shrink-0 rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300">
-                ÒÆ³ı
+                ç§»é™¤
               </button>
             </div>
             {item && getDescription(item) && <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-slate-500">{getDescription(item)}</div>}
@@ -922,7 +922,7 @@ function ResourcePanelShell({ title, children }: { title: string; children: Reac
 }
 
 function ResourceSearch({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  return <input value={value} onChange={(event) => onChange(event.target.value)} placeholder="ËÑË÷..." className={inputClassName("h-8 text-xs")} />
+  return <input value={value} onChange={(event) => onChange(event.target.value)} placeholder="æœç´¢..." className={inputClassName("h-8 text-xs")} />
 }
 
 function ResourceSummaryRow({ label, value }: { label: string; value: ReactNode }) {
