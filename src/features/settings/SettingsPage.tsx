@@ -58,8 +58,8 @@ const SERVICE_DOMAINS: ServiceDomainDefinition[] = [
         purpose: "这组配置决定后端 REST API 服务默认监听在哪个地址和端口。",
         icon: Server,
         fields: [
-          { path: ["service_host"], label: "API 暴露范围", hint: "决定这台电脑上的后端 API 可以从哪些网络入口访问。只给本机前端使用填 127.0.0.1；需要局域网电脑、手机、Docker 容器等访问这台电脑上的后端时填 0.0.0.0。它不填写远端机器地址，也不是权限白名单。" },
-          { path: ["service_port"], label: "API 端口", hint: "决定后端 API URL 中冒号后面的端口号。例如端口为 8000 时，前端访问 http://127.0.0.1:8000 或 http://本机局域网IP:8000。", kind: "number" },
+          { path: ["service_host"], label: "API 监听地址", hint: "监听地址：只给本机前端使用填 127.0.0.1；需要局域网电脑、手机、Docker 容器等访问这台电脑上的后端时填 0.0.0.0。" },
+          { path: ["service_port"], label: "API 端口", hint: "后端服务端口", kind: "number" },
         ],
       },
     ],
@@ -76,7 +76,7 @@ const SERVICE_DOMAINS: ServiceDomainDefinition[] = [
         fields: [
           { path: ["file_resource_batch_limit"], label: "单次批量处理上限", hint: "限制一次接口调用最多接收多少个文件。调大可以一次上传更多文件，调小可以减少单次请求占用的内存和 I/O。", kind: "number" },
           { path: ["local_resource_storage_root_path"], label: "本地文件缓存目录", hint: "后端把上传的图片、PDF 等文件先保存到这个本机目录。需要迁移数据盘或清理缓存位置时改这里。", kind: "path" },
-          { path: ["object_storage_gateway_provider"], label: "对象存储类型", hint: "决定文件是否上传到哪类远端存储。memory 适合临时开发；aliyun_oss 表示把文件上传到阿里云 OSS 并返回 OSS 外链。", kind: "provider" },
+          { path: ["object_storage_gateway_provider"], label: "对象存储类型", hint: "决定文件上传到哪类远端存储。当前服务配置使用 aliyun_oss，表示把文件上传到阿里云 OSS 并返回 OSS 外链。", kind: "provider" },
         ],
         nestedGroups: [
           {
@@ -86,7 +86,7 @@ const SERVICE_DOMAINS: ServiceDomainDefinition[] = [
             fields: [
               { path: ["gateway_provider"], label: "对象存储服务商", hint: "必须和上面的对象存储类型保持一致。选择 aliyun_oss 时，下面的 Endpoint、Region、Bucket 和 AccessKey 会用于连接阿里云 OSS。", kind: "provider" },
               { path: ["object_storage_endpoint"], label: "对象存储 Endpoint", hint: "后端上传文件时连接的 OSS API 地址。不同地域的 Bucket 要填写对应地域的 Endpoint。", kind: "url" },
-              { path: ["object_storage_region"], label: "对象存储区域", hint: "Bucket 所在地域。它通常要和 Endpoint、Bucket 的实际地域一致，否则上传文件可能失败。" },
+              { path: ["object_storage_region"], label: "对象存储区域", hint: "Bucket 所在地域。应选择国内外模型服务都能稳定读取资源的区域，并确保它和 Endpoint、Bucket 的实际地域一致。" },
               { path: ["object_storage_bucket_name"], label: "Bucket 名称", hint: "文件最终上传到这个 OSS Bucket。换 Bucket 就会把新文件写入另一个存储桶。" },
               { path: ["object_storage_public_base_url"], label: "资源访问 URL 前缀", hint: "后端上传文件后会用这个前缀拼出资源外链并返回给前端或模型。这个地址必须是访问文件对象的地址，不是后端 API 地址。", kind: "url" },
               { path: ["object_storage_object_key_prefix"], label: "对象 Key 前缀", hint: "文件在 Bucket 内保存到这个目录前缀下，用来把本项目文件和桶里的其他文件隔离开。", kind: "path" },
@@ -116,9 +116,9 @@ const SERVICE_DOMAINS: ServiceDomainDefinition[] = [
         purpose: "这组配置保存 Agent task、instance、父子关系和执行轨迹，用于支撑多 Agent 并发运行和追踪。",
         icon: Bot,
         fields: [
-          { path: ["repository_type"], label: "运行态仓储类型", hint: "决定 Agent 任务状态保存在哪里。sqlite 会落盘并支持多进程共享；memory 只适合临时开发，进程退出后状态丢失。", kind: "provider" },
+          { path: ["repository_type"], label: "运行态仓储类型", hint: "决定 Agent 任务状态保存在哪里。当前服务配置使用 sqlite，会落盘并支持本机多进程共享运行态。", kind: "provider" },
           { path: ["data_dir"], label: "运行态数据库目录", hint: "保存 Agent task、instance、父子关系数据库的目录。迁移这个目录会影响运行中的任务状态能否被继续读取。", kind: "path" },
-          { path: ["trace_dir"], label: "执行 Trace 目录", hint: "每次 Agent 执行过程会在这里输出 Markdown trace，便于排查模型调用、工具调用和生命周期决策。", kind: "path" },
+          { path: ["trace_dir"], label: "执行 Trace 目录", hint: "每个 Agent 实例会将自己的对话执行过程保存为 Markdown trace 文件", kind: "path" },
         ],
       },
 
@@ -126,7 +126,7 @@ const SERVICE_DOMAINS: ServiceDomainDefinition[] = [
   },
   {
     title: "Agent 能力与定义仓储",
-    description: "配置 Prompt 片段、Skill 仓库、MCP 服务定义和 Agent 静态定义文件的位置，是 Agent 能力装配的数据来源。",
+    description: "配置 Prompt 片段、Skill 仓库、MCP 服务配置和 Agent 静态定义文件的位置，是 Agent 能力装配的数据来源。",
     modules: [
       {
         section: "prompt_template",
@@ -138,16 +138,16 @@ const SERVICE_DOMAINS: ServiceDomainDefinition[] = [
       {
         section: "skill_service",
         title: "Skill 仓库",
-        purpose: "这组配置告诉系统从哪里扫描符合 Agent Skills Open Standard 的 Skill 子目录。",
+        purpose: "这组配置告诉系统 Skill 仓库根目录在哪里。",
         icon: Brain,
-        fields: [{ path: ["skills_dir"], label: "Skill 根目录", hint: "系统扫描这个目录下的 Skill 子目录。新增、删除或移动 Skill 仓库时改这里。", kind: "path" }],
+        fields: [{ path: ["skills_dir"], label: "Skill 根目录", hint: "Skill 仓库根目录", kind: "path" }],
       },
       {
         section: "mcp_client",
-        title: "MCP 服务定义仓储",
-        purpose: "这组配置告诉 MCP 客户端从哪里读取 MCP 服务定义 YAML。",
+        title: "MCP 服务配置仓储",
+        purpose: "这组配置告诉 MCP 客户端从哪里读取 MCP 服务配置 YAML。",
         icon: Plug,
-        fields: [{ path: ["config_dir"], label: "MCP 服务配置目录", hint: "系统从这里读取 MCP 服务定义。目录中的每个 YAML 文件对应一个可连接的 MCP 服务配置。", kind: "path" }],
+        fields: [{ path: ["config_dir"], label: "MCP 服务配置目录", hint: "系统从这里读取 MCP 服务配置。目录中的每个 YAML 文件对应一个可连接的 MCP 服务。", kind: "path" }],
       },
       {
         section: "agent_definition",
