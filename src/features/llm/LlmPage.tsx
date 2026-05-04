@@ -182,7 +182,7 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
               <ResourceCard
                 key={provider.provider_id}
                 title={provider.provider_id}
-                description={provider.api_base_url}
+                description={<ProviderCardSummary provider={provider} />}
                 onClick={() => setEditing({ resource: "provider", mode: "edit", original: provider })}
                 actions={
                   <button
@@ -196,9 +196,7 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
                     删除
                   </button>
                 }
-                badges={
-                  <ProviderCardMeta provider={provider} />
-                }
+                badges={provider.models.length > 0 ? <ProviderCardMeta provider={provider} /> : null}
               />
             ))}
           </ResourceGrid>
@@ -1005,22 +1003,25 @@ function formatInputModality(value: string) {
   return INPUT_MODALITY_LABELS[value] ?? value
 }
 
+function ProviderCardSummary({ provider }: { provider: LlmProviderDefinition }) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+      <span className="min-w-0 flex-1 truncate font-mono">{provider.api_base_url}</span>
+      <span className="shrink-0 font-mono">
+        <ModelInlineMetric label="分组" value={provider.group || "default"} />
+      </span>
+    </div>
+  )
+}
+
 function ProviderCardMeta({ provider }: { provider: LlmProviderDefinition }) {
   return (
-    <div className="flex w-full flex-col gap-2">
-      <div className="flex w-full flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-slate-300">
-        <ModelInlineMetric label="分组" value={provider.group || "default"} />
-        <ModelInlineMetric label="模型接入" value={`${provider.models.length} 个`} />
-      </div>
-      {provider.models.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {provider.models.slice(0, 4).map((binding) => (
-            <span key={binding.id} className="max-w-full truncate rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-slate-400">
-              {binding.id}
-            </span>
-          ))}
-        </div>
-      )}
+    <div className="flex flex-wrap gap-1.5">
+      {provider.models.slice(0, 4).map((binding) => (
+        <span key={binding.id} className="max-w-full truncate rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-slate-400">
+          {binding.id}
+        </span>
+      ))}
     </div>
   )
 }
