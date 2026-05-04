@@ -1,4 +1,4 @@
-﻿import { Bot, BookOpen, Brain, ChevronDown, FileText, FolderOpen, MessageSquareText, Plug, Plus, Settings, Sparkles, Wrench } from "lucide-react"
+﻿import { Bot, BookOpen, Brain, ChevronDown, Cpu, FileText, FolderOpen, MessageSquareText, Plug, Plus, Server, Settings, Sparkles, Wrench } from "lucide-react"
 import { NavLink, Outlet, useLocation } from "react-router-dom"
 
 const mainNavItems = [
@@ -19,8 +19,8 @@ const mainNavItems = [
     label: "LLM",
     icon: Brain,
     children: [
-      { to: "/llm/providers", label: "服务商定义", icon: Plug },
-      { to: "/llm/models", label: "模型定义", icon: Brain },
+      { to: "/llm/providers", label: "服务商定义", icon: Server },
+      { to: "/llm/models", label: "模型定义", icon: Cpu },
     ],
   },
   { to: "/tools", label: "工具", icon: Wrench },
