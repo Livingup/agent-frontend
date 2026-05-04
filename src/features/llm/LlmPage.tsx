@@ -44,22 +44,21 @@ const DEFAULT_RETRY: LlmRetryPolicy = {
 const INPUT_MODALITY_LABELS: Record<string, string> = { text: "文本", image: "图片", pdf: "pdf" }
 const INPUT_MODALITY_ORDER = ["text", "image", "pdf"]
 type BindingJsonTemplateField = "tool_choice" | "thinking"
-type BindingJsonTemplate = { id: string; field: BindingJsonTemplateField; apiFormat: string; label: string; value: string }
+type BindingJsonTemplate = { id: string; field: BindingJsonTemplateField; apiFormats: string[]; label: string; value: string; note?: string }
 
 const BINDING_JSON_TEMPLATES: BindingJsonTemplate[] = [
-  { id: "openai_chat_completions_tool_required", field: "tool_choice", apiFormat: "openai_chat_completions", label: "OpenAI Chat Completions 兼容 · 必须调用工具", value: jsonTemplate({ tool_choice: "required" }) },
-  { id: "openai_chat_completions_tool_auto", field: "tool_choice", apiFormat: "openai_chat_completions", label: "OpenAI Chat Completions 兼容 · 自动工具选择", value: jsonTemplate({ tool_choice: "auto" }) },
-  { id: "openai_responses_tool_required", field: "tool_choice", apiFormat: "openai_responses", label: "OpenAI Responses · 必须调用工具", value: jsonTemplate({ tool_choice: "required" }) },
-  { id: "anthropic_messages_tool_auto", field: "tool_choice", apiFormat: "anthropic_messages", label: "Anthropic Messages · 自动工具选择（思考兼容）", value: jsonTemplate({ tool_choice: { type: "auto" } }) },
-  { id: "gemini_generate_content_tool_any", field: "tool_choice", apiFormat: "gemini_generate_content", label: "Gemini generateContent · 必须调用工具", value: jsonTemplate({ toolConfig: { functionCallingConfig: { mode: "ANY" } } }) },
-  { id: "openai_chat_completions_thinking_max", field: "thinking", apiFormat: "openai_chat_completions", label: "OpenAI Chat Completions · 开启最大思考", value: jsonTemplate({ reasoning_effort: "xhigh" }) },
-  { id: "deepseek_v4_thinking_max", field: "thinking", apiFormat: "openai_chat_completions", label: "DeepSeek V4 · 开启最大思考", value: jsonTemplate({ thinking: { type: "enabled" }, reasoning_effort: "max" }) },
-  { id: "kimi_k25_k26_thinking_enabled", field: "thinking", apiFormat: "openai_chat_completions", label: "Kimi K2.5/K2.6 · 开启思考", value: jsonTemplate({ thinking: { type: "enabled" } }) },
-  { id: "glm_51_thinking_enabled", field: "thinking", apiFormat: "openai_chat_completions", label: "GLM 5.1 · 开启思考", value: jsonTemplate({ thinking: { type: "enabled", clear_thinking: false } }) },
-  { id: "openai_responses_thinking_max", field: "thinking", apiFormat: "openai_responses", label: "OpenAI Responses · 开启最大思考", value: jsonTemplate({ reasoning: { effort: "xhigh", summary: "auto" } }) },
-  { id: "anthropic_messages_thinking_max", field: "thinking", apiFormat: "anthropic_messages", label: "Anthropic Messages · 开启最大思考", value: jsonTemplate({ thinking: { type: "adaptive" }, output_config: { effort: "max" } }) },
-  { id: "gemini_25_thinking_dynamic", field: "thinking", apiFormat: "gemini_generate_content", label: "Gemini 2.5 generateContent · 开启动态思考", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingBudget: -1 } } }) },
-  { id: "gemini_3_thinking_high", field: "thinking", apiFormat: "gemini_generate_content", label: "Gemini 3 generateContent · 开启最大思考", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingLevel: "high" } } }) },
+  { id: "openai_style_tool_required", field: "tool_choice", apiFormats: ["openai_chat_completions", "openai_responses"], label: "OpenAI 风格 · 必须调用工具", value: jsonTemplate({ tool_choice: "required" }), note: "适用于 OpenAI Chat Completions / Responses、DeepSeek V4 等支持 required 的接口；Kimi K2.5/K2.6 开启思考时不要用。" },
+  { id: "openai_style_tool_auto", field: "tool_choice", apiFormats: ["openai_chat_completions", "openai_responses"], label: "OpenAI 风格 · 自动工具选择", value: jsonTemplate({ tool_choice: "auto" }), note: "适用于 OpenAI 兼容接口、Kimi K2.5/K2.6 思考模式、GLM 5.1；有工具时让模型自行决定是否调用。" },
+  { id: "anthropic_messages_tool_auto", field: "tool_choice", apiFormats: ["anthropic_messages"], label: "Anthropic Messages · 自动工具选择", value: jsonTemplate({ tool_choice: { type: "auto" } }), note: "Claude extended thinking 只兼容 auto 或 none，不兼容 any / 指定 tool 的强制工具调用。" },
+  { id: "gemini_generate_content_tool_any", field: "tool_choice", apiFormats: ["gemini_generate_content"], label: "Gemini generateContent · 必须调用工具", value: jsonTemplate({ toolConfig: { functionCallingConfig: { mode: "ANY" } } }), note: "Gemini 的工具选择放在 toolConfig.functionCallingConfig.mode，ANY 表示必须调用函数。" },
+  { id: "openai_chat_completions_thinking_max", field: "thinking", apiFormats: ["openai_chat_completions"], label: "OpenAI Chat Completions · 最大 reasoning effort", value: jsonTemplate({ reasoning_effort: "xhigh" }), note: "xhigh 是支持模型的最高 effort 档之一；具体可用值取决于模型。" },
+  { id: "deepseek_v4_thinking_max", field: "thinking", apiFormats: ["openai_chat_completions"], label: "DeepSeek V4 · 最大推理思考", value: jsonTemplate({ thinking: { type: "enabled" }, reasoning_effort: "max" }), note: "DeepSeek V4 使用 thinking.type 开关，reasoning_effort 支持 high / max；xhigh 会映射到 max。" },
+  { id: "openai_compatible_thinking_enabled", field: "thinking", apiFormats: ["openai_chat_completions"], label: "OpenAI 兼容 · 开启思考", value: jsonTemplate({ thinking: { type: "enabled" } }), note: "适用于 Kimi K2.5/K2.6；GLM 5.1 也支持。Kimi 开启思考时 tool_choice 只能 auto 或 none。" },
+  { id: "glm_51_preserved_thinking", field: "thinking", apiFormats: ["openai_chat_completions"], label: "GLM 5.1 · 开启保留思考", value: jsonTemplate({ thinking: { type: "enabled", clear_thinking: false } }), note: "clear_thinking:false 会保留历史 reasoning_content，用于 preserved / interleaved thinking 的多轮工具调用。" },
+  { id: "openai_responses_thinking_max", field: "thinking", apiFormats: ["openai_responses"], label: "OpenAI Responses · 开启最大思考", value: jsonTemplate({ reasoning: { effort: "xhigh", summary: "auto" } }), note: "Responses API 的 reasoning 配置放在 reasoning 对象内，summary:auto 会请求自动摘要。" },
+  { id: "anthropic_messages_thinking_max", field: "thinking", apiFormats: ["anthropic_messages"], label: "Anthropic Messages · 开启最大思考", value: jsonTemplate({ thinking: { type: "adaptive" }, output_config: { effort: "max" } }), note: "Claude 新模型推荐 adaptive thinking + output_config.effort:max；旧模型可能需要 enabled + budget_tokens。" },
+  { id: "gemini_25_thinking_dynamic", field: "thinking", apiFormats: ["gemini_generate_content"], label: "Gemini 2.5 generateContent · 开启动态思考", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingBudget: -1 } } }), note: "Gemini 2.5 不支持 thinkingLevel；thinkingBudget:-1 表示动态思考，不同 2.5 模型最大预算不同。" },
+  { id: "gemini_3_thinking_high", field: "thinking", apiFormats: ["gemini_generate_content"], label: "Gemini 3 generateContent · 开启最大思考", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingLevel: "high" } } }), note: "Gemini 3 起推荐 thinkingLevel，high 是最大思考层级。" },
 ]
 
 export function LlmPage({ resource }: { resource: ActiveResource }) {
@@ -730,7 +729,7 @@ function JsonTemplateField({ field, apiFormat, label, value, onChange, required,
             套用模板...
           </button>
           {open && (
-            <div className="absolute left-0 z-50 mt-1 max-h-64 min-w-[280px] overflow-auto rounded-lg border border-white/10 bg-slate-950 p-1 shadow-2xl shadow-black/60">
+            <div className="absolute left-0 z-50 mt-1 max-h-72 min-w-[420px] overflow-auto rounded-lg border border-white/10 bg-slate-950 p-1 shadow-2xl shadow-black/60">
               {templates.map((template) => (
                 <button
                   key={template.id}
@@ -739,9 +738,10 @@ function JsonTemplateField({ field, apiFormat, label, value, onChange, required,
                     onChange(template.value)
                     setOpen(false)
                   }}
-                  className="block w-full rounded px-3 py-2 text-left font-mono text-xs text-slate-200 hover:bg-white/10 hover:text-white"
+                  className="block w-full rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-white/10 hover:text-white"
                 >
-                  {template.label}
+                  <span className="block font-mono text-slate-100">{template.label}</span>
+                  {template.note && <span className="mt-1 block whitespace-normal text-[11px] leading-4 text-slate-400">{template.note}</span>}
                 </button>
               ))}
             </div>
@@ -878,7 +878,7 @@ function jsonTemplate(value: unknown) {
 
 function getJsonTemplates(field: BindingJsonTemplateField, apiFormat: string) {
   const templates = BINDING_JSON_TEMPLATES.filter((template) => template.field === field)
-  const prioritized = [...templates.filter((template) => template.apiFormat === apiFormat), ...templates.filter((template) => template.apiFormat !== apiFormat)]
+  const prioritized = [...templates.filter((template) => template.apiFormats.includes(apiFormat)), ...templates.filter((template) => !template.apiFormats.includes(apiFormat))]
   const seenValues = new Set<string>()
   return prioritized.filter((template) => {
     if (seenValues.has(template.value)) return false
