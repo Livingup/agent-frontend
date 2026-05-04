@@ -54,6 +54,20 @@ export type LlmRegistryMetadata = {
   input_modalities: string[]
 }
 
+export type SystemSettingsSnapshot = {
+  config_path: string
+  env_file_path: string | null
+  raw_yaml: string
+  raw_config: Record<string, unknown>
+  section_names: string[]
+  loaded_section_names: string[]
+  watch_enabled: boolean
+}
+
+export function getSystemSettings() {
+  return requestJson<SystemSettingsSnapshot>("/api/system-settings")
+}
+
 export function getLlmRegistryMetadata() {
   return requestJson<LlmRegistryMetadata>("/api/llm-registry/metadata")
 }
