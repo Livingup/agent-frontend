@@ -715,6 +715,7 @@ function AgentEditorResourcePanel({
         snippets={promptSnippets}
         referencedTemplateIds={form.system_prompt.map((segment) => segment.template_id).filter(Boolean)}
         onInsert={(templateId) => patch({ system_prompt: [...form.system_prompt, { kind: "template", text: "", template_id: templateId }] })}
+        onInsertMany={(templateIds) => patch({ system_prompt: [...form.system_prompt, ...templateIds.map((templateId) => ({ kind: "template" as const, text: "", template_id: templateId }))] })}
       />
     )
   }
@@ -740,9 +741,10 @@ function AgentEditorResourcePanel({
         selectedIds={form.skill_ids}
         getId={(skill) => skill.skill_id}
         getTitle={getSkillDisplayName}
+        getGroup={(skill) => skill.group || "default"}
         getMeta={(skill) => `${skill.skill_id} · ${skill.group || "default"}`}
         getDescription={(skill) => skill.description}
-        onToggle={(skillId) => patch({ skill_ids: toggleId(form.skill_ids, skillId) })}
+        onChange={(skill_ids) => patch({ skill_ids })}
       />
     )
   }
@@ -753,9 +755,10 @@ function AgentEditorResourcePanel({
       selectedIds={form.available_sub_agent_ids}
       getId={(agent) => agent.agent_id}
       getTitle={(agent) => agent.name ?? agent.agent_id}
+      getGroup={(agent) => agent.group || "default"}
       getMeta={(agent) => `${agent.agent_id} · ${agent.group}${agent.disabled ? " · disabled" : ""}`}
       getDescription={(agent) => agent.description ?? ""}
-      onToggle={(agentId) => patch({ available_sub_agent_ids: toggleId(form.available_sub_agent_ids, agentId) })}
+      onChange={(available_sub_agent_ids) => patch({ available_sub_agent_ids })}
     />
   )
 }
@@ -777,34 +780,50 @@ function PromptTemplateLibrary({
   snippets,
   referencedTemplateIds,
   onInsert,
+  onInsertMany,
 }: {
   snippets: PromptSnippet[]
   referencedTemplateIds: string[]
   onInsert: (templateId: string) => void
+  onInsertMany: (templateIds: string[]) => void
 }) {
   const [query, setQuery] = useState("")
   const referenced = new Set(referencedTemplateIds)
   const filtered = useMemo(() => snippets.filter((snippet) => matchesQuery([snippet.name, snippet.category, snippet.text], query)), [query, snippets])
+  const groups = useMemo(() => groupItems(filtered, (snippet) => snippet.category || "default"), [filtered])
+
+  function insertGroup(snippetsInGroup: PromptSnippet[]) {
+    onInsertMany(snippetsInGroup.map((snippet) => snippet.name).filter((templateId) => !referenced.has(templateId)))
+  }
 
   return (
     <ResourcePanelShell title="提示词模板">
       <ResourceSearch value={query} onChange={setQuery} />
       <div className="mt-3 space-y-2">
         {filtered.length === 0 && <EmptyText />}
-        {filtered.map((snippet) => (
-          <button
-            key={snippet.name}
-            type="button"
-            onClick={() => onInsert(snippet.name)}
-            className="w-full rounded border border-white/10 bg-white/[0.02] p-3 text-left transition hover:border-white/20 hover:bg-white/[0.05]"
+        {groups.map((group) => (
+          <ResourceGroupSection
+            key={group.name}
+            name={group.name}
+            totalCount={group.items.length}
+            selectedCount={group.items.filter((snippet) => referenced.has(snippet.name)).length}
+            onSelectAll={() => insertGroup(group.items)}
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate font-mono text-xs text-slate-200">{snippet.name}</span>
-              <span className="shrink-0 text-[10px] text-slate-600">{referenced.has(snippet.name) ? "已引用" : "插入"}</span>
-            </div>
-            <div className="mt-1 truncate text-[11px] text-slate-500">{snippet.category}</div>
-            <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-slate-500">{snippet.text}</div>
-          </button>
+            {group.items.map((snippet) => (
+              <button
+                key={snippet.name}
+                type="button"
+                onClick={() => onInsert(snippet.name)}
+                className="w-full rounded border border-white/10 bg-white/[0.02] p-3 text-left transition hover:border-white/20 hover:bg-white/[0.05]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 truncate font-mono text-xs text-slate-200">{snippet.name}</span>
+                  <span className="shrink-0 text-[10px] text-slate-600">{referenced.has(snippet.name) ? "已引用" : "插入"}</span>
+                </div>
+                <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-slate-500">{snippet.text}</div>
+              </button>
+            ))}
+          </ResourceGroupSection>
         ))}
       </div>
     </ResourcePanelShell>
@@ -817,52 +836,91 @@ function ResourceLibraryList<TItem>({
   selectedIds,
   getId,
   getTitle,
+  getGroup,
   getMeta,
   getDescription,
-  onToggle,
+  onChange,
 }: {
   title: string
   items: TItem[]
   selectedIds: string[]
   getId: (item: TItem) => string
   getTitle: (item: TItem) => ReactNode
+  getGroup: (item: TItem) => string
   getMeta: (item: TItem) => ReactNode
   getDescription: (item: TItem) => string
-  onToggle: (id: string) => void
+  onChange: (ids: string[]) => void
 }) {
   const [query, setQuery] = useState("")
   const selected = new Set(selectedIds)
   const filtered = useMemo(() => items.filter((item) => matchesQuery([getId(item), getTitle(item), getMeta(item), getDescription(item)], query)), [getDescription, getId, getMeta, getTitle, items, query])
+  const groups = useMemo(() => groupItems(filtered, getGroup), [filtered, getGroup])
+
+  function selectGroup(groupItems: TItem[]) {
+    onChange(uniqueStrings([...selectedIds, ...groupItems.map((item) => getId(item))]))
+  }
 
   return (
     <ResourcePanelShell title={title}>
       <ResourceSearch value={query} onChange={setQuery} />
       <div className="mt-3 space-y-2">
         {filtered.length === 0 && <EmptyText />}
-        {filtered.map((item) => {
-          const id = getId(item)
-          const active = selected.has(id)
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => onToggle(id)}
-              className={[
-                "w-full rounded border p-3 text-left transition",
-                active ? "border-blue-400/40 bg-blue-500/10" : "border-white/10 bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.05]",
-              ].join(" ")}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="min-w-0 truncate text-xs font-medium text-slate-200">{getTitle(item)}</span>
-                <span className="shrink-0 text-[10px] text-slate-600">{active ? "已选" : "添加"}</span>
-              </div>
-              <div className="mt-1 truncate text-[11px] text-slate-500">{getMeta(item)}</div>
-              {getDescription(item) && <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-slate-500">{getDescription(item)}</div>}
-            </button>
-          )
-        })}
+        {groups.map((group) => (
+          <ResourceGroupSection
+            key={group.name}
+            name={group.name}
+            totalCount={group.items.length}
+            selectedCount={group.items.filter((item) => selected.has(getId(item))).length}
+            onSelectAll={() => selectGroup(group.items)}
+          >
+            {group.items.map((item) => {
+              const id = getId(item)
+              const active = selected.has(id)
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => onChange(toggleId(selectedIds, id))}
+                  className={[
+                    "w-full rounded border p-3 text-left transition",
+                    active ? "border-blue-400/40 bg-blue-500/10" : "border-white/10 bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.05]",
+                  ].join(" ")}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="min-w-0 truncate text-xs font-medium text-slate-200">{getTitle(item)}</span>
+                    <span className="shrink-0 text-[10px] text-slate-600">{active ? "已选" : "添加"}</span>
+                  </div>
+                  <div className="mt-1 truncate text-[11px] text-slate-500">{getMeta(item)}</div>
+                  {getDescription(item) && <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-slate-500">{getDescription(item)}</div>}
+                </button>
+              )
+            })}
+          </ResourceGroupSection>
+        ))}
       </div>
     </ResourcePanelShell>
+  )
+}
+
+function ResourceGroupSection({ name, totalCount, selectedCount, onSelectAll, children }: { name: string; totalCount: number; selectedCount: number; onSelectAll: () => void; children: ReactNode }) {
+  const allSelected = totalCount > 0 && selectedCount >= totalCount
+  return (
+    <section className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2 rounded border border-white/10 bg-white/[0.03] px-2.5 py-1.5">
+        <div className="min-w-0 truncate text-[11px] font-medium text-slate-400">
+          {name} <span className="font-mono text-slate-600">{selectedCount}/{totalCount}</span>
+        </div>
+        <button
+          type="button"
+          onClick={onSelectAll}
+          disabled={allSelected}
+          className={["shrink-0 rounded px-2 py-0.5 text-[11px] transition", allSelected ? "text-slate-700" : "text-blue-300 hover:bg-blue-500/10 hover:text-blue-200"].join(" ")}
+        >
+          {allSelected ? "已全选" : "全选"}
+        </button>
+      </div>
+      <div className="space-y-1.5">{children}</div>
+    </section>
   )
 }
 
@@ -1039,6 +1097,17 @@ function normalizePromptSegments(segments: PromptDraft[]): SystemPromptSegment[]
 
 function toggleId(ids: string[], id: string) {
   return ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id]
+}
+
+function groupItems<TItem>(items: TItem[], getGroup: (item: TItem) => string) {
+  const groupMap = new Map<string, TItem[]>()
+  items.forEach((item) => {
+    const group = getGroup(item) || "default"
+    groupMap.set(group, [...(groupMap.get(group) ?? []), item])
+  })
+  return Array.from(groupMap.entries())
+    .map(([name, groupItems]) => ({ name, items: groupItems }))
+    .sort((left, right) => left.name.localeCompare(right.name))
 }
 
 function uniqueStrings(values: string[]) {

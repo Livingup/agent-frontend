@@ -107,14 +107,10 @@ export function McpServiceLibraryPanel({
 }) {
   const [query, setQuery] = useState("")
   const [bindingFilter, setBindingFilter] = useState<BindingFilter>("all")
-  const [activeGroup, setActiveGroup] = useState("__all")
   const bindingMap = useMemo(() => new Map(bindings.map((binding) => [binding.service_id, binding])), [bindings])
-  const groups = useMemo(() => buildServiceGroups(services, bindingMap), [bindingMap, services])
-  const knownBoundCount = useMemo(() => services.filter((service) => bindingMap.has(service.service_id)).length, [bindingMap, services])
   const filtered = useMemo(
     () =>
       services
-        .filter((service) => activeGroup === "__all" || service.group === activeGroup)
         .filter((service) => {
           const bound = bindingMap.has(service.service_id)
           if (bindingFilter === "bound") return bound
@@ -122,13 +118,21 @@ export function McpServiceLibraryPanel({
           return true
         })
         .filter((service) => matchesQuery([service.name, service.service_id, service.group, service.description ?? ""], query))
-        .sort((left, right) => Number(bindingMap.has(right.service_id)) - Number(bindingMap.has(left.service_id)) || left.group.localeCompare(right.group) || left.name.localeCompare(right.name)),
-    [activeGroup, bindingFilter, bindingMap, query, services],
+        .sort((left, right) => left.group.localeCompare(right.group) || left.name.localeCompare(right.name)),
+    [bindingFilter, bindingMap, query, services],
   )
+  const groups = useMemo(() => groupMcpServices(filtered), [filtered])
 
   function selectService(serviceId: string) {
     if (!bindingMap.has(serviceId)) onChange([...bindings, { service_id: serviceId, tool_ids: [] }])
     onActiveServiceChange(serviceId)
+  }
+
+  function selectGroup(groupServices: McpServiceSummary[]) {
+    const newBindings = groupServices.filter((service) => !bindingMap.has(service.service_id)).map((service) => ({ service_id: service.service_id, tool_ids: [] }))
+    if (newBindings.length === 0) return
+    onChange([...bindings, ...newBindings])
+    onActiveServiceChange(newBindings[0].service_id)
   }
 
   return (
@@ -143,43 +147,48 @@ export function McpServiceLibraryPanel({
         <FilterButton active={bindingFilter === "unbound"} onClick={() => setBindingFilter("unbound")}>未绑定</FilterButton>
         <FilterButton active={bindingFilter === "bound"} onClick={() => setBindingFilter("bound")}>已绑定</FilterButton>
       </div>
-      <div className="mt-3 flex flex-wrap gap-1.5">
-        <GroupFilterChip active={activeGroup === "__all"} label="全部" count={services.length} selectedCount={knownBoundCount} onClick={() => setActiveGroup("__all")} />
-        {groups.map((group) => (
-          <GroupFilterChip key={group.name} active={activeGroup === group.name} label={group.name} count={group.count} selectedCount={group.boundCount} onClick={() => setActiveGroup(group.name)} />
-        ))}
-      </div>
-      <div className="mt-3 space-y-1.5">
+      <div className="mt-3 space-y-2">
         {filtered.length === 0 && <div className="rounded border border-dashed border-white/10 px-3 py-2 text-xs text-slate-600">没有匹配的 MCP 服务</div>}
-        {filtered.map((service) => {
-          const binding = bindingMap.get(service.service_id)
-          const bound = Boolean(binding)
-          const active = activeServiceId === service.service_id
-          return (
-            <button
-              key={service.service_id}
-              type="button"
-              onClick={() => selectService(service.service_id)}
-              className={[
-                "w-full rounded border px-2.5 py-2 text-left transition",
-                active ? "border-blue-400/60 bg-blue-500/15" : bound ? "border-blue-400/35 bg-blue-500/10" : "border-white/10 bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.05]",
-              ].join(" ")}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="truncate text-xs font-medium text-slate-100">{service.name}</div>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                    <McpBadge>{service.group}</McpBadge>
-                    {bound && <McpBadge>{`已授权 ${binding?.tool_ids.length ?? 0}`}</McpBadge>}
+        {groups.map((group) => (
+          <McpGroupSection
+            key={group.name}
+            name={group.name}
+            totalCount={group.services.length}
+            selectedCount={group.services.filter((service) => bindingMap.has(service.service_id)).length}
+            onSelectAll={() => selectGroup(group.services)}
+          >
+            {group.services.map((service) => {
+              const binding = bindingMap.get(service.service_id)
+              const bound = Boolean(binding)
+              const active = activeServiceId === service.service_id
+              return (
+                <button
+                  key={service.service_id}
+                  type="button"
+                  onClick={() => selectService(service.service_id)}
+                  className={[
+                    "w-full rounded border px-2.5 py-2 text-left transition",
+                    active ? "border-blue-400/60 bg-blue-500/15" : bound ? "border-blue-400/35 bg-blue-500/10" : "border-white/10 bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.05]",
+                  ].join(" ")}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-medium text-slate-100">{service.name}</div>
+                      {bound && (
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <McpBadge>{`已授权 ${binding?.tool_ids.length ?? 0}`}</McpBadge>
+                        </div>
+                      )}
+                    </div>
+                    <span className={["shrink-0 rounded px-1.5 py-0.5 text-[10px]", bound ? "bg-blue-500/20 text-blue-200" : "bg-white/5 text-slate-500"].join(" ")}>{bound ? "配置" : "绑定"}</span>
                   </div>
-                </div>
-                <span className={["shrink-0 rounded px-1.5 py-0.5 text-[10px]", bound ? "bg-blue-500/20 text-blue-200" : "bg-white/5 text-slate-500"].join(" ")}>{bound ? "配置" : "绑定"}</span>
-              </div>
-              <div className="mt-1 truncate font-mono text-[11px] text-slate-600">{service.service_id}</div>
-              {service.description && <div className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-slate-500">{service.description}</div>}
-            </button>
-          )
-        })}
+                  <div className="mt-1 truncate font-mono text-[11px] text-slate-600">{service.service_id}</div>
+                  {service.description && <div className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-slate-500">{service.description}</div>}
+                </button>
+              )
+            })}
+          </McpGroupSection>
+        ))}
       </div>
     </aside>
   )
@@ -305,15 +314,12 @@ function filterMcpTools(tools: McpToolSummary2[], selected: Set<string>, query: 
     .sort((left, right) => left.name.localeCompare(right.name))
 }
 
-function buildServiceGroups(services: McpServiceSummary[], bindingMap: Map<string, McpToolBinding>) {
-  const groupMap = new Map<string, { name: string; count: number; boundCount: number }>()
+function groupMcpServices(services: McpServiceSummary[]) {
+  const groupMap = new Map<string, McpServiceSummary[]>()
   services.forEach((service) => {
-    const current = groupMap.get(service.group) ?? { name: service.group, count: 0, boundCount: 0 }
-    current.count += 1
-    if (bindingMap.has(service.service_id)) current.boundCount += 1
-    groupMap.set(service.group, current)
+    groupMap.set(service.group, [...(groupMap.get(service.group) ?? []), service])
   })
-  return Array.from(groupMap.values()).sort((left, right) => right.boundCount - left.boundCount || left.name.localeCompare(right.name))
+  return Array.from(groupMap.entries()).map(([name, groupServices]) => ({ name, services: groupServices }))
 }
 
 function ConnectionBadge({ service }: { service?: McpServiceSummary }) {
@@ -331,18 +337,20 @@ function FilterButton({ active, onClick, children }: { active: boolean; onClick:
   )
 }
 
-function GroupFilterChip({ active, label, count, selectedCount, onClick }: { active: boolean; label: string; count: number; selectedCount: number; onClick: () => void }) {
+function McpGroupSection({ name, totalCount, selectedCount, onSelectAll, children }: { name: string; totalCount: number; selectedCount: number; onSelectAll: () => void; children: ReactNode }) {
+  const allSelected = totalCount > 0 && selectedCount >= totalCount
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={[
-        "rounded-full border px-2 py-0.5 text-[11px] transition",
-        active ? "border-blue-400/50 bg-blue-500/10 text-blue-100" : "border-white/10 bg-white/[0.02] text-slate-500 hover:border-white/20 hover:text-slate-300",
-      ].join(" ")}
-    >
-      {label} <span className="font-mono text-slate-600">{selectedCount}/{count}</span>
-    </button>
+    <section className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2 rounded border border-white/10 bg-white/[0.03] px-2.5 py-1.5">
+        <div className="min-w-0 truncate text-[11px] font-medium text-slate-400">
+          {name} <span className="font-mono text-slate-600">{selectedCount}/{totalCount}</span>
+        </div>
+        <button type="button" onClick={onSelectAll} disabled={allSelected} className={["shrink-0 rounded px-2 py-0.5 text-[11px] transition", allSelected ? "text-slate-700" : "text-blue-300 hover:bg-blue-500/10 hover:text-blue-200"].join(" ")}>
+          {allSelected ? "已全选" : "全选"}
+        </button>
+      </div>
+      <div className="space-y-1.5">{children}</div>
+    </section>
   )
 }
 

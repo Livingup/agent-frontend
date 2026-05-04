@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 
 import type { ToolSummary } from "@/features/studio/studioApi"
 import { matchesQuery } from "@/shared/components/ResourceManagement"
@@ -73,27 +73,28 @@ export function SelectedToolsPanel({ selectedToolIds, tools, onChange }: { selec
 
 export function ToolLibraryPanel({ tools, selectedToolIds, onChange }: { tools: ToolSummary[]; selectedToolIds: string[]; onChange: (toolIds: string[]) => void }) {
   const [query, setQuery] = useState("")
-  const [activeGroup, setActiveGroup] = useState("__all")
   const [statusFilter, setStatusFilter] = useState<ToolStatusFilter>("all")
   const selected = useMemo(() => new Set(selectedToolIds), [selectedToolIds])
-  const groups = useMemo(() => buildToolGroups(tools, selected), [tools, selected])
-  const knownSelectedCount = useMemo(() => tools.filter((tool) => selected.has(tool.tool_name)).length, [selected, tools])
   const filtered = useMemo(
     () =>
       tools
-        .filter((tool) => activeGroup === "__all" || tool.group === activeGroup)
         .filter((tool) => {
           if (statusFilter === "selected") return selected.has(tool.tool_name)
           if (statusFilter === "unselected") return !selected.has(tool.tool_name)
           return true
         })
         .filter((tool) => matchesQuery([tool.tool_name, tool.group, tool.category, tool.description, tool.wiki ?? "", tool.allowed_loop_decisions.join(" ")], query))
-        .sort((left, right) => Number(selected.has(right.tool_name)) - Number(selected.has(left.tool_name)) || left.group.localeCompare(right.group) || left.tool_name.localeCompare(right.tool_name)),
-    [activeGroup, query, selected, statusFilter, tools],
+        .sort((left, right) => left.group.localeCompare(right.group) || left.tool_name.localeCompare(right.tool_name)),
+    [query, selected, statusFilter, tools],
   )
+  const groups = useMemo(() => groupTools(filtered), [filtered])
 
   function toggleTool(toolId: string) {
     onChange(toggleId(selectedToolIds, toolId))
+  }
+
+  function selectGroup(groupTools: ToolSummary[]) {
+    onChange(uniqueStrings([...selectedToolIds, ...groupTools.map((tool) => tool.tool_name)]))
   }
 
   return (
@@ -108,41 +109,44 @@ export function ToolLibraryPanel({ tools, selectedToolIds, onChange }: { tools: 
         <ToolFilterButton active={statusFilter === "unselected"} onClick={() => setStatusFilter("unselected")}>未选</ToolFilterButton>
         <ToolFilterButton active={statusFilter === "selected"} onClick={() => setStatusFilter("selected")}>已选</ToolFilterButton>
       </div>
-      <div className="mt-3 flex flex-wrap gap-1.5">
-        <GroupFilterChip active={activeGroup === "__all"} label="全部" count={tools.length} selectedCount={knownSelectedCount} onClick={() => setActiveGroup("__all")} />
-        {groups.map((group) => (
-          <GroupFilterChip key={group.name} active={activeGroup === group.name} label={group.name} count={group.count} selectedCount={group.selectedCount} onClick={() => setActiveGroup(group.name)} />
-        ))}
-      </div>
-      <div className="mt-3 space-y-1.5">
+      <div className="mt-3 space-y-2">
         {filtered.length === 0 && <div className="rounded border border-dashed border-white/10 px-3 py-2 text-xs text-slate-600">没有匹配的工具</div>}
-        {filtered.map((tool) => {
-          const active = selected.has(tool.tool_name)
-          return (
-            <button
-              key={tool.tool_name}
-              type="button"
-              onClick={() => toggleTool(tool.tool_name)}
-              className={[
-                "w-full rounded border px-2.5 py-2 text-left transition",
-                active ? "border-blue-400/50 bg-blue-500/10" : "border-white/10 bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.05]",
-              ].join(" ")}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="truncate font-mono text-xs text-slate-100">{tool.tool_name}</div>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                    <ToolBadge>{tool.group}</ToolBadge>
-                    <ToolBadge>{categoryLabel(tool.category)}</ToolBadge>
-                    {tool.always_enabled && <ToolBadge>始终可用</ToolBadge>}
+        {groups.map((group) => (
+          <ToolGroupSection
+            key={group.name}
+            name={group.name}
+            totalCount={group.tools.length}
+            selectedCount={group.tools.filter((tool) => selected.has(tool.tool_name)).length}
+            onSelectAll={() => selectGroup(group.tools)}
+          >
+            {group.tools.map((tool) => {
+              const active = selected.has(tool.tool_name)
+              return (
+                <button
+                  key={tool.tool_name}
+                  type="button"
+                  onClick={() => toggleTool(tool.tool_name)}
+                  className={[
+                    "w-full rounded border px-2.5 py-2 text-left transition",
+                    active ? "border-blue-400/50 bg-blue-500/10" : "border-white/10 bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.05]",
+                  ].join(" ")}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate font-mono text-xs text-slate-100">{tool.tool_name}</div>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <ToolBadge>{categoryLabel(tool.category)}</ToolBadge>
+                        {tool.always_enabled && <ToolBadge>始终可用</ToolBadge>}
+                      </div>
+                    </div>
+                    <span className={["shrink-0 rounded px-1.5 py-0.5 text-[10px]", active ? "bg-blue-500/20 text-blue-200" : "bg-white/5 text-slate-500"].join(" ")}>{active ? "已选" : "添加"}</span>
                   </div>
-                </div>
-                <span className={["shrink-0 rounded px-1.5 py-0.5 text-[10px]", active ? "bg-blue-500/20 text-blue-200" : "bg-white/5 text-slate-500"].join(" ")}>{active ? "已选" : "添加"}</span>
-              </div>
-              {tool.description && <div className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-slate-500">{tool.description}</div>}
-            </button>
-          )
-        })}
+                  {tool.description && <div className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-slate-500">{tool.description}</div>}
+                </button>
+              )
+            })}
+          </ToolGroupSection>
+        ))}
       </div>
     </aside>
   )
@@ -158,19 +162,20 @@ function groupSelectedToolIds(selectedToolIds: string[], toolMap: Map<string, To
   return Array.from(groupMap.entries()).map(([name, ids]) => ({ name, ids }))
 }
 
-function buildToolGroups(tools: ToolSummary[], selected: Set<string>) {
-  const groupMap = new Map<string, { name: string; count: number; selectedCount: number }>()
+function groupTools(tools: ToolSummary[]) {
+  const groupMap = new Map<string, ToolSummary[]>()
   tools.forEach((tool) => {
-    const current = groupMap.get(tool.group) ?? { name: tool.group, count: 0, selectedCount: 0 }
-    current.count += 1
-    if (selected.has(tool.tool_name)) current.selectedCount += 1
-    groupMap.set(tool.group, current)
+    groupMap.set(tool.group, [...(groupMap.get(tool.group) ?? []), tool])
   })
-  return Array.from(groupMap.values()).sort((left, right) => right.selectedCount - left.selectedCount || left.name.localeCompare(right.name))
+  return Array.from(groupMap.entries()).map(([name, groupTools]) => ({ name, tools: groupTools }))
 }
 
 function toggleId(ids: string[], id: string) {
   return ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id]
+}
+
+function uniqueStrings(values: string[]) {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))]
 }
 
 function categoryLabel(category: ToolSummary["category"]) {
@@ -187,18 +192,20 @@ function ToolFilterButton({ active, onClick, children }: { active: boolean; onCl
   )
 }
 
-function GroupFilterChip({ active, label, count, selectedCount, onClick }: { active: boolean; label: string; count: number; selectedCount: number; onClick: () => void }) {
+function ToolGroupSection({ name, totalCount, selectedCount, onSelectAll, children }: { name: string; totalCount: number; selectedCount: number; onSelectAll: () => void; children: ReactNode }) {
+  const allSelected = totalCount > 0 && selectedCount >= totalCount
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={[
-        "rounded-full border px-2 py-0.5 text-[11px] transition",
-        active ? "border-blue-400/50 bg-blue-500/10 text-blue-100" : "border-white/10 bg-white/[0.02] text-slate-500 hover:border-white/20 hover:text-slate-300",
-      ].join(" ")}
-    >
-      {label} <span className="font-mono text-slate-600">{selectedCount}/{count}</span>
-    </button>
+    <section className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2 rounded border border-white/10 bg-white/[0.03] px-2.5 py-1.5">
+        <div className="min-w-0 truncate text-[11px] font-medium text-slate-400">
+          {name} <span className="font-mono text-slate-600">{selectedCount}/{totalCount}</span>
+        </div>
+        <button type="button" onClick={onSelectAll} disabled={allSelected} className={["shrink-0 rounded px-2 py-0.5 text-[11px] transition", allSelected ? "text-slate-700" : "text-blue-300 hover:bg-blue-500/10 hover:text-blue-200"].join(" ")}>
+          {allSelected ? "已全选" : "全选"}
+        </button>
+      </div>
+      <div className="space-y-1.5">{children}</div>
+    </section>
   )
 }
 
