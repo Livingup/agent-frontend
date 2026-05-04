@@ -1,9 +1,8 @@
 ﻿import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Plus, Trash2 } from "lucide-react"
-import { useEffect, useMemo, useState, type DragEvent, type FormEvent, type ReactNode } from "react"
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react"
 
 import {
-  createPromptSnippet,
   createAgentDefinition,
   deleteAgentDefinition,
   disableAgentDefinition,
@@ -25,6 +24,7 @@ import {
   type SystemPromptSegment,
   type ToolSummary,
 } from "@/features/studio/studioApi"
+import { PromptSegmentsEditor, type PromptDraft } from "@/features/agents/components/PromptSegmentsEditor"
 import { Badge } from "@/shared/components/Badge"
 import {
   AdaptiveResourceLayout,
@@ -40,12 +40,6 @@ import {
 } from "@/shared/components/ResourceManagement"
 
 type ViewMode = { kind: "list" } | { kind: "detail"; agentId: string } | { kind: "create" } | { kind: "edit"; agentId: string }
-
-type PromptDraft = {
-  kind: "text" | "template"
-  text: string
-  template_id: string
-}
 
 type AgentFormState = {
   agent_id: string
@@ -942,183 +936,6 @@ function ResourceSummaryRow({ label, value }: { label: string; value: ReactNode 
 
 function getSkillDisplayName(skill: SkillInfo) {
   return skill.metadata?.["display-name"] || skill.name
-}
-
-function PromptSegmentsEditor({ value, snippets, onChange }: { value: PromptDraft[]; snippets: PromptSnippet[]; onChange: (value: PromptDraft[]) => void }) {
-  const qc = useQueryClient()
-  const [draggedIndex, setDraggedIndex] = useState<number | null>(null)
-  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null)
-  const [collapsedIndexes, setCollapsedIndexes] = useState<Set<number>>(() => new Set())
-  const [savingIndex, setSavingIndex] = useState<number | null>(null)
-  const [saveError, setSaveError] = useState("")
-
-  function update(index: number, next: PromptDraft) {
-    onChange(value.map((item, itemIndex) => (itemIndex === index ? next : item)))
-  }
-
-  function remove(index: number) {
-    onChange(value.filter((_, itemIndex) => itemIndex !== index))
-    setCollapsedIndexes((current) => {
-      const next = new Set<number>()
-      current.forEach((itemIndex) => {
-        if (itemIndex < index) next.add(itemIndex)
-        if (itemIndex > index) next.add(itemIndex - 1)
-      })
-      return next
-    })
-  }
-
-  function moveSegment(fromIndex: number, toIndex: number) {
-    if (fromIndex === toIndex) return
-    const next = [...value]
-    const [segment] = next.splice(fromIndex, 1)
-    next.splice(toIndex, 0, segment)
-    onChange(next)
-    setCollapsedIndexes((current) => {
-      const nextCollapsed = new Set<number>()
-      const movedCollapsed = current.has(fromIndex)
-      current.forEach((itemIndex) => {
-        if (itemIndex === fromIndex) return
-        if (fromIndex < toIndex && itemIndex > fromIndex && itemIndex <= toIndex) {
-          nextCollapsed.add(itemIndex - 1)
-          return
-        }
-        if (fromIndex > toIndex && itemIndex >= toIndex && itemIndex < fromIndex) {
-          nextCollapsed.add(itemIndex + 1)
-          return
-        }
-        nextCollapsed.add(itemIndex)
-      })
-      if (movedCollapsed) nextCollapsed.add(toIndex)
-      return nextCollapsed
-    })
-  }
-
-  function toggleCollapsed(index: number) {
-    setCollapsedIndexes((current) => {
-      const next = new Set(current)
-      if (next.has(index)) next.delete(index)
-      else next.add(index)
-      return next
-    })
-  }
-
-  async function saveTextAsTemplate(index: number, text: string) {
-    const trimmedText = text.trim()
-    if (!trimmedText) return
-    const defaultName = trimmedText.slice(0, 24).replace(/\s+/g, "-")
-    const name = window.prompt("模板名称", defaultName)
-    if (!name?.trim()) return
-    setSaveError("")
-    setSavingIndex(index)
-    try {
-      const snippet = await createPromptSnippet({ name: name.trim(), text: trimmedText, category: "agent" })
-      await qc.invalidateQueries({ queryKey: ["prompts"] })
-      update(index, { kind: "template", text: "", template_id: snippet.name })
-      setCollapsedIndexes((current) => {
-        const next = new Set(current)
-        next.delete(index)
-        return next
-      })
-    } catch (error) {
-      setSaveError(error instanceof Error ? error.message : "保存模板失败")
-    } finally {
-      setSavingIndex(null)
-    }
-  }
-
-  function handleDragStart(event: DragEvent, index: number) {
-    setDraggedIndex(index)
-    event.dataTransfer.effectAllowed = "move"
-    event.dataTransfer.setData("text/plain", String(index))
-  }
-
-  function handleDrop(event: DragEvent, index: number) {
-    event.preventDefault()
-    const sourceIndex = draggedIndex ?? Number(event.dataTransfer.getData("text/plain"))
-    if (Number.isInteger(sourceIndex)) moveSegment(sourceIndex, index)
-    setDraggedIndex(null)
-    setDragOverIndex(null)
-  }
-
-  return (
-    <div className="space-y-3">
-      {saveError && <div className="rounded border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-300">{saveError}</div>}
-      {value.length === 0 && <EmptyText />}
-      {value.map((segment, index) => (
-        <div
-          key={index}
-          draggable
-          onDragStart={(event) => handleDragStart(event, index)}
-          onDragEnd={() => {
-            setDraggedIndex(null)
-            setDragOverIndex(null)
-          }}
-          onDragOver={(event) => {
-            event.preventDefault()
-            event.dataTransfer.dropEffect = "move"
-            setDragOverIndex(index)
-          }}
-          onDragLeave={() => setDragOverIndex((current) => (current === index ? null : current))}
-          onDrop={(event) => handleDrop(event, index)}
-          className={[
-            "cursor-grab rounded border bg-black/20 p-3 transition active:cursor-grabbing",
-            dragOverIndex === index && draggedIndex !== index ? "border-blue-400/50" : "border-white/10",
-          ].join(" ")}
-        >
-          {segment.kind === "template" ? (
-            <div className="flex gap-2">
-              <select value={segment.template_id} onChange={(event) => update(index, { ...segment, template_id: event.target.value })} className={selectClassName("min-w-0 flex-1 font-mono")}>
-                <option value="">选择提示词模板</option>
-                {snippets.map((snippet) => (
-                  <option key={snippet.name} value={snippet.name}>
-                    {snippet.name}
-                  </option>
-                ))}
-              </select>
-              <button type="button" onClick={() => remove(index)} className="shrink-0 rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300">
-                删除
-              </button>
-            </div>
-          ) : (
-            <>
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <button type="button" onClick={() => toggleCollapsed(index)} className="rounded bg-white/5 px-2 py-1 text-xs text-slate-300 hover:bg-white/10">
-                    {collapsedIndexes.has(index) ? "展开" : "折叠"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingIndex === index || !segment.text.trim()}
-                    onClick={() => saveTextAsTemplate(index, segment.text)}
-                    className="rounded bg-white/5 px-2 py-1 text-xs text-slate-300 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {savingIndex === index ? "保存中" : "保存为模板"}
-                  </button>
-                </div>
-                <button type="button" onClick={() => remove(index)} className="rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300">
-                  删除
-                </button>
-              </div>
-              {collapsedIndexes.has(index) ? (
-                <div className="line-clamp-2 rounded border border-white/10 bg-white/[0.03] px-3 py-2 font-mono text-xs leading-relaxed text-slate-500">{segment.text || "空文本"}</div>
-              ) : (
-                <textarea value={segment.text} onChange={(event) => update(index, { ...segment, text: event.target.value })} rows={6} placeholder="系统提示词文本" className={textareaClassName("font-mono text-xs leading-relaxed")} />
-              )}
-            </>
-          )}
-        </div>
-      ))}
-      <div className="flex gap-2">
-        <button type="button" onClick={() => onChange([...value, { kind: "text", text: "", template_id: "" }])} className="rounded bg-white/5 px-2.5 py-1 text-xs text-slate-300 hover:bg-white/10">
-          添加文本
-        </button>
-        <button type="button" onClick={() => onChange([...value, { kind: "template", text: "", template_id: "" }])} className="rounded bg-white/5 px-2.5 py-1 text-xs text-slate-300 hover:bg-white/10">
-          添加模板引用
-        </button>
-      </div>
-    </div>
-  )
 }
 
 function McpBindingsEditor({ bindings, services, onChange }: { bindings: McpToolBinding[]; services: McpServiceSummary[]; onChange: (bindings: McpToolBinding[]) => void }) {
