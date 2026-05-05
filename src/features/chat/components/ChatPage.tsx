@@ -10,15 +10,28 @@ import { MessageList } from "@/features/chat/components/MessageList"
 import { TerminalPanel } from "@/features/chat/components/TerminalPanel"
 import { WorkspaceTree, type WorkspaceTreeStatus } from "@/features/chat/components/WorkspaceTree"
 import { useChatStore } from "@/features/chat/model/chatStore"
+import { useWorkspaceUiStore } from "@/features/chat/model/workspaceStore"
+import { listLlmProviders, type LlmProviderDefinition } from "@/features/settings/settingsApi"
 import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
 import type { SseClient } from "@/shared/api/sseClient"
 
+type AgentCreationSelection = {
+  agent: AgentDefinition
+  llmProviderId: string
+  llmModelBindingId: string
+}
+
 export function ChatPage() {
-  const [workspacePathInput, setWorkspacePathInput] = useState("")
+  const currentWorkspace = useWorkspaceUiStore((state) => state.currentWorkspace)
+  const selectedPath = useWorkspaceUiStore((state) => state.selectedPath)
+  const setCurrentWorkspace = useWorkspaceUiStore((state) => state.setCurrentWorkspace)
+  const setSelectedPath = useWorkspaceUiStore((state) => state.setSelectedPath)
+  const [workspacePathInput, setWorkspacePathInput] = useState(currentWorkspace?.path ?? "")
   const [workspace, setWorkspace] = useState<WorkspaceTreeResponse | null>(null)
   const [agentInstance, setAgentInstance] = useState<AgentRuntimeInstance | null>(null)
   const eventClientRef = useRef<SseClient<AgentEvent> | null>(null)
   const connectedEventStreamUrlRef = useRef<string | null>(null)
+  const autoLoadedWorkspacePathRef = useRef<string | null>(null)
   const timeline = useChatStore((state) => state.timeline)
   const messages = useChatStore((state) => state.messages)
   const activities = useChatStore((state) => state.activities)
@@ -33,9 +46,14 @@ export function ChatPage() {
   const reset = useChatStore((state) => state.reset)
 
   const agentsQuery = useQuery({ queryKey: ["chat", "agents"], queryFn: listAgents })
+  const providersQuery = useQuery({ queryKey: ["chat", "llm-providers"], queryFn: listLlmProviders })
   const availableAgents = useMemo(
     () => (agentsQuery.data ?? []).filter((agent) => !agent.disabled && !agent.builtin_background_agent),
     [agentsQuery.data],
+  )
+  const availableProviders = useMemo(
+    () => (providersQuery.data ?? []).filter((provider) => provider.models.length > 0),
+    [providersQuery.data],
   )
 
   const workspaceMutation = useMutation({
@@ -50,16 +68,19 @@ export function ChatPage() {
       setAgentInstance(null)
       setWorkspace(data)
       setWorkspacePathInput(data.path)
+      setCurrentWorkspace({ name: data.name, path: data.path })
     },
   })
 
   const createInstanceMutation = useMutation({
-    mutationFn: (agent: AgentDefinition) => {
-      if (!workspace) throw new Error("请先选择工作目录。")
+    mutationFn: (selection: AgentCreationSelection) => {
+      if (!workspace) throw new Error("Please open a workspace first.")
       return createRootAgentInstance({
         thread_id: `thread-${crypto.randomUUID()}`,
         current_working_directory: workspace.path,
-        agent_definition_id: agent.agent_id,
+        agent_definition_id: selection.agent.agent_id,
+        llm_provider_id: selection.llmProviderId,
+        llm_model_binding_id: selection.llmModelBindingId,
       })
     },
     onSuccess: (data) => {
@@ -72,7 +93,7 @@ export function ChatPage() {
 
   const sendMessageMutation = useMutation({
     mutationFn: ({ message, clientMessageId }: { message: string; clientMessageId: string }) => {
-      if (!agentInstance) throw new Error("请先选择 Agent。")
+      if (!agentInstance) throw new Error("Please select an Agent first.")
       return sendAgentInstanceMessage(agentInstance.instance_id, {
         user_message: message,
         client_message_id: clientMessageId,
@@ -89,7 +110,7 @@ export function ChatPage() {
       connectEventStream(data.event_stream_url)
     },
     onError: (error) => {
-      appendAssistantMessage(error instanceof Error ? error.message : "发送失败。")
+      appendAssistantMessage(error instanceof Error ? error.message : "Send failed.")
     },
   })
 
@@ -108,6 +129,13 @@ export function ChatPage() {
     setAgentInstance(null)
   }
 
+  const openWorkspace = (directoryPath: string) => {
+    const path = directoryPath.trim()
+    if (!path) return
+    autoLoadedWorkspacePathRef.current = path
+    workspaceMutation.mutate(path)
+  }
+
   const connectEventStream = (eventStreamUrl: string) => {
     if (connectedEventStreamUrlRef.current === eventStreamUrl) return
     closeEventClient(eventClientRef)
@@ -117,33 +145,46 @@ export function ChatPage() {
     connectedEventStreamUrlRef.current = eventStreamUrl
   }
 
+  useEffect(() => {
+    if (!currentWorkspace?.path) return
+    setWorkspacePathInput(currentWorkspace.path)
+    if (workspace?.path === currentWorkspace.path) return
+    if (autoLoadedWorkspacePathRef.current === currentWorkspace.path) return
+    autoLoadedWorkspacePathRef.current = currentWorkspace.path
+    workspaceMutation.mutate(currentWorkspace.path)
+  }, [currentWorkspace?.path])
+
   useEffect(() => () => closeEventClient(eventClientRef), [])
 
   return (
     <div className="grid h-full min-h-0 grid-cols-[250px_minmax(0,1fr)_390px] bg-[#f5efe5]">
       <WorkspaceTree
-        workspaceName={workspace?.name ?? null}
+        workspaceName={workspace?.name ?? currentWorkspace?.name ?? null}
+        workspacePath={workspace?.path ?? currentWorkspace?.path ?? null}
         nodes={workspace?.children ?? []}
         status={workspaceTreeStatus}
+        selectedPath={selectedPath}
         error={workspaceMutation.error instanceof Error ? workspaceMutation.error.message : null}
+        onSelectNode={(node) => setSelectedPath(node.path)}
       />
 
       <section className="flex min-h-0 flex-col border-r border-stone-300/80 bg-[#f7f1e8] text-stone-950">
         <header className="flex h-10 shrink-0 items-center justify-between border-b border-stone-300/70 px-5">
           <div className="flex min-w-0 items-center gap-2">
             <span className="truncate text-sm font-semibold">
-              {agentInstance?.agent_definition_id ?? "未选择 Agent"}
+              {agentInstance?.agent_definition_id ?? "No Agent selected"}
             </span>
             <span className="inline-flex items-center gap-1 text-xs text-emerald-700">
               <span className="size-1.5 rounded-full bg-emerald-600" />
-              {agentInstance ? (runStatus === "running" ? "运行中" : runStatus === "paused" ? "等待中" : "就绪") : "待创建"}
+              {agentInstance ? (runStatus === "running" ? "Running" : runStatus === "paused" ? "Waiting" : "Ready") : "Not created"}
             </span>
           </div>
           <div className="flex items-center gap-4 text-[11px] text-stone-400">
-            {agentInstance ? <span className="max-w-48 truncate">实例 {agentInstance.instance_id}</span> : null}
-            <span>消息 {messages.length}</span>
-            <span>工具 {activities.length}</span>
-            <span>终端 {terminalSessions.length}</span>
+            {agentInstance ? <span className="max-w-48 truncate">Instance {agentInstance.instance_id}</span> : null}
+            {selectedPath ? <span className="max-w-56 truncate">Selected {selectedPath}</span> : null}
+            <span>Messages {messages.length}</span>
+            <span>Tools {activities.length}</span>
+            <span>Terminals {terminalSessions.length}</span>
           </div>
         </header>
 
@@ -154,31 +195,31 @@ export function ChatPage() {
               onChange={setWorkspacePathInput}
               isLoading={workspaceMutation.isPending}
               error={workspaceMutation.error instanceof Error ? workspaceMutation.error.message : null}
-              onOpen={() => {
-                const directoryPath = workspacePathInput.trim()
-                if (directoryPath) workspaceMutation.mutate(directoryPath)
-              }}
+              onOpen={() => openWorkspace(workspacePathInput)}
             />
           ) : !agentInstance ? (
             <AgentSelector
               agents={availableAgents}
-              isLoading={agentsQuery.isLoading}
+              providers={availableProviders}
+              isLoading={agentsQuery.isLoading || providersQuery.isLoading}
               isCreating={createInstanceMutation.isPending}
               error={
                 createInstanceMutation.error instanceof Error
                   ? createInstanceMutation.error.message
                   : agentsQuery.error instanceof Error
                     ? agentsQuery.error.message
-                    : null
+                    : providersQuery.error instanceof Error
+                      ? providersQuery.error.message
+                      : null
               }
-              onSelect={(agent) => createInstanceMutation.mutate(agent)}
+              onSelect={(selection) => createInstanceMutation.mutate(selection)}
             />
           ) : (
             <>
               <MessageList timeline={timeline} pendingInteraction={pendingInteraction} />
               <Composer
                 disabled={sendMessageMutation.isPending}
-                placeholder={`发送给 ${agentInstance.agent_definition_id}，实例 ${agentInstance.instance_id}`}
+                placeholder={`Send to ${agentInstance.agent_definition_id}, instance ${agentInstance.instance_id}`}
                 onReset={resetChat}
                 onSubmit={(message) => {
                   const clientMessageId = `client-msg-${crypto.randomUUID()}`
@@ -222,8 +263,8 @@ function WorkspacePicker({
             <FolderOpen size={20} />
           </div>
           <div>
-            <div className="text-base font-semibold text-stone-950">选择工作目录</div>
-            <div className="mt-1 text-sm text-stone-500">输入后端服务可访问的项目路径。</div>
+            <div className="text-base font-semibold text-stone-950">Open workspace</div>
+            <div className="mt-1 text-sm text-stone-500">Enter a project path accessible by the backend service.</div>
           </div>
         </div>
         <div className="mt-5 flex gap-2">
@@ -234,7 +275,7 @@ function WorkspacePicker({
               if (event.key === "Enter") onOpen()
             }}
             className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm outline-none focus:border-stone-500"
-            placeholder="例如 G:\\project\\AgentRuntime"
+            placeholder="Example: G:\\project\\AgentRuntime"
           />
           <button
             onClick={onOpen}
@@ -242,7 +283,7 @@ function WorkspacePicker({
             className="inline-flex items-center gap-2 rounded-lg bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800 disabled:cursor-not-allowed disabled:bg-stone-300"
           >
             {isLoading ? <Loader2 size={16} className="animate-spin" /> : <FolderOpen size={16} />}
-            打开
+            Open
           </button>
         </div>
         {error ? <div className="mt-3 text-sm text-red-700">{error}</div> : null}
@@ -253,55 +294,147 @@ function WorkspacePicker({
 
 function AgentSelector({
   agents,
+  providers,
   isLoading,
   isCreating,
   error,
   onSelect,
 }: {
   agents: AgentDefinition[]
+  providers: LlmProviderDefinition[]
   isLoading: boolean
   isCreating: boolean
   error: string | null
-  onSelect: (agent: AgentDefinition) => void
+  onSelect: (selection: AgentCreationSelection) => void
 }) {
+  const [selectedAgentId, setSelectedAgentId] = useState("")
+  const [selectedProviderId, setSelectedProviderId] = useState("")
+  const [selectedBindingId, setSelectedBindingId] = useState("")
+  const selectedAgent = agents.find((agent) => agent.agent_id === selectedAgentId) ?? null
+  const selectedProvider = providers.find((provider) => provider.provider_id === selectedProviderId) ?? null
+
+  useEffect(() => {
+    if (!selectedAgentId && agents.length > 0) setSelectedAgentId(agents[0].agent_id)
+  }, [agents, selectedAgentId])
+
+  useEffect(() => {
+    if (!selectedProviderId && providers.length > 0) setSelectedProviderId(providers[0].provider_id)
+  }, [providers, selectedProviderId])
+
+  useEffect(() => {
+    if (!selectedProvider) {
+      setSelectedBindingId("")
+      return
+    }
+    if (!selectedProvider.models.some((binding) => binding.id === selectedBindingId)) {
+      setSelectedBindingId(selectedProvider.models[0]?.id ?? "")
+    }
+  }, [selectedBindingId, selectedProvider])
+
+  const canCreate = Boolean(selectedAgent && selectedProvider && selectedBindingId) && !isCreating
+
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center">
-      <div className="w-full max-w-3xl rounded-2xl border border-stone-300 bg-white/70 p-6 shadow-sm">
+      <div className="w-full max-w-4xl rounded-2xl border border-stone-300 bg-white/70 p-6 shadow-sm">
         <div className="flex items-center gap-3">
           <div className="flex size-10 items-center justify-center rounded-xl bg-stone-900 text-white">
             <Bot size={20} />
           </div>
           <div>
-            <div className="text-base font-semibold text-stone-950">选择对话 Agent</div>
-            <div className="mt-1 text-sm text-stone-500">确认后会创建 Agent 运行实例。</div>
+            <div className="text-base font-semibold text-stone-950">Select Agent</div>
+            <div className="mt-1 text-sm text-stone-500">Choose an Agent, LLM provider, and model before creating the runtime instance.</div>
           </div>
         </div>
         {isLoading ? (
           <div className="mt-6 flex items-center gap-2 text-sm text-stone-500">
             <Loader2 size={16} className="animate-spin" />
-            正在加载 Agent…
+            Loading Agents and models...
           </div>
         ) : (
-          <div className="mt-6 grid gap-3 md:grid-cols-2">
-            {agents.map((agent) => (
+          <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(280px,0.8fr)]">
+            <div>
+              <div className="mb-2 text-xs font-medium text-stone-500">Agent</div>
+              <div className="grid gap-3 md:grid-cols-2">
+                {agents.map((agent) => (
+                  <button
+                    key={agent.agent_id}
+                    type="button"
+                    onClick={() => setSelectedAgentId(agent.agent_id)}
+                    disabled={isCreating}
+                    className={[
+                      "rounded-xl border bg-white p-4 text-left hover:border-stone-500 disabled:cursor-not-allowed disabled:opacity-60",
+                      selectedAgentId === agent.agent_id ? "border-stone-900 ring-1 ring-stone-900" : "border-stone-300",
+                    ].join(" ")}
+                  >
+                    <div className="truncate text-sm font-semibold text-stone-950">{agent.name ?? agent.agent_id}</div>
+                    <div className="mt-1 truncate text-xs text-stone-500">{agent.agent_id}</div>
+                    {agent.description ? <div className="mt-3 line-clamp-2 text-xs leading-5 text-stone-600">{agent.description}</div> : null}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="rounded-xl border border-stone-300 bg-white p-4">
+              <div className="text-xs font-medium text-stone-500">Execution model</div>
+              <label className="mt-4 block text-xs font-medium text-stone-600">
+                Provider
+                <select
+                  value={selectedProviderId}
+                  onChange={(event) => setSelectedProviderId(event.target.value)}
+                  disabled={isCreating || providers.length === 0}
+                  className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-stone-500"
+                >
+                  {providers.map((provider) => (
+                    <option key={provider.provider_id} value={provider.provider_id}>
+                      {provider.provider_id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="mt-4 block text-xs font-medium text-stone-600">
+                Model
+                <select
+                  value={selectedBindingId}
+                  onChange={(event) => setSelectedBindingId(event.target.value)}
+                  disabled={isCreating || !selectedProvider}
+                  className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-stone-500"
+                >
+                  {selectedProvider?.models.map((binding) => (
+                    <option key={binding.id} value={binding.id}>
+                      {binding.model_alias} - {binding.model_id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {selectedProvider ? (
+                <div className="mt-3 text-xs leading-5 text-stone-500">
+                  Provider: {selectedProvider.provider_id}
+                  <br />
+                  Binding: {selectedBindingId || "Not selected"}
+                </div>
+              ) : (
+                <div className="mt-3 text-xs leading-5 text-red-700">No usable LLM provider/model is configured. Configure one in LLM settings first.</div>
+              )}
               <button
-                key={agent.agent_id}
-                onClick={() => onSelect(agent)}
-                disabled={isCreating}
-                className="rounded-xl border border-stone-300 bg-white p-4 text-left hover:border-stone-500 disabled:cursor-not-allowed disabled:opacity-60"
+                type="button"
+                disabled={!canCreate}
+                onClick={() => {
+                  if (!selectedAgent || !selectedProvider || !selectedBindingId) return
+                  onSelect({ agent: selectedAgent, llmProviderId: selectedProvider.provider_id, llmModelBindingId: selectedBindingId })
+                }}
+                className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800 disabled:cursor-not-allowed disabled:bg-stone-300"
               >
-                <div className="truncate text-sm font-semibold text-stone-950">{agent.name ?? agent.agent_id}</div>
-                <div className="mt-1 truncate text-xs text-stone-500">{agent.agent_id}</div>
-                {agent.description ? <div className="mt-3 line-clamp-2 text-xs leading-5 text-stone-600">{agent.description}</div> : null}
+                {isCreating ? <Loader2 size={16} className="animate-spin" /> : <Bot size={16} />}
+                Create Agent instance
               </button>
-            ))}
+            </div>
           </div>
         )}
-        {!isLoading && agents.length === 0 ? <div className="mt-6 text-sm text-stone-500">暂无可用 Agent。</div> : null}
+        {!isLoading && agents.length === 0 ? <div className="mt-6 text-sm text-stone-500">No available Agent.</div> : null}
+        {!isLoading && providers.length === 0 ? <div className="mt-6 text-sm text-red-700">No usable LLM provider/model.</div> : null}
         {isCreating ? (
           <div className="mt-4 flex items-center gap-2 text-sm text-stone-500">
             <Loader2 size={16} className="animate-spin" />
-            正在创建 Agent 实例…
+            Creating Agent instance...
           </div>
         ) : null}
         {error ? <div className="mt-4 text-sm text-red-700">{error}</div> : null}

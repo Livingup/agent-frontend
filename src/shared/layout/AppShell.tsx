@@ -1,15 +1,17 @@
-﻿import { Bot, BookOpen, Brain, ChevronDown, Cpu, FileText, FolderOpen, MessageSquareText, Plug, Plus, Server, Settings, Sparkles, Wrench } from "lucide-react"
+import { Bot, BookOpen, Brain, ChevronDown, Cpu, FileText, FolderOpen, MessageSquareText, Plug, Plus, Server, Settings, Sparkles, Wrench } from "lucide-react"
 import { NavLink, Outlet, useLocation } from "react-router-dom"
 
+import { useWorkspaceUiStore } from "@/features/chat/model/workspaceStore"
+
 const mainNavItems = [
-  { to: "/chat", label: "对话", icon: MessageSquareText },
+  { to: "/chat", label: "Chat", icon: MessageSquareText },
   {
     to: "/agents",
     label: "Agent",
     icon: Bot,
     children: [
-      { to: "/agents/definitions", label: "Agent 定义", icon: Sparkles },
-      { to: "/agents/prompts", label: "提示词模板", icon: FileText },
+      { to: "/agents/definitions", label: "Agent Definitions", icon: Sparkles },
+      { to: "/agents/prompts", label: "Prompt Templates", icon: FileText },
     ],
   },
   { to: "/mcp", label: "MCP", icon: Plug },
@@ -19,15 +21,16 @@ const mainNavItems = [
     label: "LLM",
     icon: Brain,
     children: [
-      { to: "/llm/providers", label: "服务商定义", icon: Server },
-      { to: "/llm/models", label: "模型定义", icon: Cpu },
+      { to: "/llm/providers", label: "Providers", icon: Server },
+      { to: "/llm/models", label: "Models", icon: Cpu },
     ],
   },
-  { to: "/tools", label: "工具", icon: Wrench },
+  { to: "/tools", label: "Tools", icon: Wrench },
 ]
 
 export function AppShell() {
   const location = useLocation()
+  const currentWorkspace = useWorkspaceUiStore((state) => state.currentWorkspace)
   const activeMain = mainNavItems.find((item) => {
     if (item.children?.some((child) => location.pathname === child.to || location.pathname.startsWith(`${child.to}/`))) return true
     return location.pathname === item.to || location.pathname.startsWith(`${item.to}/`)
@@ -37,16 +40,16 @@ export function AppShell() {
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-[#101112] text-slate-100">
       <header className="flex h-9 shrink-0 items-center border-b border-white/10 bg-[#1a1c1e] px-3 text-xs">
         <div className="flex min-w-0 flex-1 items-center">
-          <button className="inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-slate-400 hover:bg-white/8 hover:text-white">
+          <NavLink to="/chat" className="inline-flex min-w-0 items-center gap-1.5 rounded px-2.5 py-1 text-slate-400 hover:bg-white/8 hover:text-white">
             <FolderOpen size={13} />
-            <span>未选择工作目录</span>
+            <span className="truncate">{currentWorkspace?.name ?? "No workspace selected"}</span>
             <ChevronDown size={11} />
-          </button>
+          </NavLink>
         </div>
-        <button className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-slate-400 hover:bg-white/8 hover:text-white">
+        <NavLink to="/chat" className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-slate-400 hover:bg-white/8 hover:text-white">
           <Plus size={13} />
-          新对话
-        </button>
+          New chat
+        </NavLink>
       </header>
 
       <div className="flex min-h-0 flex-1">
@@ -75,10 +78,10 @@ export function AppShell() {
                 isActive ? "bg-white/12 text-white" : "text-slate-500 hover:bg-white/8 hover:text-white",
               ].join(" ")
             }
-            title="设置"
+            title="Settings"
           >
             <Settings size={18} />
-            <span className="text-[9px] leading-none">设置</span>
+            <span className="text-[9px] leading-none">Settings</span>
           </NavLink>
         </aside>
 
@@ -111,9 +114,9 @@ export function AppShell() {
       <footer className="flex h-6 shrink-0 items-center justify-between border-t border-white/10 bg-[#0d0f10] px-3 text-[11px] text-slate-400">
         <div>main*</div>
         <div className="flex items-center gap-4">
-          <span className="text-emerald-400">Agent: 未选择</span>
+          <span className="text-emerald-400">Agent: Not selected</span>
           <span>MCP</span>
-          <span>上下文</span>
+          <span>Context</span>
         </div>
       </footer>
     </div>

@@ -1,7 +1,9 @@
+import { useEffect, useState } from "react"
 import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen, Loader2 } from "lucide-react"
 
 export type WorkspaceNode = {
   name: string
+  path: string
   type: "folder" | "file"
   children?: WorkspaceNode[]
 }
@@ -10,35 +12,74 @@ export type WorkspaceTreeStatus = "empty" | "loading" | "ready" | "error"
 
 export function WorkspaceTree({
   workspaceName,
+  workspacePath,
   nodes,
   status,
+  selectedPath,
   error,
+  onSelectNode,
 }: {
   workspaceName: string | null
+  workspacePath: string | null
   nodes: WorkspaceNode[]
   status: WorkspaceTreeStatus
+  selectedPath?: string | null
   error?: string | null
+  onSelectNode?: (node: WorkspaceNode) => void
 }) {
+  const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => collectExpandedPaths(nodes))
+
+  useEffect(() => {
+    setExpandedPaths(collectExpandedPaths(nodes))
+  }, [nodes])
+
+  const togglePath = (path: string) => {
+    setExpandedPaths((current) => {
+      const next = new Set(current)
+      if (next.has(path)) next.delete(path)
+      else next.add(path)
+      return next
+    })
+  }
+
   return (
     <aside className="flex min-h-0 flex-col border-r border-stone-300/80 bg-[#eee8dd] text-stone-900">
       <div className="min-h-0 flex-1 overflow-auto px-2 py-3 text-sm">
-        <div className="mb-2 flex items-center gap-1 px-2 text-xs font-semibold text-stone-600">
+        <button
+          type="button"
+          disabled={!workspaceName || !workspacePath}
+          onClick={() => {
+            if (workspaceName && workspacePath) onSelectNode?.({ name: workspaceName, path: workspacePath, type: "folder", children: nodes })
+          }}
+          className={[
+            "mb-2 flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-xs font-semibold text-stone-600",
+            workspacePath && selectedPath === workspacePath ? "bg-stone-300/70 text-stone-950" : "hover:bg-stone-200/70",
+          ].join(" ")}
+        >
           {status === "loading" ? <Loader2 size={14} className="animate-spin" /> : <FolderOpen size={14} />}
-          <span className="truncate">{workspaceName ?? "未选择工作目录"}</span>
-        </div>
+          <span className="truncate">{workspaceName ?? "No workspace selected"}</span>
+        </button>
         {status === "empty" ? (
-          <div className="px-2 py-8 text-xs leading-5 text-stone-500">选择工作目录后初始化目录树。</div>
+          <div className="px-2 py-8 text-xs leading-5 text-stone-500">Open a workspace to initialize the file tree.</div>
         ) : null}
         {status === "loading" ? (
-          <div className="px-2 py-8 text-xs leading-5 text-stone-500">正在读取目录树…</div>
+          <div className="px-2 py-8 text-xs leading-5 text-stone-500">Loading workspace tree...</div>
         ) : null}
         {status === "error" ? (
-          <div className="px-2 py-8 text-xs leading-5 text-red-700">{error ?? "目录树初始化失败。"}</div>
+          <div className="px-2 py-8 text-xs leading-5 text-red-700">{error ?? "Failed to initialize workspace tree."}</div>
         ) : null}
         {status === "ready" ? (
           <div className="space-y-0.5">
             {nodes.map((node) => (
-              <TreeNode key={node.name} node={node} depth={0} />
+              <TreeNode
+                key={node.path}
+                node={node}
+                depth={0}
+                selectedPath={selectedPath ?? null}
+                expandedPaths={expandedPaths}
+                onSelectNode={onSelectNode}
+                onToggle={togglePath}
+              />
             ))}
           </div>
         ) : null}
@@ -47,30 +88,70 @@ export function WorkspaceTree({
   )
 }
 
-function TreeNode({ node, depth }: { node: WorkspaceNode; depth: number }) {
+function TreeNode({
+  node,
+  depth,
+  selectedPath,
+  expandedPaths,
+  onSelectNode,
+  onToggle,
+}: {
+  node: WorkspaceNode
+  depth: number
+  selectedPath: string | null
+  expandedPaths: Set<string>
+  onSelectNode?: (node: WorkspaceNode) => void
+  onToggle: (path: string) => void
+}) {
   const isFolder = node.type === "folder"
-  const isOpen = isFolder && (node.children?.length ?? 0) > 0
+  const isOpen = isFolder && expandedPaths.has(node.path)
+  const isSelected = selectedPath === node.path
 
   return (
     <div>
-      <div
+      <button
+        type="button"
+        title={node.path}
+        onClick={() => {
+          onSelectNode?.(node)
+          if (isFolder) onToggle(node.path)
+        }}
         className={[
-          "flex h-7 items-center gap-1.5 rounded-md pr-2 text-[13px]",
-          "text-stone-700 hover:bg-stone-200/70",
+          "flex h-7 w-full items-center gap-1.5 rounded-md pr-2 text-left text-[13px]",
+          isSelected ? "bg-stone-300/80 text-stone-950" : "text-stone-700 hover:bg-stone-200/70",
         ].join(" ")}
         style={{ paddingLeft: `${depth * 14 + 8}px` }}
       >
         {isFolder ? isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} /> : <span className="w-3.5" />}
         {isFolder ? <Folder size={14} className="text-amber-600" /> : <FileText size={14} className="text-stone-500" />}
         <span className="truncate">{node.name}</span>
-      </div>
+      </button>
       {isOpen ? (
         <div>
           {node.children?.map((child) => (
-            <TreeNode key={`${node.name}/${child.name}`} node={child} depth={depth + 1} />
+            <TreeNode
+              key={child.path}
+              node={child}
+              depth={depth + 1}
+              selectedPath={selectedPath}
+              expandedPaths={expandedPaths}
+              onSelectNode={onSelectNode}
+              onToggle={onToggle}
+            />
           ))}
         </div>
       ) : null}
     </div>
   )
+}
+
+function collectExpandedPaths(nodes: WorkspaceNode[]): Set<string> {
+  const paths = new Set<string>()
+  const visit = (node: WorkspaceNode) => {
+    if (node.type !== "folder") return
+    if ((node.children?.length ?? 0) > 0) paths.add(node.path)
+    node.children?.forEach(visit)
+  }
+  nodes.forEach(visit)
+  return paths
 }

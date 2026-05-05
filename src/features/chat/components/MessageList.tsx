@@ -21,11 +21,8 @@ export function MessageList({
           EmptyPlaceholder: () => (
             <div className="flex h-full items-center justify-center p-8">
               <div className="max-w-md text-center">
-                <div className="text-lg font-semibold text-stone-900">打开工作目录，开始对话</div>
-                <div className="mt-2 text-sm text-stone-500">选择项目后，左侧展示目录树，中间显示 Agent 对话，右侧显示命令终端。</div>
-                <button className="mt-5 rounded-lg bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800">
-                  打开目录
-                </button>
+                <div className="text-lg font-semibold text-stone-900">Send your first message</div>
+                <div className="mt-2 text-sm text-stone-500">The Agent instance is ready. Use the left tree to select project files; terminal output appears on the right.</div>
               </div>
             </div>
           ),
