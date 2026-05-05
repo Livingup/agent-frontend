@@ -1,9 +1,9 @@
-import { requestJson } from "@/shared/api/httpClient"
+﻿import { requestJson } from "@/shared/api/httpClient"
 import { SseClient } from "@/shared/api/sseClient"
 import type { AgentEvent } from "@/features/chat/model/agentEvents"
 
 export type StartAgentRunRequest = {
-  workspace_path: string
+  current_working_directory: string
   agent_definition_id: string
   llm_provider_id?: string
   llm_model_binding_id?: string
@@ -43,3 +43,4 @@ export function createTerminalEventClient(terminalSessionId: string, onEvent: (e
     onEvent,
   })
 }
+
