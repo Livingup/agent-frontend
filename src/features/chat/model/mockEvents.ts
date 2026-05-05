@@ -1,64 +1,85 @@
-import type { AgentEvent } from "@/features/chat/model/agentEvents"
+﻿import type { AgentEvent } from "@/features/chat/model/agentEvents"
 
-const base = {
-  schema_version: "1.0",
+const metadata = {
   task_id: "demo-task",
   thread_id: "demo-thread",
   conversation_id: "demo-conversation",
   agent_instance_id: "demo-agent-instance",
   agent_definition_id: "coding-agent",
+  trace_id: "demo-trace",
+  run_id: "run-demo",
 } as const
 
-function event<TPayload>(
-  sequence: number,
-  type: AgentEvent<TPayload>["type"],
-  visibility: AgentEvent<TPayload>["visibility"],
-  payload: TPayload,
-  run_status: AgentEvent<TPayload>["run_status"] = "running",
-): AgentEvent<TPayload> {
+function event<TPayload>(seq: number, type: AgentEvent<TPayload>["type"], payload: TPayload): AgentEvent<TPayload> {
   return {
-    ...base,
-    event_id: `evt_${sequence.toString().padStart(3, "0")}`,
-    sequence,
+    message_id: `evt_${seq.toString().padStart(3, "0")}`,
+    stream_id: "stream-agent-task-demo-task",
+    seq,
     type,
-    visibility,
+    topic: "agent.task",
+    source: "mock",
+    actor_id: metadata.agent_instance_id,
+    correlation_id: null,
+    parent_message_id: null,
     payload,
-    run_status,
-    created_at: new Date(Date.now() + sequence * 200).toISOString(),
+    metadata: {
+      ...metadata,
+      actor_type: "agent_instance",
+    },
+    created_at: new Date(Date.now() + seq * 200).toISOString(),
+    schema_version: "1.0",
   }
 }
 
 export const mockAgentEvents: AgentEvent[] = [
-  event(1, "run_status_changed", "hidden", { previous_status: "created", status: "running", reason: null }),
-  event(2, "lifecycle_frontend_message", "conversation", {
-    tool_call_id: "call_lifecycle_001",
-    lifecycle_action: "notify",
-    frontend_message: {
-      text: "我会先读取项目入口文档，然后检查工具协议相关文件。",
-      text_format: "markdown",
-      channel: "web",
-      metadata: { importance: "normal" },
-    },
-    loop_control: { decision: "continue", reason: null },
+  event(1, "agent.task.started", {
+    task_id: metadata.task_id,
+    agent_instance_id: metadata.agent_instance_id,
   }),
-  event(3, "tool_call_started", "activity", {
+  event(2, "user.message.accepted", {
+    client_message_id: "client-msg-demo",
+    user_message_id: "demo-conversation:message:0",
+    text: "Please inspect the project and run the checks.",
+    part_count: 1,
+  }),
+  event(3, "llm.request.started", {
+    provider_id: "demo-provider",
+    binding_id: "demo-binding",
+    model_id: "demo-model",
+    model_alias: "demo-model",
+    api_format: "openai",
+    tool_count: 3,
+    api_key_count: 1,
+  }),
+  event(4, "llm.thinking.received", { thinking_part_count: 1 }),
+  event(5, "llm.request.completed", {
+    provider_id: "demo-provider",
+    binding_id: "demo-binding",
+    model_alias: "demo-model",
+    api_key_index: 0,
+    attempt_count: 1,
+    assistant_part_count: 2,
+    thinking_part_count: 1,
+    tool_use_part_count: 3,
+    duration_ms: 860,
+  }),
+  event(6, "tool.call.started", {
     tool_call_id: "call_read_001",
     tool_name: "read_file",
     tool_source: "local",
-    category: "business",
-    title: "读取文件",
-    description: "读取项目文档内容",
+    source: "local",
+    title: "read_file",
     arguments_preview: {
       path: "AGENTS.md",
       start_line: 1,
       limit: 160,
     },
-    arguments_artifact_id: null,
-    started_at: new Date().toISOString(),
   }),
-  event(4, "tool_call_completed", "activity", {
+  event(7, "tool.call.completed", {
     tool_call_id: "call_read_001",
     tool_name: "read_file",
+    tool_source: "local",
+    source: "local",
     success: true,
     execution_status: "success",
     loop_decision: "continue",
@@ -66,63 +87,26 @@ export const mockAgentEvents: AgentEvent[] = [
     result_preview: {
       kind: "file_content",
       line_count: 160,
-      text: "已读取 AGENTS.md 前 160 行。",
+      text: "Read AGENTS.md lines 1-160.",
       truncated: true,
     },
-    result_artifact_id: "art_read_001",
-    error: null,
+    error_code: null,
+    error_message: null,
   }),
-  event(5, "tool_call_started", "activity", {
-    tool_call_id: "call_edit_001",
-    tool_name: "edit_file",
-    tool_source: "local",
-    category: "business",
-    title: "修改文件",
-    description: "应用前端事件协议文档补丁",
-    arguments_preview: {
-      path: "src/agent_runtime/agent_lifecycle/AGENTS.md",
-      operation: "patch",
-      diff_preview: {
-        text_format: "diff",
-        text: "@@ -10,6 +10,9 @@\n+## 前端事件协议\n+生命周期工具会通过 AgentEvent 推送 frontend_message。",
-        truncated: false,
-      },
-    },
-    arguments_artifact_id: null,
-    started_at: new Date().toISOString(),
-  }),
-  event(6, "tool_call_completed", "activity", {
-    tool_call_id: "call_edit_001",
-    tool_name: "edit_file",
-    success: true,
-    execution_status: "success",
-    loop_decision: "continue",
-    duration_ms: 241,
-    result_preview: {
-      kind: "file_edit_result",
-      path: "src/agent_runtime/agent_lifecycle/AGENTS.md",
-      changed: true,
-      diff_summary: { files_changed: 1, insertions: 2, deletions: 0 },
-    },
-    result_artifact_id: null,
-    error: null,
-  }),
-  event(7, "tool_call_started", "activity", {
+  event(8, "tool.call.started", {
     tool_call_id: "call_cmd_001",
     tool_name: "command_session",
     tool_source: "local",
-    category: "business",
-    title: "执行命令",
-    description: "运行前端类型检查",
+    source: "local",
+    title: "command_session",
     arguments_preview: {
       command_line: "npm run typecheck",
       cwd: "G:/project/AgentRuntime/web-frontend",
       shell: "powershell",
     },
     terminal_session_id: "term_001",
-    started_at: new Date().toISOString(),
   }),
-  event(8, "terminal_session_started", "hidden", {
+  event(9, "terminal.session.started", {
     terminal_session_id: "term_001",
     tool_call_id: "call_cmd_001",
     command_line: "npm run typecheck",
@@ -130,7 +114,7 @@ export const mockAgentEvents: AgentEvent[] = [
     shell: "powershell",
     started_at: new Date().toISOString(),
   }),
-  event(9, "terminal_output_delta", "hidden", {
+  event(10, "terminal.output.delta", {
     terminal_session_id: "term_001",
     tool_call_id: "call_cmd_001",
     stream: "stdout",
@@ -138,15 +122,7 @@ export const mockAgentEvents: AgentEvent[] = [
     chunk_index: 1,
     encoding: "utf-8",
   }),
-  event(10, "terminal_output_delta", "hidden", {
-    terminal_session_id: "term_001",
-    tool_call_id: "call_cmd_001",
-    stream: "stdout",
-    chunk: "TypeScript check completed successfully.\n",
-    chunk_index: 2,
-    encoding: "utf-8",
-  }),
-  event(11, "terminal_session_completed", "hidden", {
+  event(11, "terminal.session.completed", {
     terminal_session_id: "term_001",
     tool_call_id: "call_cmd_001",
     exit_code: 0,
@@ -155,9 +131,11 @@ export const mockAgentEvents: AgentEvent[] = [
     stderr_bytes: 0,
     completed_at: new Date().toISOString(),
   }),
-  event(12, "tool_call_completed", "activity", {
+  event(12, "tool.call.completed", {
     tool_call_id: "call_cmd_001",
     tool_name: "command_session",
+    tool_source: "local",
+    source: "local",
     success: true,
     execution_status: "success",
     loop_decision: "continue",
@@ -165,24 +143,35 @@ export const mockAgentEvents: AgentEvent[] = [
     result_preview: {
       kind: "command_result",
       exit_code: 0,
-      summary: "命令执行成功。",
+      summary: "Command completed successfully.",
       terminal_session_id: "term_001",
     },
-    result_artifact_id: null,
-    error: null,
+    error_code: null,
+    error_message: null,
   }),
-  event(13, "ask_user_requested", "conversation", {
+  event(13, "agent.lifecycle.message", {
+    tool_call_id: "call_lifecycle_001",
+    lifecycle_action: "notify",
+    frontend_message: {
+      text: "I have finished the first round of checks.",
+      text_format: "markdown",
+      channel: "web",
+      metadata: { importance: "normal" },
+    },
+    loop_control: { decision: "continue", reason: null },
+  }),
+  event(14, "agent.interaction.requested", {
     interaction_id: "interact_001",
     tool_call_id: "call_lifecycle_002",
     question: {
-      text: "我已经完成第一轮检查。是否继续生成后端 Agent Event API 草案？",
+      text: "Continue with the backend event API draft?",
       text_format: "markdown",
     },
     options: [
-      { id: "continue", label: "继续", description: "继续生成后端 API 设计。" },
-      { id: "pause", label: "先暂停", description: "等待我补充更多要求。" },
+      { id: "continue", label: "Continue", description: "Continue generating the backend API draft." },
+      { id: "pause", label: "Pause", description: "Wait for more requirements." },
     ],
     allow_free_text: true,
     loop_control: { decision: "pause", reason: "waiting_for_user" },
-  }, "paused"),
+  }),
 ]

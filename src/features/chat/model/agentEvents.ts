@@ -1,66 +1,121 @@
 export type TextFormat = "plain_text" | "markdown" | "json" | "diff"
 
-export type EventVisibility = "conversation" | "activity" | "debug" | "hidden"
-
-export type RunStatus = "created" | "running" | "paused" | "completed" | "failed" | "cancelled"
+export type AgentRuntimeStatus = "created" | "running" | "paused" | "completed" | "failed" | "cancelled"
 
 export type LoopDecision = "continue" | "pause" | "complete" | "terminate" | "fail"
 
-export type AgentEventType =
-  | "run_started"
-  | "run_status_changed"
-  | "run_completed"
-  | "run_failed"
-  | "run_cancelled"
-  | "agent_turn_started"
-  | "agent_turn_completed"
-  | "tool_call_started"
-  | "tool_call_progress"
-  | "tool_call_completed"
-  | "lifecycle_frontend_message"
-  | "ask_user_requested"
-  | "terminal_session_started"
-  | "terminal_session_completed"
-  | "terminal_output_delta"
-  | "artifact_created"
-  | "error_reported"
-  | "plain_text_fallback"
+export const AGENT_COMMUNICATION_EVENT_TYPES = [
+  "user.message.accepted",
+  "agent.task.started",
+  "agent.task.paused",
+  "agent.task.completed",
+  "agent.task.failed",
+  "agent.task.cancelled",
+  "agent.assistant.message.received",
+  "agent.lifecycle.message",
+  "agent.interaction.requested",
+  "llm.request.started",
+  "llm.request.attempt.started",
+  "llm.request.completed",
+  "llm.request.failed",
+  "llm.thinking.received",
+  "tool.call.started",
+  "tool.call.progress",
+  "tool.call.completed",
+  "tool.call.failed",
+  "terminal.session.started",
+  "terminal.output.delta",
+  "terminal.session.completed",
+] as const
+
+export type AgentEventType = (typeof AGENT_COMMUNICATION_EVENT_TYPES)[number]
 
 export type AgentEvent<TPayload = unknown> = {
-  event_id: string
-  sequence: number
+  message_id: string
+  stream_id: string
+  seq: number
   type: AgentEventType
-  schema_version: string
-  created_at: string
-  task_id: string
-  thread_id?: string
-  conversation_id?: string
-  agent_instance_id?: string
-  agent_definition_id?: string
-  run_status?: RunStatus
-  visibility: EventVisibility
+  topic: string
+  source?: string | null
+  actor_id?: string | null
+  correlation_id?: string | null
+  parent_message_id?: string | null
   payload: TPayload
+  metadata: {
+    task_id?: string
+    thread_id?: string
+    conversation_id?: string
+    agent_instance_id?: string
+    agent_definition_id?: string
+    actor_type?: string
+    trace_id?: string
+    run_id?: string
+    [key: string]: unknown
+  }
+  created_at: string
+  schema_version: string
 }
 
-export type ToolCategory = "business" | "lifecycle" | "system"
+export type FrontendMessage = {
+  text: string
+  text_format: TextFormat
+  channel?: string | null
+  metadata?: Record<string, unknown>
+}
+
+export type UserMessageAcceptedPayload = {
+  client_message_id?: string | null
+  user_message_id?: string | null
+  text: string
+  part_count?: number
+}
+
+export type LlmRequestStartedPayload = {
+  provider_id: string
+  binding_id: string
+  model_id?: string
+  model_alias: string
+  api_format: string
+  tool_count: number
+  api_key_count: number
+}
+
+export type LlmRequestCompletedPayload = {
+  provider_id: string
+  binding_id: string
+  model_alias: string
+  api_key_index?: number | null
+  attempt_count: number
+  assistant_part_count: number
+  thinking_part_count: number
+  tool_use_part_count: number
+  duration_ms?: number
+}
+
+export type LlmRequestFailedPayload = {
+  provider_id?: string
+  binding_id?: string
+  model_alias?: string
+  attempt_count?: number
+  error_type: string
+  error_message: string
+}
 
 export type ToolCallStartedPayload = {
   tool_call_id: string
   tool_name: string
-  tool_source: "local" | "mcp"
-  category: ToolCategory
-  title: string
-  description?: string
+  title?: string
+  source?: "local" | "mcp"
+  tool_source?: "local" | "mcp"
+  input?: unknown
   arguments_preview?: Record<string, unknown>
-  arguments_artifact_id?: string | null
   terminal_session_id?: string
-  started_at: string
 }
 
 export type ToolCallProgressPayload = {
   tool_call_id: string
   message: string
-  text_format: TextFormat
+  text_format?: TextFormat
   progress?: {
     current: number
     total?: number
@@ -71,29 +126,30 @@ export type ToolCallProgressPayload = {
 export type ToolCallCompletedPayload = {
   tool_call_id: string
   tool_name: string
+  source?: "local" | "mcp"
+  tool_source?: "local" | "mcp"
   success: boolean
   execution_status: string
   loop_decision: LoopDecision
   duration_ms?: number
   result_preview?: Record<string, unknown> | null
-  result_artifact_id?: string | null
-  error?: {
-    code?: string
-    message: string
-    details_preview?: string
-  } | null
+  error_code?: string | null
+  error_message?: string | null
 }
 
-export type FrontendMessage = {
-  text: string
-  text_format: TextFormat
-  channel?: string | null
-  metadata?: Record<string, unknown>
+export type ToolCallFailedPayload = {
+  tool_call_id: string
+  tool_name: string
+  source?: "local" | "mcp"
+  tool_source?: "local" | "mcp"
+  error_type: string
+  error_message: string
+  duration_ms?: number
 }
 
 export type LifecycleFrontendMessagePayload = {
   tool_call_id?: string
-  lifecycle_action: "notify" | "pause" | "complete" | "terminate" | "fail"
+  lifecycle_action?: "notify" | "ask_user" | "pause" | "complete" | "terminate" | "fail" | null
   frontend_message: FrontendMessage
   loop_control: {
     decision: LoopDecision

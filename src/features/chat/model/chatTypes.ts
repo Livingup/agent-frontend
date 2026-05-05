@@ -1,11 +1,13 @@
-import type { AgentEvent, AskUserRequestedPayload, FrontendMessage, RunStatus, TerminalOutputDeltaPayload, TextFormat, ToolCallCompletedPayload, ToolCallStartedPayload } from "@/features/chat/model/agentEvents"
+import type { AgentEvent, AgentRuntimeStatus, AskUserRequestedPayload, FrontendMessage, TerminalOutputDeltaPayload, TextFormat, ToolCallCompletedPayload, ToolCallStartedPayload } from "@/features/chat/model/agentEvents"
 
 export type ChatMessage = {
   id: string
   role: "user" | "assistant" | "system"
   createdAt: string
-  status: "completed" | "streaming" | "failed"
+  status: "sending" | "accepted" | "completed" | "streaming" | "failed"
   content: FrontendMessage
+  clientMessageId?: string
+  backendMessageId?: string | null
 }
 
 export type ToolActivity = {
@@ -16,6 +18,7 @@ export type ToolActivity = {
   status: "running" | "completed" | "failed"
   startedAt: string
   completedAt?: string
+  durationMs?: number
   argumentsPreview?: Record<string, unknown>
   resultPreview?: Record<string, unknown> | null
   errorMessage?: string
@@ -37,9 +40,47 @@ export type PendingInteraction = AskUserRequestedPayload & {
   eventId: string
 }
 
+export type LlmStage = {
+  status: "waiting" | "thinking" | "completed" | "failed"
+  label: string
+  modelAlias?: string
+  startedAt?: string
+  completedAt?: string
+  durationMs?: number
+  toolUseCount?: number
+  errorMessage?: string
+}
+
+export type ExecutionIteration = {
+  id: string
+  index: number
+  llm?: LlmStage
+  tools: ToolActivity[]
+}
+
+export type ExecutionBlock = {
+  id: string
+  createdAt: string
+  status: "waiting_llm" | "thinking" | "tool_running" | "completed" | "failed"
+  iterations: ExecutionIteration[]
+}
+
+export type TimelineItem =
+  | {
+      id: string
+      kind: "message"
+      message: ChatMessage
+    }
+  | {
+      id: string
+      kind: "execution_block"
+      block: ExecutionBlock
+    }
+
 export type ChatStateSnapshot = {
   taskId: string
-  runStatus: RunStatus
+  runStatus: AgentRuntimeStatus
+  timeline: TimelineItem[]
   messages: ChatMessage[]
   activities: ToolActivity[]
   terminalSessions: TerminalSession[]

@@ -1,4 +1,6 @@
 import { requestJson } from "@/shared/api/httpClient"
+import { SseClient } from "@/shared/api/sseClient"
+import { AGENT_COMMUNICATION_EVENT_TYPES, type AgentEvent } from "@/features/chat/model/agentEvents"
 
 export type AgentRuntimeTask = {
   task_id: string
@@ -39,18 +41,19 @@ export type CreateRootAgentInstanceResponse = {
 
 export type SendAgentInstanceMessageRequest = {
   user_message: string
+  client_message_id?: string | null
   render_options?: Record<string, unknown>
   request_overrides?: Record<string, unknown>
   communication_stream_id?: string | null
 }
 
-export type AgentExecutionResponse = {
+export type AgentMessageSubmissionResponse = {
+  status: string
   task_id: string
   agent_instance_id: string
-  conversation_id: string
-  trace_file_path: string
-  communication_stream_id: string | null
-  assistant_message_text: string | null
+  conversation_id: string | null
+  communication_stream_id: string
+  event_stream_url: string
 }
 
 export function createRootAgentInstance(body: CreateRootAgentInstanceRequest) {
@@ -61,8 +64,16 @@ export function createRootAgentInstance(body: CreateRootAgentInstanceRequest) {
 }
 
 export function sendAgentInstanceMessage(instanceId: string, body: SendAgentInstanceMessageRequest) {
-  return requestJson<AgentExecutionResponse>(`/api/agent-runtime/instances/${encodeURIComponent(instanceId)}/messages`, {
+  return requestJson<AgentMessageSubmissionResponse>(`/api/agent-runtime/instances/${encodeURIComponent(instanceId)}/messages`, {
     method: "POST",
     body,
+  })
+}
+
+export function createAgentCommunicationClient(eventStreamUrl: string, onEvent: (event: AgentEvent) => void) {
+  return new SseClient<AgentEvent>({
+    url: eventStreamUrl,
+    eventTypes: [...AGENT_COMMUNICATION_EVENT_TYPES],
+    onEvent,
   })
 }

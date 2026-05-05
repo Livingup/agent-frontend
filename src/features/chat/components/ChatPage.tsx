@@ -1,8 +1,9 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { Bot, FolderOpen, Loader2 } from "lucide-react"
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 
-import { createRootAgentInstance, sendAgentInstanceMessage, type AgentRuntimeInstance } from "@/features/chat/api/agentRuntimeApi"
+import { createAgentCommunicationClient, createRootAgentInstance, sendAgentInstanceMessage, type AgentRuntimeInstance } from "@/features/chat/api/agentRuntimeApi"
+import type { AgentEvent } from "@/features/chat/model/agentEvents"
 import { loadWorkspaceTree, type WorkspaceTreeResponse } from "@/features/chat/api/workspacesApi"
 import { Composer } from "@/features/chat/components/Composer"
 import { MessageList } from "@/features/chat/components/MessageList"
@@ -10,18 +11,25 @@ import { TerminalPanel } from "@/features/chat/components/TerminalPanel"
 import { WorkspaceTree, type WorkspaceTreeStatus } from "@/features/chat/components/WorkspaceTree"
 import { useChatStore } from "@/features/chat/model/chatStore"
 import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
+import type { SseClient } from "@/shared/api/sseClient"
 
 export function ChatPage() {
   const [workspacePathInput, setWorkspacePathInput] = useState("")
   const [workspace, setWorkspace] = useState<WorkspaceTreeResponse | null>(null)
   const [agentInstance, setAgentInstance] = useState<AgentRuntimeInstance | null>(null)
+  const eventClientRef = useRef<SseClient<AgentEvent> | null>(null)
+  const connectedEventStreamUrlRef = useRef<string | null>(null)
+  const timeline = useChatStore((state) => state.timeline)
   const messages = useChatStore((state) => state.messages)
   const activities = useChatStore((state) => state.activities)
   const terminalSessions = useChatStore((state) => state.terminalSessions)
   const pendingInteraction = useChatStore((state) => state.pendingInteraction)
   const runStatus = useChatStore((state) => state.runStatus)
+  const streamId = useChatStore((state) => state.streamId)
   const appendUserMessage = useChatStore((state) => state.appendUserMessage)
   const appendAssistantMessage = useChatStore((state) => state.appendAssistantMessage)
+  const appendEvent = useChatStore((state) => state.appendEvent)
+  const setStreamId = useChatStore((state) => state.setStreamId)
   const reset = useChatStore((state) => state.reset)
 
   const agentsQuery = useQuery({ queryKey: ["chat", "agents"], queryFn: listAgents })
@@ -56,15 +64,19 @@ export function ChatPage() {
     },
     onSuccess: (data) => {
       reset()
+      closeEventClient(eventClientRef)
+      connectedEventStreamUrlRef.current = null
       setAgentInstance(data.root_agent_instance)
     },
   })
 
   const sendMessageMutation = useMutation({
-    mutationFn: (message: string) => {
+    mutationFn: ({ message, clientMessageId }: { message: string; clientMessageId: string }) => {
       if (!agentInstance) throw new Error("请先选择 Agent。")
       return sendAgentInstanceMessage(agentInstance.instance_id, {
         user_message: message,
+        client_message_id: clientMessageId,
+        communication_stream_id: streamId,
         render_options: {
           channel: "web",
           preferred_text_format: "markdown",
@@ -73,7 +85,8 @@ export function ChatPage() {
       })
     },
     onSuccess: (data) => {
-      if (data.assistant_message_text) appendAssistantMessage(data.assistant_message_text)
+      setStreamId(data.communication_stream_id)
+      connectEventStream(data.event_stream_url)
     },
     onError: (error) => {
       appendAssistantMessage(error instanceof Error ? error.message : "发送失败。")
@@ -90,8 +103,21 @@ export function ChatPage() {
 
   const resetChat = () => {
     reset()
+    closeEventClient(eventClientRef)
+    connectedEventStreamUrlRef.current = null
     setAgentInstance(null)
   }
+
+  const connectEventStream = (eventStreamUrl: string) => {
+    if (connectedEventStreamUrlRef.current === eventStreamUrl) return
+    closeEventClient(eventClientRef)
+    const client = createAgentCommunicationClient(eventStreamUrl, appendEvent)
+    client.connect()
+    eventClientRef.current = client
+    connectedEventStreamUrlRef.current = eventStreamUrl
+  }
+
+  useEffect(() => () => closeEventClient(eventClientRef), [])
 
   return (
     <div className="grid h-full min-h-0 grid-cols-[250px_minmax(0,1fr)_390px] bg-[#f5efe5]">
@@ -149,14 +175,15 @@ export function ChatPage() {
             />
           ) : (
             <>
-              <MessageList messages={messages} activities={activities} pendingInteraction={pendingInteraction} />
+              <MessageList timeline={timeline} pendingInteraction={pendingInteraction} />
               <Composer
                 disabled={sendMessageMutation.isPending}
                 placeholder={`发送给 ${agentInstance.agent_definition_id}，实例 ${agentInstance.instance_id}`}
                 onReset={resetChat}
                 onSubmit={(message) => {
-                  appendUserMessage(message)
-                  sendMessageMutation.mutate(message)
+                  const clientMessageId = `client-msg-${crypto.randomUUID()}`
+                  appendUserMessage(message, clientMessageId)
+                  sendMessageMutation.mutate({ message, clientMessageId })
                 }}
               />
             </>
@@ -167,6 +194,11 @@ export function ChatPage() {
       <TerminalPanel sessions={terminalSessions} />
     </div>
   )
+}
+
+function closeEventClient(eventClientRef: { current: SseClient<AgentEvent> | null }) {
+  eventClientRef.current?.close()
+  eventClientRef.current = null
 }
 
 function WorkspacePicker({
