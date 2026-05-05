@@ -39,7 +39,7 @@ export function AppShell() {
         <div className="flex min-w-0 flex-1 items-center">
           <button className="inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-slate-400 hover:bg-white/8 hover:text-white">
             <FolderOpen size={13} />
-            <span>workspace-demo</span>
+            <span>未选择工作目录</span>
             <ChevronDown size={11} />
           </button>
         </div>
@@ -111,9 +111,9 @@ export function AppShell() {
       <footer className="flex h-6 shrink-0 items-center justify-between border-t border-white/10 bg-[#0d0f10] px-3 text-[11px] text-slate-400">
         <div>main*</div>
         <div className="flex items-center gap-4">
-          <span className="text-emerald-400">Agent: research_assistant</span>
-          <span>MCP 3/3</span>
-          <span>上下文: 128K / 200K</span>
+          <span className="text-emerald-400">Agent: 未选择</span>
+          <span>MCP</span>
+          <span>上下文</span>
         </div>
       </footer>
     </div>

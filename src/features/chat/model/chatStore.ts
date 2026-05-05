@@ -11,6 +11,8 @@ export type ChatStore = {
   terminalSessions: TerminalSession[]
   pendingInteraction: PendingInteraction | null
   rawEvents: AgentEvent[]
+  appendUserMessage: (text: string) => void
+  appendAssistantMessage: (text: string) => void
   appendEvent: (event: AgentEvent) => void
   reset: () => void
 }
@@ -27,6 +29,34 @@ const initialState = {
 
 export const useChatStore = create<ChatStore>((set) => ({
   ...initialState,
+  appendUserMessage: (text) =>
+    set((state) => ({
+      ...state,
+      messages: [
+        ...state.messages,
+        {
+          id: `user-${crypto.randomUUID()}`,
+          role: "user",
+          createdAt: new Date().toISOString(),
+          status: "completed",
+          content: { text, text_format: "markdown", channel: "web" },
+        },
+      ],
+    })),
+  appendAssistantMessage: (text) =>
+    set((state) => ({
+      ...state,
+      messages: [
+        ...state.messages,
+        {
+          id: `assistant-${crypto.randomUUID()}`,
+          role: "assistant",
+          createdAt: new Date().toISOString(),
+          status: "completed",
+          content: { text, text_format: "markdown", channel: "web" },
+        },
+      ],
+    })),
   appendEvent: (event) =>
     set((state) => reduceAgentEvent(state, event)),
   reset: () => set({ ...initialState }),

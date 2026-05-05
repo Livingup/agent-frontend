@@ -1,68 +1,47 @@
-import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen } from "lucide-react"
+import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen, Loader2 } from "lucide-react"
 
-const workspaceTree: WorkspaceNode[] = [
-  {
-    name: ".agent",
-    type: "folder",
-    children: [
-      {
-        name: "agents",
-        type: "folder",
-        children: [
-          { name: "research_assistant.agent", type: "file", active: true },
-          { name: "data_analyst.agent", type: "file" },
-          { name: "writer.agent", type: "file" },
-        ],
-      },
-      {
-        name: "skills",
-        type: "folder",
-        children: [
-          { name: "search_skill.yaml", type: "file" },
-          { name: "code_interpreter.yaml", type: "file" },
-          { name: "file_reader.yaml", type: "file" },
-        ],
-      },
-      {
-        name: "prompts",
-        type: "folder",
-        children: [
-          { name: "system_prompt.tpl", type: "file" },
-          { name: "summary_prompt.tpl", type: "file" },
-        ],
-      },
-      { name: "mcp", type: "folder", children: [] },
-      { name: "tools", type: "folder", children: [] },
-    ],
-  },
-  { name: "docs", type: "folder", children: [] },
-  { name: "data", type: "folder", children: [] },
-  { name: "README.md", type: "file" },
-  { name: "requirements.txt", type: "file" },
-  { name: "environment.yml", type: "file" },
-  { name: ".gitignore", type: "file" },
-]
-
-type WorkspaceNode = {
+export type WorkspaceNode = {
   name: string
   type: "folder" | "file"
-  active?: boolean
   children?: WorkspaceNode[]
 }
 
-export function WorkspaceTree() {
+export type WorkspaceTreeStatus = "empty" | "loading" | "ready" | "error"
+
+export function WorkspaceTree({
+  workspaceName,
+  nodes,
+  status,
+  error,
+}: {
+  workspaceName: string | null
+  nodes: WorkspaceNode[]
+  status: WorkspaceTreeStatus
+  error?: string | null
+}) {
   return (
     <aside className="flex min-h-0 flex-col border-r border-stone-300/80 bg-[#eee8dd] text-stone-900">
       <div className="min-h-0 flex-1 overflow-auto px-2 py-3 text-sm">
         <div className="mb-2 flex items-center gap-1 px-2 text-xs font-semibold text-stone-600">
-          <ChevronDown size={14} />
-          workspace-demo
+          {status === "loading" ? <Loader2 size={14} className="animate-spin" /> : <FolderOpen size={14} />}
+          <span className="truncate">{workspaceName ?? "未选择工作目录"}</span>
         </div>
-        <div className="space-y-0.5">
-          {workspaceTree.map((node) => (
-            <TreeNode key={node.name} node={node} depth={0} />
-          ))}
-        </div>
+        {status === "empty" ? (
+          <div className="px-2 py-8 text-xs leading-5 text-stone-500">选择工作目录后初始化目录树。</div>
+        ) : null}
+        {status === "loading" ? (
+          <div className="px-2 py-8 text-xs leading-5 text-stone-500">正在读取目录树…</div>
+        ) : null}
+        {status === "error" ? (
+          <div className="px-2 py-8 text-xs leading-5 text-red-700">{error ?? "目录树初始化失败。"}</div>
+        ) : null}
+        {status === "ready" ? (
+          <div className="space-y-0.5">
+            {nodes.map((node) => (
+              <TreeNode key={node.name} node={node} depth={0} />
+            ))}
+          </div>
+        ) : null}
       </div>
     </aside>
   )
@@ -77,7 +56,7 @@ function TreeNode({ node, depth }: { node: WorkspaceNode; depth: number }) {
       <div
         className={[
           "flex h-7 items-center gap-1.5 rounded-md pr-2 text-[13px]",
-          node.active ? "bg-stone-300/80 text-stone-950" : "text-stone-700 hover:bg-stone-200/70",
+          "text-stone-700 hover:bg-stone-200/70",
         ].join(" ")}
         style={{ paddingLeft: `${depth * 14 + 8}px` }}
       >
