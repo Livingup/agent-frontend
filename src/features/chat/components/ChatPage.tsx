@@ -114,12 +114,12 @@ export function ChatPage() {
     },
   })
 
-  const workspaceTreeStatus: WorkspaceTreeStatus = workspaceMutation.isPending
-    ? "loading"
-    : workspaceMutation.isError
-      ? "error"
-      : workspace
-        ? "ready"
+  const workspaceTreeStatus: WorkspaceTreeStatus = workspace
+    ? "ready"
+    : workspaceMutation.isPending
+      ? "loading"
+      : workspaceMutation.isError
+        ? "error"
         : "empty"
 
   const resetChat = () => {
