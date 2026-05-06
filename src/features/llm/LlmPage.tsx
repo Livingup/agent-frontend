@@ -945,7 +945,7 @@ function JsonTemplateField({ field, apiFormat, label, value, onChange, required,
             套用模板...
           </button>
           {open && (
-            <div className="absolute left-0 z-50 mt-1 max-h-72 min-w-[420px] overflow-auto rounded-lg border border-white/10 bg-[#1a1c1e] p-1 shadow-2xl shadow-black/60">
+            <div className="absolute left-0 z-50 mt-1 max-h-72 min-w-[420px] overflow-auto rounded-lg border border-white/10 bg-[#141719] p-1 shadow-lg shadow-black/30">
               {templates.map((template) => (
                 <button
                   key={template.id}
