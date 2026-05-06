@@ -692,20 +692,57 @@ function BasicInfoEditor({ isCreate, form, patch, policies }: { isCreate: boolea
         <Toggle checked={form.disabled} label="禁用" onChange={(checked) => patch({ disabled: checked })} />
       </div>
       <FormField label="默认执行策略组">
-        <select value={form.default_llm_policy_group_id} onChange={(event) => patch({ default_llm_policy_group_id: event.target.value })} className={inputClassName()}>
-          <option value="">不指定</option>
-          {policies.map((policy) => (
-            <option key={policy.policy_group_id} value={policy.policy_group_id}>
-              {policy.name ?? policy.policy_group_id}
-            </option>
-          ))}
-        </select>
+        <PolicyGroupSelect value={form.default_llm_policy_group_id} policies={policies} onChange={(value) => patch({ default_llm_policy_group_id: value })} />
       </FormField>
       <div className="lg:col-span-2">
         <FormField label="描述">
           <textarea value={form.description} onChange={(event) => patch({ description: event.target.value })} rows={5} placeholder="说明这个 Agent 的用途" className={textareaClassName()} />
         </FormField>
       </div>
+    </div>
+  )
+}
+
+function PolicyGroupSelect({ value, policies, onChange }: { value: string; policies: LlmExecutionPolicy[]; onChange: (value: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const options = [{ value: "", label: "不指定" }, ...policies.map((policy) => ({ value: policy.policy_group_id, label: policy.name ?? policy.policy_group_id }))]
+  const selectedLabel = options.find((option) => option.value === value)?.label ?? value
+  return (
+    <div
+      className="relative"
+      onBlur={(event) => {
+        const nextTarget = event.relatedTarget as Node | null
+        if (!nextTarget || !event.currentTarget.contains(nextTarget)) setOpen(false)
+      }}
+    >
+      <button type="button" onClick={() => setOpen((current) => !current)} className={`${inputClassName("flex items-center justify-between gap-2 text-left font-mono")} ${value ? "" : "text-slate-500"}`} aria-expanded={open}>
+        <span className="min-w-0 truncate">{selectedLabel || "不指定"}</span>
+        <span className="shrink-0 text-slate-500">⌄</span>
+      </button>
+      {open && (
+        <div className="absolute z-50 mt-1 max-h-64 w-full overflow-auto rounded-lg border border-white/10 bg-[#1a1c1e] p-1 shadow-2xl shadow-black/60">
+          {options.map((option) => {
+            const selected = option.value === value
+            return (
+              <button
+                key={option.value || "__none"}
+                type="button"
+                onClick={() => {
+                  onChange(option.value)
+                  setOpen(false)
+                }}
+                className={[
+                  "block w-full truncate rounded px-3 py-2 text-left font-mono text-sm",
+                  selected ? "bg-white/15 text-slate-100" : "text-slate-300 hover:bg-white/[0.06] hover:text-slate-100",
+                  option.value ? "" : "text-slate-500",
+                ].join(" ")}
+              >
+                {option.label}
+              </button>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
