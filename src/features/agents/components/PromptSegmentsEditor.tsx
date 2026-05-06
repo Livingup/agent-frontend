@@ -3,6 +3,7 @@ import { useState, type DragEvent } from "react"
 
 import { createPromptSnippet, type PromptSnippet } from "@/features/studio/studioApi"
 import { SavePromptTemplateDialog } from "@/features/agents/components/SavePromptTemplateDialog"
+import { DarkSelect } from "@/shared/components/DarkSelect"
 
 export type PromptDraft = {
   kind: "text" | "template"
@@ -152,14 +153,14 @@ export function PromptSegmentsEditor({ value, snippets, onChange }: { value: Pro
           >
             {segment.kind === "template" ? (
               <div className="flex gap-2">
-                <select value={segment.template_id} onChange={(event) => update(index, { ...segment, template_id: event.target.value })} className={selectClassName("min-w-0 flex-1 font-mono")}>
-                  <option value="">选择提示词模板</option>
-                  {snippets.map((snippet) => (
-                    <option key={snippet.name} value={snippet.name}>
-                      {snippet.name}
-                    </option>
-                  ))}
-                </select>
+                <DarkSelect
+                  value={segment.template_id}
+                  onChange={(template_id) => update(index, { ...segment, template_id })}
+                  options={[{ value: "", label: "选择提示词模板" }, ...snippets.map((snippet) => ({ value: snippet.name, label: snippet.name }))]}
+                  placeholder="选择提示词模板"
+                  containerClassName="min-w-0 flex-1"
+                  mono
+                />
                 <button type="button" onClick={() => remove(index)} className="shrink-0 rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300">
                   删除
                 </button>
@@ -241,6 +242,3 @@ function textareaClassName(extra = "") {
   return `w-full resize-y rounded border border-white/10 bg-white/5 px-3 py-2 text-sm leading-relaxed text-slate-100 outline-none placeholder:text-slate-600 focus:border-blue-500 ${extra}`
 }
 
-function selectClassName(extra = "") {
-  return `rounded border border-white/10 bg-[#17191b] px-2 py-1.5 text-xs text-slate-100 outline-none focus:border-blue-500 ${extra}`
-}

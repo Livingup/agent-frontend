@@ -24,6 +24,7 @@ import {
   type LlmProviderModelBinding,
   type LlmRetryPolicy,
 } from "@/features/settings/settingsApi"
+import { DarkSelect } from "@/shared/components/DarkSelect"
 import {
   AdaptiveResourceLayout,
   DetailLayout,
@@ -944,7 +945,7 @@ function JsonTemplateField({ field, apiFormat, label, value, onChange, required,
             套用模板...
           </button>
           {open && (
-            <div className="absolute left-0 z-50 mt-1 max-h-72 min-w-[420px] overflow-auto rounded-lg border border-white/10 bg-slate-950 p-1 shadow-2xl shadow-black/60">
+            <div className="absolute left-0 z-50 mt-1 max-h-72 min-w-[420px] overflow-auto rounded-lg border border-white/10 bg-[#1a1c1e] p-1 shadow-2xl shadow-black/60">
               {templates.map((template) => (
                 <button
                   key={template.id}
@@ -953,7 +954,7 @@ function JsonTemplateField({ field, apiFormat, label, value, onChange, required,
                     onChange(template.value)
                     setOpen(false)
                   }}
-                  className="block w-full rounded px-3 py-2 text-left text-xs text-slate-200 hover:bg-white/10 hover:text-white"
+                  className="block w-full rounded px-3 py-2 text-left text-xs text-slate-300 transition hover:bg-white/[0.06] hover:text-slate-100"
                 >
                   <span className="block font-mono text-slate-100">{template.label}</span>
                   {template.note && <span className="mt-1 block whitespace-normal text-[11px] leading-4 text-slate-400">{template.note}</span>}
@@ -984,48 +985,11 @@ function NumberField({ label, value, onChange, optional }: { label: string; valu
 }
 
 function SelectField({ label, value, onChange, options, required, error }: { label: string; value: string; onChange: (value: string) => void; options: Array<{ value: string; label: string }>; required?: boolean; error?: string }) {
-  const [open, setOpen] = useState(false)
-  const displayOptions = options.some((option) => option.value === value) ? options : [{ value, label: value || "未选择" }, ...options]
-  const selectedLabel = displayOptions.find((option) => option.value === value)?.label ?? value
   const hasError = Boolean(error)
   return (
-    <div
-      className="block"
-      onBlur={(event) => {
-        const nextTarget = event.relatedTarget as Node | null
-        if (!nextTarget || !event.currentTarget.contains(nextTarget)) setOpen(false)
-      }}
-    >
+    <div className="block">
       <FieldLabel label={label} required={required} />
-      <div className="relative">
-        <button type="button" onClick={() => setOpen((next) => !next)} className={`${inputClass(false, hasError)} flex items-center justify-between gap-2 text-left font-mono`} aria-expanded={open} aria-invalid={hasError || undefined}>
-          <span className="min-w-0 truncate">{selectedLabel || "未选择"}</span>
-          <span className="text-slate-500">⌄</span>
-        </button>
-        {open && (
-          <div className="absolute z-50 mt-1 max-h-64 w-full overflow-auto rounded-lg border border-white/10 bg-slate-950 p-1 shadow-2xl shadow-black/60">
-            {displayOptions.map((option) => {
-              const selected = option.value === value
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  onClick={() => {
-                    onChange(option.value)
-                    setOpen(false)
-                  }}
-                  className={[
-                    "block w-full truncate rounded px-3 py-2 text-left font-mono text-sm",
-                    selected ? "bg-blue-500/25 text-blue-100" : "text-slate-200 hover:bg-white/10 hover:text-white",
-                  ].join(" ")}
-                >
-                  {option.label}
-                </button>
-              )
-            })}
-          </div>
-        )}
-      </div>
+      <DarkSelect value={value} options={options} onChange={onChange} placeholder="未选择" mono invalid={hasError} className="py-2" />
       {hasError && <div className="mt-1 text-xs text-red-300">{error}</div>}
     </div>
   )
