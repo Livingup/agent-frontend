@@ -1,6 +1,7 @@
 import { Bot, BookOpen, Brain, ChevronDown, Cpu, FileText, FolderOpen, MessageSquareText, Plug, Plus, Server, Settings, Sparkles, Wrench } from "lucide-react"
 import { NavLink, Outlet, useLocation } from "react-router-dom"
 
+import { ChatPage } from "@/features/chat/components/ChatPage"
 import { useWorkspaceUiStore } from "@/features/chat/model/workspaceStore"
 
 const mainNavItems = [
@@ -31,6 +32,7 @@ const mainNavItems = [
 export function AppShell() {
   const location = useLocation()
   const currentWorkspace = useWorkspaceUiStore((state) => state.currentWorkspace)
+  const isChatRoute = location.pathname === "/chat" || location.pathname.startsWith("/chat/")
   const activeMain = mainNavItems.find((item) => {
     if (item.children?.some((child) => location.pathname === child.to || location.pathname.startsWith(`${child.to}/`))) return true
     return location.pathname === item.to || location.pathname.startsWith(`${item.to}/`)
@@ -106,7 +108,12 @@ export function AppShell() {
             </div>
           )}
           <div className="min-h-0 flex-1 overflow-hidden">
-            <Outlet />
+            <div className={isChatRoute ? "h-full" : "hidden h-full"}>
+              <ChatPage />
+            </div>
+            <div className={isChatRoute ? "hidden h-full" : "h-full"}>
+              <Outlet />
+            </div>
           </div>
         </main>
       </div>
