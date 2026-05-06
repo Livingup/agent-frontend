@@ -46,20 +46,11 @@ export type LlmProviderDefinition = {
   models: LlmProviderModelBinding[]
 }
 
-export type LlmExecutionFailurePolicy = {
-  failover_on_status_codes: number[]
-  failover_on_error_types: string[]
-  failover_on_auth_error: boolean
-  failover_on_context_length_error: boolean
-  max_candidates_per_request: number
-}
-
 export type LlmExecutionPolicyCandidate = {
   id: string
   provider_id: string
   model_binding_id: string
   enabled: boolean
-  priority: number
 }
 
 export type LlmExecutionPolicy = {
@@ -68,8 +59,6 @@ export type LlmExecutionPolicy = {
   description: string | null
   group: string
   enabled: boolean
-  strategy: string
-  failure_policy: LlmExecutionFailurePolicy
   candidates: LlmExecutionPolicyCandidate[]
 }
 

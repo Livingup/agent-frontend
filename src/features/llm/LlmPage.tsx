@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+﻿import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { FileText, Image, Plus, Trash2, Type } from "lucide-react"
 
@@ -127,7 +127,6 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
           policy.name,
           policy.description,
           policy.group,
-          policy.strategy,
           policy.candidates.map((candidate) => `${candidate.id} ${candidate.provider_id} ${candidate.model_binding_id}`).join(" "),
         ], search)
       }),
@@ -448,13 +447,8 @@ function PolicyEditor({ editing, providers, onClose }: { editing: Extract<Editin
   const [description, setDescription] = useState(original?.description ?? "")
   const [group, setGroup] = useState(original?.group ?? "default")
   const [enabled, setEnabled] = useState(original?.enabled ?? true)
-  const [strategy, setStrategy] = useState(original?.strategy ?? "ordered_failover")
-  const [statusCodesText, setStatusCodesText] = useState((original?.failure_policy.failover_on_status_codes ?? [408, 429, 500, 502, 503, 504]).join(","))
-  const [errorTypesText, setErrorTypesText] = useState((original?.failure_policy.failover_on_error_types ?? ["TimeoutError", "LlmHttpRequestError"]).join(","))
-  const [failoverOnAuthError, setFailoverOnAuthError] = useState(original?.failure_policy.failover_on_auth_error ?? true)
-  const [failoverOnContextLengthError, setFailoverOnContextLengthError] = useState(original?.failure_policy.failover_on_context_length_error ?? true)
-  const [maxCandidatesPerRequest, setMaxCandidatesPerRequest] = useState(original?.failure_policy.max_candidates_per_request ?? 0)
   const [candidates, setCandidates] = useState<PolicyCandidateRow[]>(() => policyCandidatesToRows(original?.candidates ?? []))
+  const [draggingCandidateUiId, setDraggingCandidateUiId] = useState<string | null>(null)
   const [localError, setLocalError] = useState("")
   const providerOptions = providers.map((provider) => ({ value: provider.provider_id, label: provider.provider_id }))
   const saveMut = useMutation({
@@ -474,7 +468,6 @@ function PolicyEditor({ editing, providers, onClose }: { editing: Extract<Editin
       provider_id: provider?.provider_id ?? "",
       model_binding_id: binding?.id ?? "",
       enabled: true,
-      priority: candidates.length,
     }
     setCandidates([...candidates, nextRow])
   }
@@ -483,27 +476,27 @@ function PolicyEditor({ editing, providers, onClose }: { editing: Extract<Editin
     setCandidates(candidates.map((candidate) => (candidate.uiId === uiId ? { ...candidate, ...patch } : candidate)))
   }
 
+  function moveCandidate(sourceUiId: string, targetUiId: string) {
+    if (sourceUiId === targetUiId) return
+    const sourceIndex = candidates.findIndex((candidate) => candidate.uiId === sourceUiId)
+    const targetIndex = candidates.findIndex((candidate) => candidate.uiId === targetUiId)
+    if (sourceIndex < 0 || targetIndex < 0) return
+    const next = [...candidates]
+    const [moved] = next.splice(sourceIndex, 1)
+    next.splice(targetIndex, 0, moved)
+    setCandidates(next)
+  }
+
   function handleSave() {
     setLocalError("")
     try {
       if (!policyGroupId.trim()) throw new Error("策略组 ID 不能为空")
       if (!group.trim()) throw new Error("分组不能为空")
-      if (!strategy.trim()) throw new Error("策略类型不能为空")
-      const failoverStatusCodes = parseRetryableStatusCodes(statusCodesText)
-      const failoverErrorTypes = normalizeCommaText(errorTypesText, "可触发外层切换的错误类型")
       const body: LlmExecutionPolicyBody = {
         name: name.trim() || null,
         description: description.trim() || null,
         group: group.trim(),
         enabled,
-        strategy: strategy.trim(),
-        failure_policy: {
-          failover_on_status_codes: failoverStatusCodes,
-          failover_on_error_types: failoverErrorTypes,
-          failover_on_auth_error: failoverOnAuthError,
-          failover_on_context_length_error: failoverOnContextLengthError,
-          max_candidates_per_request: maxCandidatesPerRequest,
-        },
         candidates: normalizePolicyCandidates(candidates, providers),
       }
       saveMut.mutate({ id: policyGroupId.trim(), body })
@@ -523,25 +516,49 @@ function PolicyEditor({ editing, providers, onClose }: { editing: Extract<Editin
             <TextField label="策略组 ID" value={policyGroupId} onChange={setPolicyGroupId} disabled={!isCreate} mono required />
             <TextField label="分组" value={group} onChange={setGroup} mono required />
             <TextField label="名称" value={name} onChange={setName} />
-            <TextField label="策略类型" value={strategy} onChange={setStrategy} mono required />
           </div>
           <CheckField label="启用" checked={enabled} onChange={setEnabled} />
           <MultilineField label="描述" value={description} onChange={setDescription} />
         </ProviderEditorBlock>
         <ProviderEditorBlock title="候选服务商-模型">
           <div className="mb-3 flex items-center justify-between gap-3">
-            <div className="text-xs text-slate-500">按优先级从小到大进行外层候选切换；服务商模型内部 Key 重试/轮换由 Provider retry 处理。</div>
+            <div className="text-xs text-slate-500">按列表顺序进行外层候选切换；服务商模型内部 Key 重试/轮换由 Provider retry 独立处理。</div>
             <button type="button" onClick={addCandidate} className="rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10">
               新增候选
             </button>
           </div>
           <div className="space-y-3">
-            {candidates.map((candidate) => {
+            {candidates.map((candidate, index) => {
               const provider = providers.find((item) => item.provider_id === candidate.provider_id)
-              const bindingOptions = (provider?.models ?? []).map((binding) => ({ value: binding.id, label: `${binding.id} · ${binding.model_id}` }))
+              const bindingOptions = (provider?.models ?? []).map((binding) => ({ value: binding.id, label: binding.id }))
               return (
-                <div key={candidate.uiId} className="rounded-lg border border-white/10 bg-black/10 p-3">
-                  <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_8rem_auto]">
+                <div
+                  key={candidate.uiId}
+                  draggable
+                  onDragStart={(event: DragEvent<HTMLDivElement>) => {
+                    event.dataTransfer.effectAllowed = "move"
+                    event.dataTransfer.setData("text/plain", candidate.uiId)
+                    setDraggingCandidateUiId(candidate.uiId)
+                  }}
+                  onDragOver={(event: DragEvent<HTMLDivElement>) => {
+                    event.preventDefault()
+                    event.dataTransfer.dropEffect = "move"
+                  }}
+                  onDrop={(event: DragEvent<HTMLDivElement>) => {
+                    event.preventDefault()
+                    const sourceUiId = event.dataTransfer.getData("text/plain") || draggingCandidateUiId
+                    if (sourceUiId) moveCandidate(sourceUiId, candidate.uiId)
+                    setDraggingCandidateUiId(null)
+                  }}
+                  onDragEnd={() => setDraggingCandidateUiId(null)}
+                  className={`rounded-lg border border-white/10 bg-black/10 p-3 ${draggingCandidateUiId === candidate.uiId ? "opacity-50" : ""}`}
+                >
+                  <div className="grid grid-cols-1 gap-3 lg:grid-cols-[2.5rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
+                    <div className="flex items-end">
+                      <div className="flex h-10 w-10 cursor-grab select-none items-center justify-center rounded border border-white/10 bg-white/[0.03] font-mono text-xs text-slate-400" title="拖动调整顺序">
+                        {index + 1}
+                      </div>
+                    </div>
                     <TextField label="候选 ID" value={candidate.id} onChange={(value) => patchCandidate(candidate.uiId, { id: value })} mono required />
                     <SelectField
                       label="服务商"
@@ -555,7 +572,6 @@ function PolicyEditor({ editing, providers, onClose }: { editing: Extract<Editin
                       required
                     />
                     <SelectField label="模型接入" value={candidate.model_binding_id} onChange={(modelBindingId) => patchCandidate(candidate.uiId, { model_binding_id: modelBindingId })} options={bindingOptions} required />
-                    <NumberField label="优先级" value={candidate.priority} onChange={(value) => patchCandidate(candidate.uiId, { priority: value || 0 })} />
                     <div className="flex items-end gap-3">
                       <CheckField label="启用" checked={candidate.enabled} onChange={(value) => patchCandidate(candidate.uiId, { enabled: value })} />
                       <button type="button" onClick={() => setCandidates(candidates.filter((item) => item.uiId !== candidate.uiId))} className="rounded px-2 py-2 text-xs text-red-400 hover:bg-red-500/10">
@@ -567,17 +583,6 @@ function PolicyEditor({ editing, providers, onClose }: { editing: Extract<Editin
               )
             })}
             {candidates.length === 0 && <div className="rounded-lg border border-dashed border-white/10 p-4 text-xs text-slate-500">暂无候选项</div>}
-          </div>
-        </ProviderEditorBlock>
-        <ProviderEditorBlock title="候选 Failover 策略">
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <TextField label="可触发切换的 HTTP 状态码" value={statusCodesText} onChange={setStatusCodesText} mono />
-            <TextField label="可触发切换的错误类型" value={errorTypesText} onChange={setErrorTypesText} mono />
-            <NumberField label="每次请求最多尝试候选数（0 表示不限）" value={maxCandidatesPerRequest} onChange={(value) => setMaxCandidatesPerRequest(value || 0)} />
-          </div>
-          <div className="flex flex-wrap gap-4 text-xs text-slate-300">
-            <CheckField label="认证错误切换候选" checked={failoverOnAuthError} onChange={setFailoverOnAuthError} />
-            <CheckField label="上下文长度错误切换候选" checked={failoverOnContextLengthError} onChange={setFailoverOnContextLengthError} />
           </div>
         </ProviderEditorBlock>
       </div>
@@ -1219,19 +1224,6 @@ function createUniqueCandidateId(providerId: string, modelBindingId: string, row
   return `${base}-${index}`
 }
 
-function normalizeCommaText(value: string, label: string) {
-  const items: string[] = []
-  const seen = new Set<string>()
-  for (const item of value.split(",")) {
-    const trimmed = item.trim()
-    if (!trimmed) continue
-    if (seen.has(trimmed)) throw new Error(`${label} 重复: ${trimmed}`)
-    seen.add(trimmed)
-    items.push(trimmed)
-  }
-  return items
-}
-
 function normalizePolicyCandidates(rows: PolicyCandidateRow[], providers: LlmProviderDefinition[]) {
   if (rows.length === 0) throw new Error("策略组候选项不能为空")
   const seenIds = new Set<string>()
@@ -1247,13 +1239,11 @@ function normalizePolicyCandidates(rows: PolicyCandidateRow[], providers: LlmPro
     const provider = providers.find((item) => item.provider_id === providerId)
     if (!provider) throw new Error(`候选「${id}」引用的服务商不存在: ${providerId}`)
     if (!provider.models.some((binding) => binding.id === bindingId)) throw new Error(`候选「${id}」引用的模型接入不存在: ${providerId}/${bindingId}`)
-    if (row.priority < 0) throw new Error(`候选「${id}」优先级不能小于 0`)
     return {
       id,
       provider_id: providerId,
       model_binding_id: bindingId,
       enabled: row.enabled,
-      priority: row.priority,
     }
   })
 }
