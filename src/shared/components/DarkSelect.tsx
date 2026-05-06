@@ -57,7 +57,7 @@ export function DarkSelect({
         <span className="shrink-0 text-slate-500">⌄</span>
       </button>
       {open && !disabled && (
-        <div className="absolute z-50 mt-1 max-h-64 w-full overflow-auto rounded-lg border border-white/10 bg-[#141719] p-1 shadow-lg shadow-black/30">
+        <div className="absolute z-50 mt-1 max-h-64 w-full overflow-auto rounded-lg border border-blue-500/20 bg-[#020617] p-1 shadow-xl shadow-black/40">
           {displayOptions.map((option) => {
             const selected = option.value === value
             return (
@@ -69,9 +69,9 @@ export function DarkSelect({
                   setOpen(false)
                 }}
                 className={[
-                  "block w-full truncate rounded px-2.5 py-2 text-left text-sm transition",
+                  "block w-full truncate rounded px-3 py-2.5 text-left text-sm transition",
                   mono ? "font-mono" : "",
-                  selected ? "bg-white/[0.08] text-slate-100" : "text-slate-300 hover:bg-white/[0.06] hover:text-slate-100",
+                  selected ? "bg-blue-900/60 text-blue-100" : "text-slate-200 hover:bg-white/10 hover:text-slate-100",
                   option.value ? "" : "text-slate-500",
                 ].join(" ")}
               >

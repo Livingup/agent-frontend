@@ -113,8 +113,8 @@ components:
     rounded: "{rounded.md}"
     padding: 0.5rem 0.75rem
   select-popup:
-    backgroundColor: "{colors.shell-bg}"
-    borderColor: "{colors.border-muted}"
+    backgroundColor: "#020617"
+    borderColor: "rgba(59,130,246,0.22)"
     textColor: "{colors.text-secondary}"
     rounded: "{rounded.md}"
     padding: 0.25rem
@@ -124,11 +124,11 @@ components:
     rounded: "{rounded.sm}"
     padding: 0.5rem 0.625rem
   select-option-hover:
-    backgroundColor: "rgba(255,255,255,0.06)"
+    backgroundColor: "rgba(255,255,255,0.10)"
     textColor: "{colors.text-primary}"
   select-option-active:
-    backgroundColor: "rgba(255,255,255,0.08)"
-    textColor: "{colors.text-primary}"
+    backgroundColor: "rgba(30,64,175,0.62)"
+    textColor: "#DBEAFE"
   scrollbar:
     trackColor: transparent
     thumbColor: "rgba(148,163,184,0.32)"
@@ -158,7 +158,7 @@ Spread AI Console 是一个深色、紧凑、面向开发者的 AgentRuntime 资
 长内容或结构化内容应该使用详情主舞台。Skill Markdown、MCP 配置、工具 Schema、提示词编辑内容以及未来的 Agent 编辑内容，都应该在详情主舞台中获得充足宽度，而不是放在狭窄侧栏里。详情态左侧压缩列表只承担导航、上下文保持和返回列表态，不承载完整卡片信息；右侧详情主舞台不放返回平铺列表按钮，也不渲染“Local Tool”“编辑提示词片段”这类只说明页面类型的静态提示文本，避免重复操作入口和低价值信息占用主舞台。
 
 ## Forms
-表单控件必须保持统一、克制、低对比，不允许同一管理页混用原生系统下拉、页面局部自绘下拉和共享下拉。文本输入、数字输入、文本域、下拉触发器都应使用同一套低透明背景、低对比边框、圆角和字号。下拉菜单必须使用深色弹层，不使用浏览器原生白底选项；弹层背景应接近 shell 背景而不是纯黑，阴影只用于轻微分层，不能形成厚重卡片。选项 hover 和 active 状态使用柔和灰色背景，不使用高饱和蓝色条作为默认选中态。技术 ID、模型名、协议名等值可以使用 monospace，但同一个业务区域内的下拉字体风格必须一致。
+表单控件必须保持统一、克制、低对比，不允许同一管理页混用原生系统下拉、页面局部自绘下拉和共享下拉。文本输入、数字输入、文本域、下拉触发器都应使用同一套低透明背景、低对比边框、圆角和字号。下拉菜单必须使用自绘深色弹层，不使用浏览器原生白底选项；弹层采用深墨蓝背景和轻微蓝色边框，形成技术控制台质感，但不能变成厚重灰盒或纯黑卡片。选项行距要舒展，hover 使用暗灰增强，active 使用低饱和深蓝选中态，不使用浅蓝系统选中条或大面积高亮。技术 ID、模型名、协议名等值可以使用 monospace，但同一个业务区域内的下拉字体风格必须一致。
 
 ## Scrollbars
 所有滚动条保持低存在感。滚动条轨道必须透明，不渲染明显背景条、凹槽或上下箭头；默认只显示圆角滑块。滑块使用低对比灰色，hover 时可以略微增强，但不能形成持续可见的竖向背景块。
