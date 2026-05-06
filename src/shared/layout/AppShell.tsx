@@ -24,6 +24,7 @@ const mainNavItems = [
     children: [
       { to: "/llm/providers", label: "Providers", icon: Server },
       { to: "/llm/models", label: "Models", icon: Cpu },
+      { to: "/llm/policies", label: "Policies", icon: FileText },
     ],
   },
   { to: "/tools", label: "Tools", icon: Wrench },

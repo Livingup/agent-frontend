@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query"
 import { Bot, FolderOpen, Loader2 } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 
-import { createAgentCommunicationClient, createRootAgentInstance, sendAgentInstanceMessage, type AgentRuntimeInstance } from "@/features/chat/api/agentRuntimeApi"
+import { createAgentCommunicationClient, createRootAgentInstance, sendAgentInstanceMessage, switchAgentInstanceLlmPolicy, type AgentRuntimeInstance } from "@/features/chat/api/agentRuntimeApi"
 import type { AgentEvent } from "@/features/chat/model/agentEvents"
 import { loadWorkspaceTree, type WorkspaceTreeResponse } from "@/features/chat/api/workspacesApi"
 import { Composer } from "@/features/chat/components/Composer"
@@ -11,15 +11,18 @@ import { TerminalPanel } from "@/features/chat/components/TerminalPanel"
 import { WorkspaceTree, type WorkspaceTreeStatus } from "@/features/chat/components/WorkspaceTree"
 import { useChatStore } from "@/features/chat/model/chatStore"
 import { useWorkspaceUiStore } from "@/features/chat/model/workspaceStore"
-import { listLlmProviders, type LlmProviderDefinition } from "@/features/settings/settingsApi"
+import { listLlmExecutionPolicies, listLlmProviders, type LlmExecutionPolicy, type LlmProviderDefinition } from "@/features/settings/settingsApi"
 import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
 import type { SseClient } from "@/shared/api/sseClient"
 
 type AgentCreationSelection = {
   agent: AgentDefinition
-  llmProviderId: string
-  llmModelBindingId: string
+  llmPolicyGroupId?: string | null
+  llmProviderId?: string | null
+  llmModelBindingId?: string | null
 }
+
+const DIRECT_MODEL_OPTION = "__direct_model__"
 
 export function ChatPage() {
   const currentWorkspace = useWorkspaceUiStore((state) => state.currentWorkspace)
@@ -47,13 +50,18 @@ export function ChatPage() {
 
   const agentsQuery = useQuery({ queryKey: ["chat", "agents"], queryFn: listAgents })
   const providersQuery = useQuery({ queryKey: ["chat", "llm-providers"], queryFn: listLlmProviders })
+  const policiesQuery = useQuery({ queryKey: ["chat", "llm-execution-policies"], queryFn: listLlmExecutionPolicies })
   const availableAgents = useMemo(
     () => (agentsQuery.data ?? []).filter((agent) => !agent.disabled && !agent.builtin_background_agent),
     [agentsQuery.data],
   )
   const availableProviders = useMemo(
-    () => (providersQuery.data ?? []).filter((provider) => provider.models.length > 0),
+    () => (providersQuery.data ?? []).filter((provider) => (provider.models ?? []).length > 0),
     [providersQuery.data],
+  )
+  const availablePolicies = useMemo(
+    () => (policiesQuery.data ?? []).filter((policy) => policy.enabled && (policy.candidates ?? []).some((candidate) => candidate.enabled)),
+    [policiesQuery.data],
   )
 
   const workspaceMutation = useMutation({
@@ -79,8 +87,9 @@ export function ChatPage() {
         thread_id: `thread-${crypto.randomUUID()}`,
         current_working_directory: workspace.path,
         agent_definition_id: selection.agent.agent_id,
-        llm_provider_id: selection.llmProviderId,
-        llm_model_binding_id: selection.llmModelBindingId,
+        llm_policy_group_id: selection.llmPolicyGroupId ?? null,
+        llm_provider_id: selection.llmProviderId ?? null,
+        llm_model_binding_id: selection.llmModelBindingId ?? null,
       })
     },
     onSuccess: (data) => {
@@ -111,6 +120,17 @@ export function ChatPage() {
     },
     onError: (error) => {
       appendAssistantMessage(error instanceof Error ? error.message : "Send failed.")
+    },
+  })
+
+  const switchPolicyMutation = useMutation({
+    mutationFn: (llmPolicyGroupId: string) => {
+      if (!agentInstance) throw new Error("Please select an Agent first.")
+      return switchAgentInstanceLlmPolicy(agentInstance.instance_id, { llm_policy_group_id: llmPolicyGroupId })
+    },
+    onSuccess: (instance) => setAgentInstance(instance),
+    onError: (error) => {
+      appendAssistantMessage(error instanceof Error ? error.message : "Switch execution policy failed.")
     },
   })
 
@@ -201,7 +221,8 @@ export function ChatPage() {
             <AgentSelector
               agents={availableAgents}
               providers={availableProviders}
-              isLoading={agentsQuery.isLoading || providersQuery.isLoading}
+              policies={availablePolicies}
+              isLoading={agentsQuery.isLoading || providersQuery.isLoading || policiesQuery.isLoading}
               isCreating={createInstanceMutation.isPending}
               error={
                 createInstanceMutation.error instanceof Error
@@ -210,12 +231,22 @@ export function ChatPage() {
                     ? agentsQuery.error.message
                     : providersQuery.error instanceof Error
                       ? providersQuery.error.message
-                      : null
+                      : policiesQuery.error instanceof Error
+                        ? policiesQuery.error.message
+                        : null
               }
               onSelect={(selection) => createInstanceMutation.mutate(selection)}
             />
           ) : (
             <>
+              <RuntimePolicySwitcher
+                agent={availableAgents.find((agent) => agent.agent_id === agentInstance.agent_definition_id) ?? null}
+                instance={agentInstance}
+                policies={availablePolicies}
+                isSwitching={switchPolicyMutation.isPending}
+                error={switchPolicyMutation.error instanceof Error ? switchPolicyMutation.error.message : null}
+                onSwitch={(policyGroupId) => switchPolicyMutation.mutate(policyGroupId)}
+              />
               <MessageList timeline={timeline} pendingInteraction={pendingInteraction} />
               <Composer
                 disabled={sendMessageMutation.isPending}
@@ -295,6 +326,7 @@ function WorkspacePicker({
 function AgentSelector({
   agents,
   providers,
+  policies,
   isLoading,
   isCreating,
   error,
@@ -302,20 +334,43 @@ function AgentSelector({
 }: {
   agents: AgentDefinition[]
   providers: LlmProviderDefinition[]
+  policies: LlmExecutionPolicy[]
   isLoading: boolean
   isCreating: boolean
   error: string | null
   onSelect: (selection: AgentCreationSelection) => void
 }) {
   const [selectedAgentId, setSelectedAgentId] = useState("")
+  const [selectedPolicyGroupId, setSelectedPolicyGroupId] = useState(DIRECT_MODEL_OPTION)
   const [selectedProviderId, setSelectedProviderId] = useState("")
   const [selectedBindingId, setSelectedBindingId] = useState("")
   const selectedAgent = agents.find((agent) => agent.agent_id === selectedAgentId) ?? null
+  const allowedPolicies = useMemo(() => filterPoliciesForAgent(policies, selectedAgent), [policies, selectedAgent])
+  const selectedPolicy = allowedPolicies.find((policy) => policy.policy_group_id === selectedPolicyGroupId) ?? null
   const selectedProvider = providers.find((provider) => provider.provider_id === selectedProviderId) ?? null
+  const selectedProviderModels = selectedProvider?.models ?? []
+  const usesPolicyGroup = selectedPolicyGroupId !== DIRECT_MODEL_OPTION
 
   useEffect(() => {
     if (!selectedAgentId && agents.length > 0) setSelectedAgentId(agents[0].agent_id)
   }, [agents, selectedAgentId])
+
+  useEffect(() => {
+    if (!selectedAgent) {
+      setSelectedPolicyGroupId(DIRECT_MODEL_OPTION)
+      return
+    }
+    const defaultPolicy = selectedAgent.default_llm_policy_group_id
+    if (defaultPolicy && allowedPolicies.some((policy) => policy.policy_group_id === defaultPolicy)) {
+      setSelectedPolicyGroupId(defaultPolicy)
+      return
+    }
+    if (providers.length === 0 && allowedPolicies.length > 0) {
+      setSelectedPolicyGroupId(allowedPolicies[0].policy_group_id)
+      return
+    }
+    setSelectedPolicyGroupId(DIRECT_MODEL_OPTION)
+  }, [allowedPolicies, providers.length, selectedAgent])
 
   useEffect(() => {
     if (!selectedProviderId && providers.length > 0) setSelectedProviderId(providers[0].provider_id)
@@ -326,12 +381,12 @@ function AgentSelector({
       setSelectedBindingId("")
       return
     }
-    if (!selectedProvider.models.some((binding) => binding.id === selectedBindingId)) {
-      setSelectedBindingId(selectedProvider.models[0]?.id ?? "")
+    if (!selectedProviderModels.some((binding) => binding.id === selectedBindingId)) {
+      setSelectedBindingId(selectedProviderModels[0]?.id ?? "")
     }
-  }, [selectedBindingId, selectedProvider])
+  }, [selectedBindingId, selectedProvider, selectedProviderModels])
 
-  const canCreate = Boolean(selectedAgent && selectedProvider && selectedBindingId) && !isCreating
+  const canCreate = Boolean(selectedAgent && (usesPolicyGroup ? selectedPolicy : selectedProvider && selectedBindingId)) && !isCreating
 
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center">
@@ -342,13 +397,13 @@ function AgentSelector({
           </div>
           <div>
             <div className="text-base font-semibold text-stone-950">Select Agent</div>
-            <div className="mt-1 text-sm text-stone-500">Choose an Agent, LLM provider, and model before creating the runtime instance.</div>
+            <div className="mt-1 text-sm text-stone-500">Use the Agent default policy group, override it, or fall back to a direct provider/model.</div>
           </div>
         </div>
         {isLoading ? (
           <div className="mt-6 flex items-center gap-2 text-sm text-stone-500">
             <Loader2 size={16} className="animate-spin" />
-            Loading Agents and models...
+            Loading Agents, policies, and models...
           </div>
         ) : (
           <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(280px,0.8fr)]">
@@ -368,57 +423,90 @@ function AgentSelector({
                   >
                     <div className="truncate text-sm font-semibold text-stone-950">{agent.name ?? agent.agent_id}</div>
                     <div className="mt-1 truncate text-xs text-stone-500">{agent.agent_id}</div>
+                    {agent.default_llm_policy_group_id ? <div className="mt-2 truncate text-[11px] text-emerald-700">Default policy: {agent.default_llm_policy_group_id}</div> : null}
                     {agent.description ? <div className="mt-3 line-clamp-2 text-xs leading-5 text-stone-600">{agent.description}</div> : null}
                   </button>
                 ))}
               </div>
             </div>
             <div className="rounded-xl border border-stone-300 bg-white p-4">
-              <div className="text-xs font-medium text-stone-500">Execution model</div>
+              <div className="text-xs font-medium text-stone-500">Execution policy</div>
               <label className="mt-4 block text-xs font-medium text-stone-600">
-                Provider
+                Policy group
                 <select
-                  value={selectedProviderId}
-                  onChange={(event) => setSelectedProviderId(event.target.value)}
-                  disabled={isCreating || providers.length === 0}
+                  value={selectedPolicyGroupId}
+                  onChange={(event) => setSelectedPolicyGroupId(event.target.value)}
+                  disabled={isCreating}
                   className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-stone-500"
                 >
-                  {providers.map((provider) => (
-                    <option key={provider.provider_id} value={provider.provider_id}>
-                      {provider.provider_id}
+                  {allowedPolicies.map((policy) => (
+                    <option key={policy.policy_group_id} value={policy.policy_group_id}>
+                      {policy.name ?? policy.policy_group_id}
                     </option>
                   ))}
+                  <option value={DIRECT_MODEL_OPTION}>Direct provider/model</option>
                 </select>
               </label>
-              <label className="mt-4 block text-xs font-medium text-stone-600">
-                Model
-                <select
-                  value={selectedBindingId}
-                  onChange={(event) => setSelectedBindingId(event.target.value)}
-                  disabled={isCreating || !selectedProvider}
-                  className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-stone-500"
-                >
-                  {selectedProvider?.models.map((binding) => (
-                    <option key={binding.id} value={binding.id}>
-                      {binding.model_alias} - {binding.model_id}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {selectedProvider ? (
+              {usesPolicyGroup ? (
                 <div className="mt-3 text-xs leading-5 text-stone-500">
-                  Provider: {selectedProvider.provider_id}
+                  Candidate service-provider/model failover is handled by the policy group. Provider API keys are retried and rotated inside each candidate first.
                   <br />
-                  Binding: {selectedBindingId || "Not selected"}
+                  Candidates: {selectedPolicy?.candidates?.filter((candidate) => candidate.enabled).length ?? 0}
                 </div>
               ) : (
-                <div className="mt-3 text-xs leading-5 text-red-700">No usable LLM provider/model is configured. Configure one in LLM settings first.</div>
+                <>
+                  <label className="mt-4 block text-xs font-medium text-stone-600">
+                    Provider
+                    <select
+                      value={selectedProviderId}
+                      onChange={(event) => setSelectedProviderId(event.target.value)}
+                      disabled={isCreating || providers.length === 0}
+                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-stone-500"
+                    >
+                      {providers.map((provider) => (
+                        <option key={provider.provider_id} value={provider.provider_id}>
+                          {provider.provider_id}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="mt-4 block text-xs font-medium text-stone-600">
+                    Model
+                    <select
+                      value={selectedBindingId}
+                      onChange={(event) => setSelectedBindingId(event.target.value)}
+                      disabled={isCreating || !selectedProvider}
+                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-stone-500"
+                    >
+                      {selectedProviderModels.map((binding) => (
+                        <option key={binding.id} value={binding.id}>
+                          {binding.model_alias} - {binding.model_id}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {selectedProvider ? (
+                    <div className="mt-3 text-xs leading-5 text-stone-500">
+                      Provider: {selectedProvider.provider_id}
+                      <br />
+                      Binding: {selectedBindingId || "Not selected"}
+                    </div>
+                  ) : (
+                    <div className="mt-3 text-xs leading-5 text-red-700">No usable LLM provider/model is configured. Configure one in LLM settings first.</div>
+                  )}
+                </>
               )}
               <button
                 type="button"
                 disabled={!canCreate}
                 onClick={() => {
-                  if (!selectedAgent || !selectedProvider || !selectedBindingId) return
+                  if (!selectedAgent) return
+                  if (usesPolicyGroup) {
+                    if (!selectedPolicy) return
+                    onSelect({ agent: selectedAgent, llmPolicyGroupId: selectedPolicy.policy_group_id })
+                    return
+                  }
+                  if (!selectedProvider || !selectedBindingId) return
                   onSelect({ agent: selectedAgent, llmProviderId: selectedProvider.provider_id, llmModelBindingId: selectedBindingId })
                 }}
                 className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800 disabled:cursor-not-allowed disabled:bg-stone-300"
@@ -430,7 +518,7 @@ function AgentSelector({
           </div>
         )}
         {!isLoading && agents.length === 0 ? <div className="mt-6 text-sm text-stone-500">No available Agent.</div> : null}
-        {!isLoading && providers.length === 0 ? <div className="mt-6 text-sm text-red-700">No usable LLM provider/model.</div> : null}
+        {!isLoading && providers.length === 0 && policies.length === 0 ? <div className="mt-6 text-sm text-red-700">No usable execution policy or LLM provider/model.</div> : null}
         {isCreating ? (
           <div className="mt-4 flex items-center gap-2 text-sm text-stone-500">
             <Loader2 size={16} className="animate-spin" />
@@ -441,4 +529,56 @@ function AgentSelector({
       </div>
     </div>
   )
+}
+
+function RuntimePolicySwitcher({
+  agent,
+  instance,
+  policies,
+  isSwitching,
+  error,
+  onSwitch,
+}: {
+  agent: AgentDefinition | null
+  instance: AgentRuntimeInstance
+  policies: LlmExecutionPolicy[]
+  isSwitching: boolean
+  error: string | null
+  onSwitch: (policyGroupId: string) => void
+}) {
+  const allowedPolicies = useMemo(() => filterPoliciesForAgent(policies, agent), [agent, policies])
+  return (
+    <div className="mb-3 flex shrink-0 items-center justify-between gap-3 rounded-lg border border-stone-300 bg-white/70 px-3 py-2 text-xs text-stone-600">
+      <div className="min-w-0">
+        <div className="font-medium text-stone-800">Runtime execution policy</div>
+        <div className="mt-0.5 truncate">
+          Current: {instance.llm_policy_group_id ?? "Direct provider/model"} · Provider {instance.llm_provider_id} · Binding {instance.llm_model_binding_id}
+        </div>
+        <div className="mt-0.5 text-[11px] text-stone-500">Policy group failover runs after the selected provider/model exhausts its API-key retry and rotation loop.</div>
+        {error ? <div className="mt-1 text-red-700">{error}</div> : null}
+      </div>
+      <select
+        value={instance.llm_policy_group_id ?? ""}
+        onChange={(event) => {
+          if (event.target.value && event.target.value !== instance.llm_policy_group_id) onSwitch(event.target.value)
+        }}
+        disabled={isSwitching || allowedPolicies.length === 0}
+        className="w-64 shrink-0 rounded-md border border-stone-300 bg-white px-2 py-1.5 text-xs text-stone-900 outline-none focus:border-stone-500 disabled:opacity-60"
+      >
+        {!instance.llm_policy_group_id ? <option value="">Direct provider/model</option> : null}
+        {allowedPolicies.map((policy) => (
+          <option key={policy.policy_group_id} value={policy.policy_group_id}>
+            {policy.name ?? policy.policy_group_id}
+          </option>
+        ))}
+      </select>
+    </div>
+  )
+}
+
+function filterPoliciesForAgent(policies: LlmExecutionPolicy[], agent: AgentDefinition | null) {
+  const allowedPolicyGroupIds = agent?.allowed_llm_policy_group_ids ?? []
+  if (!agent || allowedPolicyGroupIds.length === 0) return policies
+  const allowed = new Set(allowedPolicyGroupIds)
+  return policies.filter((policy) => allowed.has(policy.policy_group_id))
 }

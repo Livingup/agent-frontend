@@ -27,6 +27,7 @@ import { McpBindingsWorkbench, McpServiceLibraryPanel } from "@/features/agents/
 import { PromptSegmentsEditor, type PromptDraft } from "@/features/agents/components/PromptSegmentsEditor"
 import { SystemPromptPreviewDrawer } from "@/features/agents/components/SystemPromptPreviewDrawer"
 import { SelectedToolsPanel, ToolLibraryPanel } from "@/features/agents/components/ToolSelectionPanels"
+import { listLlmExecutionPolicies, type LlmExecutionPolicy } from "@/features/settings/settingsApi"
 import { Badge } from "@/shared/components/Badge"
 import {
   AdaptiveResourceLayout,
@@ -53,6 +54,8 @@ type AgentFormState = {
   mcp_tools: McpToolBinding[]
   skill_ids: string[]
   available_sub_agent_ids: string[]
+  default_llm_policy_group_id: string
+  allowed_llm_policy_group_ids: string[]
   builtin_background_agent: boolean
   disabled: boolean
 }
@@ -317,6 +320,14 @@ function AgentDetailContent({ agent }: { agent: AgentDefinition }) {
         )}
       </div>
       <PromptPreview segments={agent.system_prompt} />
+      <Section title="LLM 执行策略">
+        <div className="space-y-3 text-xs text-slate-300">
+          <div>
+            <span className="text-slate-500">默认策略组：</span>
+            <span className="font-mono">{agent.default_llm_policy_group_id ?? "未指定"}</span>
+          </div>
+        </div>
+      </Section>
       <IdSection title="本地工具" ids={agent.tool_ids} />
       <McpBindingPreview bindings={agent.mcp_tools} />
       <IdSection title="Skill" ids={agent.skill_ids} />
@@ -429,6 +440,7 @@ function AgentEditor({
   const { data: mcpServices = [] } = useQuery({ queryKey: ["mcp"], queryFn: listMcpServices })
   const { data: skills = [] } = useQuery({ queryKey: ["skills"], queryFn: listSkills })
   const { data: promptSnippets = [] } = useQuery({ queryKey: ["prompts"], queryFn: listPromptSnippets })
+  const { data: llmPolicies = [] } = useQuery({ queryKey: ["llm", "execution-policies"], queryFn: listLlmExecutionPolicies })
   const [form, setForm] = useState<AgentFormState>(() => emptyAgentForm())
   const [errMsg, setErrMsg] = useState("")
   const [activePanel, setActivePanel] = useState<EditorPanelId>("basic")
@@ -542,6 +554,7 @@ function AgentEditor({
               onActiveMcpServiceChange={setActiveMcpServiceId}
               skills={skills}
               availableSubAgents={availableSubAgents}
+              llmPolicies={llmPolicies}
             />
           </main>
           <AgentEditorResourcePanel
@@ -610,6 +623,7 @@ function AgentEditorMainPanel({
   onActiveMcpServiceChange,
   skills,
   availableSubAgents,
+  llmPolicies,
 }: {
   activePanel: EditorPanelId
   isCreate: boolean
@@ -622,8 +636,9 @@ function AgentEditorMainPanel({
   onActiveMcpServiceChange: (serviceId: string | null) => void
   skills: SkillInfo[]
   availableSubAgents: AgentDefinition[]
+  llmPolicies: LlmExecutionPolicy[]
 }) {
-  if (activePanel === "basic") return <BasicInfoEditor isCreate={isCreate} form={form} patch={patch} />
+  if (activePanel === "basic") return <BasicInfoEditor isCreate={isCreate} form={form} patch={patch} policies={llmPolicies} />
   if (activePanel === "prompt") return <PromptSegmentsEditor value={form.system_prompt} snippets={promptSnippets} onChange={(system_prompt) => patch({ system_prompt })} />
   if (activePanel === "tools") {
     return <SelectedToolsPanel selectedToolIds={form.tool_ids} tools={tools} onChange={(tool_ids) => patch({ tool_ids })} />
@@ -659,7 +674,7 @@ function AgentEditorMainPanel({
   )
 }
 
-function BasicInfoEditor({ isCreate, form, patch }: { isCreate: boolean; form: AgentFormState; patch: AgentFormPatch }) {
+function BasicInfoEditor({ isCreate, form, patch, policies }: { isCreate: boolean; form: AgentFormState; patch: AgentFormPatch; policies: LlmExecutionPolicy[] }) {
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {isCreate && (
@@ -676,6 +691,16 @@ function BasicInfoEditor({ isCreate, form, patch }: { isCreate: boolean; form: A
       <div className="flex items-end gap-4">
         <Toggle checked={form.disabled} label="禁用" onChange={(checked) => patch({ disabled: checked })} />
       </div>
+      <FormField label="默认执行策略组">
+        <select value={form.default_llm_policy_group_id} onChange={(event) => patch({ default_llm_policy_group_id: event.target.value })} className={inputClassName()}>
+          <option value="">不指定</option>
+          {policies.map((policy) => (
+            <option key={policy.policy_group_id} value={policy.policy_group_id}>
+              {policy.name ?? policy.policy_group_id}
+            </option>
+          ))}
+        </select>
+      </FormField>
       <div className="lg:col-span-2">
         <FormField label="描述">
           <textarea value={form.description} onChange={(event) => patch({ description: event.target.value })} rows={5} placeholder="说明这个 Agent 的用途" className={textareaClassName()} />
@@ -1033,6 +1058,8 @@ function emptyAgentForm(): AgentFormState {
     mcp_tools: [],
     skill_ids: [],
     available_sub_agent_ids: [],
+    default_llm_policy_group_id: "",
+    allowed_llm_policy_group_ids: [],
     builtin_background_agent: false,
     disabled: false,
   }
@@ -1053,6 +1080,8 @@ function agentToForm(agent: AgentDefinition): AgentFormState {
     mcp_tools: agent.mcp_tools,
     skill_ids: agent.skill_ids,
     available_sub_agent_ids: agent.available_sub_agent_ids,
+    default_llm_policy_group_id: agent.default_llm_policy_group_id ?? "",
+    allowed_llm_policy_group_ids: agent.allowed_llm_policy_group_ids,
     builtin_background_agent: agent.builtin_background_agent,
     disabled: agent.disabled,
   }
@@ -1071,6 +1100,8 @@ function normalizeAgentForm(form: AgentFormState): AgentFormState {
       .filter((binding) => binding.service_id && binding.tool_ids.length > 0),
     skill_ids: uniqueStrings(form.skill_ids),
     available_sub_agent_ids: uniqueStrings(form.available_sub_agent_ids).filter((id) => id !== form.agent_id.trim()),
+    default_llm_policy_group_id: form.default_llm_policy_group_id.trim(),
+    allowed_llm_policy_group_ids: uniqueStrings(form.allowed_llm_policy_group_ids),
   }
 }
 
@@ -1084,6 +1115,8 @@ function agentPayloadFromForm(form: AgentFormState): AgentDefinitionUpdateBody {
     mcp_tools: form.mcp_tools,
     skill_ids: form.skill_ids,
     available_sub_agent_ids: form.available_sub_agent_ids,
+    default_llm_policy_group_id: form.default_llm_policy_group_id || null,
+    allowed_llm_policy_group_ids: form.allowed_llm_policy_group_ids,
     builtin_background_agent: form.builtin_background_agent,
     disabled: form.disabled,
   }

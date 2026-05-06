@@ -20,6 +20,8 @@ export type AgentDefinition = {
   mcp_tools: McpToolBinding[]
   skill_ids: string[]
   available_sub_agent_ids: string[]
+  default_llm_policy_group_id: string | null
+  allowed_llm_policy_group_ids: string[]
   builtin_background_agent: boolean
   disabled: boolean
 }

@@ -17,6 +17,8 @@ export type AgentRuntimeInstance = {
   thread_id: string
   current_working_directory: string
   agent_definition_id: string
+  llm_policy_group_id: string | null
+  llm_policy_snapshot_json: Record<string, unknown>
   llm_provider_id: string
   llm_model_binding_id: string
   conversation_id: string | null
@@ -30,6 +32,7 @@ export type CreateRootAgentInstanceRequest = {
   thread_id: string
   current_working_directory: string
   agent_definition_id: string
+  llm_policy_group_id?: string | null
   llm_provider_id?: string | null
   llm_model_binding_id?: string | null
 }
@@ -56,6 +59,10 @@ export type AgentMessageSubmissionResponse = {
   event_stream_url: string
 }
 
+export type SwitchAgentInstanceLlmPolicyRequest = {
+  llm_policy_group_id: string
+}
+
 export function createRootAgentInstance(body: CreateRootAgentInstanceRequest) {
   return requestJson<CreateRootAgentInstanceResponse>("/api/agent-runtime/root-instances", {
     method: "POST",
@@ -66,6 +73,13 @@ export function createRootAgentInstance(body: CreateRootAgentInstanceRequest) {
 export function sendAgentInstanceMessage(instanceId: string, body: SendAgentInstanceMessageRequest) {
   return requestJson<AgentMessageSubmissionResponse>(`/api/agent-runtime/instances/${encodeURIComponent(instanceId)}/messages`, {
     method: "POST",
+    body,
+  })
+}
+
+export function switchAgentInstanceLlmPolicy(instanceId: string, body: SwitchAgentInstanceLlmPolicyRequest) {
+  return requestJson<AgentRuntimeInstance>(`/api/agent-runtime/instances/${encodeURIComponent(instanceId)}/llm-policy`, {
+    method: "PATCH",
     body,
   })
 }

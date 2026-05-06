@@ -4,13 +4,19 @@ import { FileText, Image, Plus, Trash2, Type } from "lucide-react"
 
 import {
   deleteLlmModel,
+  deleteLlmExecutionPolicy,
   deleteLlmProvider,
   getLlmRegistryMetadata,
+  listLlmExecutionPolicies,
   listLlmModels,
   listLlmProviders,
+  saveLlmExecutionPolicy,
   saveLlmModel,
   saveLlmProvider,
   type LlmApiKey,
+  type LlmExecutionPolicy,
+  type LlmExecutionPolicyBody,
+  type LlmExecutionPolicyCandidate,
   type LlmModelMetadata,
   type LlmModelMetadataBody,
   type LlmProviderDefinition,
@@ -32,8 +38,11 @@ import {
   matchesQuery,
 } from "@/shared/components/ResourceManagement"
 
-type ActiveResource = "providers" | "models"
-type Editing = { resource: "provider"; mode: "create" | "edit"; original?: LlmProviderDefinition } | { resource: "model"; mode: "create" | "edit"; original?: LlmModelMetadata }
+type ActiveResource = "providers" | "models" | "policies"
+type Editing =
+  | { resource: "provider"; mode: "create" | "edit"; original?: LlmProviderDefinition }
+  | { resource: "model"; mode: "create" | "edit"; original?: LlmModelMetadata }
+  | { resource: "policy"; mode: "create" | "edit"; original?: LlmExecutionPolicy }
 
 const DEFAULT_RETRY: LlmRetryPolicy = {
   max_retries_per_key: 3,
@@ -67,18 +76,22 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
   const metadataQuery = useQuery({ queryKey: ["llm", "metadata"], queryFn: getLlmRegistryMetadata })
   const modelsQuery = useQuery({ queryKey: ["llm", "models"], queryFn: listLlmModels })
   const providersQuery = useQuery({ queryKey: ["llm", "providers"], queryFn: listLlmProviders })
+  const policiesQuery = useQuery({ queryKey: ["llm", "execution-policies"], queryFn: listLlmExecutionPolicies })
   const [search, setSearch] = useState("")
   const [editing, setEditing] = useState<Editing | null>(null)
   const models = modelsQuery.data ?? []
   const providers = providersQuery.data ?? []
+  const policies = policiesQuery.data ?? []
   const apiFormats = metadataQuery.data?.api_formats ?? []
   const inputModalities = metadataQuery.data?.input_modalities ?? []
   const modelById = useMemo(() => new Map(models.map((model) => [model.model_id, model])), [models])
 
   const providerFilters = useMemo(() => filterOptionsFromCounts(countBy(providers, (provider) => provider.group || "default"), providers.length), [providers])
   const modelFilters = useMemo(() => filterOptionsFromCounts(countBy(models, (model) => model.group || "default"), models.length), [models])
+  const policyFilters = useMemo(() => filterOptionsFromCounts(countBy(policies, (policy) => policy.group || "default"), policies.length), [policies])
   const [activeProviderGroup, setActiveProviderGroup] = useState<string | null>(null)
   const [activeModelGroup, setActiveModelGroup] = useState<string | null>(null)
+  const [activePolicyGroup, setActivePolicyGroup] = useState<string | null>(null)
   const filteredProviders = useMemo(
     () =>
       providers.filter((provider) => {
@@ -104,6 +117,22 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
       }),
     [activeModelGroup, models, search],
   )
+  const filteredPolicies = useMemo(
+    () =>
+      policies.filter((policy) => {
+        const group = policy.group || "default"
+        if (activePolicyGroup && group !== activePolicyGroup) return false
+        return matchesQuery([
+          policy.policy_group_id,
+          policy.name,
+          policy.description,
+          policy.group,
+          policy.strategy,
+          policy.candidates.map((candidate) => `${candidate.id} ${candidate.provider_id} ${candidate.model_binding_id}`).join(" "),
+        ], search)
+      }),
+    [activePolicyGroup, policies, search],
+  )
 
   const deleteModelMut = useMutation({
     mutationFn: deleteLlmModel,
@@ -116,13 +145,27 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
     mutationFn: deleteLlmProvider,
     onSuccess: () => qc.invalidateQueries({ queryKey: ["llm", "providers"] }),
   })
+  const deletePolicyMut = useMutation({
+    mutationFn: deleteLlmExecutionPolicy,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["llm", "execution-policies"] }),
+  })
 
   if (editing) {
     const selectedKey = getEditingKey(editing)
     return (
       <AdaptiveResourceLayout
         list={
-          editing.resource === "provider" ? (
+          editing.resource === "policy" ? (
+            <GroupedCompactResourceList
+              items={filteredPolicies}
+              selectedKey={selectedKey}
+              onSelect={(policy) => setEditing({ resource: "policy", mode: "edit", original: policy })}
+              getKey={(policy) => policy.policy_group_id}
+              getTitle={(policy) => policy.name ?? policy.policy_group_id}
+              getGroup={(policy) => policy.group || "default"}
+              onBack={() => setEditing(null)}
+            />
+          ) : editing.resource === "provider" ? (
             <GroupedCompactResourceList
               items={filteredProviders}
               selectedKey={selectedKey}
@@ -145,7 +188,9 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
           )
         }
         detail={
-          editing.resource === "provider" ? (
+          editing.resource === "policy" ? (
+            <PolicyEditor key={selectedKey} editing={editing} providers={providers} onClose={() => setEditing(null)} />
+          ) : editing.resource === "provider" ? (
             <ProviderEditor key={selectedKey} editing={editing} models={models} modelById={modelById} apiFormats={apiFormats} onClose={() => setEditing(null)} />
           ) : (
             <ModelEditor key={selectedKey} editing={editing} inputModalities={inputModalities} onClose={() => setEditing(null)} />
@@ -159,14 +204,14 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
     <ResourceManagementLayout
       searchValue={search}
       onSearchChange={setSearch}
-      searchPlaceholder={resource === "providers" ? "搜索服务商 / URL / 模型..." : "搜索模型 ID / 能力..."}
-      primaryFilters={resource === "models" ? modelFilters : providerFilters}
-      activePrimary={resource === "models" ? activeModelGroup : activeProviderGroup}
-      onPrimaryChange={resource === "models" ? setActiveModelGroup : setActiveProviderGroup}
+      searchPlaceholder={resource === "providers" ? "搜索服务商 / URL / 模型..." : resource === "models" ? "搜索模型 ID / 能力..." : "搜索策略组 / 候选模型..."}
+      primaryFilters={resource === "models" ? modelFilters : resource === "policies" ? policyFilters : providerFilters}
+      activePrimary={resource === "models" ? activeModelGroup : resource === "policies" ? activePolicyGroup : activeProviderGroup}
+      onPrimaryChange={resource === "models" ? setActiveModelGroup : resource === "policies" ? setActivePolicyGroup : setActiveProviderGroup}
       action={
         <button
           type="button"
-          onClick={() => setEditing(resource === "providers" ? { resource: "provider", mode: "create" } : { resource: "model", mode: "create" })}
+          onClick={() => setEditing(resource === "providers" ? { resource: "provider", mode: "create" } : resource === "models" ? { resource: "model", mode: "create" } : { resource: "policy", mode: "create" })}
           className="inline-flex items-center gap-1 rounded bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-500"
         >
           <Plus size={13} />
@@ -201,7 +246,7 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
             ))}
           </ResourceGrid>
         </>
-      ) : (
+      ) : resource === "models" ? (
         <>
           <StatusText isLoading={modelsQuery.isLoading || metadataQuery.isLoading} error={modelsQuery.error || metadataQuery.error || deleteModelMut.error} empty={!modelsQuery.isLoading && !modelsQuery.error && filteredModels.length === 0} />
           {filteredModels.length > 0 && (
@@ -213,6 +258,34 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
               }}
             />
           )}
+        </>
+      ) : (
+        <>
+          <StatusText isLoading={policiesQuery.isLoading} error={policiesQuery.error || deletePolicyMut.error} empty={!policiesQuery.isLoading && !policiesQuery.error && filteredPolicies.length === 0} />
+          <ResourceGrid>
+            {filteredPolicies.map((policy) => (
+              <ResourceCard
+                key={policy.policy_group_id}
+                title={policy.name ?? policy.policy_group_id}
+                description={<PolicyCardSummary policy={policy} />}
+                onClick={() => setEditing({ resource: "policy", mode: "edit", original: policy })}
+                actions={
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      if (confirm(`确认删除策略组「${policy.policy_group_id}」？`)) deletePolicyMut.mutate(policy.policy_group_id)
+                    }}
+                    className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300"
+                  >
+                    <Trash2 size={12} />
+                    删除
+                  </button>
+                }
+                badges={<PolicyCardMeta policy={policy} />}
+              />
+            ))}
+          </ResourceGrid>
         </>
       )}
     </ResourceManagementLayout>
@@ -366,6 +439,152 @@ function ModelEditor({ editing, inputModalities, onClose }: { editing: Extract<E
   )
 }
 
+function PolicyEditor({ editing, providers, onClose }: { editing: Extract<Editing, { resource: "policy" }>; providers: LlmProviderDefinition[]; onClose: () => void }) {
+  const qc = useQueryClient()
+  const original = editing.original
+  const isCreate = editing.mode === "create"
+  const [policyGroupId, setPolicyGroupId] = useState(original?.policy_group_id ?? "")
+  const [name, setName] = useState(original?.name ?? "")
+  const [description, setDescription] = useState(original?.description ?? "")
+  const [group, setGroup] = useState(original?.group ?? "default")
+  const [enabled, setEnabled] = useState(original?.enabled ?? true)
+  const [strategy, setStrategy] = useState(original?.strategy ?? "ordered_failover")
+  const [statusCodesText, setStatusCodesText] = useState((original?.failure_policy.failover_on_status_codes ?? [408, 429, 500, 502, 503, 504]).join(","))
+  const [errorTypesText, setErrorTypesText] = useState((original?.failure_policy.failover_on_error_types ?? ["TimeoutError", "LlmHttpRequestError"]).join(","))
+  const [failoverOnAuthError, setFailoverOnAuthError] = useState(original?.failure_policy.failover_on_auth_error ?? true)
+  const [failoverOnContextLengthError, setFailoverOnContextLengthError] = useState(original?.failure_policy.failover_on_context_length_error ?? true)
+  const [maxCandidatesPerRequest, setMaxCandidatesPerRequest] = useState(original?.failure_policy.max_candidates_per_request ?? 0)
+  const [candidates, setCandidates] = useState<PolicyCandidateRow[]>(() => policyCandidatesToRows(original?.candidates ?? []))
+  const [localError, setLocalError] = useState("")
+  const providerOptions = providers.map((provider) => ({ value: provider.provider_id, label: provider.provider_id }))
+  const saveMut = useMutation({
+    mutationFn: ({ id, body }: { id: string; body: LlmExecutionPolicyBody }) => saveLlmExecutionPolicy(id, body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["llm", "execution-policies"] })
+      onClose()
+    },
+  })
+
+  function addCandidate() {
+    const provider = providers.find((item) => item.models.length > 0) ?? providers[0]
+    const binding = provider?.models[0]
+    const nextRow: PolicyCandidateRow = {
+      uiId: crypto.randomUUID(),
+      id: createUniqueCandidateId(provider?.provider_id ?? "provider", binding?.id ?? "model", candidates),
+      provider_id: provider?.provider_id ?? "",
+      model_binding_id: binding?.id ?? "",
+      enabled: true,
+      priority: candidates.length,
+    }
+    setCandidates([...candidates, nextRow])
+  }
+
+  function patchCandidate(uiId: string, patch: Partial<PolicyCandidateRow>) {
+    setCandidates(candidates.map((candidate) => (candidate.uiId === uiId ? { ...candidate, ...patch } : candidate)))
+  }
+
+  function handleSave() {
+    setLocalError("")
+    try {
+      if (!policyGroupId.trim()) throw new Error("策略组 ID 不能为空")
+      if (!group.trim()) throw new Error("分组不能为空")
+      if (!strategy.trim()) throw new Error("策略类型不能为空")
+      const failoverStatusCodes = parseRetryableStatusCodes(statusCodesText)
+      const failoverErrorTypes = normalizeCommaText(errorTypesText, "可触发外层切换的错误类型")
+      const body: LlmExecutionPolicyBody = {
+        name: name.trim() || null,
+        description: description.trim() || null,
+        group: group.trim(),
+        enabled,
+        strategy: strategy.trim(),
+        failure_policy: {
+          failover_on_status_codes: failoverStatusCodes,
+          failover_on_error_types: failoverErrorTypes,
+          failover_on_auth_error: failoverOnAuthError,
+          failover_on_context_length_error: failoverOnContextLengthError,
+          max_candidates_per_request: maxCandidatesPerRequest,
+        },
+        candidates: normalizePolicyCandidates(candidates, providers),
+      }
+      saveMut.mutate({ id: policyGroupId.trim(), body })
+    } catch (error) {
+      setLocalError(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  return (
+    <DetailLayout
+      title={isCreate ? "新增执行策略组" : original?.policy_group_id}
+      actions={<EditorActions saving={saveMut.isPending} error={localError || mutationError(saveMut.error)} onCancel={onClose} onSave={handleSave} />}
+    >
+      <div className="space-y-5">
+        <ProviderEditorBlock title="策略组基础配置">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <TextField label="策略组 ID" value={policyGroupId} onChange={setPolicyGroupId} disabled={!isCreate} mono required />
+            <TextField label="分组" value={group} onChange={setGroup} mono required />
+            <TextField label="名称" value={name} onChange={setName} />
+            <TextField label="策略类型" value={strategy} onChange={setStrategy} mono required />
+          </div>
+          <CheckField label="启用" checked={enabled} onChange={setEnabled} />
+          <MultilineField label="描述" value={description} onChange={setDescription} />
+        </ProviderEditorBlock>
+        <ProviderEditorBlock title="候选服务商-模型">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <div className="text-xs text-slate-500">按优先级从小到大进行外层候选切换；服务商模型内部 Key 重试/轮换由 Provider retry 处理。</div>
+            <button type="button" onClick={addCandidate} className="rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10">
+              新增候选
+            </button>
+          </div>
+          <div className="space-y-3">
+            {candidates.map((candidate) => {
+              const provider = providers.find((item) => item.provider_id === candidate.provider_id)
+              const bindingOptions = (provider?.models ?? []).map((binding) => ({ value: binding.id, label: `${binding.id} · ${binding.model_id}` }))
+              return (
+                <div key={candidate.uiId} className="rounded-lg border border-white/10 bg-black/10 p-3">
+                  <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_8rem_auto]">
+                    <TextField label="候选 ID" value={candidate.id} onChange={(value) => patchCandidate(candidate.uiId, { id: value })} mono required />
+                    <SelectField
+                      label="服务商"
+                      value={candidate.provider_id}
+                      onChange={(providerId) => {
+                        const nextProvider = providers.find((item) => item.provider_id === providerId)
+                        const nextBindingId = nextProvider?.models[0]?.id ?? ""
+                        patchCandidate(candidate.uiId, { provider_id: providerId, model_binding_id: nextBindingId })
+                      }}
+                      options={providerOptions}
+                      required
+                    />
+                    <SelectField label="模型接入" value={candidate.model_binding_id} onChange={(modelBindingId) => patchCandidate(candidate.uiId, { model_binding_id: modelBindingId })} options={bindingOptions} required />
+                    <NumberField label="优先级" value={candidate.priority} onChange={(value) => patchCandidate(candidate.uiId, { priority: value || 0 })} />
+                    <div className="flex items-end gap-3">
+                      <CheckField label="启用" checked={candidate.enabled} onChange={(value) => patchCandidate(candidate.uiId, { enabled: value })} />
+                      <button type="button" onClick={() => setCandidates(candidates.filter((item) => item.uiId !== candidate.uiId))} className="rounded px-2 py-2 text-xs text-red-400 hover:bg-red-500/10">
+                        删除
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
+            {candidates.length === 0 && <div className="rounded-lg border border-dashed border-white/10 p-4 text-xs text-slate-500">暂无候选项</div>}
+          </div>
+        </ProviderEditorBlock>
+        <ProviderEditorBlock title="候选 Failover 策略">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <TextField label="可触发切换的 HTTP 状态码" value={statusCodesText} onChange={setStatusCodesText} mono />
+            <TextField label="可触发切换的错误类型" value={errorTypesText} onChange={setErrorTypesText} mono />
+            <NumberField label="每次请求最多尝试候选数（0 表示不限）" value={maxCandidatesPerRequest} onChange={(value) => setMaxCandidatesPerRequest(value || 0)} />
+          </div>
+          <div className="flex flex-wrap gap-4 text-xs text-slate-300">
+            <CheckField label="认证错误切换候选" checked={failoverOnAuthError} onChange={setFailoverOnAuthError} />
+            <CheckField label="上下文长度错误切换候选" checked={failoverOnContextLengthError} onChange={setFailoverOnContextLengthError} />
+          </div>
+        </ProviderEditorBlock>
+      </div>
+    </DetailLayout>
+  )
+}
+
 function ProviderEditor({
   editing,
   models,
@@ -464,6 +683,7 @@ type BindingRow = Omit<LlmProviderModelBinding, "custom_headers" | "api_keys" | 
   custom_headers: KeyValueRow[]
   api_keys: ApiKeyRow[]
 }
+type PolicyCandidateRow = LlmExecutionPolicyCandidate & { uiId: string }
 
 function ProviderEditorBlock({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -627,8 +847,11 @@ function RetryEditor({ value, statusCodesText, onStatusCodesTextChange, onChange
   return (
     <section className={compact ? "" : "rounded-lg border border-white/10 bg-white/[0.02] p-4"}>
       <div className="mb-3 text-sm font-medium text-slate-200">
-        重试策略
+        服务商模型内 Key 重试/轮换策略
         {required && <span className="ml-1 text-red-300">*</span>}
+      </div>
+      <div className="mb-3 text-xs leading-5 text-slate-500">
+        当前服务商-模型调用时，先按单 Key 重试策略重试当前 Key；当前 Key 失败后切换下一个 Key。所有 Key 都失败后，才交给执行策略组切换下一个服务商-模型。
       </div>
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-4">
         <NumberField label="单 Key 重试次数（0 表示不重试）" value={value.max_retries_per_key} onChange={(next) => onChange({ ...value, max_retries_per_key: next || 0 })} />
@@ -844,7 +1067,9 @@ function inputClass(mono?: boolean, error?: boolean) {
 
 function getEditingKey(editing: Editing) {
   if (editing.mode === "create") return "__create"
-  return editing.resource === "provider" ? editing.original?.provider_id ?? "__missing" : editing.original?.model_id ?? "__missing"
+  if (editing.resource === "provider") return editing.original?.provider_id ?? "__missing"
+  if (editing.resource === "policy") return editing.original?.policy_group_id ?? "__missing"
+  return editing.original?.model_id ?? "__missing"
 }
 
 function objectToRows(value: Record<string, string> | null | undefined) {
@@ -981,6 +1206,58 @@ function toggleValue(values: string[], value: string) {
   return values.includes(value) ? values.filter((item) => item !== value) : [...values, value]
 }
 
+function policyCandidatesToRows(candidates: LlmExecutionPolicyCandidate[]) {
+  return candidates.map((candidate) => ({ ...candidate, uiId: crypto.randomUUID() }))
+}
+
+function createUniqueCandidateId(providerId: string, modelBindingId: string, rows: PolicyCandidateRow[]) {
+  const base = toRegistryId(`${providerId}-${modelBindingId}`)
+  const used = new Set(rows.map((row) => row.id.trim()).filter(Boolean))
+  if (!used.has(base)) return base
+  let index = 2
+  while (used.has(`${base}-${index}`)) index += 1
+  return `${base}-${index}`
+}
+
+function normalizeCommaText(value: string, label: string) {
+  const items: string[] = []
+  const seen = new Set<string>()
+  for (const item of value.split(",")) {
+    const trimmed = item.trim()
+    if (!trimmed) continue
+    if (seen.has(trimmed)) throw new Error(`${label} 重复: ${trimmed}`)
+    seen.add(trimmed)
+    items.push(trimmed)
+  }
+  return items
+}
+
+function normalizePolicyCandidates(rows: PolicyCandidateRow[], providers: LlmProviderDefinition[]) {
+  if (rows.length === 0) throw new Error("策略组候选项不能为空")
+  const seenIds = new Set<string>()
+  return rows.map((row) => {
+    const id = row.id.trim()
+    if (!id) throw new Error("候选 ID 不能为空")
+    if (seenIds.has(id)) throw new Error(`候选 ID 重复: ${id}`)
+    seenIds.add(id)
+    const providerId = row.provider_id.trim()
+    const bindingId = row.model_binding_id.trim()
+    if (!providerId) throw new Error(`候选「${id}」必须选择服务商`)
+    if (!bindingId) throw new Error(`候选「${id}」必须选择模型接入`)
+    const provider = providers.find((item) => item.provider_id === providerId)
+    if (!provider) throw new Error(`候选「${id}」引用的服务商不存在: ${providerId}`)
+    if (!provider.models.some((binding) => binding.id === bindingId)) throw new Error(`候选「${id}」引用的模型接入不存在: ${providerId}/${bindingId}`)
+    if (row.priority < 0) throw new Error(`候选「${id}」优先级不能小于 0`)
+    return {
+      id,
+      provider_id: providerId,
+      model_binding_id: bindingId,
+      enabled: row.enabled,
+      priority: row.priority,
+    }
+  })
+}
+
 function mutationError(error: unknown) {
   if (!error) return ""
   if (typeof error === "object" && "body" in error) {
@@ -1022,6 +1299,33 @@ function ProviderCardMeta({ provider }: { provider: LlmProviderDefinition }) {
           {binding.id}
         </span>
       ))}
+    </div>
+  )
+}
+
+function PolicyCardSummary({ policy }: { policy: LlmExecutionPolicy }) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+      <span className="font-mono">
+        <ModelInlineMetric label="id" value={policy.policy_group_id} />
+      </span>
+      <span className="font-mono">
+        <ModelInlineMetric label="分组" value={policy.group || "default"} />
+      </span>
+      <span className={policy.enabled ? "text-emerald-300" : "text-slate-500"}>{policy.enabled ? "enabled" : "disabled"}</span>
+    </div>
+  )
+}
+
+function PolicyCardMeta({ policy }: { policy: LlmExecutionPolicy }) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {policy.candidates.slice(0, 4).map((candidate) => (
+        <span key={candidate.id} className="max-w-full truncate rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-slate-400">
+          {candidate.provider_id}/{candidate.model_binding_id}
+        </span>
+      ))}
+      {policy.candidates.length > 4 && <span className="rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-slate-500">+{policy.candidates.length - 4}</span>}
     </div>
   )
 }

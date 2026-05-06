@@ -25,6 +25,7 @@ export const router = createBrowserRouter([
       { path: "llm", element: <Navigate to="/llm/providers" replace /> },
       { path: "llm/providers", element: <LlmPage resource="providers" /> },
       { path: "llm/models", element: <LlmPage resource="models" /> },
+      { path: "llm/policies", element: <LlmPage resource="policies" /> },
 
       { path: "tools", element: <ToolsPage /> },
       { path: "settings", element: <SettingsPage /> },

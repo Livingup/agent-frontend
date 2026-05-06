@@ -46,8 +46,36 @@ export type LlmProviderDefinition = {
   models: LlmProviderModelBinding[]
 }
 
+export type LlmExecutionFailurePolicy = {
+  failover_on_status_codes: number[]
+  failover_on_error_types: string[]
+  failover_on_auth_error: boolean
+  failover_on_context_length_error: boolean
+  max_candidates_per_request: number
+}
+
+export type LlmExecutionPolicyCandidate = {
+  id: string
+  provider_id: string
+  model_binding_id: string
+  enabled: boolean
+  priority: number
+}
+
+export type LlmExecutionPolicy = {
+  policy_group_id: string
+  name: string | null
+  description: string | null
+  group: string
+  enabled: boolean
+  strategy: string
+  failure_policy: LlmExecutionFailurePolicy
+  candidates: LlmExecutionPolicyCandidate[]
+}
+
 export type LlmModelMetadataBody = Omit<LlmModelMetadata, "model_id">
 export type LlmProviderDefinitionBody = Omit<LlmProviderDefinition, "provider_id">
+export type LlmExecutionPolicyBody = Omit<LlmExecutionPolicy, "policy_group_id">
 
 export type LlmRegistryMetadata = {
   api_formats: string[]
@@ -80,6 +108,17 @@ export function listLlmProviders() {
   return requestJson<LlmProviderDefinition[]>("/api/llm-registry/providers")
 }
 
+export function listLlmExecutionPolicies() {
+  return requestJson<LlmExecutionPolicy[]>("/api/llm-registry/execution-policies")
+}
+
+export function saveLlmExecutionPolicy(policyGroupId: string, body: LlmExecutionPolicyBody) {
+  return requestJson<LlmExecutionPolicy>(`/api/llm-registry/execution-policies/${encodeURIComponent(policyGroupId)}`, {
+    method: "PUT",
+    body,
+  })
+}
+
 export function saveLlmModel(modelId: string, body: LlmModelMetadataBody) {
   return requestJson<LlmModelMetadata>(`/api/llm-registry/models/${encodeURIComponent(modelId)}`, {
     method: "PUT",
@@ -100,4 +139,8 @@ export function saveLlmProvider(providerId: string, body: LlmProviderDefinitionB
 
 export function deleteLlmProvider(providerId: string) {
   return requestJson<null>(`/api/llm-registry/providers/${encodeURIComponent(providerId)}`, { method: "DELETE" })
+}
+
+export function deleteLlmExecutionPolicy(policyGroupId: string) {
+  return requestJson<null>(`/api/llm-registry/execution-policies/${encodeURIComponent(policyGroupId)}`, { method: "DELETE" })
 }
