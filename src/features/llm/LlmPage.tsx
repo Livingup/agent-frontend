@@ -54,6 +54,11 @@ const DEFAULT_RETRY: LlmRetryPolicy = {
 
 const INPUT_MODALITY_LABELS: Record<string, string> = { text: "文本", image: "图片", pdf: "pdf" }
 const INPUT_MODALITY_ORDER = ["text", "image", "pdf"]
+const DEFAULT_UNSUPPORTED_INPUT_MODALITY_STRATEGY = "degrade"
+const UNSUPPORTED_INPUT_MODALITY_STRATEGY_LABELS: Record<string, string> = {
+  degrade: "降级调用（继续调用当前候选）",
+  skip_candidate: "跳过候选（切换到下一个支持模态的候选）",
+}
 type BindingJsonTemplateField = "tool_choice" | "thinking"
 type BindingJsonTemplate = { id: string; field: BindingJsonTemplateField; apiFormats: string[]; label: string; value: string; note?: string }
 
@@ -85,6 +90,7 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
   const policies = policiesQuery.data ?? []
   const apiFormats = metadataQuery.data?.api_formats ?? []
   const inputModalities = metadataQuery.data?.input_modalities ?? []
+  const unsupportedInputModalityStrategies = metadataQuery.data?.unsupported_input_modality_strategies ?? []
   const modelById = useMemo(() => new Map(models.map((model) => [model.model_id, model])), [models])
 
   const providerFilters = useMemo(() => filterOptionsFromCounts(countBy(providers, (provider) => provider.group || "default"), providers.length), [providers])
@@ -128,6 +134,7 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
           policy.name,
           policy.description,
           policy.group,
+          policy.unsupported_input_modality_strategy,
           policy.candidates.map((candidate) => `${candidate.id} ${candidate.provider_id} ${candidate.model_binding_id}`).join(" "),
         ], search)
       }),
@@ -189,7 +196,7 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
         }
         detail={
           editing.resource === "policy" ? (
-            <PolicyEditor key={selectedKey} editing={editing} providers={providers} onClose={() => setEditing(null)} />
+            <PolicyEditor key={selectedKey} editing={editing} providers={providers} unsupportedInputModalityStrategies={unsupportedInputModalityStrategies} onClose={() => setEditing(null)} />
           ) : editing.resource === "provider" ? (
             <ProviderEditor key={selectedKey} editing={editing} models={models} modelById={modelById} apiFormats={apiFormats} onClose={() => setEditing(null)} />
           ) : (
@@ -439,7 +446,17 @@ function ModelEditor({ editing, inputModalities, onClose }: { editing: Extract<E
   )
 }
 
-function PolicyEditor({ editing, providers, onClose }: { editing: Extract<Editing, { resource: "policy" }>; providers: LlmProviderDefinition[]; onClose: () => void }) {
+function PolicyEditor({
+  editing,
+  providers,
+  unsupportedInputModalityStrategies,
+  onClose,
+}: {
+  editing: Extract<Editing, { resource: "policy" }>
+  providers: LlmProviderDefinition[]
+  unsupportedInputModalityStrategies: string[]
+  onClose: () => void
+}) {
   const qc = useQueryClient()
   const original = editing.original
   const isCreate = editing.mode === "create"
@@ -448,10 +465,12 @@ function PolicyEditor({ editing, providers, onClose }: { editing: Extract<Editin
   const [description, setDescription] = useState(original?.description ?? "")
   const [group, setGroup] = useState(original?.group ?? "default")
   const [enabled, setEnabled] = useState(original?.enabled ?? true)
+  const [unsupportedInputModalityStrategy, setUnsupportedInputModalityStrategy] = useState(original?.unsupported_input_modality_strategy ?? DEFAULT_UNSUPPORTED_INPUT_MODALITY_STRATEGY)
   const [candidates, setCandidates] = useState<PolicyCandidateRow[]>(() => policyCandidatesToRows(original?.candidates ?? []))
   const [draggingCandidateUiId, setDraggingCandidateUiId] = useState<string | null>(null)
   const [localError, setLocalError] = useState("")
   const providerOptions = providers.map((provider) => ({ value: provider.provider_id, label: provider.provider_id }))
+  const unsupportedInputModalityStrategyOptions = getUnsupportedInputModalityStrategyOptions(unsupportedInputModalityStrategies)
   const saveMut = useMutation({
     mutationFn: ({ id, body }: { id: string; body: LlmExecutionPolicyBody }) => saveLlmExecutionPolicy(id, body),
     onSuccess: () => {
@@ -498,6 +517,7 @@ function PolicyEditor({ editing, providers, onClose }: { editing: Extract<Editin
         description: description.trim() || null,
         group: group.trim(),
         enabled,
+        unsupported_input_modality_strategy: unsupportedInputModalityStrategy || DEFAULT_UNSUPPORTED_INPUT_MODALITY_STRATEGY,
         candidates: normalizePolicyCandidates(candidates, providers),
       }
       saveMut.mutate({ id: policyGroupId.trim(), body })
@@ -517,6 +537,7 @@ function PolicyEditor({ editing, providers, onClose }: { editing: Extract<Editin
             <TextField label="策略组 ID" value={policyGroupId} onChange={setPolicyGroupId} disabled={!isCreate} mono required />
             <TextField label="分组" value={group} onChange={setGroup} mono required />
             <TextField label="名称" value={name} onChange={setName} />
+            <SelectField label="输入模态不兼容处理" value={unsupportedInputModalityStrategy} onChange={setUnsupportedInputModalityStrategy} options={unsupportedInputModalityStrategyOptions} required />
           </div>
           <CheckField label="启用" checked={enabled} onChange={setEnabled} />
           <MultilineField label="描述" value={description} onChange={setDescription} />
@@ -1234,6 +1255,18 @@ function formatInputModality(value: string) {
   return INPUT_MODALITY_LABELS[value] ?? value
 }
 
+function formatUnsupportedInputModalityStrategy(value: string) {
+  return UNSUPPORTED_INPUT_MODALITY_STRATEGY_LABELS[value] ?? value
+}
+
+function getUnsupportedInputModalityStrategyOptions(values: string[]) {
+  const options = values.length ? values : [DEFAULT_UNSUPPORTED_INPUT_MODALITY_STRATEGY, "skip_candidate"]
+  return Array.from(new Set(options)).map((value) => ({
+    value,
+    label: formatUnsupportedInputModalityStrategy(value),
+  }))
+}
+
 function ProviderCardSummary({ provider }: { provider: LlmProviderDefinition }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
@@ -1265,6 +1298,9 @@ function PolicyCardSummary({ policy }: { policy: LlmExecutionPolicy }) {
       </span>
       <span className="font-mono">
         <ModelInlineMetric label="分组" value={policy.group || "default"} />
+      </span>
+      <span>
+        <ModelInlineMetric label="模态不兼容" value={formatUnsupportedInputModalityStrategy(policy.unsupported_input_modality_strategy || DEFAULT_UNSUPPORTED_INPUT_MODALITY_STRATEGY)} />
       </span>
       <span className={policy.enabled ? "text-emerald-300" : "text-slate-500"}>{policy.enabled ? "enabled" : "disabled"}</span>
     </div>

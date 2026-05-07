@@ -59,6 +59,7 @@ export type LlmExecutionPolicy = {
   description: string | null
   group: string
   enabled: boolean
+  unsupported_input_modality_strategy: string
   candidates: LlmExecutionPolicyCandidate[]
 }
 
@@ -69,6 +70,7 @@ export type LlmExecutionPolicyBody = Omit<LlmExecutionPolicy, "policy_group_id">
 export type LlmRegistryMetadata = {
   api_formats: string[]
   input_modalities: string[]
+  unsupported_input_modality_strategies: string[]
 }
 
 export type SystemSettingsSnapshot = {
