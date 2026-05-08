@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 
 import { createAgentCommunicationClient, createRootAgentInstance, sendAgentInstanceMessage, switchAgentInstanceLlmPolicy, type AgentRuntimeInstance } from "@/features/chat/api/agentRuntimeApi"
 import type { AgentEvent } from "@/features/chat/model/agentEvents"
+import type { InteractionSelection } from "@/features/chat/model/chatTypes"
 import { loadWorkspaceTree, type WorkspaceTreeResponse } from "@/features/chat/api/workspacesApi"
 import { Composer } from "@/features/chat/components/Composer"
 import { MessageList } from "@/features/chat/components/MessageList"
@@ -46,6 +47,7 @@ export function ChatPage() {
   const appendAssistantMessage = useChatStore((state) => state.appendAssistantMessage)
   const appendEvent = useChatStore((state) => state.appendEvent)
   const setStreamId = useChatStore((state) => state.setStreamId)
+  const setRootAgentInstanceId = useChatStore((state) => state.setRootAgentInstanceId)
   const reset = useChatStore((state) => state.reset)
 
   const agentsQuery = useQuery({ queryKey: ["chat", "agents"], queryFn: listAgents })
@@ -97,6 +99,7 @@ export function ChatPage() {
       closeEventClient(eventClientRef)
       connectedEventStreamUrlRef.current = null
       setAgentInstance(data.root_agent_instance)
+      setRootAgentInstanceId(data.root_agent_instance.instance_id)
     },
   })
 
@@ -147,6 +150,14 @@ export function ChatPage() {
     closeEventClient(eventClientRef)
     connectedEventStreamUrlRef.current = null
     setAgentInstance(null)
+  }
+
+  const submitUserMessage = (message: string, interactionSelection?: InteractionSelection) => {
+    const trimmed = message.trim()
+    if (!trimmed) return
+    const clientMessageId = `client-msg-${crypto.randomUUID()}`
+    appendUserMessage(trimmed, clientMessageId, interactionSelection)
+    sendMessageMutation.mutate({ message: trimmed, clientMessageId })
   }
 
   const openWorkspace = (directoryPath: string) => {
@@ -247,16 +258,17 @@ export function ChatPage() {
                 error={switchPolicyMutation.error instanceof Error ? switchPolicyMutation.error.message : null}
                 onSwitch={(policyGroupId) => switchPolicyMutation.mutate(policyGroupId)}
               />
-              <MessageList timeline={timeline} pendingInteraction={pendingInteraction} />
+              <MessageList
+                timeline={timeline}
+                pendingInteraction={pendingInteraction}
+                onSubmitUserMessage={submitUserMessage}
+                submitDisabled={sendMessageMutation.isPending}
+              />
               <Composer
                 disabled={sendMessageMutation.isPending}
                 placeholder={`Send to ${agentInstance.agent_definition_id}, instance ${agentInstance.instance_id}`}
                 onReset={resetChat}
-                onSubmit={(message) => {
-                  const clientMessageId = `client-msg-${crypto.randomUUID()}`
-                  appendUserMessage(message, clientMessageId)
-                  sendMessageMutation.mutate({ message, clientMessageId })
-                }}
+                onSubmit={submitUserMessage}
               />
             </>
           )}

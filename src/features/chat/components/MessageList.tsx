@@ -2,14 +2,18 @@ import { Virtuoso } from "react-virtuoso"
 import { CheckCircle2, Circle, Loader2, XCircle } from "lucide-react"
 
 import { MarkdownContent } from "@/features/chat/components/MarkdownContent"
-import type { ChatMessage, ExecutionBlock, PendingInteraction, TimelineItem, ToolActivity } from "@/features/chat/model/chatTypes"
+import type { ChatMessage, ExecutionBlock, InteractionSelection, PendingInteraction, TimelineItem, ToolActivity } from "@/features/chat/model/chatTypes"
 
 export function MessageList({
   timeline,
   pendingInteraction,
+  onSubmitUserMessage,
+  submitDisabled,
 }: {
   timeline: TimelineItem[]
   pendingInteraction: PendingInteraction | null
+  onSubmitUserMessage: (text: string, interactionSelection?: InteractionSelection) => void
+  submitDisabled: boolean
 }) {
   return (
     <div className="min-h-0 flex-1 overflow-hidden">
@@ -26,44 +30,61 @@ export function MessageList({
               </div>
             </div>
           ),
-          Footer: () => (
-            <>
-              {pendingInteraction ? (
-                <div className="px-6 pb-5 pt-2">
-                  <div className="rounded-xl border border-amber-300 bg-amber-50 p-4">
-                    <div className="mb-3 flex items-center justify-between text-xs text-amber-800">
-                      <span className="font-medium">等待用户反馈</span>
-                      <span>{pendingInteraction.interaction_id}</span>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {pendingInteraction.options.map((option) => (
-                        <button key={option.id} className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm text-stone-900 hover:bg-amber-100">
-                          <span className="block font-medium">{option.label}</span>
-                          {option.description ? <span className="block text-xs text-stone-500">{option.description}</span> : null}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              ) : null}
-            </>
-          ),
         }}
-        itemContent={(_, item) => <TimelineItemView item={item} />}
+        itemContent={(_, item) => (
+          <TimelineItemView
+            item={item}
+            pendingInteraction={pendingInteraction}
+            onSubmitUserMessage={onSubmitUserMessage}
+            submitDisabled={submitDisabled}
+          />
+        )}
       />
     </div>
   )
 }
 
-function TimelineItemView({ item }: { item: TimelineItem }) {
+function TimelineItemView({
+  item,
+  pendingInteraction,
+  onSubmitUserMessage,
+  submitDisabled,
+}: {
+  item: TimelineItem
+  pendingInteraction: PendingInteraction | null
+  onSubmitUserMessage: (text: string, interactionSelection?: InteractionSelection) => void
+  submitDisabled: boolean
+}) {
   if (item.kind === "execution_block") {
     return <ExecutionBlockView block={item.block} />
   }
-  return <ChatBubble message={item.message} />
+  return (
+    <ChatBubble
+      message={item.message}
+      pendingInteraction={pendingInteraction}
+      onSubmitUserMessage={onSubmitUserMessage}
+      submitDisabled={submitDisabled}
+    />
+  )
 }
 
-function ChatBubble({ message }: { message: ChatMessage }) {
+function ChatBubble({
+  message,
+  pendingInteraction,
+  onSubmitUserMessage,
+  submitDisabled,
+}: {
+  message: ChatMessage
+  pendingInteraction: PendingInteraction | null
+  onSubmitUserMessage: (text: string, interactionSelection?: InteractionSelection) => void
+  submitDisabled: boolean
+}) {
   const isUser = message.role === "user"
+  const options = !isUser ? message.interactionOptions ?? [] : []
+  const isInteractionActive = !!pendingInteraction && pendingInteraction.eventId === message.id
+  const buttonsDisabled = !isInteractionActive || submitDisabled
+  const selectedOptionId = message.selectedOptionId
+  const processedLabel = !isInteractionActive ? (selectedOptionId ? "已选择" : "已自定义回复") : null
   return (
     <div className={`flex px-6 py-3 ${isUser ? "justify-end" : "justify-start"}`}>
       <article className={`max-w-[72%] rounded-2xl border p-4 shadow-sm ${isUser ? "border-stone-900 bg-stone-900 text-white" : "border-stone-300/80 bg-white/70 text-stone-950"}`}>
@@ -74,6 +95,48 @@ function ChatBubble({ message }: { message: ChatMessage }) {
           {message.status === "accepted" ? <span>已接收</span> : null}
         </div>
         <MarkdownContent text={message.content.text} format={message.content.text_format} />
+        {options.length > 0 ? (
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-stone-200/80 pt-3">
+            {options.map((option) => {
+              const isSelected = selectedOptionId === option.id
+              const className = isInteractionActive
+                ? "rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-left text-sm text-stone-900 transition hover:border-stone-900 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50"
+                : isSelected
+                  ? "cursor-not-allowed rounded-lg border border-emerald-500 bg-emerald-50 px-3 py-1.5 text-left text-sm text-emerald-800 shadow-sm"
+                  : "cursor-not-allowed rounded-lg border border-dashed border-stone-300 bg-stone-100 px-3 py-1.5 text-left text-sm text-stone-400"
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  disabled={buttonsDisabled}
+                  onClick={() => onSubmitUserMessage(option.label, { interactionMessageId: message.id, optionId: option.id })}
+                  className={className}
+                >
+                  <span className="flex items-center gap-1.5 font-medium">
+                    {isSelected && !isInteractionActive ? <CheckCircle2 size={14} className="text-emerald-600" /> : null}
+                    <span>{option.label}</span>
+                  </span>
+                  {option.description ? (
+                    <span
+                      className={`mt-0.5 block text-xs ${
+                        isInteractionActive ? "text-stone-500" : isSelected ? "text-emerald-700" : "text-stone-400"
+                      }`}
+                    >
+                      {option.description}
+                    </span>
+                  ) : null}
+                </button>
+              )
+            })}
+            {processedLabel ? (
+              <span
+                className={`ml-auto text-xs ${selectedOptionId ? "text-emerald-700" : "text-stone-400"}`}
+              >
+                {processedLabel}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
       </article>
     </div>
   )
@@ -89,10 +152,11 @@ function ExecutionBlockView({ block }: { block: ExecutionBlock }) {
             const failedCount = iteration.tools.filter((tool) => tool.status === "failed").length
             return (
               <div key={iteration.id} className="space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="text-xs font-semibold text-stone-500">第 {iteration.index} 轮</div>
-                  {iteration.llm?.modelAlias ? <div className="truncate text-[11px] text-stone-400">{iteration.llm.modelAlias}</div> : null}
-                </div>
+                {iteration.llm?.modelAlias ? (
+                  <div className="flex justify-end">
+                    <div className="truncate text-[11px] text-stone-400">{iteration.llm.modelAlias}</div>
+                  </div>
+                ) : null}
                 {iteration.llm ? (
                   <div className="rounded-xl border border-stone-200 bg-white/70 px-3 py-2">
                     <div className="flex items-center justify-between gap-3">

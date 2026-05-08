@@ -1,5 +1,16 @@
 import type { AgentEvent, AgentRuntimeStatus, AskUserRequestedPayload, FrontendMessage, TerminalOutputDeltaPayload, TextFormat, ToolCallCompletedPayload, ToolCallStartedPayload } from "@/features/chat/model/agentEvents"
 
+export type InteractionOption = {
+  id: string
+  label: string
+  description?: string
+}
+
+export type InteractionSelection = {
+  interactionMessageId: string
+  optionId: string
+}
+
 export type ChatMessage = {
   id: string
   role: "user" | "assistant" | "system"
@@ -8,6 +19,9 @@ export type ChatMessage = {
   content: FrontendMessage
   clientMessageId?: string
   backendMessageId?: string | null
+  interactionOptions?: InteractionOption[]
+  selectedOptionId?: string
+  agentInstanceId?: string
 }
 
 export type ToolActivity = {
@@ -23,6 +37,7 @@ export type ToolActivity = {
   resultPreview?: Record<string, unknown> | null
   errorMessage?: string
   terminalSessionId?: string
+  agentInstanceId?: string
 }
 
 export type TerminalSession = {
@@ -34,6 +49,7 @@ export type TerminalSession = {
   status: "running" | "completed" | "failed"
   output: TerminalOutputDeltaPayload[]
   exitCode?: number | null
+  agentInstanceId?: string
 }
 
 export type PendingInteraction = AskUserRequestedPayload & {
@@ -56,6 +72,7 @@ export type ExecutionIteration = {
   index: number
   llm?: LlmStage
   tools: ToolActivity[]
+  agentInstanceId?: string
 }
 
 export type ExecutionBlock = {
@@ -63,6 +80,7 @@ export type ExecutionBlock = {
   createdAt: string
   status: "waiting_llm" | "thinking" | "tool_running" | "completed" | "failed"
   iterations: ExecutionIteration[]
+  agentInstanceId?: string
 }
 
 export type TimelineItem =

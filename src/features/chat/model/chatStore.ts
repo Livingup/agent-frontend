@@ -16,11 +16,12 @@ import type {
   ToolCallStartedPayload,
   UserMessageAcceptedPayload,
 } from "@/features/chat/model/agentEvents"
-import type { ChatMessage, ExecutionBlock, ExecutionIteration, PendingInteraction, TerminalSession, TimelineItem, ToolActivity } from "@/features/chat/model/chatTypes"
+import type { ChatMessage, ExecutionBlock, ExecutionIteration, InteractionSelection, PendingInteraction, TerminalSession, TimelineItem, ToolActivity } from "@/features/chat/model/chatTypes"
 
 export type ChatStore = {
   taskId: string
   runStatus: string
+  rootAgentInstanceId: string | null
   timeline: TimelineItem[]
   messages: ChatMessage[]
   activities: ToolActivity[]
@@ -29,9 +30,10 @@ export type ChatStore = {
   rawEvents: AgentEvent[]
   streamId: string | null
   lastSeq: number
-  appendUserMessage: (text: string, clientMessageId: string) => void
+  appendUserMessage: (text: string, clientMessageId: string, interactionSelection?: InteractionSelection) => void
   appendAssistantMessage: (text: string) => void
   setStreamId: (streamId: string | null) => void
+  setRootAgentInstanceId: (rootAgentInstanceId: string | null) => void
   appendEvent: (event: AgentEvent) => void
   reset: () => void
 }
@@ -39,6 +41,7 @@ export type ChatStore = {
 const initialState = {
   taskId: "",
   runStatus: "created",
+  rootAgentInstanceId: null as string | null,
   timeline: [] as TimelineItem[],
   messages: [] as ChatMessage[],
   activities: [] as ToolActivity[],
@@ -51,18 +54,36 @@ const initialState = {
 
 export const useChatStore = create<ChatStore>((set) => ({
   ...initialState,
-  appendUserMessage: (text, clientMessageId) =>
-    set((state) => ({
-      ...state,
-      ...appendMessage(state, {
+  appendUserMessage: (text, clientMessageId, interactionSelection) =>
+    set((state) => {
+      const appended = appendMessage(state, {
         id: `user-${clientMessageId}`,
         role: "user",
         createdAt: new Date().toISOString(),
         status: "sending",
         content: { text, text_format: "markdown", channel: "web" },
         clientMessageId,
-      }),
-    })),
+        agentInstanceId: state.rootAgentInstanceId ?? undefined,
+      })
+      if (!interactionSelection) {
+        return { ...state, ...appended, pendingInteraction: null }
+      }
+      const markSelected = (message: ChatMessage): ChatMessage =>
+        message.id === interactionSelection.interactionMessageId
+          ? { ...message, selectedOptionId: interactionSelection.optionId }
+          : message
+      return {
+        ...state,
+        ...appended,
+        messages: appended.messages.map(markSelected),
+        timeline: appended.timeline.map((item) =>
+          item.kind === "message"
+            ? { ...item, message: markSelected(item.message) }
+            : item,
+        ),
+        pendingInteraction: null,
+      }
+    }),
   appendAssistantMessage: (text) =>
     set((state) => ({
       ...state,
@@ -75,6 +96,8 @@ export const useChatStore = create<ChatStore>((set) => ({
       }),
     })),
   setStreamId: (streamId) => set((state) => ({ ...state, streamId })),
+  setRootAgentInstanceId: (rootAgentInstanceId) =>
+    set((state) => ({ ...state, rootAgentInstanceId })),
   appendEvent: (event) =>
     set((state) => reduceAgentEvent(state, event)),
   reset: () => set({ ...initialState }),
@@ -84,6 +107,11 @@ function reduceAgentEvent(state: ChatStore, event: AgentEvent): ChatStore {
   if (event.seq <= state.lastSeq) return state
   const rawEvents = [...state.rawEvents, event].slice(-300)
   const baseState = { ...state, rawEvents, lastSeq: event.seq, streamId: event.stream_id }
+  const metadataAgentInstanceId = (event.metadata as Record<string, unknown>).agent_instance_id
+  const eventAgentInstanceId =
+    typeof metadataAgentInstanceId === "string" && metadataAgentInstanceId.length > 0
+      ? metadataAgentInstanceId
+      : state.rootAgentInstanceId ?? undefined
 
   if (event.metadata.task_id && event.metadata.task_id !== state.taskId) {
     baseState.taskId = event.metadata.task_id
@@ -98,15 +126,15 @@ function reduceAgentEvent(state: ChatStore, event: AgentEvent): ChatStore {
   }
 
   if (event.type === "agent.task.completed") {
-    return completeCurrentExecutionBlock({ ...baseState, runStatus: "completed" })
+    return completeAllExecutionBlocks({ ...baseState, runStatus: "completed" })
   }
 
   if (event.type === "agent.task.failed") {
-    return completeCurrentExecutionBlock({ ...baseState, runStatus: "failed" }, "failed")
+    return completeAllExecutionBlocks({ ...baseState, runStatus: "failed" }, "failed")
   }
 
   if (event.type === "agent.task.cancelled") {
-    return completeCurrentExecutionBlock({ ...baseState, runStatus: "cancelled" }, "failed")
+    return completeAllExecutionBlocks({ ...baseState, runStatus: "cancelled" }, "failed")
   }
 
   if (event.type === "user.message.accepted") {
@@ -122,8 +150,9 @@ function reduceAgentEvent(state: ChatStore, event: AgentEvent): ChatStore {
       createdAt: event.created_at,
       status: payload.loop_control.decision === "fail" ? "failed" : "completed",
       content: payload.frontend_message,
+      agentInstanceId: eventAgentInstanceId,
     }
-    return appendMessage(closeCurrentExecutionBlock(baseState), message)
+    return appendMessage(closeAgentExecutionBlock(baseState, eventAgentInstanceId), message)
   }
 
   if (event.type === "agent.interaction.requested") {
@@ -139,12 +168,14 @@ function reduceAgentEvent(state: ChatStore, event: AgentEvent): ChatStore {
         text_format: payload.question.text_format,
         channel: "web",
       },
+      interactionOptions: payload.options,
+      agentInstanceId: eventAgentInstanceId,
     }
-    return { ...appendMessage(closeCurrentExecutionBlock(baseState), message), pendingInteraction, runStatus: "paused" }
+    return { ...appendMessage(closeAgentExecutionBlock(baseState, eventAgentInstanceId), message), pendingInteraction, runStatus: "paused" }
   }
 
   if (event.type === "llm.request.started") {
-    return updateCurrentIteration(baseState, (iteration) => ({
+    return updateCurrentIteration(baseState, eventAgentInstanceId, (iteration) => ({
       ...iteration,
       llm: {
         status: "waiting",
@@ -156,26 +187,36 @@ function reduceAgentEvent(state: ChatStore, event: AgentEvent): ChatStore {
   }
 
   if (event.type === "llm.request.attempt.started") {
-    return updateCurrentIteration(baseState, (iteration) => ({
-      ...iteration,
-      llm: iteration.llm
-        ? { ...iteration.llm, status: "thinking", label: "思考中..." }
-        : { status: "thinking", label: "思考中...", startedAt: event.created_at },
-    }), "thinking")
+    return updateCurrentIteration(baseState, eventAgentInstanceId, (iteration) => {
+      if (iteration.llm?.status === "completed" || iteration.llm?.status === "failed") {
+        return iteration
+      }
+      return {
+        ...iteration,
+        llm: iteration.llm
+          ? { ...iteration.llm, status: "thinking", label: "思考中..." }
+          : { status: "thinking", label: "思考中...", startedAt: event.created_at },
+      }
+    }, "thinking")
   }
 
   if (event.type === "llm.thinking.received") {
-    return updateCurrentIteration(baseState, (iteration) => ({
-      ...iteration,
-      llm: iteration.llm
-        ? { ...iteration.llm, status: "thinking", label: "思考中..." }
-        : { status: "thinking", label: "思考中...", startedAt: event.created_at },
-    }), "thinking")
+    return updateCurrentIteration(baseState, eventAgentInstanceId, (iteration) => {
+      if (iteration.llm?.status === "completed" || iteration.llm?.status === "failed") {
+        return iteration
+      }
+      return {
+        ...iteration,
+        llm: iteration.llm
+          ? { ...iteration.llm, status: "thinking", label: "思考中..." }
+          : { status: "thinking", label: "思考中...", startedAt: event.created_at },
+      }
+    }, "thinking")
   }
 
   if (event.type === "llm.request.completed") {
     const payload = event.payload as LlmRequestCompletedPayload
-    return updateCurrentIteration(baseState, (iteration) => ({
+    return updateCurrentIteration(baseState, eventAgentInstanceId, (iteration) => ({
       ...iteration,
       llm: {
         ...(iteration.llm ?? { label: "思考完成" }),
@@ -191,7 +232,7 @@ function reduceAgentEvent(state: ChatStore, event: AgentEvent): ChatStore {
 
   if (event.type === "llm.request.failed") {
     const payload = event.payload as LlmRequestFailedPayload
-    return updateCurrentIteration(baseState, (iteration) => ({
+    return updateCurrentIteration(baseState, eventAgentInstanceId, (iteration) => ({
       ...iteration,
       llm: {
         ...(iteration.llm ?? { label: "LLM 请求失败" }),
@@ -214,8 +255,9 @@ function reduceAgentEvent(state: ChatStore, event: AgentEvent): ChatStore {
       startedAt: event.created_at,
       argumentsPreview: payload.arguments_preview,
       terminalSessionId: payload.terminal_session_id,
+      agentInstanceId: eventAgentInstanceId,
     }
-    return appendToolActivity(baseState, activity)
+    return appendToolActivity(baseState, activity, eventAgentInstanceId)
   }
 
   if (event.type === "tool.call.progress") {
@@ -254,6 +296,7 @@ function reduceAgentEvent(state: ChatStore, event: AgentEvent): ChatStore {
       shell: payload.shell,
       status: "running",
       output: [],
+      agentInstanceId: eventAgentInstanceId,
     }
     return { ...baseState, terminalSessions: [session, ...state.terminalSessions] }
   }
@@ -326,26 +369,33 @@ function confirmUserMessage(state: ChatStore, payload: UserMessageAcceptedPayloa
   return nextState
 }
 
-function closeCurrentExecutionBlock(state: ChatStore): ChatStore {
-  return completeCurrentExecutionBlock(state, "completed")
-}
-
-function completeCurrentExecutionBlock(state: ChatStore, status: ExecutionBlock["status"] = "completed"): ChatStore {
-  const index = findLastExecutionBlockIndex(state.timeline)
+function closeAgentExecutionBlock(state: ChatStore, agentInstanceId: string | undefined): ChatStore {
+  const index = findLastExecutionBlockIndex(state.timeline, agentInstanceId)
   if (index < 0) return state
   const timeline = [...state.timeline]
   const item = timeline[index]
   if (item.kind !== "execution_block") return state
-  timeline[index] = { ...item, block: { ...item.block, status } }
+  if (item.block.status === "completed" || item.block.status === "failed") return state
+  timeline[index] = { ...item, block: { ...item.block, status: "completed" } }
+  return { ...state, timeline }
+}
+
+function completeAllExecutionBlocks(state: ChatStore, status: ExecutionBlock["status"] = "completed"): ChatStore {
+  const timeline = state.timeline.map((item) => {
+    if (item.kind !== "execution_block") return item
+    if (item.block.status === "completed" || item.block.status === "failed") return item
+    return { ...item, block: { ...item.block, status } }
+  })
   return { ...state, timeline }
 }
 
 function updateCurrentIteration(
   state: ChatStore,
+  agentInstanceId: string | undefined,
   updater: (iteration: ExecutionIteration) => ExecutionIteration,
   blockStatus: ExecutionBlock["status"],
 ): ChatStore {
-  const { state: ensuredState, blockIndex, iterationIndex } = ensureCurrentIteration(state)
+  const { state: ensuredState, blockIndex, iterationIndex } = ensureCurrentIteration(state, agentInstanceId)
   const timeline = [...ensuredState.timeline]
   const item = timeline[blockIndex]
   if (item.kind !== "execution_block") return ensuredState
@@ -355,8 +405,8 @@ function updateCurrentIteration(
   return { ...ensuredState, timeline }
 }
 
-function appendToolActivity(state: ChatStore, activity: ToolActivity): ChatStore {
-  const { state: ensuredState, blockIndex, iterationIndex } = ensureCurrentIteration(state)
+function appendToolActivity(state: ChatStore, activity: ToolActivity, agentInstanceId: string | undefined): ChatStore {
+  const { state: ensuredState, blockIndex, iterationIndex } = ensureCurrentIteration(state, agentInstanceId)
   const timeline = [...ensuredState.timeline]
   const item = timeline[blockIndex]
   if (item.kind !== "execution_block") return ensuredState
@@ -389,15 +439,24 @@ function updateToolActivity(state: ChatStore, toolCallId: string, patch: Partial
   }
 }
 
-function ensureCurrentIteration(state: ChatStore): { state: ChatStore; blockIndex: number; iterationIndex: number } {
-  let blockIndex = findLastExecutionBlockIndex(state.timeline)
+function ensureCurrentIteration(state: ChatStore, agentInstanceId: string | undefined): { state: ChatStore; blockIndex: number; iterationIndex: number } {
+  let blockIndex = findLastExecutionBlockIndex(state.timeline, agentInstanceId)
   let nextState = state
-  if (blockIndex < 0 || hasLastTimelineMessageAfterBlock(state.timeline, blockIndex)) {
+  const existingItem = blockIndex >= 0 ? state.timeline[blockIndex] : null
+  const blockClosed =
+    existingItem?.kind === "execution_block" &&
+    (existingItem.block.status === "completed" || existingItem.block.status === "failed")
+  if (
+    blockIndex < 0 ||
+    blockClosed ||
+    hasLastTimelineMessageAfterBlock(state.timeline, blockIndex, agentInstanceId)
+  ) {
     const block: ExecutionBlock = {
       id: `execution-${crypto.randomUUID()}`,
       createdAt: new Date().toISOString(),
       status: "waiting_llm",
       iterations: [],
+      agentInstanceId,
     }
     nextState = { ...state, timeline: [...state.timeline, { id: block.id, kind: "execution_block", block }] }
     blockIndex = nextState.timeline.length - 1
@@ -411,6 +470,7 @@ function ensureCurrentIteration(state: ChatStore): { state: ChatStore; blockInde
       id: `iteration-${crypto.randomUUID()}`,
       index: item.block.iterations.length + 1,
       tools: [],
+      agentInstanceId,
     }
     const timeline = [...nextState.timeline]
     timeline[blockIndex] = {
@@ -427,13 +487,18 @@ function ensureCurrentIteration(state: ChatStore): { state: ChatStore; blockInde
   }
 }
 
-function findLastExecutionBlockIndex(timeline: TimelineItem[]): number {
+function findLastExecutionBlockIndex(timeline: TimelineItem[], agentInstanceId?: string): number {
   for (let index = timeline.length - 1; index >= 0; index -= 1) {
-    if (timeline[index].kind === "execution_block") return index
+    const item = timeline[index]
+    if (item.kind !== "execution_block") continue
+    if (agentInstanceId && item.block.agentInstanceId !== agentInstanceId) continue
+    return index
   }
   return -1
 }
 
-function hasLastTimelineMessageAfterBlock(timeline: TimelineItem[], blockIndex: number): boolean {
-  return timeline.slice(blockIndex + 1).some((item) => item.kind === "message")
+function hasLastTimelineMessageAfterBlock(timeline: TimelineItem[], blockIndex: number, agentInstanceId?: string): boolean {
+  return timeline.slice(blockIndex + 1).some(
+    (item) => item.kind === "message" && (!agentInstanceId || item.message.agentInstanceId === agentInstanceId),
+  )
 }
