@@ -80,6 +80,15 @@ export type LlmRequestStartedPayload = {
   api_key_count: number
 }
 
+export type TokenUsage = {
+  input_tokens: number
+  output_tokens: number
+  total_tokens: number
+  cached_tokens: number
+  reasoning_tokens?: number
+  cache_creation_tokens?: number
+}
+
 export type LlmRequestCompletedPayload = {
   provider_id: string
   binding_id: string
@@ -90,6 +99,8 @@ export type LlmRequestCompletedPayload = {
   thinking_part_count: number
   tool_use_part_count: number
   duration_ms?: number
+  token_usage?: TokenUsage
+  context_window_max?: number
 }
 
 export type LlmRequestFailedPayload = {

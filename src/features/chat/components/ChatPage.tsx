@@ -1,16 +1,20 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { Bot, FolderOpen, Loader2 } from "lucide-react"
+import { Bot, FolderOpen, Loader2, Plus, RefreshCcw, X } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import { createAgentCommunicationClient, createRootAgentInstance, sendAgentInstanceMessage, switchAgentInstanceLlmPolicy, type AgentRuntimeInstance } from "@/features/chat/api/agentRuntimeApi"
 import type { AgentEvent } from "@/features/chat/model/agentEvents"
 import type { InteractionSelection } from "@/features/chat/model/chatTypes"
 import { loadWorkspaceTree, type WorkspaceTreeResponse } from "@/features/chat/api/workspacesApi"
+import { openOrCreateProject, type Scene } from "@/features/chat/api/sceneApi"
 import { Composer } from "@/features/chat/components/Composer"
 import { MessageList } from "@/features/chat/components/MessageList"
+import { SceneSelector } from "@/features/chat/components/SceneSelector"
 import { TerminalPanel } from "@/features/chat/components/TerminalPanel"
+import { TokenMeter } from "@/features/chat/components/TokenMeter"
 import { WorkspaceTree, type WorkspaceTreeStatus } from "@/features/chat/components/WorkspaceTree"
-import { useChatStore } from "@/features/chat/model/chatStore"
+import { selectActiveSlice, useChatStore, useOpenedScenes, type SceneSlice } from "@/features/chat/model/chatStore"
+import { useSceneUiStore } from "@/features/chat/model/sceneStore"
 import { useWorkspaceUiStore } from "@/features/chat/model/workspaceStore"
 import { listLlmExecutionPolicies, listLlmProviders, type LlmExecutionPolicy, type LlmProviderDefinition } from "@/features/settings/settingsApi"
 import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
@@ -25,30 +29,58 @@ type AgentCreationSelection = {
 
 const DIRECT_MODEL_OPTION = "__direct_model__"
 
+// 稳定引用的空集合：避免每次 selector 返回新数组造成 React re-render。
+const EMPTY_TIMELINE: SceneSlice["timeline"] = []
+const EMPTY_MESSAGES: SceneSlice["messages"] = []
+const EMPTY_ACTIVITIES: SceneSlice["activities"] = []
+const EMPTY_TERMINAL_SESSIONS: SceneSlice["terminalSessions"] = []
+const EMPTY_TOTALS: SceneSlice["tokenUsageTotals"] = {
+  input_tokens: 0,
+  output_tokens: 0,
+  total_tokens: 0,
+  cached_tokens: 0,
+  reasoning_tokens: 0,
+  cache_creation_tokens: 0,
+  rounds: 0,
+}
+
 export function ChatPage() {
   const currentWorkspace = useWorkspaceUiStore((state) => state.currentWorkspace)
   const selectedPath = useWorkspaceUiStore((state) => state.selectedPath)
   const setCurrentWorkspace = useWorkspaceUiStore((state) => state.setCurrentWorkspace)
   const setSelectedPath = useWorkspaceUiStore((state) => state.setSelectedPath)
+  const currentProject = useSceneUiStore((state) => state.currentProject)
+  const setCurrentProject = useSceneUiStore((state) => state.setCurrentProject)
+  const resetProject = useSceneUiStore((state) => state.resetProject)
   const [workspacePathInput, setWorkspacePathInput] = useState(currentWorkspace?.path ?? "")
   const [workspace, setWorkspace] = useState<WorkspaceTreeResponse | null>(null)
-  const [agentInstance, setAgentInstance] = useState<AgentRuntimeInstance | null>(null)
-  const eventClientRef = useRef<SseClient<AgentEvent> | null>(null)
-  const connectedEventStreamUrlRef = useRef<string | null>(null)
+  const eventClientsRef = useRef<Map<string, SseClient<AgentEvent>>>(new Map())
   const autoLoadedWorkspacePathRef = useRef<string | null>(null)
-  const timeline = useChatStore((state) => state.timeline)
-  const messages = useChatStore((state) => state.messages)
-  const activities = useChatStore((state) => state.activities)
-  const terminalSessions = useChatStore((state) => state.terminalSessions)
-  const pendingInteraction = useChatStore((state) => state.pendingInteraction)
-  const runStatus = useChatStore((state) => state.runStatus)
-  const streamId = useChatStore((state) => state.streamId)
+  // chatStore actions (per-scene)
+  const openSceneInChatStore = useChatStore((state) => state.openScene)
+  const closeSceneInChatStore = useChatStore((state) => state.closeScene)
+  const setActiveScene = useChatStore((state) => state.setActiveScene)
+  const setAgentInstance = useChatStore((state) => state.setAgentInstance)
+  const setStreamId = useChatStore((state) => state.setStreamId)
   const appendUserMessage = useChatStore((state) => state.appendUserMessage)
   const appendAssistantMessage = useChatStore((state) => state.appendAssistantMessage)
   const appendEvent = useChatStore((state) => state.appendEvent)
-  const setStreamId = useChatStore((state) => state.setStreamId)
-  const setRootAgentInstanceId = useChatStore((state) => state.setRootAgentInstanceId)
-  const reset = useChatStore((state) => state.reset)
+  const clearAllScenes = useChatStore((state) => state.clearAllScenes)
+  // chatStore selectors (active slice + opened scenes)
+  const activeSceneId = useChatStore((state) => state.activeSceneId)
+  const activeSlice = useChatStore(selectActiveSlice)
+  const openedScenes = useOpenedScenes()
+  const agentInstance = activeSlice?.agentInstance ?? null
+  const timeline = activeSlice?.timeline ?? EMPTY_TIMELINE
+  const messages = activeSlice?.messages ?? EMPTY_MESSAGES
+  const activities = activeSlice?.activities ?? EMPTY_ACTIVITIES
+  const terminalSessions = activeSlice?.terminalSessions ?? EMPTY_TERMINAL_SESSIONS
+  const pendingInteraction = activeSlice?.pendingInteraction ?? null
+  const runStatus = activeSlice?.runStatus ?? "created"
+  const streamId = activeSlice?.streamId ?? null
+  const lastTokenUsage = activeSlice?.lastTokenUsage ?? null
+  const tokenUsageTotals = activeSlice?.tokenUsageTotals ?? EMPTY_TOTALS
+  const contextWindowMax = activeSlice?.contextWindowMax ?? null
 
   const agentsQuery = useQuery({ queryKey: ["chat", "agents"], queryFn: listAgents })
   const providersQuery = useQuery({ queryKey: ["chat", "llm-providers"], queryFn: listLlmProviders })
@@ -74,66 +106,82 @@ export function ChatPage() {
         max_entries_per_directory: 80,
       }),
     onSuccess: (data) => {
-      reset()
-      setAgentInstance(null)
+      // workspace 切换 → 关闭所有场景 SSE，清空 chat 各 Tab，由后续 effect 触发 open-or-create-project。
+      closeAllEventClients(eventClientsRef)
+      clearAllScenes()
       setWorkspace(data)
       setWorkspacePathInput(data.path)
       setCurrentWorkspace({ name: data.name, path: data.path })
+      resetProject()
     },
   })
 
+  const projectMutation = useMutation({
+    mutationFn: (workspaceArgs: { workspace_path: string; name: string }) =>
+      openOrCreateProject({ workspace_path: workspaceArgs.workspace_path, name: workspaceArgs.name }),
+    onSuccess: (project) => setCurrentProject(project),
+  })
+
+  // workspace 加载成功后自动 open-or-create-project，保证 P1 后端 scene_id 透传链路可用。
+  useEffect(() => {
+    if (!workspace) return
+    if (currentProject?.workspace_path === workspace.path) return
+    if (projectMutation.isPending) return
+    projectMutation.mutate({ workspace_path: workspace.path, name: workspace.name })
+  }, [workspace, currentProject?.workspace_path])
+
   const createInstanceMutation = useMutation({
-    mutationFn: (selection: AgentCreationSelection) => {
+    mutationFn: (args: { selection: AgentCreationSelection; sceneId: string }) => {
       if (!workspace) throw new Error("Please open a workspace first.")
       return createRootAgentInstance({
         thread_id: `thread-${crypto.randomUUID()}`,
         current_working_directory: workspace.path,
-        agent_definition_id: selection.agent.agent_id,
-        llm_policy_group_id: selection.llmPolicyGroupId ?? null,
-        llm_provider_id: selection.llmProviderId ?? null,
-        llm_model_binding_id: selection.llmModelBindingId ?? null,
+        agent_definition_id: args.selection.agent.agent_id,
+        llm_policy_group_id: args.selection.llmPolicyGroupId ?? null,
+        llm_provider_id: args.selection.llmProviderId ?? null,
+        llm_model_binding_id: args.selection.llmModelBindingId ?? null,
+        scene_id: args.sceneId,
       })
     },
-    onSuccess: (data) => {
-      reset()
-      closeEventClient(eventClientRef)
-      connectedEventStreamUrlRef.current = null
-      setAgentInstance(data.root_agent_instance)
-      setRootAgentInstanceId(data.root_agent_instance.instance_id)
+    onSuccess: (data, variables) => {
+      // 绑定创建完的 agent instance 到对应 sceneId 切片。
+      setAgentInstance(variables.sceneId, data.root_agent_instance)
     },
   })
 
   const sendMessageMutation = useMutation({
-    mutationFn: ({ message, clientMessageId }: { message: string; clientMessageId: string }) => {
-      if (!agentInstance) throw new Error("Please select an Agent first.")
-      return sendAgentInstanceMessage(agentInstance.instance_id, {
-        user_message: message,
-        client_message_id: clientMessageId,
-        communication_stream_id: streamId,
+    mutationFn: (args: { sceneId: string; instanceId: string; streamId: string | null; message: string; clientMessageId: string }) =>
+      sendAgentInstanceMessage(args.instanceId, {
+        user_message: args.message,
+        client_message_id: args.clientMessageId,
+        communication_stream_id: args.streamId,
         render_options: {
           channel: "web",
           preferred_text_format: "markdown",
           supported_text_formats: ["markdown", "plain_text", "json"],
         },
-      })
+      }),
+    onSuccess: (data, variables) => {
+      setStreamId(variables.sceneId, data.communication_stream_id)
+      connectEventStream(variables.sceneId, data.event_stream_url)
     },
-    onSuccess: (data) => {
-      setStreamId(data.communication_stream_id)
-      connectEventStream(data.event_stream_url)
-    },
-    onError: (error) => {
-      appendAssistantMessage(error instanceof Error ? error.message : "Send failed.")
+    onError: (error, variables) => {
+      appendAssistantMessage(
+        variables.sceneId,
+        error instanceof Error ? error.message : "Send failed.",
+      )
     },
   })
 
   const switchPolicyMutation = useMutation({
-    mutationFn: (llmPolicyGroupId: string) => {
-      if (!agentInstance) throw new Error("Please select an Agent first.")
-      return switchAgentInstanceLlmPolicy(agentInstance.instance_id, { llm_policy_group_id: llmPolicyGroupId })
-    },
-    onSuccess: (instance) => setAgentInstance(instance),
-    onError: (error) => {
-      appendAssistantMessage(error instanceof Error ? error.message : "Switch execution policy failed.")
+    mutationFn: (args: { sceneId: string; instanceId: string; llmPolicyGroupId: string }) =>
+      switchAgentInstanceLlmPolicy(args.instanceId, { llm_policy_group_id: args.llmPolicyGroupId }),
+    onSuccess: (instance, variables) => setAgentInstance(variables.sceneId, instance),
+    onError: (error, variables) => {
+      appendAssistantMessage(
+        variables.sceneId,
+        error instanceof Error ? error.message : "Switch execution policy failed.",
+      )
     },
   })
 
@@ -145,19 +193,39 @@ export function ChatPage() {
         ? "error"
         : "empty"
 
+  /** 当前活动场景：重置它的在线运行作业、SSE、Agent 实例；Tab 本身保留。 */
   const resetChat = () => {
-    reset()
-    closeEventClient(eventClientRef)
-    connectedEventStreamUrlRef.current = null
-    setAgentInstance(null)
+    if (!activeSceneId) return
+    closeEventClient(eventClientsRef, activeSceneId)
+    setAgentInstance(activeSceneId, null)
+    useChatStore.getState().resetScene(activeSceneId)
+  }
+
+  /** 只取消当前活动 Tab 的选中，跟后面场景选择页。Tab 在顶部仍保留。 */
+  const switchScene = () => setActiveScene(null)
+
+  const handleSceneSelected = (scene: Scene) => {
+    openSceneInChatStore(scene.scene_id, scene.name)
+  }
+
+  const handleCloseTab = (sceneId: string) => {
+    closeEventClient(eventClientsRef, sceneId)
+    closeSceneInChatStore(sceneId)
   }
 
   const submitUserMessage = (message: string, interactionSelection?: InteractionSelection) => {
     const trimmed = message.trim()
     if (!trimmed) return
+    if (!activeSceneId || !agentInstance) return
     const clientMessageId = `client-msg-${crypto.randomUUID()}`
-    appendUserMessage(trimmed, clientMessageId, interactionSelection)
-    sendMessageMutation.mutate({ message: trimmed, clientMessageId })
+    appendUserMessage(activeSceneId, trimmed, clientMessageId, interactionSelection)
+    sendMessageMutation.mutate({
+      sceneId: activeSceneId,
+      instanceId: agentInstance.instance_id,
+      streamId,
+      message: trimmed,
+      clientMessageId,
+    })
   }
 
   const openWorkspace = (directoryPath: string) => {
@@ -167,13 +235,19 @@ export function ChatPage() {
     workspaceMutation.mutate(path)
   }
 
-  const connectEventStream = (eventStreamUrl: string) => {
-    if (connectedEventStreamUrlRef.current === eventStreamUrl) return
-    closeEventClient(eventClientRef)
-    const client = createAgentCommunicationClient(eventStreamUrl, appendEvent)
+  const connectEventStream = (sceneId: string, eventStreamUrl: string) => {
+    const existing = eventClientsRef.current.get(sceneId)
+    if (existing) existing.close()
+    const client = createAgentCommunicationClient(
+      eventStreamUrl,
+      (event) => appendEvent(sceneId, event),
+      {
+        // 重连前从 store 取最新 lastSeq，构造 ?after_seq=N 续传。
+        getAfterSeq: () => useChatStore.getState().scenes[sceneId]?.lastSeq ?? 0,
+      },
+    )
     client.connect()
-    eventClientRef.current = client
-    connectedEventStreamUrlRef.current = eventStreamUrl
+    eventClientsRef.current.set(sceneId, client)
   }
 
   useEffect(() => {
@@ -185,7 +259,7 @@ export function ChatPage() {
     workspaceMutation.mutate(currentWorkspace.path)
   }, [currentWorkspace?.path])
 
-  useEffect(() => () => closeEventClient(eventClientRef), [])
+  useEffect(() => () => closeAllEventClients(eventClientsRef), [])
 
   return (
     <div className="grid h-full min-h-0 grid-cols-[250px_minmax(0,1fr)_390px] bg-[#f5efe5]">
@@ -209,8 +283,27 @@ export function ChatPage() {
               <span className="size-1.5 rounded-full bg-emerald-600" />
               {agentInstance ? (runStatus === "running" ? "Running" : runStatus === "paused" ? "Waiting" : "Ready") : "Not created"}
             </span>
+            {activeSceneId ? (
+              <button
+                type="button"
+                onClick={switchScene}
+                className="ml-2 inline-flex items-center gap-1 rounded-md border border-stone-300 bg-white px-2 py-0.5 text-[11px] text-stone-600 hover:border-stone-500 hover:text-stone-900"
+                title="返回对话场景列表"
+              >
+                <RefreshCcw size={12} />
+                切换对话
+              </button>
+            ) : null}
           </div>
           <div className="flex items-center gap-4 text-[11px] text-stone-400">
+            {agentInstance ? (
+              <TokenMeter
+                lastTokenUsage={lastTokenUsage}
+                totals={tokenUsageTotals}
+                contextWindowMax={contextWindowMax}
+              />
+            ) : null}
+            {activeSceneId ? <span className="max-w-32 truncate">Scene {activeSceneId}</span> : null}
             {agentInstance ? <span className="max-w-48 truncate">Instance {agentInstance.instance_id}</span> : null}
             {selectedPath ? <span className="max-w-56 truncate">Selected {selectedPath}</span> : null}
             <span>Messages {messages.length}</span>
@@ -218,6 +311,16 @@ export function ChatPage() {
             <span>Terminals {terminalSessions.length}</span>
           </div>
         </header>
+
+        {currentProject && openedScenes.length > 0 ? (
+          <SceneTabsBar
+            openedScenes={openedScenes}
+            activeSceneId={activeSceneId}
+            onSelectTab={(sceneId) => setActiveScene(sceneId)}
+            onCloseTab={handleCloseTab}
+            onNewScene={() => setActiveScene(null)}
+          />
+        ) : null}
 
         <div className="flex min-h-0 flex-1 flex-col px-5 py-3">
           {!workspace ? (
@@ -227,6 +330,19 @@ export function ChatPage() {
               isLoading={workspaceMutation.isPending}
               error={workspaceMutation.error instanceof Error ? workspaceMutation.error.message : null}
               onOpen={() => openWorkspace(workspacePathInput)}
+            />
+          ) : !currentProject ? (
+            <ProjectLoadingPlaceholder
+              workspacePath={workspace.path}
+              isLoading={projectMutation.isPending}
+              error={projectMutation.error instanceof Error ? projectMutation.error.message : null}
+              onRetry={() => projectMutation.mutate({ workspace_path: workspace.path, name: workspace.name })}
+            />
+          ) : !activeSceneId ? (
+            <SceneSelector
+              project={currentProject}
+              isCreatingAgent={createInstanceMutation.isPending}
+              onSelect={handleSceneSelected}
             />
           ) : !agentInstance ? (
             <AgentSelector
@@ -246,7 +362,7 @@ export function ChatPage() {
                         ? policiesQuery.error.message
                         : null
               }
-              onSelect={(selection) => createInstanceMutation.mutate(selection)}
+              onSelect={(selection) => createInstanceMutation.mutate({ selection, sceneId: activeSceneId! })}
             />
           ) : (
             <>
@@ -256,7 +372,13 @@ export function ChatPage() {
                 policies={availablePolicies}
                 isSwitching={switchPolicyMutation.isPending}
                 error={switchPolicyMutation.error instanceof Error ? switchPolicyMutation.error.message : null}
-                onSwitch={(policyGroupId) => switchPolicyMutation.mutate(policyGroupId)}
+                onSwitch={(policyGroupId) =>
+                  switchPolicyMutation.mutate({
+                    sceneId: activeSceneId!,
+                    instanceId: agentInstance.instance_id,
+                    llmPolicyGroupId: policyGroupId,
+                  })
+                }
               />
               <MessageList
                 timeline={timeline}
@@ -280,9 +402,127 @@ export function ChatPage() {
   )
 }
 
-function closeEventClient(eventClientRef: { current: SseClient<AgentEvent> | null }) {
-  eventClientRef.current?.close()
-  eventClientRef.current = null
+function closeEventClient(
+  eventClientsRef: { current: Map<string, SseClient<AgentEvent>> },
+  sceneId: string,
+) {
+  const client = eventClientsRef.current.get(sceneId)
+  if (!client) return
+  client.close()
+  eventClientsRef.current.delete(sceneId)
+}
+
+function closeAllEventClients(eventClientsRef: { current: Map<string, SseClient<AgentEvent>> }) {
+  for (const client of eventClientsRef.current.values()) {
+    client.close()
+  }
+  eventClientsRef.current.clear()
+}
+
+function SceneTabsBar({
+  openedScenes,
+  activeSceneId,
+  onSelectTab,
+  onCloseTab,
+  onNewScene,
+}: {
+  openedScenes: SceneSlice[]
+  activeSceneId: string | null
+  onSelectTab: (sceneId: string) => void
+  onCloseTab: (sceneId: string) => void
+  onNewScene: () => void
+}) {
+  return (
+    <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-stone-300/70 bg-stone-100/70 px-3 py-1 text-xs">
+      {openedScenes.map((slice) => {
+        const isActive = slice.sceneId === activeSceneId
+        return (
+          <div
+            key={slice.sceneId}
+            className={[
+              "group flex items-center gap-1.5 rounded-md px-2 py-1 transition",
+              isActive
+                ? "border border-stone-300 bg-white text-stone-900 shadow-sm"
+                : "border border-transparent text-stone-600 hover:bg-white/70",
+            ].join(" ")}
+          >
+            <button
+              type="button"
+              onClick={() => onSelectTab(slice.sceneId)}
+              className="flex max-w-48 items-center gap-1.5"
+              title={`${slice.sceneName}\nID ${slice.sceneId}\n${slice.messages.length} 条消息·${slice.runStatus}`}
+            >
+              <span className="truncate">{slice.sceneName}</span>
+              {slice.runStatus === "running" ? (
+                <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+              ) : slice.runStatus === "paused" ? (
+                <span className="size-1.5 shrink-0 rounded-full bg-amber-500" />
+              ) : null}
+            </button>
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation()
+                onCloseTab(slice.sceneId)
+              }}
+              className="rounded p-0.5 text-stone-400 hover:bg-stone-200 hover:text-red-600"
+              title="关闭该对话 Tab"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )
+      })}
+      <button
+        type="button"
+        onClick={onNewScene}
+        className="ml-1 inline-flex items-center gap-1 rounded-md border border-dashed border-stone-300 px-2 py-1 text-stone-500 hover:border-stone-500 hover:text-stone-900"
+        title="返回场景选择页面并创建新对话"
+      >
+        <Plus size={12} />
+        新对话
+      </button>
+    </div>
+  )
+}
+
+function ProjectLoadingPlaceholder({
+  workspacePath,
+  isLoading,
+  error,
+  onRetry,
+}: {
+  workspacePath: string
+  isLoading: boolean
+  error: string | null
+  onRetry: () => void
+}) {
+  return (
+    <div className="flex min-h-0 flex-1 items-center justify-center">
+      <div className="w-full max-w-md rounded-2xl border border-stone-300 bg-white/70 p-6 shadow-sm text-center">
+        {isLoading ? (
+          <div className="flex items-center justify-center gap-2 text-sm text-stone-600">
+            <Loader2 size={16} className="animate-spin" />
+            正在登记项目 {workspacePath} ...
+          </div>
+        ) : error ? (
+          <>
+            <div className="text-sm text-red-700">登记项目失败：{error}</div>
+            <button
+              type="button"
+              onClick={onRetry}
+              className="mt-3 inline-flex items-center gap-1 rounded-md border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:border-stone-500"
+            >
+              <RefreshCcw size={12} />
+              重试
+            </button>
+          </>
+        ) : (
+          <div className="text-sm text-stone-500">准备中...</div>
+        )}
+      </div>
+    </div>
+  )
 }
 
 function WorkspacePicker({

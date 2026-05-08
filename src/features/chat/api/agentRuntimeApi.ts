@@ -35,6 +35,7 @@ export type CreateRootAgentInstanceRequest = {
   llm_policy_group_id?: string | null
   llm_provider_id?: string | null
   llm_model_binding_id?: string | null
+  scene_id?: string | null
 }
 
 export type CreateRootAgentInstanceResponse = {
@@ -84,10 +85,26 @@ export function switchAgentInstanceLlmPolicy(instanceId: string, body: SwitchAge
   })
 }
 
-export function createAgentCommunicationClient(eventStreamUrl: string, onEvent: (event: AgentEvent) => void) {
+export function createAgentCommunicationClient(
+  eventStreamUrl: string,
+  onEvent: (event: AgentEvent) => void,
+  options: {
+    getAfterSeq?: () => number
+    onOpen?: () => void
+    onError?: (error: Event) => void
+  } = {},
+) {
   return new SseClient<AgentEvent>({
-    url: eventStreamUrl,
+    buildUrl: () => buildEventStreamUrl(eventStreamUrl, options.getAfterSeq?.() ?? 0),
     eventTypes: [...AGENT_COMMUNICATION_EVENT_TYPES],
     onEvent,
+    onOpen: options.onOpen,
+    onError: options.onError,
   })
+}
+
+function buildEventStreamUrl(baseUrl: string, afterSeq: number): string {
+  if (!afterSeq || afterSeq <= 0) return baseUrl
+  const separator = baseUrl.includes("?") ? "&" : "?"
+  return `${baseUrl}${separator}after_seq=${afterSeq}`
 }

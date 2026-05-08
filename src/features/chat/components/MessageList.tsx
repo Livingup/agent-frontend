@@ -87,14 +87,20 @@ function ChatBubble({
   const processedLabel = !isInteractionActive ? (selectedOptionId ? "已选择" : "已自定义回复") : null
   return (
     <div className={`flex px-6 py-3 ${isUser ? "justify-end" : "justify-start"}`}>
-      <article className={`max-w-[72%] rounded-2xl border p-4 shadow-sm ${isUser ? "border-stone-900 bg-stone-900 text-white" : "border-stone-300/80 bg-white/70 text-stone-950"}`}>
-        <div className={`mb-3 flex items-center gap-3 text-xs ${isUser ? "text-stone-300" : "text-stone-500"}`}>
+      <article
+        className={`max-w-[72%] rounded-2xl border p-4 shadow-sm ${
+          isUser
+            ? "border-indigo-900 bg-gradient-to-br from-indigo-700 to-indigo-800 text-indigo-50"
+            : "border-stone-300/80 bg-white/70 text-stone-950"
+        }`}
+      >
+        <div className={`mb-3 flex items-center gap-3 text-xs ${isUser ? "text-indigo-200" : "text-stone-500"}`}>
           <span className={`font-medium ${isUser ? "text-white" : "text-stone-800"}`}>{isUser ? "你" : "Agent"}</span>
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
           {message.status === "sending" ? <span>发送中</span> : null}
           {message.status === "accepted" ? <span>已接收</span> : null}
         </div>
-        <MarkdownContent text={message.content.text} format={message.content.text_format} />
+        <MarkdownContent text={message.content.text} format={message.content.text_format} inverted={isUser} />
         {options.length > 0 ? (
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-stone-200/80 pt-3">
             {options.map((option) => {

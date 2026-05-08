@@ -1,5 +1,7 @@
 import { create } from "zustand"
+import { useShallow } from "zustand/react/shallow"
 
+import type { AgentRuntimeInstance } from "@/features/chat/api/agentRuntimeApi"
 import type {
   AgentEvent,
   AskUserRequestedPayload,
@@ -10,6 +12,7 @@ import type {
   TerminalOutputDeltaPayload,
   TerminalSessionCompletedPayload,
   TerminalSessionStartedPayload,
+  TokenUsage,
   ToolCallCompletedPayload,
   ToolCallFailedPayload,
   ToolCallProgressPayload,
@@ -18,9 +21,39 @@ import type {
 } from "@/features/chat/model/agentEvents"
 import type { ChatMessage, ExecutionBlock, ExecutionIteration, InteractionSelection, PendingInteraction, TerminalSession, TimelineItem, ToolActivity } from "@/features/chat/model/chatTypes"
 
-export type ChatStore = {
+export type TokenUsageTotals = {
+  input_tokens: number
+  output_tokens: number
+  total_tokens: number
+  cached_tokens: number
+  reasoning_tokens: number
+  cache_creation_tokens: number
+  rounds: number
+}
+
+const EMPTY_TOKEN_USAGE_TOTALS: TokenUsageTotals = {
+  input_tokens: 0,
+  output_tokens: 0,
+  total_tokens: 0,
+  cached_tokens: 0,
+  reasoning_tokens: 0,
+  cache_creation_tokens: 0,
+  rounds: 0,
+}
+
+/**
+ * 单个对话场景的状态切片。
+ *
+ * 每个 Tab 对应一个独立的 SceneSlice，同时在 chatStore 里以 sceneId 为键存放，
+ * 从而支持多场景并行运行：Agent 运行实例、会话时间线、工具活动、终端会话、
+ * SSE seq 进度、token 用量、上下文窗口上限等都不会互相污染。
+ */
+export type SceneSlice = {
+  sceneId: string
+  sceneName: string
   taskId: string
   runStatus: string
+  agentInstance: AgentRuntimeInstance | null
   rootAgentInstanceId: string | null
   timeline: TimelineItem[]
   messages: ChatMessage[]
@@ -30,80 +63,178 @@ export type ChatStore = {
   rawEvents: AgentEvent[]
   streamId: string | null
   lastSeq: number
-  appendUserMessage: (text: string, clientMessageId: string, interactionSelection?: InteractionSelection) => void
-  appendAssistantMessage: (text: string) => void
-  setStreamId: (streamId: string | null) => void
-  setRootAgentInstanceId: (rootAgentInstanceId: string | null) => void
-  appendEvent: (event: AgentEvent) => void
-  reset: () => void
+  lastTokenUsage: TokenUsage | null
+  tokenUsageTotals: TokenUsageTotals
+  contextWindowMax: number | null
 }
 
-const initialState = {
-  taskId: "",
-  runStatus: "created",
-  rootAgentInstanceId: null as string | null,
-  timeline: [] as TimelineItem[],
-  messages: [] as ChatMessage[],
-  activities: [] as ToolActivity[],
-  terminalSessions: [] as TerminalSession[],
-  pendingInteraction: null as PendingInteraction | null,
-  rawEvents: [] as AgentEvent[],
-  streamId: null as string | null,
-  lastSeq: 0,
+export type ChatStore = {
+  scenes: Record<string, SceneSlice>
+  activeSceneId: string | null
+  openScene: (sceneId: string, sceneName: string) => void
+  renameScene: (sceneId: string, sceneName: string) => void
+  closeScene: (sceneId: string) => void
+  setActiveScene: (sceneId: string | null) => void
+  resetScene: (sceneId: string) => void
+  setAgentInstance: (sceneId: string, instance: AgentRuntimeInstance | null) => void
+  setStreamId: (sceneId: string, streamId: string | null) => void
+  setRootAgentInstanceId: (sceneId: string, rootAgentInstanceId: string | null) => void
+  appendUserMessage: (sceneId: string, text: string, clientMessageId: string, interactionSelection?: InteractionSelection) => void
+  appendAssistantMessage: (sceneId: string, text: string) => void
+  appendEvent: (sceneId: string, event: AgentEvent) => void
+  clearAllScenes: () => void
+}
+
+function createEmptySceneSlice(sceneId: string, sceneName: string): SceneSlice {
+  return {
+    sceneId,
+    sceneName,
+    taskId: "",
+    runStatus: "created",
+    agentInstance: null,
+    rootAgentInstanceId: null,
+    timeline: [],
+    messages: [],
+    activities: [],
+    terminalSessions: [],
+    pendingInteraction: null,
+    rawEvents: [],
+    streamId: null,
+    lastSeq: 0,
+    lastTokenUsage: null,
+    tokenUsageTotals: EMPTY_TOKEN_USAGE_TOTALS,
+    contextWindowMax: null,
+  }
 }
 
 export const useChatStore = create<ChatStore>((set) => ({
-  ...initialState,
-  appendUserMessage: (text, clientMessageId, interactionSelection) =>
+  scenes: {},
+  activeSceneId: null,
+  openScene: (sceneId, sceneName) =>
     set((state) => {
-      const appended = appendMessage(state, {
-        id: `user-${clientMessageId}`,
-        role: "user",
-        createdAt: new Date().toISOString(),
-        status: "sending",
-        content: { text, text_format: "markdown", channel: "web" },
-        clientMessageId,
-        agentInstanceId: state.rootAgentInstanceId ?? undefined,
-      })
-      if (!interactionSelection) {
-        return { ...state, ...appended, pendingInteraction: null }
-      }
-      const markSelected = (message: ChatMessage): ChatMessage =>
-        message.id === interactionSelection.interactionMessageId
-          ? { ...message, selectedOptionId: interactionSelection.optionId }
-          : message
+      const existing = state.scenes[sceneId]
+      const slice = existing
+        ? { ...existing, sceneName }
+        : createEmptySceneSlice(sceneId, sceneName)
       return {
-        ...state,
-        ...appended,
-        messages: appended.messages.map(markSelected),
-        timeline: appended.timeline.map((item) =>
-          item.kind === "message"
-            ? { ...item, message: markSelected(item.message) }
-            : item,
-        ),
-        pendingInteraction: null,
+        scenes: { ...state.scenes, [sceneId]: slice },
+        activeSceneId: sceneId,
       }
     }),
-  appendAssistantMessage: (text) =>
-    set((state) => ({
-      ...state,
-      ...appendMessage(state, {
-        id: `assistant-${crypto.randomUUID()}`,
-        role: "assistant",
-        createdAt: new Date().toISOString(),
-        status: "completed",
-        content: { text, text_format: "markdown", channel: "web" },
+  renameScene: (sceneId, sceneName) =>
+    set((state) => {
+      const existing = state.scenes[sceneId]
+      if (!existing) return state
+      return { scenes: { ...state.scenes, [sceneId]: { ...existing, sceneName } } }
+    }),
+  closeScene: (sceneId) =>
+    set((state) => {
+      if (!state.scenes[sceneId]) return state
+      const { [sceneId]: _removed, ...rest } = state.scenes
+      const remainingIds = Object.keys(rest)
+      const nextActive =
+        state.activeSceneId === sceneId
+          ? remainingIds.length > 0
+            ? remainingIds[0]
+            : null
+          : state.activeSceneId
+      return { scenes: rest, activeSceneId: nextActive }
+    }),
+  setActiveScene: (sceneId) => set(() => ({ activeSceneId: sceneId })),
+  resetScene: (sceneId) =>
+    set((state) => {
+      const existing = state.scenes[sceneId]
+      if (!existing) return state
+      return {
+        scenes: {
+          ...state.scenes,
+          [sceneId]: createEmptySceneSlice(sceneId, existing.sceneName),
+        },
+      }
+    }),
+  setAgentInstance: (sceneId, instance) =>
+    set((state) =>
+      patchSlice(state, sceneId, (slice) => ({
+        ...slice,
+        agentInstance: instance,
+        rootAgentInstanceId: instance?.instance_id ?? null,
+      })),
+    ),
+  setStreamId: (sceneId, streamId) =>
+    set((state) => patchSlice(state, sceneId, (slice) => ({ ...slice, streamId }))),
+  setRootAgentInstanceId: (sceneId, rootAgentInstanceId) =>
+    set((state) => patchSlice(state, sceneId, (slice) => ({ ...slice, rootAgentInstanceId }))),
+  appendUserMessage: (sceneId, text, clientMessageId, interactionSelection) =>
+    set((state) =>
+      patchSlice(state, sceneId, (slice) => {
+        const appended = appendMessage(slice, {
+          id: `user-${clientMessageId}`,
+          role: "user",
+          createdAt: new Date().toISOString(),
+          status: "sending",
+          content: { text, text_format: "markdown", channel: "web" },
+          clientMessageId,
+          agentInstanceId: slice.rootAgentInstanceId ?? undefined,
+        })
+        if (!interactionSelection) {
+          return { ...appended, pendingInteraction: null }
+        }
+        const markSelected = (message: ChatMessage): ChatMessage =>
+          message.id === interactionSelection.interactionMessageId
+            ? { ...message, selectedOptionId: interactionSelection.optionId }
+            : message
+        return {
+          ...appended,
+          messages: appended.messages.map(markSelected),
+          timeline: appended.timeline.map((item) =>
+            item.kind === "message"
+              ? { ...item, message: markSelected(item.message) }
+              : item,
+          ),
+          pendingInteraction: null,
+        }
       }),
-    })),
-  setStreamId: (streamId) => set((state) => ({ ...state, streamId })),
-  setRootAgentInstanceId: (rootAgentInstanceId) =>
-    set((state) => ({ ...state, rootAgentInstanceId })),
-  appendEvent: (event) =>
-    set((state) => reduceAgentEvent(state, event)),
-  reset: () => set({ ...initialState }),
+    ),
+  appendAssistantMessage: (sceneId, text) =>
+    set((state) =>
+      patchSlice(state, sceneId, (slice) =>
+        appendMessage(slice, {
+          id: `assistant-${crypto.randomUUID()}`,
+          role: "assistant",
+          createdAt: new Date().toISOString(),
+          status: "completed",
+          content: { text, text_format: "markdown", channel: "web" },
+        }),
+      ),
+    ),
+  appendEvent: (sceneId, event) =>
+    set((state) => patchSlice(state, sceneId, (slice) => reduceAgentEvent(slice, event))),
+  clearAllScenes: () => set(() => ({ scenes: {}, activeSceneId: null })),
 }))
 
-function reduceAgentEvent(state: ChatStore, event: AgentEvent): ChatStore {
+function patchSlice(
+  state: ChatStore,
+  sceneId: string,
+  updater: (slice: SceneSlice) => SceneSlice,
+): Partial<ChatStore> | ChatStore {
+  const existing = state.scenes[sceneId]
+  if (!existing) return state
+  return { scenes: { ...state.scenes, [sceneId]: updater(existing) } }
+}
+
+/** 选中当前活动场景的切片，未选中时返回 null。 */
+export const selectActiveSlice = (state: ChatStore): SceneSlice | null =>
+  state.activeSceneId ? state.scenes[state.activeSceneId] ?? null : null
+
+/** 读取所有已打开场景的切片列表（未排序、以插入顺序为准）。 */
+export const selectOpenedScenes = (state: ChatStore): SceneSlice[] =>
+  Object.values(state.scenes)
+
+/** Hook 版：返回已打开的场景列表并采用 shallow 比较避免不必要重渲染。 */
+export const useOpenedScenes = (): SceneSlice[] =>
+  useChatStore(useShallow(selectOpenedScenes))
+
+function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
   if (event.seq <= state.lastSeq) return state
   const rawEvents = [...state.rawEvents, event].slice(-300)
   const baseState = { ...state, rawEvents, lastSeq: event.seq, streamId: event.stream_id }
@@ -216,7 +347,18 @@ function reduceAgentEvent(state: ChatStore, event: AgentEvent): ChatStore {
 
   if (event.type === "llm.request.completed") {
     const payload = event.payload as LlmRequestCompletedPayload
-    return updateCurrentIteration(baseState, eventAgentInstanceId, (iteration) => ({
+    const usage = payload.token_usage ?? null
+    const nextTotals = usage ? accumulateTokenUsage(baseState.tokenUsageTotals, usage) : baseState.tokenUsageTotals
+    const nextContextWindow = typeof payload.context_window_max === "number" && payload.context_window_max > 0
+      ? payload.context_window_max
+      : baseState.contextWindowMax
+    const stateWithUsage: SceneSlice = {
+      ...baseState,
+      lastTokenUsage: usage,
+      tokenUsageTotals: nextTotals,
+      contextWindowMax: nextContextWindow,
+    }
+    return updateCurrentIteration(stateWithUsage, eventAgentInstanceId, (iteration) => ({
       ...iteration,
       llm: {
         ...(iteration.llm ?? { label: "思考完成" }),
@@ -226,6 +368,8 @@ function reduceAgentEvent(state: ChatStore, event: AgentEvent): ChatStore {
         durationMs: payload.duration_ms,
         toolUseCount: payload.tool_use_part_count,
         modelAlias: payload.model_alias,
+        tokenUsage: usage ?? undefined,
+        contextWindowMax: typeof payload.context_window_max === "number" ? payload.context_window_max : undefined,
       },
     }), payload.tool_use_part_count > 0 ? "tool_running" : "completed")
   }
@@ -328,7 +472,7 @@ function reduceAgentEvent(state: ChatStore, event: AgentEvent): ChatStore {
   return baseState
 }
 
-function appendMessage(state: ChatStore, message: ChatMessage): ChatStore {
+function appendMessage(state: SceneSlice, message: ChatMessage): SceneSlice {
   return {
     ...state,
     messages: [...state.messages, message],
@@ -336,7 +480,19 @@ function appendMessage(state: ChatStore, message: ChatMessage): ChatStore {
   }
 }
 
-function confirmUserMessage(state: ChatStore, payload: UserMessageAcceptedPayload, event: AgentEvent): ChatStore {
+function accumulateTokenUsage(totals: TokenUsageTotals, usage: TokenUsage): TokenUsageTotals {
+  return {
+    input_tokens: totals.input_tokens + (usage.input_tokens || 0),
+    output_tokens: totals.output_tokens + (usage.output_tokens || 0),
+    total_tokens: totals.total_tokens + (usage.total_tokens || 0),
+    cached_tokens: totals.cached_tokens + (usage.cached_tokens || 0),
+    reasoning_tokens: totals.reasoning_tokens + (usage.reasoning_tokens || 0),
+    cache_creation_tokens: totals.cache_creation_tokens + (usage.cache_creation_tokens || 0),
+    rounds: totals.rounds + 1,
+  }
+}
+
+function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPayload, event: AgentEvent): SceneSlice {
   const clientMessageId = payload.client_message_id ?? undefined
   let matched = false
   const messages = state.messages.map((message) => {
@@ -369,7 +525,7 @@ function confirmUserMessage(state: ChatStore, payload: UserMessageAcceptedPayloa
   return nextState
 }
 
-function closeAgentExecutionBlock(state: ChatStore, agentInstanceId: string | undefined): ChatStore {
+function closeAgentExecutionBlock(state: SceneSlice, agentInstanceId: string | undefined): SceneSlice {
   const index = findLastExecutionBlockIndex(state.timeline, agentInstanceId)
   if (index < 0) return state
   const timeline = [...state.timeline]
@@ -380,7 +536,7 @@ function closeAgentExecutionBlock(state: ChatStore, agentInstanceId: string | un
   return { ...state, timeline }
 }
 
-function completeAllExecutionBlocks(state: ChatStore, status: ExecutionBlock["status"] = "completed"): ChatStore {
+function completeAllExecutionBlocks(state: SceneSlice, status: ExecutionBlock["status"] = "completed"): SceneSlice {
   const timeline = state.timeline.map((item) => {
     if (item.kind !== "execution_block") return item
     if (item.block.status === "completed" || item.block.status === "failed") return item
@@ -390,11 +546,11 @@ function completeAllExecutionBlocks(state: ChatStore, status: ExecutionBlock["st
 }
 
 function updateCurrentIteration(
-  state: ChatStore,
+  state: SceneSlice,
   agentInstanceId: string | undefined,
   updater: (iteration: ExecutionIteration) => ExecutionIteration,
   blockStatus: ExecutionBlock["status"],
-): ChatStore {
+): SceneSlice {
   const { state: ensuredState, blockIndex, iterationIndex } = ensureCurrentIteration(state, agentInstanceId)
   const timeline = [...ensuredState.timeline]
   const item = timeline[blockIndex]
@@ -405,7 +561,7 @@ function updateCurrentIteration(
   return { ...ensuredState, timeline }
 }
 
-function appendToolActivity(state: ChatStore, activity: ToolActivity, agentInstanceId: string | undefined): ChatStore {
+function appendToolActivity(state: SceneSlice, activity: ToolActivity, agentInstanceId: string | undefined): SceneSlice {
   const { state: ensuredState, blockIndex, iterationIndex } = ensureCurrentIteration(state, agentInstanceId)
   const timeline = [...ensuredState.timeline]
   const item = timeline[blockIndex]
@@ -418,7 +574,7 @@ function appendToolActivity(state: ChatStore, activity: ToolActivity, agentInsta
   return { ...ensuredState, activities: [activity, ...ensuredState.activities], timeline }
 }
 
-function updateToolActivity(state: ChatStore, toolCallId: string, patch: Partial<ToolActivity>): ChatStore {
+function updateToolActivity(state: SceneSlice, toolCallId: string, patch: Partial<ToolActivity>): SceneSlice {
   const timeline = state.timeline.map((item) => {
     if (item.kind !== "execution_block") return item
     return {
@@ -439,7 +595,7 @@ function updateToolActivity(state: ChatStore, toolCallId: string, patch: Partial
   }
 }
 
-function ensureCurrentIteration(state: ChatStore, agentInstanceId: string | undefined): { state: ChatStore; blockIndex: number; iterationIndex: number } {
+function ensureCurrentIteration(state: SceneSlice, agentInstanceId: string | undefined): { state: SceneSlice; blockIndex: number; iterationIndex: number } {
   let blockIndex = findLastExecutionBlockIndex(state.timeline, agentInstanceId)
   let nextState = state
   const existingItem = blockIndex >= 0 ? state.timeline[blockIndex] : null

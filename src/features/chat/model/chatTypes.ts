@@ -1,4 +1,4 @@
-import type { AgentEvent, AgentRuntimeStatus, AskUserRequestedPayload, FrontendMessage, TerminalOutputDeltaPayload, TextFormat, ToolCallCompletedPayload, ToolCallStartedPayload } from "@/features/chat/model/agentEvents"
+import type { AgentEvent, AgentRuntimeStatus, AskUserRequestedPayload, FrontendMessage, TerminalOutputDeltaPayload, TextFormat, TokenUsage, ToolCallCompletedPayload, ToolCallStartedPayload } from "@/features/chat/model/agentEvents"
 
 export type InteractionOption = {
   id: string
@@ -65,6 +65,8 @@ export type LlmStage = {
   durationMs?: number
   toolUseCount?: number
   errorMessage?: string
+  tokenUsage?: TokenUsage
+  contextWindowMax?: number
 }
 
 export type ExecutionIteration = {
