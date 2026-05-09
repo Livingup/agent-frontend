@@ -82,6 +82,7 @@ export type ChatStore = {
   appendUserMessage: (sceneId: string, text: string, clientMessageId: string, interactionSelection?: InteractionSelection) => void
   appendAssistantMessage: (sceneId: string, text: string) => void
   appendEvent: (sceneId: string, event: AgentEvent) => void
+  hydrateScene: (sceneId: string, events: AgentEvent[]) => void
   clearAllScenes: () => void
 }
 
@@ -209,6 +210,26 @@ export const useChatStore = create<ChatStore>((set) => ({
     ),
   appendEvent: (sceneId, event) =>
     set((state) => patchSlice(state, sceneId, (slice) => reduceAgentEvent(slice, event))),
+  hydrateScene: (sceneId, events) =>
+    set((state) => {
+      const existing = state.scenes[sceneId]
+      if (!existing) return state
+      // 仅保留与 attach 结果绑定的「身份字段」：sceneName、agentInstance、streamId 等；
+      // 其它运行态字段（timeline/messages/activities/terminalSessions/lastSeq/totals…）
+      // 全部按空切片重置，再逐条 replay 历史事件。
+      const reset: SceneSlice = {
+        ...createEmptySceneSlice(sceneId, existing.sceneName),
+        taskId: existing.taskId,
+        agentInstance: existing.agentInstance,
+        rootAgentInstanceId: existing.rootAgentInstanceId,
+        streamId: existing.streamId,
+      }
+      const replayed = events.reduce<SceneSlice>(
+        (slice, event) => reduceAgentEvent(slice, event),
+        reset,
+      )
+      return { scenes: { ...state.scenes, [sceneId]: replayed } }
+    }),
   clearAllScenes: () => set(() => ({ scenes: {}, activeSceneId: null })),
 }))
 

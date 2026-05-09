@@ -64,8 +64,39 @@ export type SwitchAgentInstanceLlmPolicyRequest = {
   llm_policy_group_id: string
 }
 
+export type AttachSceneRequest = {
+  llm_policy_group_id?: string | null
+  llm_provider_id?: string | null
+  llm_model_binding_id?: string | null
+}
+
+export type AttachSceneResponse = {
+  // resumed | recreated | created
+  mode: string
+  task: AgentRuntimeTask
+  root_agent_instance: AgentRuntimeInstance
+  communication_stream_id: string
+  event_stream_url: string
+}
+
 export function createRootAgentInstance(body: CreateRootAgentInstanceRequest) {
   return requestJson<CreateRootAgentInstanceResponse>("/api/agent-runtime/root-instances", {
+    method: "POST",
+    body,
+  })
+}
+
+/**
+ * 进入 scene 的统一入口：自动恢复活跃 root instance / 重建终态 instance / 首次创建。
+ *
+ * - mode=resumed：scene 下当前已有活跃 root instance，直接复用；
+ * - mode=recreated：旧 instance 已终态，按 scene 绑定 + 上一条 instance LLM 重建；
+ * - mode=created：scene 下首次创建 root instance（需要 fallback LLM）。
+ *
+ * body 中的 LLM 字段仅在 mode=created 时实际生效。
+ */
+export function attachScene(sceneId: string, body: AttachSceneRequest = {}) {
+  return requestJson<AttachSceneResponse>(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/attach`, {
     method: "POST",
     body,
   })

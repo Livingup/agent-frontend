@@ -1,10 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Loader2, MessageSquarePlus, Sparkles } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 
 import { createScene, deleteScene, listScenesByProject, type Project, type Scene } from "@/features/chat/api/sceneApi"
+import { listLlmExecutionPolicies, type LlmExecutionPolicy } from "@/features/settings/settingsApi"
+import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
 
 const SCENE_LIST_KEY = (projectId: string) => ["chat", "scenes", projectId] as const
+
+/** 用户在创建新场景时选定的 fallback LLM 策略组（可选）；选择已有场景时不携带。 */
+export type SceneFallbackLlm = {
+  llm_policy_group_id: string | null
+}
 
 export function SceneSelector({
   project,
@@ -13,34 +20,104 @@ export function SceneSelector({
 }: {
   project: Project
   isCreatingAgent: boolean
-  onSelect: (scene: Scene) => void
+  /**
+   * 用户选定一个场景时回调。
+   * - 选择已有场景：fallbackLlm 为 null，由 attach 接口走 resumed/recreated/created（后端自动回退到 agent default）；
+   * - 创建新场景：fallbackLlm 携带创建表单中用户选定的 policy_group_id（默认是 agent.default_llm_policy_group_id）。
+   */
+  onSelect: (scene: Scene, fallbackLlm: SceneFallbackLlm | null) => void
 }) {
   const queryClient = useQueryClient()
   const [showCreateForm, setShowCreateForm] = useState(false)
   const [newSceneName, setNewSceneName] = useState("")
   const [newSceneDescription, setNewSceneDescription] = useState("")
+  const [selectedAgentId, setSelectedAgentId] = useState<string>("")
+  const [selectedPolicyGroupId, setSelectedPolicyGroupId] = useState<string>("")
 
   const scenesQuery = useQuery({
     queryKey: SCENE_LIST_KEY(project.project_id),
     queryFn: () => listScenesByProject(project.project_id),
   })
 
+  const agentsQuery = useQuery({
+    queryKey: ["chat", "agents"],
+    queryFn: listAgents,
+  })
+
+  const policiesQuery = useQuery({
+    queryKey: ["chat", "llm-execution-policies"],
+    queryFn: listLlmExecutionPolicies,
+  })
+
+  const availableAgents = useMemo<AgentDefinition[]>(
+    () => (agentsQuery.data ?? []).filter((agent) => !agent.disabled && !agent.builtin_background_agent),
+    [agentsQuery.data],
+  )
+
+  const availablePolicies = useMemo<LlmExecutionPolicy[]>(
+    () =>
+      (policiesQuery.data ?? []).filter(
+        (policy) => policy.enabled && (policy.candidates ?? []).some((candidate) => candidate.enabled),
+      ),
+    [policiesQuery.data],
+  )
+
+  const selectedAgent = useMemo(
+    () => availableAgents.find((agent) => agent.agent_id === selectedAgentId) ?? null,
+    [availableAgents, selectedAgentId],
+  )
+
+  /** 当 agent 切换时，把 LLM 策略组下拉默认值同步成该 agent 的 default_llm_policy_group_id。 */
+  useEffect(() => {
+    if (!selectedAgent) {
+      setSelectedPolicyGroupId("")
+      return
+    }
+    const agentDefault = selectedAgent.default_llm_policy_group_id ?? ""
+    const allowed = selectedAgent.allowed_llm_policy_group_ids ?? []
+    const policyExists = (id: string) =>
+      Boolean(id) &&
+      availablePolicies.some((policy) => policy.policy_group_id === id) &&
+      (allowed.length === 0 || allowed.includes(id))
+    if (policyExists(agentDefault)) {
+      setSelectedPolicyGroupId(agentDefault)
+    } else if (selectedPolicyGroupId && policyExists(selectedPolicyGroupId)) {
+      // 保持用户既有选择
+    } else {
+      setSelectedPolicyGroupId("")
+    }
+    // 仅在 agent 变化或可用策略列表变化时同步默认值
+  }, [selectedAgent, availablePolicies])
+
+  const policyOptions = useMemo<LlmExecutionPolicy[]>(() => {
+    if (!selectedAgent) return availablePolicies
+    const allowed = selectedAgent.allowed_llm_policy_group_ids ?? []
+    if (allowed.length === 0) return availablePolicies
+    return availablePolicies.filter((policy) => allowed.includes(policy.policy_group_id))
+  }, [availablePolicies, selectedAgent])
+
   const createSceneMutation = useMutation({
     mutationFn: () =>
       createScene({
         project_id: project.project_id,
         name: newSceneName.trim() || "新对话",
+        bound_agent_definition_id: selectedAgentId,
         description: newSceneDescription.trim(),
       }),
     onSuccess: (scene) => {
+      const fallback: SceneFallbackLlm | null = selectedPolicyGroupId
+        ? { llm_policy_group_id: selectedPolicyGroupId }
+        : null
       setShowCreateForm(false)
       setNewSceneName("")
       setNewSceneDescription("")
+      setSelectedAgentId("")
+      setSelectedPolicyGroupId("")
       queryClient.setQueryData<Scene[]>(SCENE_LIST_KEY(project.project_id), (current) => {
         if (!current) return [scene]
         return [scene, ...current]
       })
-      onSelect(scene)
+      onSelect(scene, fallback)
     },
   })
 
@@ -56,12 +133,18 @@ export function SceneSelector({
   const scenes = scenesQuery.data ?? []
   const isLoading = scenesQuery.isLoading
   const isCreating = createSceneMutation.isPending
+  const isLoadingAgents = agentsQuery.isLoading || policiesQuery.isLoading
+  const canSubmitCreate = Boolean(selectedAgentId) && !isCreating
   const error =
     scenesQuery.error instanceof Error
       ? scenesQuery.error.message
       : createSceneMutation.error instanceof Error
         ? createSceneMutation.error.message
-        : null
+        : agentsQuery.error instanceof Error
+          ? agentsQuery.error.message
+          : policiesQuery.error instanceof Error
+            ? policiesQuery.error.message
+            : null
 
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center">
@@ -102,6 +185,53 @@ export function SceneSelector({
               />
             </label>
             <label className="mt-3 block text-xs font-medium text-stone-600">
+              主 Agent（创建后永久绑定，不可修改）
+              <select
+                value={selectedAgentId}
+                onChange={(event) => setSelectedAgentId(event.target.value)}
+                disabled={isLoadingAgents || availableAgents.length === 0}
+                className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm outline-none focus:border-stone-500 disabled:cursor-not-allowed disabled:bg-stone-100"
+              >
+                <option value="">
+                  {isLoadingAgents
+                    ? "加载 Agent 列表中..."
+                    : availableAgents.length === 0
+                      ? "暂无可用 Agent，先去 Studio 创建"
+                      : "请选择 Agent"}
+                </option>
+                {availableAgents.map((agent) => (
+                  <option key={agent.agent_id} value={agent.agent_id}>
+                    {agent.name || agent.agent_id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="mt-3 block text-xs font-medium text-stone-600">
+              LLM 执行策略组（可选，默认使用 Agent 推荐）
+              <select
+                value={selectedPolicyGroupId}
+                onChange={(event) => setSelectedPolicyGroupId(event.target.value)}
+                disabled={isLoadingAgents || !selectedAgent || policyOptions.length === 0}
+                className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm outline-none focus:border-stone-500 disabled:cursor-not-allowed disabled:bg-stone-100"
+              >
+                <option value="">
+                  {selectedAgent
+                    ? policyOptions.length === 0
+                      ? "无可用策略组"
+                      : "默认（后端自动回退）"
+                    : "先选择 Agent"}
+                </option>
+                {policyOptions.map((policy) => {
+                  const isAgentDefault = selectedAgent?.default_llm_policy_group_id === policy.policy_group_id
+                  return (
+                    <option key={policy.policy_group_id} value={policy.policy_group_id}>
+                      {(policy.name || policy.policy_group_id) + (isAgentDefault ? "（Agent 默认）" : "")}
+                    </option>
+                  )
+                })}
+              </select>
+            </label>
+            <label className="mt-3 block text-xs font-medium text-stone-600">
               说明（可选）
               <textarea
                 value={newSceneDescription}
@@ -122,7 +252,8 @@ export function SceneSelector({
               <button
                 type="button"
                 onClick={() => createSceneMutation.mutate()}
-                disabled={isCreating}
+                disabled={!canSubmitCreate}
+                title={!selectedAgentId ? "请先选择主 Agent" : undefined}
                 className="inline-flex items-center gap-2 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-800 disabled:cursor-not-allowed disabled:bg-stone-300"
               >
                 {isCreating ? <Loader2 size={14} className="animate-spin" /> : <MessageSquarePlus size={14} />}
@@ -151,7 +282,7 @@ export function SceneSelector({
                 >
                   <button
                     type="button"
-                    onClick={() => onSelect(scene)}
+                    onClick={() => onSelect(scene, null)}
                     disabled={isCreatingAgent}
                     className="flex flex-col items-start gap-2 text-left disabled:cursor-not-allowed disabled:opacity-60"
                   >

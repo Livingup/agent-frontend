@@ -15,12 +15,10 @@ export type Scene = {
   name: string
   description: string
   status: string
+  bound_agent_definition_id: string
   created_at: string
   last_active_at: string
-  default_agent_definition_id: string | null
-  default_llm_policy_group_id: string | null
-  default_llm_provider_id: string | null
-  default_llm_model_binding_id: string | null
+  bound_root_conversation_id: string | null
   metadata: Record<string, unknown>
 }
 
@@ -32,11 +30,8 @@ export type OpenOrCreateProjectBody = {
 export type CreateSceneBody = {
   project_id: string
   name: string
+  bound_agent_definition_id: string
   description?: string
-  default_agent_definition_id?: string | null
-  default_llm_policy_group_id?: string | null
-  default_llm_provider_id?: string | null
-  default_llm_model_binding_id?: string | null
   metadata?: Record<string, unknown> | null
 }
 
@@ -44,10 +39,6 @@ export type UpdateSceneBody = Partial<{
   name: string
   description: string
   status: string
-  default_agent_definition_id: string | null
-  default_llm_policy_group_id: string | null
-  default_llm_provider_id: string | null
-  default_llm_model_binding_id: string | null
   metadata: Record<string, unknown> | null
 }>
 
