@@ -116,6 +116,47 @@ export function isClaimedByOther(key: string): { claimed: boolean; ownerTabId?: 
   return { claimed: true, ownerTabId: entry.tabId }
 }
 
+/**
+ * 同步返回当前所有被"其他 Tab"占用的 claim key 集合。本 Tab 自身持有的 key 不在结果中。
+ * 已 stale 的条目也不在结果中。用于 SceneSelector 之类的场景列表视图灰掉被占用条目。
+ */
+export function getKeysClaimedByOther(): Set<string> {
+  const now = Date.now()
+  const claims = pruneStale(readClaims(), now)
+  const result = new Set<string>()
+  for (const [k, v] of Object.entries(claims)) {
+    if (v.tabId !== SELF_TAB_ID) result.add(k)
+  }
+  return result
+}
+
+/**
+ * 订阅"被其他 Tab 占用"集合的变化。注册时立即回调一次初始值。
+ *
+ * 触发机制：
+ * - `storage` 事件：其他 Tab 调用 claimScene / releaseScene 写入 localStorage 时触发。
+ * - 2s 定时 poll：兜底 stale 过期这种"无写入"场景（crash 残留的回收）。
+ *
+ * 返回取消订阅函数，组件卸载时调用。
+ */
+export function subscribeOccupiedKeys(cb: (keys: Set<string>) => void): () => void {
+  if (typeof window === "undefined") {
+    cb(new Set())
+    return () => {}
+  }
+  const emit = () => cb(getKeysClaimedByOther())
+  emit()
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === STORAGE_KEY || event.key === null) emit()
+  }
+  window.addEventListener("storage", onStorage)
+  const intervalId = setInterval(emit, 2_000)
+  return () => {
+    window.removeEventListener("storage", onStorage)
+    clearInterval(intervalId)
+  }
+}
+
 if (typeof window !== "undefined") {
   window.addEventListener("beforeunload", () => {
     if (heldKeys.size === 0) return

@@ -23,7 +23,12 @@ import { WorkspaceTree, type WorkspaceTreeStatus } from "@/features/chat/compone
 import { selectActiveSlice, useChatStore, useOpenedScenes, type SceneSlice } from "@/features/chat/model/chatStore"
 import { useSceneUiStore } from "@/features/chat/model/sceneStore"
 import { useWorkspaceUiStore } from "@/features/chat/model/workspaceStore"
-import { claimScene, isClaimedByOther, releaseScene } from "@/features/chat/sceneClaimRegistry"
+import {
+  claimScene,
+  isClaimedByOther,
+  releaseScene,
+  subscribeOccupiedKeys,
+} from "@/features/chat/sceneClaimRegistry"
 import { listLlmExecutionPolicies, type LlmExecutionPolicy } from "@/features/settings/settingsApi"
 import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
 import type { SseClient } from "@/shared/api/sseClient"
@@ -87,6 +92,18 @@ export function ChatPage() {
 
   // 同浏览器多 Tab 重复打开同 scene 的拦截信息。仅在 SceneSelector 上点击被占用 scene 时设置。
   const [sceneOccupiedError, setSceneOccupiedError] = useState<string | null>(null)
+  // 当前被其他 Tab 占用的 claim key 集合（全部 workspace）。由 sceneClaimRegistry 订阅推送。
+  const [occupiedClaimKeys, setOccupiedClaimKeys] = useState<Set<string>>(() => new Set())
+  // 推导出"在当前 workspace 下被其他 Tab 占用的 scene_id 集合"，供 SceneSelector 置灰占用卡片。
+  const occupiedSceneIds = useMemo<Set<string>>(() => {
+    if (!currentWorkspacePath) return new Set()
+    const prefix = `${currentWorkspacePath}::`
+    const result = new Set<string>()
+    for (const key of occupiedClaimKeys) {
+      if (key.startsWith(prefix)) result.add(key.slice(prefix.length))
+    }
+    return result
+  }, [occupiedClaimKeys, currentWorkspacePath])
 
   const agentsQuery = useQuery({ queryKey: ["chat", "agents"], queryFn: listAgents })
   const policiesQuery = useQuery({ queryKey: ["chat", "llm-execution-policies"], queryFn: listLlmExecutionPolicies })
@@ -300,6 +317,9 @@ export function ChatPage() {
     return () => releaseScene(claimKey)
   }, [activeSceneId, currentWorkspacePath])
 
+  // 订阅占用集合变化（storage 事件 + 2s poll），驱动 SceneSelector 实时置灰。
+  useEffect(() => subscribeOccupiedKeys(setOccupiedClaimKeys), [])
+
   useEffect(() => () => closeAllEventClients(eventClientsRef), [])
 
   return (
@@ -399,6 +419,7 @@ export function ChatPage() {
                 project={currentProject}
                 workspacePath={currentWorkspacePath}
                 isCreatingAgent={attachSceneMutation.isPending}
+                occupiedSceneIds={occupiedSceneIds}
                 onSelect={handleSceneSelected}
               />
             </div>

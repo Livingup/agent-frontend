@@ -17,6 +17,7 @@ export function SceneSelector({
   project,
   workspacePath,
   isCreatingAgent,
+  occupiedSceneIds,
   onSelect,
 }: {
   project: Project
@@ -26,6 +27,11 @@ export function SceneSelector({
    */
   workspacePath: string
   isCreatingAgent: boolean
+  /**
+   * 同浏览器其他 Tab 当前驱动中的 scene_id 集合。由 ChatPage 订阅 sceneClaimRegistry 后传入。
+   * 被占用的场景在列表中：打开 / 删除都不可点，卡片置灰且右上角显示提示徽章。
+   */
+  occupiedSceneIds?: Set<string>
   /**
    * 用户选定一个场景时回调。
    * - 选择已有场景：fallbackLlm 为 null，由 attach 接口走 resumed/recreated/created（后端自动回退到 agent default）；
@@ -282,42 +288,60 @@ export function SceneSelector({
             </div>
           ) : (
             <ul className="grid gap-3 sm:grid-cols-2">
-              {scenes.map((scene) => (
-                <li
-                  key={scene.scene_id}
-                  className="group relative flex flex-col gap-2 rounded-xl border border-stone-300 bg-white p-4 transition hover:border-stone-500"
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelect(scene, null)}
-                    disabled={isCreatingAgent}
-                    className="flex flex-col items-start gap-2 text-left disabled:cursor-not-allowed disabled:opacity-60"
+              {scenes.map((scene) => {
+                const occupied = occupiedSceneIds?.has(scene.scene_id) ?? false
+                const occupiedTitle = occupied ? "该场景已在另一个标签页打开，请先关闭原标签页再操作。" : undefined
+                return (
+                  <li
+                    key={scene.scene_id}
+                    title={occupiedTitle}
+                    className={`group relative flex flex-col gap-2 rounded-xl border border-stone-300 bg-white p-4 transition ${
+                      occupied ? "opacity-60" : "hover:border-stone-500"
+                    }`}
                   >
-                    <div className="text-sm font-semibold text-stone-950">{scene.name}</div>
-                    <div className="text-[11px] text-stone-500">
-                      最近活动 {new Date(scene.last_active_at).toLocaleString()}
-                    </div>
-                    {scene.description ? (
-                      <div className="line-clamp-2 text-xs leading-5 text-stone-600">{scene.description}</div>
-                    ) : null}
-                    <div className="text-[11px] text-stone-400">
-                      ID {scene.scene_id} · 状态 {scene.status}
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      if (window.confirm(`删除对话场景 "${scene.name}"？相关消息历史不会被清除。`)) {
-                        deleteSceneMutation.mutate(scene.scene_id)
-                      }
-                    }}
-                    className="absolute right-3 top-3 hidden rounded-md border border-stone-300 bg-white px-2 py-0.5 text-[10px] text-stone-500 hover:border-red-400 hover:text-red-600 group-hover:block"
-                  >
-                    删除
-                  </button>
-                </li>
-              ))}
+                    <button
+                      type="button"
+                      onClick={() => onSelect(scene, null)}
+                      disabled={isCreatingAgent || occupied}
+                      title={occupiedTitle}
+                      className="flex flex-col items-start gap-2 text-left disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <div className="text-sm font-semibold text-stone-950">{scene.name}</div>
+                      <div className="text-[11px] text-stone-500">
+                        最近活动 {new Date(scene.last_active_at).toLocaleString()}
+                      </div>
+                      {scene.description ? (
+                        <div className="line-clamp-2 text-xs leading-5 text-stone-600">{scene.description}</div>
+                      ) : null}
+                      <div className="text-[11px] text-stone-400">
+                        ID {scene.scene_id} · 状态 {scene.status}
+                      </div>
+                    </button>
+                    {occupied ? (
+                      <span
+                        className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800"
+                        title={occupiedTitle}
+                      >
+                        <span className="size-1.5 rounded-full bg-amber-500" />
+                        其他标签页驱动中
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          if (window.confirm(`删除对话场景 "${scene.name}"？相关消息历史不会被清除。`)) {
+                            deleteSceneMutation.mutate(scene.scene_id)
+                          }
+                        }}
+                        className="absolute right-3 top-3 hidden rounded-md border border-stone-300 bg-white px-2 py-0.5 text-[10px] text-stone-500 hover:border-red-400 hover:text-red-600 group-hover:block"
+                      >
+                        删除
+                      </button>
+                    )}
+                  </li>
+                )
+              })}
             </ul>
           )}
         </div>
