@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { FolderOpen, Loader2, Plus, RefreshCcw, X } from "lucide-react"
+import { AlertTriangle, FolderOpen, Loader2, Plus, RefreshCcw, X } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import {
@@ -20,6 +20,7 @@ import { SceneSelector, type SceneFallbackLlm } from "@/features/chat/components
 import { TerminalPanel } from "@/features/chat/components/TerminalPanel"
 import { TokenMeter } from "@/features/chat/components/TokenMeter"
 import { WorkspaceTree, type WorkspaceTreeStatus } from "@/features/chat/components/WorkspaceTree"
+import { useSceneSingleton } from "@/features/chat/hooks/useSceneSingleton"
 import { selectActiveSlice, useChatStore, useOpenedScenes, type SceneSlice } from "@/features/chat/model/chatStore"
 import { useSceneUiStore } from "@/features/chat/model/sceneStore"
 import { useWorkspaceUiStore } from "@/features/chat/model/workspaceStore"
@@ -83,6 +84,13 @@ export function ChatPage() {
   const lastTokenUsage = activeSlice?.lastTokenUsage ?? null
   const tokenUsageTotals = activeSlice?.tokenUsageTotals ?? EMPTY_TOTALS
   const contextWindowMax = activeSlice?.contextWindowMax ?? null
+
+  // 单 Tab 占用锁：阻止同浏览器多 Tab 同时驱动同一 (workspace_path, scene_id)。
+  // 仅约束当前 active scene；用户在同一窗口内通过 SceneTabsBar 切换 scene 时锁会自动迁移。
+  const claimKey = activeSceneId && currentWorkspacePath
+    ? `${currentWorkspacePath}::${activeSceneId}`
+    : null
+  const { state: claimState, retake: retakeSceneClaim } = useSceneSingleton(claimKey)
 
   const agentsQuery = useQuery({ queryKey: ["chat", "agents"], queryFn: listAgents })
   const policiesQuery = useQuery({ queryKey: ["chat", "llm-execution-policies"], queryFn: listLlmExecutionPolicies })
@@ -365,6 +373,14 @@ export function ChatPage() {
               isCreatingAgent={attachSceneMutation.isPending}
               onSelect={handleSceneSelected}
             />
+          ) : claimState.status === "occupied" ? (
+            <SceneOccupiedScreen
+              sceneId={activeSceneId}
+              ownerTabId={claimState.ownerTabId}
+              onRetake={retakeSceneClaim}
+              onCloseTab={() => handleCloseTab(activeSceneId)}
+              onBackToSceneList={switchScene}
+            />
           ) : !agentInstance ? (
             <SceneAttachPlaceholder
               sceneId={activeSceneId}
@@ -584,6 +600,67 @@ function WorkspacePicker({
           </button>
         </div>
         {error ? <div className="mt-3 text-sm text-red-700">{error}</div> : null}
+      </div>
+    </div>
+  )
+}
+
+function SceneOccupiedScreen({
+  sceneId,
+  ownerTabId,
+  onRetake,
+  onCloseTab,
+  onBackToSceneList,
+}: {
+  sceneId: string
+  ownerTabId: string
+  onRetake: () => void
+  onCloseTab: () => void
+  onBackToSceneList: () => void
+}) {
+  return (
+    <div className="flex min-h-0 flex-1 items-center justify-center">
+      <div className="w-full max-w-md rounded-2xl border border-amber-300 bg-amber-50/80 p-6 shadow-sm">
+        <div className="flex items-start gap-3">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+            <AlertTriangle size={20} />
+          </div>
+          <div className="min-w-0">
+            <div className="text-base font-semibold text-amber-900">该场景已在另一个标签页打开</div>
+            <div className="mt-1 text-sm text-amber-800">
+              为避免在同一对话中并发输入互相干扰，单浏览器内每个场景同一时间只允许一个标签页驱动。
+            </div>
+            <div className="mt-2 text-[11px] text-amber-700/80 break-all">
+              Scene <span className="font-mono">{sceneId}</span> · Owner <span className="font-mono">{ownerTabId}</span>
+            </div>
+          </div>
+        </div>
+        <div className="mt-5 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onRetake}
+            className="inline-flex items-center gap-1.5 rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700"
+            title="重新尝试占用：若旧标签页已关闭则本标签页接管，否则继续等待"
+          >
+            <RefreshCcw size={12} />
+            重新尝试占用
+          </button>
+          <button
+            type="button"
+            onClick={onCloseTab}
+            className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:border-amber-500"
+          >
+            <X size={12} />
+            关闭此对话 Tab
+          </button>
+          <button
+            type="button"
+            onClick={onBackToSceneList}
+            className="inline-flex items-center gap-1.5 rounded-md border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:border-stone-500"
+          >
+            返回场景列表
+          </button>
+        </div>
       </div>
     </div>
   )
