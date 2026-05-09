@@ -65,6 +65,11 @@ export type SwitchAgentInstanceLlmPolicyRequest = {
 }
 
 export type AttachSceneRequest = {
+  /**
+   * 项目目录绝对路径。必填：后端据此路由到 <workspace>/.spread-ai/ 下的 manifest 与
+   * scenes.db；同时作为 mode=created 时新建任务的工作目录。
+   */
+  workspace_path: string
   llm_policy_group_id?: string | null
   llm_provider_id?: string | null
   llm_model_binding_id?: string | null
@@ -95,7 +100,7 @@ export function createRootAgentInstance(body: CreateRootAgentInstanceRequest) {
  *
  * body 中的 LLM 字段仅在 mode=created 时实际生效。
  */
-export function attachScene(sceneId: string, body: AttachSceneRequest = {}) {
+export function attachScene(sceneId: string, body: AttachSceneRequest) {
   return requestJson<AttachSceneResponse>(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/attach`, {
     method: "POST",
     body,

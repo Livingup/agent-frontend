@@ -51,6 +51,7 @@ export function ChatPage() {
   const setCurrentWorkspace = useWorkspaceUiStore((state) => state.setCurrentWorkspace)
   const setSelectedPath = useWorkspaceUiStore((state) => state.setSelectedPath)
   const currentProject = useSceneUiStore((state) => state.currentProject)
+  const currentWorkspacePath = useSceneUiStore((state) => state.currentWorkspacePath)
   const setCurrentProject = useSceneUiStore((state) => state.setCurrentProject)
   const resetProject = useSceneUiStore((state) => state.resetProject)
   const [workspacePathInput, setWorkspacePathInput] = useState(currentWorkspace?.path ?? "")
@@ -115,16 +116,16 @@ export function ChatPage() {
   const projectMutation = useMutation({
     mutationFn: (workspaceArgs: { workspace_path: string; name: string }) =>
       openOrCreateProject({ workspace_path: workspaceArgs.workspace_path, name: workspaceArgs.name }),
-    onSuccess: (project) => setCurrentProject(project),
+    onSuccess: (project, variables) => setCurrentProject(project, variables.workspace_path),
   })
 
   // workspace 加载成功后自动 open-or-create-project，保证 P1 后端 scene_id 透传链路可用。
   useEffect(() => {
     if (!workspace) return
-    if (currentProject?.workspace_path === workspace.path) return
+    if (currentWorkspacePath === workspace.path) return
     if (projectMutation.isPending) return
     projectMutation.mutate({ workspace_path: workspace.path, name: workspace.name })
-  }, [workspace, currentProject?.workspace_path])
+  }, [workspace, currentWorkspacePath])
 
   /**
    * 进入 scene 的统一入口：自动恢复活跃 instance / 重建终态 instance / 首次创建。
@@ -132,8 +133,13 @@ export function ChatPage() {
    * mode=recreated 时 UI 能快速重建对话时间线；随后建立 SSE 订阅续写实时事件。
    */
   const attachSceneMutation = useMutation({
-    mutationFn: async (args: { sceneId: string; fallbackLlm: SceneFallbackLlm | null }) => {
+    mutationFn: async (args: {
+      sceneId: string
+      workspacePath: string
+      fallbackLlm: SceneFallbackLlm | null
+    }) => {
       const response = await attachScene(args.sceneId, {
+        workspace_path: args.workspacePath,
         llm_policy_group_id: args.fallbackLlm?.llm_policy_group_id ?? null,
       })
       let historyEvents: AgentEvent[] = []
@@ -213,8 +219,13 @@ export function ChatPage() {
   const switchScene = () => setActiveScene(null)
 
   const handleSceneSelected = (scene: Scene, fallbackLlm: SceneFallbackLlm | null) => {
+    if (!currentWorkspacePath) return
     openSceneInChatStore(scene.scene_id, scene.name)
-    attachSceneMutation.mutate({ sceneId: scene.scene_id, fallbackLlm })
+    attachSceneMutation.mutate({
+      sceneId: scene.scene_id,
+      workspacePath: currentWorkspacePath,
+      fallbackLlm,
+    })
   }
 
   const handleCloseTab = (sceneId: string) => {
@@ -340,7 +351,7 @@ export function ChatPage() {
               error={workspaceMutation.error instanceof Error ? workspaceMutation.error.message : null}
               onOpen={() => openWorkspace(workspacePathInput)}
             />
-          ) : !currentProject ? (
+          ) : !currentProject || !currentWorkspacePath ? (
             <ProjectLoadingPlaceholder
               workspacePath={workspace.path}
               isLoading={projectMutation.isPending}
@@ -350,6 +361,7 @@ export function ChatPage() {
           ) : !activeSceneId ? (
             <SceneSelector
               project={currentProject}
+              workspacePath={currentWorkspacePath}
               isCreatingAgent={attachSceneMutation.isPending}
               onSelect={handleSceneSelected}
             />
@@ -358,7 +370,13 @@ export function ChatPage() {
               sceneId={activeSceneId}
               isAttaching={attachSceneMutation.isPending}
               error={attachSceneMutation.error instanceof Error ? attachSceneMutation.error.message : null}
-              onRetry={() => attachSceneMutation.mutate({ sceneId: activeSceneId, fallbackLlm: null })}
+              onRetry={() =>
+                attachSceneMutation.mutate({
+                  sceneId: activeSceneId,
+                  workspacePath: currentWorkspacePath,
+                  fallbackLlm: null,
+                })
+              }
             />
           ) : (
             <>

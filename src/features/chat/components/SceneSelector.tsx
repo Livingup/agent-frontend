@@ -15,10 +15,16 @@ export type SceneFallbackLlm = {
 
 export function SceneSelector({
   project,
+  workspacePath,
   isCreatingAgent,
   onSelect,
 }: {
   project: Project
+  /**
+   * 项目所在 workspace 的绝对路径。由 ChatPage 从 workspaceStore/sceneStore 传入，
+   * 用于所有 Scene 读写接口（listScenesByProject / createScene / deleteScene）携带的 workspace_path。
+   */
+  workspacePath: string
   isCreatingAgent: boolean
   /**
    * 用户选定一个场景时回调。
@@ -36,7 +42,7 @@ export function SceneSelector({
 
   const scenesQuery = useQuery({
     queryKey: SCENE_LIST_KEY(project.project_id),
-    queryFn: () => listScenesByProject(project.project_id),
+    queryFn: () => listScenesByProject(workspacePath, project.project_id),
   })
 
   const agentsQuery = useQuery({
@@ -99,6 +105,7 @@ export function SceneSelector({
   const createSceneMutation = useMutation({
     mutationFn: () =>
       createScene({
+        workspace_path: workspacePath,
         project_id: project.project_id,
         name: newSceneName.trim() || "新对话",
         bound_agent_definition_id: selectedAgentId,
@@ -122,7 +129,7 @@ export function SceneSelector({
   })
 
   const deleteSceneMutation = useMutation({
-    mutationFn: (sceneId: string) => deleteScene(sceneId),
+    mutationFn: (sceneId: string) => deleteScene(workspacePath, sceneId),
     onSuccess: (_, sceneId) => {
       queryClient.setQueryData<Scene[]>(SCENE_LIST_KEY(project.project_id), (current) =>
         current ? current.filter((scene) => scene.scene_id !== sceneId) : current,
@@ -157,7 +164,7 @@ export function SceneSelector({
             <div>
               <div className="text-base font-semibold text-stone-950">选择对话场景</div>
               <div className="mt-1 text-sm text-stone-500">
-                项目 {project.name} · {project.workspace_path}
+                项目 {project.name} · {workspacePath}
               </div>
             </div>
           </div>
