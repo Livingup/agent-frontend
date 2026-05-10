@@ -108,20 +108,30 @@ export function attachScene(sceneId: string, body: AttachSceneRequest) {
 }
 
 /** 后端 scene session 心跳超时秒数（与 DEFAULT_STALE_TIMEOUT_SECONDS 一致）。 */
-export const SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS = 30
+export const SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS = 90
 
 /** 前端心跳发送间隔：stale_timeout / 3。 */
 export const SCENE_HEARTBEAT_INTERVAL_MS = (SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS / 3) * 1000
 
+export type HeartbeatResult = "ok" | "expired" | "error"
+
 /**
  * 发送 scene 心跳，维持后端 session 活跃状态。
- * 返回 true 表示心跳成功；404 表示 session 不存在，前端应重新 attach。
+ * - "ok"：心跳成功（204）；
+ * - "expired"：session 不存在（404），前端应重新 attach；
+ * - "error"：网络异常或其他 HTTP 错误，不触发 re-attach。
  */
-export async function sceneHeartbeat(sceneId: string): Promise<boolean> {
-  const response = await fetch(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/heartbeat`, {
-    method: "POST",
-  })
-  return response.ok
+export async function sceneHeartbeat(sceneId: string): Promise<HeartbeatResult> {
+  try {
+    const response = await fetch(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/heartbeat`, {
+      method: "POST",
+    })
+    if (response.ok) return "ok"
+    if (response.status === 404) return "expired"
+    return "error"
+  } catch {
+    return "error"
+  }
 }
 
 export type DetachSceneRequest = {

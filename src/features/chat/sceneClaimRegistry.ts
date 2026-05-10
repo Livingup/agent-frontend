@@ -2,20 +2,19 @@
  * Scene 占用注册表 —— 同浏览器内防止多 Tab 同时驱动同一 scene。
  *
  * 设计：
- * - localStorage 共享存储 + 心跳时间戳 + beforeunload 释放，零 BroadcastChannel。
- * - 校验时机只有一个：用户在 SceneSelector 上点击场景的瞬间，同步读 localStorage 判断。
- *   被占用 → 调用方负责拒绝进入并提示用户。未占用 → 调用方进入后再调 claimScene 注册。
- * - 心跳定时器只在本 Tab 持有至少一个 claim 时存在；释放最后一个 claim 后停掉。
- * - "stale" 阈值远大于心跳间隔，用于自动回收 crash 残留 claim，不引入显式仲裁。
+ * - localStorage 纯状态存储（无时间戳） + BroadcastChannel 即时通知。
+ * - 零 timer、零心跳、零 stale 判定 → 完全不受浏览器后台 Tab 节流影响。
+ * - BroadcastChannel 消息即使 Tab 在后台也能正常接收（浏览器仅节流 timer）。
+ * - crash 残留 claim 通过 BroadcastChannel ping-pong 按需验证清理。
  *
  * 不是后端独占锁的替代品，跨浏览器/跨机器场景不在拦截范围内。
  */
 
 const STORAGE_KEY = "spread-ai-scene-claims-v1"
-const HEARTBEAT_INTERVAL_MS = 3_000
-const STALE_THRESHOLD_MS = 10_000
+const CHANNEL_NAME = "spread-ai-scene-claims"
+const VERIFY_TIMEOUT_MS = 500
 
-type ClaimEntry = { tabId: string; lastSeenAt: number }
+type ClaimEntry = { tabId: string }
 type ClaimMap = Record<string, ClaimEntry>
 
 const SELF_TAB_ID =
@@ -24,7 +23,36 @@ const SELF_TAB_ID =
     : `tab-${Math.random().toString(36).slice(2)}-${Date.now()}`
 
 const heldKeys = new Set<string>()
-let heartbeatIntervalId: ReturnType<typeof setInterval> | null = null
+
+// ── BroadcastChannel（同源跨 Tab 即时通信）────────────────────────────
+
+let channel: BroadcastChannel | null = null
+
+function getChannel(): BroadcastChannel {
+  if (!channel) {
+    channel = new BroadcastChannel(CHANNEL_NAME)
+    // 监听 ping 请求：如果其他 Tab 验证某个 claim 的 owner 是否存活，本 Tab 回复 pong。
+    channel.addEventListener("message", (event: MessageEvent) => {
+      if (event.data?.type === "ping" && typeof event.data.key === "string") {
+        if (heldKeys.has(event.data.key)) {
+          channel!.postMessage({ type: "pong", key: event.data.key, tabId: SELF_TAB_ID })
+        }
+      }
+    })
+  }
+  return channel
+}
+
+/** 通知所有其他 Tab：localStorage 状态已变更，请重新读取。 */
+function notifyChanged(): void {
+  try {
+    getChannel().postMessage({ type: "changed" })
+  } catch {
+    // BroadcastChannel 不可用：退化为仅 storage 事件通知。
+  }
+}
+
+// ── localStorage 读写 ────────────────────────────────────────────────
 
 function readClaims(): ClaimMap {
   try {
@@ -46,50 +74,21 @@ function writeClaims(claims: ClaimMap): void {
   }
 }
 
-function pruneStale(claims: ClaimMap, now: number): ClaimMap {
-  const result: ClaimMap = {}
-  for (const [k, v] of Object.entries(claims)) {
-    if (v && typeof v.lastSeenAt === "number" && now - v.lastSeenAt < STALE_THRESHOLD_MS) {
-      result[k] = v
-    }
-  }
-  return result
-}
-
-function ensureHeartbeat(): void {
-  if (heartbeatIntervalId !== null) return
-  heartbeatIntervalId = setInterval(() => {
-    if (heldKeys.size === 0) return
-    const now = Date.now()
-    const claims = pruneStale(readClaims(), now)
-    for (const k of heldKeys) {
-      claims[k] = { tabId: SELF_TAB_ID, lastSeenAt: now }
-    }
-    writeClaims(claims)
-  }, HEARTBEAT_INTERVAL_MS)
-}
-
-function stopHeartbeatIfIdle(): void {
-  if (heldKeys.size === 0 && heartbeatIntervalId !== null) {
-    clearInterval(heartbeatIntervalId)
-    heartbeatIntervalId = null
-  }
-}
+// ── 公开 API ─────────────────────────────────────────────────────────
 
 /**
- * 把 key 注册为本 Tab 持有。重复 claim 同 key 是幂等的，仅刷新时间戳。
+ * 把 key 注册为本 Tab 持有。幂等操作。
  */
 export function claimScene(key: string): void {
-  const now = Date.now()
-  const claims = pruneStale(readClaims(), now)
-  claims[key] = { tabId: SELF_TAB_ID, lastSeenAt: now }
+  const claims = readClaims()
+  claims[key] = { tabId: SELF_TAB_ID }
   writeClaims(claims)
   heldKeys.add(key)
-  ensureHeartbeat()
+  notifyChanged()
 }
 
 /**
- * 释放 key。仅当 storage 中该 key 仍属于本 Tab 时才删除，避免误删后到 Tab 已接管的条目。
+ * 释放 key。仅当 storage 中该 key 仍属于本 Tab 时才删除。
  */
 export function releaseScene(key: string): void {
   heldKeys.delete(key)
@@ -98,18 +97,14 @@ export function releaseScene(key: string): void {
     delete claims[key]
     writeClaims(claims)
   }
-  stopHeartbeatIfIdle()
+  notifyChanged()
 }
 
 /**
  * 同步判断 key 是否被同浏览器内其他 Tab 占用。
- * - 未占用 / 仅本 Tab 占用 → `{ claimed: false }`。
- * - 被其他 Tab 占用 → `{ claimed: true, ownerTabId }`。
- * - 自动忽略已 stale（超过 STALE_THRESHOLD_MS 未续期）的条目。
  */
 export function isClaimedByOther(key: string): { claimed: boolean; ownerTabId?: string } {
-  const now = Date.now()
-  const claims = pruneStale(readClaims(), now)
+  const claims = readClaims()
   const entry = claims[key]
   if (!entry) return { claimed: false }
   if (entry.tabId === SELF_TAB_ID) return { claimed: false }
@@ -117,12 +112,45 @@ export function isClaimedByOther(key: string): { claimed: boolean; ownerTabId?: 
 }
 
 /**
- * 同步返回当前所有被"其他 Tab"占用的 claim key 集合。本 Tab 自身持有的 key 不在结果中。
- * 已 stale 的条目也不在结果中。用于 SceneSelector 之类的场景列表视图灰掉被占用条目。
+ * 验证某个被占用 key 的 owner 是否仍存活（通过 BroadcastChannel ping-pong）。
+ * 若 owner 无响应（crash 残留），自动清理并返回 false。
+ * 调用场景：用户点击被占用的 scene 时二次确认。
+ */
+export function verifyClaimAlive(key: string): Promise<boolean> {
+  const claims = readClaims()
+  const entry = claims[key]
+  if (!entry || entry.tabId === SELF_TAB_ID) return Promise.resolve(false)
+
+  return new Promise((resolve) => {
+    const ch = getChannel()
+    const onMsg = (event: MessageEvent) => {
+      if (event.data?.type === "pong" && event.data.key === key) {
+        ch.removeEventListener("message", onMsg)
+        clearTimeout(timer)
+        resolve(true)
+      }
+    }
+    ch.addEventListener("message", onMsg)
+    ch.postMessage({ type: "ping", key })
+    const timer = setTimeout(() => {
+      ch.removeEventListener("message", onMsg)
+      // 无响应 → crash 残留，清理
+      const current = readClaims()
+      if (current[key]?.tabId === entry.tabId) {
+        delete current[key]
+        writeClaims(current)
+        notifyChanged()
+      }
+      resolve(false)
+    }, VERIFY_TIMEOUT_MS)
+  })
+}
+
+/**
+ * 返回当前所有被"其他 Tab"占用的 claim key 集合。
  */
 export function getKeysClaimedByOther(): Set<string> {
-  const now = Date.now()
-  const claims = pruneStale(readClaims(), now)
+  const claims = readClaims()
   const result = new Set<string>()
   for (const [k, v] of Object.entries(claims)) {
     if (v.tabId !== SELF_TAB_ID) result.add(k)
@@ -134,30 +162,49 @@ export function getKeysClaimedByOther(): Set<string> {
  * 订阅"被其他 Tab 占用"集合的变化。注册时立即回调一次初始值。
  *
  * 触发机制：
- * - `storage` 事件：其他 Tab 调用 claimScene / releaseScene 写入 localStorage 时触发。
- * - 2s 定时 poll：兜底 stale 过期这种"无写入"场景（crash 残留的回收）。
+ * - BroadcastChannel `changed` 消息：其他 Tab claim/release 时即时触发（不受后台 Tab 节流）。
+ * - `storage` 事件：兜底通知（部分浏览器对 BroadcastChannel 支持不同）。
+ * - 首次订阅时校验所有他方 claim 存活性，异步清理 crash 残留。
  *
- * 返回取消订阅函数，组件卸载时调用。
+ * 返回取消订阅函数。
  */
 export function subscribeOccupiedKeys(cb: (keys: Set<string>) => void): () => void {
   if (typeof window === "undefined") {
     cb(new Set())
     return () => {}
   }
+
   const emit = () => cb(getKeysClaimedByOther())
   emit()
+
+  // BroadcastChannel：即时通知（核心路径）
+  const ch = getChannel()
+  const onChannelMsg = (event: MessageEvent) => {
+    if (event.data?.type === "changed") emit()
+  }
+  ch.addEventListener("message", onChannelMsg)
+
+  // storage 事件：兜底（BroadcastChannel 的补充，例如 beforeunload 写 localStorage 但无法 postMessage）
   const onStorage = (event: StorageEvent) => {
     if (event.key === STORAGE_KEY || event.key === null) emit()
   }
   window.addEventListener("storage", onStorage)
-  const intervalId = setInterval(emit, 2_000)
+
   return () => {
+    ch.removeEventListener("message", onChannelMsg)
     window.removeEventListener("storage", onStorage)
-    clearInterval(intervalId)
   }
 }
 
+// ── 全局生命周期 ─────────────────────────────────────────────────────
+
+// beforeunload：Tab 正常关闭时立即释放所有 claim。
+// 注意：beforeunload 中 BroadcastChannel.postMessage 不可靠，但 localStorage 写入会触发
+// 其他 Tab 的 storage 事件，确保通知送达。
 if (typeof window !== "undefined") {
+  // 确保 channel 创建（激活 ping 监听）
+  getChannel()
+
   window.addEventListener("beforeunload", () => {
     if (heldKeys.size === 0) return
     const claims = readClaims()

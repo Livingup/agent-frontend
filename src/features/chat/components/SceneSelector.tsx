@@ -302,7 +302,7 @@ export function SceneSelector({
                     <button
                       type="button"
                       onClick={() => onSelect(scene, null)}
-                      disabled={isCreatingAgent || occupied}
+                      disabled={isCreatingAgent}
                       title={occupiedTitle}
                       className="flex flex-col items-start gap-2 text-left disabled:cursor-not-allowed disabled:opacity-60"
                     >

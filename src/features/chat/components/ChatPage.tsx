@@ -5,13 +5,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   attachScene,
   createAgentCommunicationClient,
-  detachScene,
-  detachSceneBeacon,
   sceneHeartbeat,
   SCENE_HEARTBEAT_INTERVAL_MS,
   sendAgentInstanceMessage,
   switchAgentInstanceLlmPolicy,
   type AgentRuntimeInstance,
+  type HeartbeatResult,
 } from "@/features/chat/api/agentRuntimeApi"
 import { listCommunicationMessages } from "@/features/chat/api/communicationApi"
 import type { AgentEvent } from "@/features/chat/model/agentEvents"
@@ -32,6 +31,7 @@ import {
   isClaimedByOther,
   releaseScene,
   subscribeOccupiedKeys,
+  verifyClaimAlive,
 } from "@/features/chat/sceneClaimRegistry"
 import { listLlmExecutionPolicies, type LlmExecutionPolicy } from "@/features/settings/settingsApi"
 import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
@@ -70,8 +70,10 @@ export function ChatPage() {
   const autoLoadedWorkspacePathRef = useRef<string | null>(null)
   // 心跳定时器：sceneId → intervalId。attach 成功后启动，close tab / workspace 切换时清除。
   const heartbeatIntervalsRef = useRef<Map<string, ReturnType<typeof setInterval>>>(new Map())
-  // 记录每个打开 scene 的 workspacePath，用于 detach 请求。
+  // 记录每个打开 scene 的 workspacePath，用于 re-attach 请求。
   const sceneWorkspaceRef = useRef<Map<string, string>>(new Map())
+  // 防止同一 scene 并发 re-attach（heartbeat 404 可能连续触发多次）。
+  const isReattachingRef = useRef<Set<string>>(new Set())
   // chatStore actions (per-scene)
   const openSceneInChatStore = useChatStore((state) => state.openScene)
   const closeSceneInChatStore = useChatStore((state) => state.closeScene)
@@ -132,16 +134,12 @@ export function ChatPage() {
         max_entries_per_directory: 80,
       }),
     onSuccess: (data) => {
-      // workspace 切换 → 关闭所有场景 SSE，清空 chat 各 Tab，由后续 effect 触发 open-or-create-project。
+      // workspace 切换 → 关闭所有场景 SSE + 停止心跳，清空 chat 各 Tab。
+      // 不主动 detach：后端 session 过期后会自动清理（can_expire 等待 running agent 完成）。
       closeAllEventClients(eventClientsRef)
       stopAllHeartbeats()
-      // workspace 切换时 detach 所有已打开 scene。
-      for (const [sceneId, wsPath] of sceneWorkspaceRef.current.entries()) {
-        detachScene(sceneId, { workspace_path: wsPath }).catch((err) =>
-          console.warn("[chat] detach scene on workspace switch failed:", err),
-        )
-      }
       sceneWorkspaceRef.current.clear()
+      isReattachingRef.current.clear()
       clearAllScenes()
       setWorkspace(data)
       setWorkspacePathInput(data.path)
@@ -257,14 +255,18 @@ export function ChatPage() {
   /** 只取消当前活动 Tab 的选中，跟后面场景选择页。Tab 在顶部仍保留。 */
   const switchScene = () => setActiveScene(null)
 
-  const handleSceneSelected = (scene: Scene, fallbackLlm: SceneFallbackLlm | null) => {
+  const handleSceneSelected = async (scene: Scene, fallbackLlm: SceneFallbackLlm | null) => {
     if (!currentWorkspacePath) return
-    // 选择时拦截：同浏览器其他 Tab 已驱动该 scene 时直接拒绝，不 open Tab、不 attach、不建 SSE。
     const claimKey = `${currentWorkspacePath}::${scene.scene_id}`
     const occupied = isClaimedByOther(claimKey)
     if (occupied.claimed) {
-      setSceneOccupiedError(`场景“${scene.name}”已在另一个标签页打开，请先关闭原标签页再继续。`)
-      return
+      // BroadcastChannel ping-pong 验证 owner 是否存活（500ms 超时）。
+      // 若 owner 无响应（crash / HMR 残留）→ 自动清理 → 继续打开。
+      const alive = await verifyClaimAlive(claimKey)
+      if (alive) {
+        setSceneOccupiedError(`场景"${scene.name}"已在另一个标签页打开，请先关闭原标签页再继续。`)
+        return
+      }
     }
     setSceneOccupiedError(null)
     openSceneInChatStore(scene.scene_id, scene.name)
@@ -278,14 +280,9 @@ export function ChatPage() {
   const handleCloseTab = (sceneId: string) => {
     closeEventClient(eventClientsRef, sceneId)
     stopHeartbeat(sceneId)
-    // 主动 detach：通知后端移除 session + 取消非终态 task/instances。
-    const wsPath = sceneWorkspaceRef.current.get(sceneId)
-    if (wsPath) {
-      detachScene(sceneId, { workspace_path: wsPath }).catch((err) =>
-        console.warn("[chat] detach scene on close tab failed:", err),
-      )
-      sceneWorkspaceRef.current.delete(sceneId)
-    }
+    // 不主动 detach：后端 session 过期后自动清理（can_expire 等待 running agent 完成）。
+    sceneWorkspaceRef.current.delete(sceneId)
+    isReattachingRef.current.delete(sceneId)
     closeSceneInChatStore(sceneId)
   }
 
@@ -311,19 +308,36 @@ export function ChatPage() {
     workspaceMutation.mutate(path)
   }
 
+  /** heartbeat 404 时自动 re-attach（带防并发 guard）。 */
+  const handleHeartbeatExpired = useCallback((sceneId: string) => {
+    if (isReattachingRef.current.has(sceneId)) return
+    const wsPath = sceneWorkspaceRef.current.get(sceneId)
+    if (!wsPath) return
+    isReattachingRef.current.add(sceneId)
+    stopHeartbeat(sceneId)
+    console.info("[chat] heartbeat 404 → re-attach scene:", sceneId)
+    attachSceneMutation.mutate(
+      { sceneId, workspacePath: wsPath, fallbackLlm: null },
+      {
+        onSettled: () => isReattachingRef.current.delete(sceneId),
+      },
+    )
+  }, [])
+
   const startHeartbeat = useCallback((sceneId: string) => {
     stopHeartbeat(sceneId)
-    const intervalId = setInterval(() => {
-      sceneHeartbeat(sceneId).catch((err) =>
-        console.warn("[chat] scene heartbeat failed:", sceneId, err),
-      )
+    isReattachingRef.current.delete(sceneId)
+    const intervalId = setInterval(async () => {
+      const result: HeartbeatResult = await sceneHeartbeat(sceneId)
+      if (result === "expired") {
+        handleHeartbeatExpired(sceneId)
+      }
     }, SCENE_HEARTBEAT_INTERVAL_MS)
     heartbeatIntervalsRef.current.set(sceneId, intervalId)
-    // 记录 workspace path 以便后续 detach 使用。
     if (currentWorkspacePath) {
       sceneWorkspaceRef.current.set(sceneId, currentWorkspacePath)
     }
-  }, [currentWorkspacePath])
+  }, [currentWorkspacePath, handleHeartbeatExpired])
 
   const stopHeartbeat = (sceneId: string) => {
     const existing = heartbeatIntervalsRef.current.get(sceneId)
@@ -376,16 +390,20 @@ export function ChatPage() {
   // 订阅占用集合变化（storage 事件 + 2s poll），驱动 SceneSelector 实时置灰。
   useEffect(() => subscribeOccupiedKeys(setOccupiedClaimKeys), [])
 
-  // beforeunload：页面卸载时用 sendBeacon 可靠发送 detach（不阻塞页面关闭）。
+  // visibilitychange：Tab 切回前台时立即补发心跳，及早检测 session 是否过期。
+  // 浏览器对后台 Tab 的 setInterval 可能从 30s 节流到 ~1 次/分钟，切回时需要立即探活。
   useEffect(() => {
-    const handleBeforeUnload = () => {
-      for (const [sceneId, wsPath] of sceneWorkspaceRef.current.entries()) {
-        detachSceneBeacon(sceneId, wsPath)
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return
+      for (const sceneId of heartbeatIntervalsRef.current.keys()) {
+        sceneHeartbeat(sceneId).then((result) => {
+          if (result === "expired") handleHeartbeatExpired(sceneId)
+        })
       }
     }
-    window.addEventListener("beforeunload", handleBeforeUnload)
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload)
-  }, [])
+    document.addEventListener("visibilitychange", handleVisibilityChange)
+    return () => document.removeEventListener("visibilitychange", handleVisibilityChange)
+  }, [handleHeartbeatExpired])
 
   useEffect(() => () => {
     closeAllEventClients(eventClientsRef)
