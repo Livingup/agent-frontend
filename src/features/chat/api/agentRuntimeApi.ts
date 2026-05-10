@@ -107,6 +107,53 @@ export function attachScene(sceneId: string, body: AttachSceneRequest) {
   })
 }
 
+/** 后端 scene session 心跳超时秒数（与 DEFAULT_STALE_TIMEOUT_SECONDS 一致）。 */
+export const SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS = 30
+
+/** 前端心跳发送间隔：stale_timeout / 3。 */
+export const SCENE_HEARTBEAT_INTERVAL_MS = (SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS / 3) * 1000
+
+/**
+ * 发送 scene 心跳，维持后端 session 活跃状态。
+ * 返回 true 表示心跳成功；404 表示 session 不存在，前端应重新 attach。
+ */
+export async function sceneHeartbeat(sceneId: string): Promise<boolean> {
+  const response = await fetch(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/heartbeat`, {
+    method: "POST",
+  })
+  return response.ok
+}
+
+export type DetachSceneRequest = {
+  workspace_path: string
+}
+
+export type DetachSceneResponse = {
+  cancelled_task_count: number
+  cancelled_instance_count: number
+}
+
+/**
+ * 主动断开 scene：移除后端 session 注册 + 取消非终态 task/instances。
+ * 用于前端关闭 Tab 或 beforeunload 时调用。
+ */
+export function detachScene(sceneId: string, body: DetachSceneRequest) {
+  return requestJson<DetachSceneResponse>(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/detach`, {
+    method: "POST",
+    body,
+  })
+}
+
+/**
+ * 通过 sendBeacon 发送 detach 请求（用于 beforeunload，不保证响应）。
+ * sendBeacon 在页面卸载时仍能可靠发送请求。
+ */
+export function detachSceneBeacon(sceneId: string, workspacePath: string): boolean {
+  const url = `/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/detach`
+  const blob = new Blob([JSON.stringify({ workspace_path: workspacePath })], { type: "application/json" })
+  return navigator.sendBeacon(url, blob)
+}
+
 export function sendAgentInstanceMessage(instanceId: string, body: SendAgentInstanceMessageRequest) {
   return requestJson<AgentMessageSubmissionResponse>(`/api/agent-runtime/instances/${encodeURIComponent(instanceId)}/messages`, {
     method: "POST",

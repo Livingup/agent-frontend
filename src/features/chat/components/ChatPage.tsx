@@ -1,10 +1,14 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { FolderOpen, Loader2, Plus, RefreshCcw, X } from "lucide-react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import {
   attachScene,
   createAgentCommunicationClient,
+  detachScene,
+  detachSceneBeacon,
+  sceneHeartbeat,
+  SCENE_HEARTBEAT_INTERVAL_MS,
   sendAgentInstanceMessage,
   switchAgentInstanceLlmPolicy,
   type AgentRuntimeInstance,
@@ -64,6 +68,10 @@ export function ChatPage() {
   const [workspace, setWorkspace] = useState<WorkspaceTreeResponse | null>(null)
   const eventClientsRef = useRef<Map<string, SseClient<AgentEvent>>>(new Map())
   const autoLoadedWorkspacePathRef = useRef<string | null>(null)
+  // 心跳定时器：sceneId → intervalId。attach 成功后启动，close tab / workspace 切换时清除。
+  const heartbeatIntervalsRef = useRef<Map<string, ReturnType<typeof setInterval>>>(new Map())
+  // 记录每个打开 scene 的 workspacePath，用于 detach 请求。
+  const sceneWorkspaceRef = useRef<Map<string, string>>(new Map())
   // chatStore actions (per-scene)
   const openSceneInChatStore = useChatStore((state) => state.openScene)
   const closeSceneInChatStore = useChatStore((state) => state.closeScene)
@@ -126,6 +134,14 @@ export function ChatPage() {
     onSuccess: (data) => {
       // workspace 切换 → 关闭所有场景 SSE，清空 chat 各 Tab，由后续 effect 触发 open-or-create-project。
       closeAllEventClients(eventClientsRef)
+      stopAllHeartbeats()
+      // workspace 切换时 detach 所有已打开 scene。
+      for (const [sceneId, wsPath] of sceneWorkspaceRef.current.entries()) {
+        detachScene(sceneId, { workspace_path: wsPath }).catch((err) =>
+          console.warn("[chat] detach scene on workspace switch failed:", err),
+        )
+      }
+      sceneWorkspaceRef.current.clear()
       clearAllScenes()
       setWorkspace(data)
       setWorkspacePathInput(data.path)
@@ -181,6 +197,8 @@ export function ChatPage() {
         useChatStore.getState().hydrateScene(sceneId, historyEvents)
       }
       connectEventStream(sceneId, response.event_stream_url)
+      // 启动心跳定时器，维持后端 scene session 活跃。
+      startHeartbeat(sceneId)
     },
   })
 
@@ -259,6 +277,15 @@ export function ChatPage() {
 
   const handleCloseTab = (sceneId: string) => {
     closeEventClient(eventClientsRef, sceneId)
+    stopHeartbeat(sceneId)
+    // 主动 detach：通知后端移除 session + 取消非终态 task/instances。
+    const wsPath = sceneWorkspaceRef.current.get(sceneId)
+    if (wsPath) {
+      detachScene(sceneId, { workspace_path: wsPath }).catch((err) =>
+        console.warn("[chat] detach scene on close tab failed:", err),
+      )
+      sceneWorkspaceRef.current.delete(sceneId)
+    }
     closeSceneInChatStore(sceneId)
   }
 
@@ -282,6 +309,35 @@ export function ChatPage() {
     if (!path) return
     autoLoadedWorkspacePathRef.current = path
     workspaceMutation.mutate(path)
+  }
+
+  const startHeartbeat = useCallback((sceneId: string) => {
+    stopHeartbeat(sceneId)
+    const intervalId = setInterval(() => {
+      sceneHeartbeat(sceneId).catch((err) =>
+        console.warn("[chat] scene heartbeat failed:", sceneId, err),
+      )
+    }, SCENE_HEARTBEAT_INTERVAL_MS)
+    heartbeatIntervalsRef.current.set(sceneId, intervalId)
+    // 记录 workspace path 以便后续 detach 使用。
+    if (currentWorkspacePath) {
+      sceneWorkspaceRef.current.set(sceneId, currentWorkspacePath)
+    }
+  }, [currentWorkspacePath])
+
+  const stopHeartbeat = (sceneId: string) => {
+    const existing = heartbeatIntervalsRef.current.get(sceneId)
+    if (existing) {
+      clearInterval(existing)
+      heartbeatIntervalsRef.current.delete(sceneId)
+    }
+  }
+
+  const stopAllHeartbeats = () => {
+    for (const intervalId of heartbeatIntervalsRef.current.values()) {
+      clearInterval(intervalId)
+    }
+    heartbeatIntervalsRef.current.clear()
   }
 
   const connectEventStream = (sceneId: string, eventStreamUrl: string) => {
@@ -320,7 +376,21 @@ export function ChatPage() {
   // 订阅占用集合变化（storage 事件 + 2s poll），驱动 SceneSelector 实时置灰。
   useEffect(() => subscribeOccupiedKeys(setOccupiedClaimKeys), [])
 
-  useEffect(() => () => closeAllEventClients(eventClientsRef), [])
+  // beforeunload：页面卸载时用 sendBeacon 可靠发送 detach（不阻塞页面关闭）。
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      for (const [sceneId, wsPath] of sceneWorkspaceRef.current.entries()) {
+        detachSceneBeacon(sceneId, wsPath)
+      }
+    }
+    window.addEventListener("beforeunload", handleBeforeUnload)
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload)
+  }, [])
+
+  useEffect(() => () => {
+    closeAllEventClients(eventClientsRef)
+    stopAllHeartbeats()
+  }, [])
 
   return (
     <div className="grid h-full min-h-0 grid-cols-[250px_minmax(0,1fr)_390px] bg-[#f5efe5]">
