@@ -66,8 +66,8 @@ export function buildTerminalPanes(sessions: TerminalSession[]): TerminalPane[] 
 /**
  * 将某个终端下的命令会话转换为可顺序写入 xterm 的片段。
  *
- * 这里不解析 ANSI，而是保留命令原始输出给 xterm 解释；只额外插入 Agent 命令头和完成状态，
- * 让用户能清楚区分“Agent 执行的命令”和“命令自身输出”。
+ * 这里不解析 ANSI，而是保留命令原始输出给 xterm 解释；只额外插入 Agent 执行命令的
+ * 真实终端 prompt 输入行和完成状态，让用户能清楚区分“Agent 执行的命令”和“命令自身输出”。
  */
 export function buildTerminalPlaybackChunks(pane: TerminalPane): TerminalPlaybackChunk[] {
   const chunks: TerminalPlaybackChunk[] = []
@@ -114,15 +114,33 @@ function normalizeTerminalNewlines(text: string): string {
 
 function formatAgentCommandBlock(session: TerminalSession): string {
   const prompt = terminalPrompt(session)
-  const lines = [
-    `${ANSI_CYAN}${ANSI_BOLD}╭─ Agent 执行命令 ─────────────────────────────────────────${ANSI_RESET}`,
-    `${ANSI_CYAN}│${ANSI_RESET} ${ANSI_BRIGHT_BLACK}terminal:${ANSI_RESET} ${session.terminalId ?? session.id}`,
-    `${ANSI_CYAN}│${ANSI_RESET} ${ANSI_BRIGHT_BLACK}cwd:${ANSI_RESET} ${session.cwd}`,
-    `${ANSI_CYAN}│${ANSI_RESET} ${ANSI_BRIGHT_BLACK}shell:${ANSI_RESET} ${session.shell}`,
-    `${ANSI_CYAN}│${ANSI_RESET} ${ANSI_YELLOW}${ANSI_BOLD}${prompt}${escapeControlCharacters(session.commandLine)}${ANSI_RESET}`,
-    `${ANSI_CYAN}${ANSI_BOLD}╰──────────────────────────────────────────────────────────${ANSI_RESET}`,
-  ]
-  return `\r\n${lines.join("\r\n")}\r\n`
+  return `${ANSI_CYAN}${ANSI_BOLD}${prompt}${ANSI_RESET}${highlightCommandLine(session.commandLine)}\r\n`
+}
+
+function highlightCommandLine(commandLine: string): string {
+  const safeCommandLine = escapeControlCharacters(commandLine)
+  const tokens = safeCommandLine.match(/\s+|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S+/g) ?? [safeCommandLine]
+  let commandTokenHighlighted = false
+
+  return tokens
+    .map((token) => {
+      if (!token) return ""
+      if (/^\s+$/.test(token)) return token
+      if (/^['\"]/.test(token)) return `${ANSI_CYAN}${token}${ANSI_RESET}`
+      if (/^\$[\w:]+/.test(token)) return `${ANSI_YELLOW}${token}${ANSI_RESET}`
+      if (/^-{1,2}[\w-]+/.test(token)) return `${ANSI_DIM}${token}${ANSI_RESET}`
+      if (!commandTokenHighlighted) {
+        commandTokenHighlighted = true
+        return `${ANSI_YELLOW}${ANSI_BOLD}${token}${ANSI_RESET}`
+      }
+      if (looksLikePath(token)) return `${ANSI_BRIGHT_WHITE}${token}${ANSI_RESET}`
+      return `${ANSI_BRIGHT_WHITE}${token}${ANSI_RESET}`
+    })
+    .join("")
+}
+
+function looksLikePath(token: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(token) || token.includes("/") || token.includes("\\\\") || token.startsWith(".")
 }
 
 function formatCommandCompletedBlock(session: TerminalSession): string {
