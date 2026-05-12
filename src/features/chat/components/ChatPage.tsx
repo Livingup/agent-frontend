@@ -83,6 +83,7 @@ export function ChatPage() {
   const setActiveScene = useChatStore((state) => state.setActiveScene)
   const setAgentInstance = useChatStore((state) => state.setAgentInstance)
   const setStreamId = useChatStore((state) => state.setStreamId)
+  const setComposerDraft = useChatStore((state) => state.setComposerDraft)
   const appendUserMessage = useChatStore((state) => state.appendUserMessage)
   const appendAssistantMessage = useChatStore((state) => state.appendAssistantMessage)
   const appendEvent = useChatStore((state) => state.appendEvent)
@@ -97,6 +98,7 @@ export function ChatPage() {
   const activities = activeSlice?.activities ?? EMPTY_ACTIVITIES
   const terminalSessions = activeSlice?.terminalSessions ?? EMPTY_TERMINAL_SESSIONS
   const pendingInteraction = activeSlice?.pendingInteraction ?? null
+  const composerDraft = activeSlice?.composerDraft ?? ""
   const runStatus = activeSlice?.runStatus ?? "created"
   const streamId = activeSlice?.streamId ?? null
   const lastTokenUsage = activeSlice?.lastTokenUsage ?? null
@@ -595,6 +597,8 @@ export function ChatPage() {
               <Composer
                 disabled={sendMessageMutation.isPending}
                 placeholder={`Send to ${agentInstance.agent_definition_id}, instance ${agentInstance.instance_id}`}
+                value={composerDraft}
+                onChange={(value) => setComposerDraft(activeSceneId!, value)}
                 onReset={resetChat}
                 onSubmit={submitUserMessage}
               />

@@ -1,24 +1,26 @@
 import { AtSign, Paperclip, RotateCcw, Send } from "lucide-react"
-import { useState } from "react"
 
 export function Composer({
   disabled,
   placeholder = "输入消息，或使用 / 触发指令",
+  value,
+  onChange,
   onReset,
   onSubmit,
 }: {
   disabled?: boolean
   placeholder?: string
+  value: string
+  onChange: (value: string) => void
   onReset: () => void
   onSubmit: (message: string) => void
 }) {
-  const [value, setValue] = useState("")
 
   const submit = () => {
     const text = value.trim()
     if (!text || disabled) return
     onSubmit(text)
-    setValue("")
+    onChange("")
   }
 
   return (
@@ -26,7 +28,7 @@ export function Composer({
       <div className="rounded-xl border border-stone-300 bg-white/80 p-3 shadow-sm">
         <textarea
           value={value}
-          onChange={(event) => setValue(event.target.value)}
+          onChange={(event) => onChange(event.target.value)}
           disabled={disabled}
           className="h-20 w-full resize-none bg-transparent px-1 text-sm leading-6 text-stone-900 outline-none placeholder:text-stone-400"
           placeholder={placeholder}

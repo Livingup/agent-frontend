@@ -26,6 +26,7 @@ export const AGENT_COMMUNICATION_EVENT_TYPES = [
   "terminal.session.started",
   "terminal.output.delta",
   "terminal.session.completed",
+  "frontend.debug.element.selected",
 ] as const
 
 export type AgentEventType = (typeof AGENT_COMMUNICATION_EVENT_TYPES)[number]
@@ -216,6 +217,41 @@ export type TerminalSessionCompletedPayload = {
   stdout_bytes: number
   stderr_bytes: number
   completed_at: string
+}
+
+export type FrontendDebugElementInfo = {
+  session_id?: string
+  page_url?: string
+  document_title?: string
+  selector?: string
+  xpath?: string
+  tag_name?: string
+  id?: string | null
+  class_name?: string | null
+  text?: string
+  outer_html?: string
+  attributes?: Record<string, string>
+  bounding_rect?: {
+    x?: number
+    y?: number
+    width?: number
+    height?: number
+    top?: number
+    left?: number
+    bottom?: number
+    right?: number
+  }
+  viewport?: { width?: number; height?: number }
+  [key: string]: unknown
+}
+
+export type FrontendDebugElementSelectedPayload = {
+  session_id: string
+  session_name?: string | null
+  target_url: string
+  debug_url: string
+  selected_at: string
+  element: FrontendDebugElementInfo
 }
 
 export function isEvent<TPayload>(event: AgentEvent, type: AgentEventType): event is AgentEvent<TPayload> {

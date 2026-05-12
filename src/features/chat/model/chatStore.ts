@@ -5,6 +5,7 @@ import type { AgentRuntimeInstance } from "@/features/chat/api/agentRuntimeApi"
 import type {
   AgentEvent,
   AskUserRequestedPayload,
+  FrontendDebugElementSelectedPayload,
   LifecycleFrontendMessagePayload,
   LlmRequestCompletedPayload,
   LlmRequestFailedPayload,
@@ -62,6 +63,7 @@ export type SceneSlice = {
   activities: ToolActivity[]
   terminalSessions: TerminalSession[]
   pendingInteraction: PendingInteraction | null
+  composerDraft: string
   rawEvents: AgentEvent[]
   streamId: string | null
   lastSeq: number
@@ -81,6 +83,7 @@ export type ChatStore = {
   setAgentInstance: (sceneId: string, instance: AgentRuntimeInstance | null) => void
   setStreamId: (sceneId: string, streamId: string | null) => void
   setRootAgentInstanceId: (sceneId: string, rootAgentInstanceId: string | null) => void
+  setComposerDraft: (sceneId: string, draft: string) => void
   appendUserMessage: (sceneId: string, text: string, clientMessageId: string, interactionSelection?: InteractionSelection) => void
   appendAssistantMessage: (sceneId: string, text: string) => void
   appendEvent: (sceneId: string, event: AgentEvent) => void
@@ -101,6 +104,7 @@ function createEmptySceneSlice(sceneId: string, sceneName: string): SceneSlice {
     activities: [],
     terminalSessions: [],
     pendingInteraction: null,
+    composerDraft: "",
     rawEvents: [],
     streamId: null,
     lastSeq: 0,
@@ -167,6 +171,8 @@ export const useChatStore = create<ChatStore>((set) => ({
     set((state) => patchSlice(state, sceneId, (slice) => ({ ...slice, streamId }))),
   setRootAgentInstanceId: (sceneId, rootAgentInstanceId) =>
     set((state) => patchSlice(state, sceneId, (slice) => ({ ...slice, rootAgentInstanceId }))),
+  setComposerDraft: (sceneId, draft) =>
+    set((state) => patchSlice(state, sceneId, (slice) => ({ ...slice, composerDraft: draft }))),
   appendUserMessage: (sceneId, text, clientMessageId, interactionSelection) =>
     set((state) =>
       patchSlice(state, sceneId, (slice) => {
@@ -180,7 +186,7 @@ export const useChatStore = create<ChatStore>((set) => ({
           agentInstanceId: slice.rootAgentInstanceId ?? undefined,
         })
         if (!interactionSelection) {
-          return { ...appended, pendingInteraction: null }
+          return { ...appended, pendingInteraction: null, composerDraft: "" }
         }
         const markSelected = (message: ChatMessage): ChatMessage =>
           message.id === interactionSelection.interactionMessageId
@@ -195,6 +201,7 @@ export const useChatStore = create<ChatStore>((set) => ({
               : item,
           ),
           pendingInteraction: null,
+          composerDraft: "",
         }
       }),
     ),
@@ -498,6 +505,14 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
     }
   }
 
+  if (event.type === "frontend.debug.element.selected") {
+    const payload = event.payload as FrontendDebugElementSelectedPayload
+    return {
+      ...baseState,
+      composerDraft: formatFrontendDebugElementDraft(payload),
+    }
+  }
+
   return baseState
 }
 
@@ -505,6 +520,47 @@ function compactRawEvent(event: AgentEvent): AgentEvent {
   if (event.type !== "terminal.output.delta") return event
   const payload = event.payload as TerminalOutputDeltaPayload
   return { ...event, payload: { ...payload, chunk: "" } }
+}
+
+function formatFrontendDebugElementDraft(payload: FrontendDebugElementSelectedPayload): string {
+  const element = payload.element ?? {}
+  const rect = element.bounding_rect
+  const attributes = element.attributes ? JSON.stringify(element.attributes, null, 2) : "{}"
+  const outerHtml = element.outer_html?.trim() || ""
+  const text = element.text?.trim() || ""
+  const lines = [
+    "我选择了一个前端页面元素，请基于这个元素上下文继续分析或修改：",
+    "",
+    `- 调试会话：${payload.session_name || payload.session_id}`,
+    `- 目标页面：${payload.target_url}`,
+    `- 调试页面：${payload.debug_url}`,
+    `- 实际页面：${element.page_url || "未知"}`,
+    `- 文档标题：${element.document_title || "未知"}`,
+    `- 元素标签：${element.tag_name || "未知"}`,
+    `- CSS Selector：${element.selector || "未知"}`,
+    `- XPath：${element.xpath || "未知"}`,
+    `- 元素 ID：${element.id || "无"}`,
+    `- 元素 class：${element.class_name || "无"}`,
+    rect
+      ? `- 元素位置：x=${rect.x ?? "?"}, y=${rect.y ?? "?"}, width=${rect.width ?? "?"}, height=${rect.height ?? "?"}`
+      : "- 元素位置：未知",
+    "",
+    "元素文本：",
+    "```text",
+    text || "<empty>",
+    "```",
+    "",
+    "元素属性：",
+    "```json",
+    attributes,
+    "```",
+    "",
+    "元素 HTML：",
+    "```html",
+    outerHtml || "<empty>",
+    "```",
+  ]
+  return lines.join("\n")
 }
 
 function compactTerminalSessions(sessions: TerminalSession[]): TerminalSession[] {
