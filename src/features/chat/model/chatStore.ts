@@ -22,7 +22,8 @@ import type {
 } from "@/features/chat/model/agentEvents"
 import type { ChatMessage, ExecutionBlock, ExecutionIteration, InteractionSelection, PendingInteraction, TerminalSession, TimelineItem, ToolActivity } from "@/features/chat/model/chatTypes"
 
-const MAX_TERMINAL_VISIBLE_LINES = 1000
+/** 每个 Agent 终端在前端最多保留和显示的输出行数，超出后丢弃最早历史。 */
+const MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL = 1000
 
 export type TokenUsageTotals = {
   input_tokens: number
@@ -564,39 +565,55 @@ function formatFrontendDebugElementDraft(payload: FrontendDebugElementSelectedPa
 }
 
 function compactTerminalSessions(sessions: TerminalSession[]): TerminalSession[] {
-  let remainingLines = MAX_TERMINAL_VISIBLE_LINES
-  const keptSessions: TerminalSession[] = []
+  const sessionsByTerminal = new Map<string, TerminalSession[]>()
 
   for (const session of sessions) {
-    if (remainingLines <= 0) break
+    const terminalKey = terminalSessionKey(session)
+    const terminalSessions = sessionsByTerminal.get(terminalKey) ?? []
+    terminalSessions.push(session)
+    sessionsByTerminal.set(terminalKey, terminalSessions)
+  }
 
-    const outputLineCount = countOutputLines(session.output)
-    const commandLineCount = session.commandVisible === false ? 0 : 1
-    const sessionLineCount = commandLineCount + outputLineCount
+  const compactedBySessionId = new Map<string, TerminalSession>()
 
-    if (sessionLineCount <= remainingLines) {
-      keptSessions.push(session)
-      remainingLines -= sessionLineCount
-      continue
-    }
+  for (const terminalSessions of sessionsByTerminal.values()) {
+    let remainingLines = MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL
 
-    if (outputLineCount >= remainingLines) {
-      keptSessions.push({
+    for (const session of terminalSessions) {
+      if (remainingLines <= 0) break
+
+      const outputLineCount = countOutputLines(session.output)
+      const commandLineCount = session.commandVisible === false ? 0 : 1
+      const sessionLineCount = commandLineCount + outputLineCount
+
+      if (sessionLineCount <= remainingLines) {
+        compactedBySessionId.set(session.id, session)
+        remainingLines -= sessionLineCount
+        continue
+      }
+
+      if (outputLineCount >= remainingLines) {
+        compactedBySessionId.set(session.id, {
+          ...session,
+          commandVisible: false,
+          output: trimOutputToLineLimit(session.output, remainingLines),
+        })
+        break
+      }
+
+      compactedBySessionId.set(session.id, {
         ...session,
-        commandVisible: false,
-        output: trimOutputToLineLimit(session.output, remainingLines),
+        commandVisible: commandLineCount > 0 && remainingLines > outputLineCount,
       })
       break
     }
-
-    keptSessions.push({
-      ...session,
-      commandVisible: commandLineCount > 0 && remainingLines > outputLineCount,
-    })
-    break
   }
 
-  return keptSessions
+  return sessions.filter((session) => compactedBySessionId.has(session.id)).map((session) => compactedBySessionId.get(session.id) ?? session)
+}
+
+function terminalSessionKey(session: TerminalSession): string {
+  return session.terminalId ?? session.id
 }
 
 function countOutputLines(output: TerminalOutputDeltaPayload[]): number {
