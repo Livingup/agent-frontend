@@ -42,6 +42,8 @@ export type ToolActivity = {
 
 export type TerminalSession = {
   id: string
+  terminalId?: string
+  commandVisible?: boolean
   toolCallId: string
   commandLine: string
   cwd: string

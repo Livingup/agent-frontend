@@ -21,6 +21,8 @@ import type {
 } from "@/features/chat/model/agentEvents"
 import type { ChatMessage, ExecutionBlock, ExecutionIteration, InteractionSelection, PendingInteraction, TerminalSession, TimelineItem, ToolActivity } from "@/features/chat/model/chatTypes"
 
+const MAX_TERMINAL_VISIBLE_LINES = 1000
+
 export type TokenUsageTotals = {
   input_tokens: number
   output_tokens: number
@@ -257,7 +259,7 @@ export const useOpenedScenes = (): SceneSlice[] =>
 
 function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
   if (event.seq <= state.lastSeq) return state
-  const rawEvents = [...state.rawEvents, event].slice(-300)
+  const rawEvents = [...state.rawEvents, compactRawEvent(event)].slice(-300)
   const baseState = { ...state, rawEvents, lastSeq: event.seq, streamId: event.stream_id }
   const metadataAgentInstanceId = (event.metadata as Record<string, unknown>).agent_instance_id
   const eventAgentInstanceId =
@@ -455,6 +457,8 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
     const payload = event.payload as TerminalSessionStartedPayload
     const session: TerminalSession = {
       id: payload.terminal_session_id,
+      terminalId: payload.terminal_id,
+      commandVisible: true,
       toolCallId: payload.tool_call_id,
       commandLine: payload.command_line,
       cwd: payload.cwd,
@@ -463,17 +467,19 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
       output: [],
       agentInstanceId: eventAgentInstanceId,
     }
-    return { ...baseState, terminalSessions: [session, ...state.terminalSessions] }
+    return { ...baseState, terminalSessions: compactTerminalSessions([session, ...state.terminalSessions]) }
   }
 
   if (event.type === "terminal.output.delta") {
     const payload = event.payload as TerminalOutputDeltaPayload
     return {
       ...baseState,
-      terminalSessions: state.terminalSessions.map((session) =>
-        session.id === payload.terminal_session_id
-          ? { ...session, output: [...session.output, payload].slice(-2000) }
-          : session,
+      terminalSessions: compactTerminalSessions(
+        state.terminalSessions.map((session) =>
+          session.id === payload.terminal_session_id
+            ? { ...session, output: [...session.output, payload] }
+            : session,
+        ),
       ),
     }
   }
@@ -482,15 +488,98 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
     const payload = event.payload as TerminalSessionCompletedPayload
     return {
       ...baseState,
-      terminalSessions: state.terminalSessions.map((session) =>
-        session.id === payload.terminal_session_id
-          ? { ...session, status: payload.exit_code === 0 ? "completed" : "failed", exitCode: payload.exit_code }
-          : session,
+      terminalSessions: compactTerminalSessions(
+        state.terminalSessions.map((session) =>
+          session.id === payload.terminal_session_id
+            ? { ...session, status: payload.exit_code === 0 ? "completed" : "failed", exitCode: payload.exit_code }
+            : session,
+        ),
       ),
     }
   }
 
   return baseState
+}
+
+function compactRawEvent(event: AgentEvent): AgentEvent {
+  if (event.type !== "terminal.output.delta") return event
+  const payload = event.payload as TerminalOutputDeltaPayload
+  return { ...event, payload: { ...payload, chunk: "" } }
+}
+
+function compactTerminalSessions(sessions: TerminalSession[]): TerminalSession[] {
+  let remainingLines = MAX_TERMINAL_VISIBLE_LINES
+  const keptSessions: TerminalSession[] = []
+
+  for (const session of sessions) {
+    if (remainingLines <= 0) break
+
+    const outputLineCount = countOutputLines(session.output)
+    const commandLineCount = session.commandVisible === false ? 0 : 1
+    const sessionLineCount = commandLineCount + outputLineCount
+
+    if (sessionLineCount <= remainingLines) {
+      keptSessions.push(session)
+      remainingLines -= sessionLineCount
+      continue
+    }
+
+    if (outputLineCount >= remainingLines) {
+      keptSessions.push({
+        ...session,
+        commandVisible: false,
+        output: trimOutputToLineLimit(session.output, remainingLines),
+      })
+      break
+    }
+
+    keptSessions.push({
+      ...session,
+      commandVisible: commandLineCount > 0 && remainingLines > outputLineCount,
+    })
+    break
+  }
+
+  return keptSessions
+}
+
+function countOutputLines(output: TerminalOutputDeltaPayload[]): number {
+  if (output.length === 0) return 0
+  return 1 + output.reduce((total, chunk) => total + countLineBreaks(chunk.chunk), 0)
+}
+
+function countLineBreaks(text: string): number {
+  return text.match(/\r\n|\r|\n/g)?.length ?? 0
+}
+
+function trimOutputToLineLimit(output: TerminalOutputDeltaPayload[], maxLines: number): TerminalOutputDeltaPayload[] {
+  if (maxLines <= 0 || output.length === 0) return []
+  const outputLineCount = countOutputLines(output)
+  if (outputLineCount <= maxLines) return output
+
+  let linesToDrop = outputLineCount - maxLines
+  const trimmed: TerminalOutputDeltaPayload[] = []
+
+  for (const chunk of output) {
+    let text = chunk.chunk.replace(/\r\n/g, "\n").replace(/\r/g, "\n")
+    while (linesToDrop > 0 && text.length > 0) {
+      const nextLineBreak = text.indexOf("\n")
+      if (nextLineBreak < 0) {
+        text = ""
+        break
+      }
+      text = text.slice(nextLineBreak + 1)
+      linesToDrop -= 1
+    }
+    if (linesToDrop <= 0 && text.length > 0) {
+      trimmed.push({ ...chunk, chunk: text })
+    }
+  }
+
+  if (trimmed.length === 0 && maxLines > 0) {
+    return [{ ...output[output.length - 1], chunk: "" }]
+  }
+  return trimmed
 }
 
 function appendMessage(state: SceneSlice, message: ChatMessage): SceneSlice {

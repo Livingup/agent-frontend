@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { FolderOpen, Loader2, Plus, RefreshCcw, X } from "lucide-react"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
 
 import {
   attachScene,
@@ -54,6 +54,9 @@ const EMPTY_TOTALS: SceneSlice["tokenUsageTotals"] = {
   cache_creation_tokens: 0,
   rounds: 0,
 }
+const DEFAULT_CHAT_PANEL_PERCENT = 62
+const MIN_CHAT_PANEL_PERCENT = 25
+const MAX_CHAT_PANEL_PERCENT = 75
 
 export function ChatPage() {
   const currentWorkspace = useWorkspaceUiStore((state) => state.currentWorkspace)
@@ -99,6 +102,9 @@ export function ChatPage() {
   const lastTokenUsage = activeSlice?.lastTokenUsage ?? null
   const tokenUsageTotals = activeSlice?.tokenUsageTotals ?? EMPTY_TOTALS
   const contextWindowMax = activeSlice?.contextWindowMax ?? null
+  const splitContainerRef = useRef<HTMLDivElement | null>(null)
+  const splitDragCleanupRef = useRef<(() => void) | null>(null)
+  const [chatPanelPercent, setChatPanelPercent] = useState(DEFAULT_CHAT_PANEL_PERCENT)
 
   // 同浏览器多 Tab 重复打开同 scene 的拦截信息。仅在 SceneSelector 上点击被占用 scene 时设置。
   const [sceneOccupiedError, setSceneOccupiedError] = useState<string | null>(null)
@@ -369,6 +375,41 @@ export function ChatPage() {
     eventClientsRef.current.set(sceneId, client)
   }
 
+  const handleSplitDragStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const container = splitContainerRef.current
+    if (!container) return
+    event.preventDefault()
+    splitDragCleanupRef.current?.()
+
+    const previousCursor = document.body.style.cursor
+    const previousUserSelect = document.body.style.userSelect
+
+    const updatePercent = (clientX: number) => {
+      const rect = container.getBoundingClientRect()
+      if (rect.width <= 0) return
+      const nextPercent = ((clientX - rect.left) / rect.width) * 100
+      setChatPanelPercent(clamp(nextPercent, MIN_CHAT_PANEL_PERCENT, MAX_CHAT_PANEL_PERCENT))
+    }
+
+    const handlePointerMove = (moveEvent: PointerEvent) => updatePercent(moveEvent.clientX)
+    const cleanup = () => {
+      document.body.style.cursor = previousCursor
+      document.body.style.userSelect = previousUserSelect
+      window.removeEventListener("pointermove", handlePointerMove)
+      window.removeEventListener("pointerup", cleanup)
+      window.removeEventListener("pointercancel", cleanup)
+      splitDragCleanupRef.current = null
+    }
+
+    document.body.style.cursor = "col-resize"
+    document.body.style.userSelect = "none"
+    updatePercent(event.clientX)
+    window.addEventListener("pointermove", handlePointerMove)
+    window.addEventListener("pointerup", cleanup)
+    window.addEventListener("pointercancel", cleanup)
+    splitDragCleanupRef.current = cleanup
+  }, [])
+
   useEffect(() => {
     if (!currentWorkspace?.path) return
     setWorkspacePathInput(currentWorkspace.path)
@@ -408,10 +449,11 @@ export function ChatPage() {
   useEffect(() => () => {
     closeAllEventClients(eventClientsRef)
     stopAllHeartbeats()
+    splitDragCleanupRef.current?.()
   }, [])
 
   return (
-    <div className="grid h-full min-h-0 grid-cols-[250px_minmax(0,1fr)_390px] bg-[#f5efe5]">
+    <div className="grid h-full min-h-0 grid-cols-[250px_minmax(0,1fr)] bg-[#f5efe5]">
       <WorkspaceTree
         workspaceName={workspace?.name ?? currentWorkspace?.name ?? null}
         workspacePath={workspace?.path ?? currentWorkspace?.path ?? null}
@@ -422,7 +464,11 @@ export function ChatPage() {
         onSelectNode={(node) => setSelectedPath(node.path)}
       />
 
-      <section className="flex min-h-0 flex-col border-r border-stone-300/80 bg-[#f7f1e8] text-stone-950">
+      <div ref={splitContainerRef} className="flex min-h-0 min-w-0 overflow-hidden">
+      <section
+        className="flex min-h-0 min-w-0 shrink-0 flex-col border-r border-stone-300/80 bg-[#f7f1e8] text-stone-950"
+        style={{ flexBasis: `${chatPanelPercent}%` }}
+      >
         <header className="flex h-10 shrink-0 items-center justify-between border-b border-stone-300/70 px-5">
           <div className="flex min-w-0 items-center gap-2">
             <span className="truncate text-sm font-semibold">
@@ -557,7 +603,35 @@ export function ChatPage() {
         </div>
       </section>
 
-      <TerminalPanel sessions={terminalSessions} />
+        <div
+          role="separator"
+          aria-label="调整对话区和终端区宽度"
+          aria-orientation="vertical"
+          aria-valuemin={MIN_CHAT_PANEL_PERCENT}
+          aria-valuemax={MAX_CHAT_PANEL_PERCENT}
+          aria-valuenow={Math.round(chatPanelPercent)}
+          tabIndex={0}
+          title="拖动调整对话区和终端区宽度，双击恢复默认比例"
+          onDoubleClick={() => setChatPanelPercent(DEFAULT_CHAT_PANEL_PERCENT)}
+          onKeyDown={(event) => {
+            if (!["ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(event.key)) return
+            event.preventDefault()
+            if (event.key === "ArrowLeft") setChatPanelPercent((value) => clamp(value - 2, MIN_CHAT_PANEL_PERCENT, MAX_CHAT_PANEL_PERCENT))
+            if (event.key === "ArrowRight") setChatPanelPercent((value) => clamp(value + 2, MIN_CHAT_PANEL_PERCENT, MAX_CHAT_PANEL_PERCENT))
+            if (event.key === "Home") setChatPanelPercent(MIN_CHAT_PANEL_PERCENT)
+            if (event.key === "End") setChatPanelPercent(MAX_CHAT_PANEL_PERCENT)
+            if (event.key === "Enter") setChatPanelPercent(DEFAULT_CHAT_PANEL_PERCENT)
+          }}
+          onPointerDown={handleSplitDragStart}
+          className="group relative z-10 flex w-2 shrink-0 cursor-col-resize items-stretch justify-center bg-stone-300/70 transition-colors hover:bg-stone-400/80 focus:outline-none focus:ring-2 focus:ring-stone-500"
+        >
+          <div className="my-2 w-px rounded-full bg-stone-500/40 transition-colors group-hover:bg-stone-700/70" />
+        </div>
+
+        <div className="flex min-h-0 min-w-0 flex-1">
+          <TerminalPanel sessions={terminalSessions} />
+        </div>
+      </div>
     </div>
   )
 }
@@ -577,6 +651,10 @@ function closeAllEventClients(eventClientsRef: { current: Map<string, SseClient<
     client.close()
   }
   eventClientsRef.current.clear()
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value))
 }
 
 function SceneTabsBar({
@@ -791,30 +869,24 @@ function RuntimePolicySwitcher({
 }) {
   const allowedPolicies = useMemo(() => filterPoliciesForAgent(policies, agent), [agent, policies])
   return (
-    <div className="mb-3 flex shrink-0 items-center justify-between gap-3 rounded-lg border border-stone-300 bg-white/70 px-3 py-2 text-xs text-stone-600">
-      <div className="min-w-0">
-        <div className="font-medium text-stone-800">Runtime execution policy</div>
-        <div className="mt-0.5 truncate">
-          Current: {instance.llm_policy_group_id ?? "Direct provider/model"} · Provider {instance.llm_provider_id} · Binding {instance.llm_model_binding_id}
-        </div>
-        <div className="mt-0.5 text-[11px] text-stone-500">Policy group failover runs after the selected provider/model exhausts its API-key retry and rotation loop.</div>
-        {error ? <div className="mt-1 text-red-700">{error}</div> : null}
-      </div>
+    <div className="mb-2 flex h-9 shrink-0 items-center gap-2 rounded-lg border border-stone-300 bg-white/70 px-3 text-xs">
+      <div className="shrink-0 font-medium text-stone-800">LLM 策略</div>
       <select
         value={instance.llm_policy_group_id ?? ""}
         onChange={(event) => {
           if (event.target.value && event.target.value !== instance.llm_policy_group_id) onSwitch(event.target.value)
         }}
         disabled={isSwitching || allowedPolicies.length === 0}
-        className="w-64 shrink-0 rounded-md border border-stone-300 bg-white px-2 py-1.5 text-xs text-stone-900 outline-none focus:border-stone-500 disabled:opacity-60"
+        className="h-7 w-56 shrink-0 rounded-md border border-stone-300 bg-white px-2 text-xs text-stone-900 outline-none focus:border-stone-500 disabled:opacity-60"
       >
-        {!instance.llm_policy_group_id ? <option value="">Direct provider/model</option> : null}
+        {!instance.llm_policy_group_id ? <option value="">直接模型</option> : null}
         {allowedPolicies.map((policy) => (
           <option key={policy.policy_group_id} value={policy.policy_group_id}>
             {policy.name ?? policy.policy_group_id}
           </option>
         ))}
       </select>
+      {error ? <div className="min-w-0 truncate text-red-700">{error}</div> : null}
     </div>
   )
 }

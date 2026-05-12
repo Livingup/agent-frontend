@@ -189,6 +189,7 @@ export type AskUserRequestedPayload = {
 
 export type TerminalSessionStartedPayload = {
   terminal_session_id: string
+  terminal_id?: string
   tool_call_id: string
   command_line: string
   cwd: string
@@ -198,6 +199,7 @@ export type TerminalSessionStartedPayload = {
 
 export type TerminalOutputDeltaPayload = {
   terminal_session_id: string
+  terminal_id?: string
   tool_call_id: string
   stream: "stdout" | "stderr"
   chunk: string
@@ -207,6 +209,7 @@ export type TerminalOutputDeltaPayload = {
 
 export type TerminalSessionCompletedPayload = {
   terminal_session_id: string
+  terminal_id?: string
   tool_call_id: string
   exit_code: number | null
   duration_ms: number
