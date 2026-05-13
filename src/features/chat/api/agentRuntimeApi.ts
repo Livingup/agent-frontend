@@ -58,6 +58,7 @@ export type AgentMessageSubmissionResponse = {
   conversation_id: string | null
   communication_stream_id: string
   event_stream_url: string
+  root_agent_instance?: AgentRuntimeInstance | null
 }
 
 export type SwitchAgentInstanceLlmPolicyRequest = {
@@ -76,7 +77,7 @@ export type AttachSceneRequest = {
 }
 
 export type AttachSceneResponse = {
-  // resumed | recreated | created
+  // resumed | created；recreated 仅为旧后端兼容值
   mode: string
   task: AgentRuntimeTask
   root_agent_instance: AgentRuntimeInstance
@@ -92,10 +93,9 @@ export function createRootAgentInstance(body: CreateRootAgentInstanceRequest) {
 }
 
 /**
- * 进入 scene 的统一入口：自动恢复活跃 root instance / 重建终态 instance / 首次创建。
+ * 进入 scene 的统一入口：自动恢复已有 root instance 或首次创建 root instance。
  *
- * - mode=resumed：scene 下当前已有活跃 root instance，直接复用；
- * - mode=recreated：旧 instance 已终态，按 scene 绑定 + 上一条 instance LLM 重建；
+ * - mode=resumed：scene 下已有长期 root instance，直接复用或由后端恢复为待命态；
  * - mode=created：scene 下首次创建 root instance（需要 fallback LLM）。
  *
  * body 中的 LLM 字段仅在 mode=created 时实际生效。

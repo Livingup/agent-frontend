@@ -222,6 +222,9 @@ export function ChatPage() {
         },
       }),
     onSuccess: (data, variables) => {
+      if (data.root_agent_instance) {
+        setAgentInstance(variables.sceneId, data.root_agent_instance)
+      }
       setStreamId(variables.sceneId, data.communication_stream_id)
       connectEventStream(variables.sceneId, data.event_stream_url)
     },

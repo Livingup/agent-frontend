@@ -164,6 +164,7 @@ export const useChatStore = create<ChatStore>((set) => ({
     set((state) =>
       patchSlice(state, sceneId, (slice) => ({
         ...slice,
+        taskId: instance?.task_id ?? slice.taskId,
         agentInstance: instance,
         rootAgentInstanceId: instance?.instance_id ?? null,
       })),
