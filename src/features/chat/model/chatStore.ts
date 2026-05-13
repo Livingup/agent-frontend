@@ -20,7 +20,7 @@ import type {
   ToolCallStartedPayload,
   UserMessageAcceptedPayload,
 } from "@/features/chat/model/agentEvents"
-import type { ChatMessage, ExecutionBlock, ExecutionIteration, InteractionSelection, PendingInteraction, TerminalSession, TimelineItem, ToolActivity } from "@/features/chat/model/chatTypes"
+import type { ChatMessage, ExecutionBlock, ExecutionIteration, InteractionSelection, PendingInteraction, QueuedUserMessage, TerminalSession, TimelineItem, ToolActivity } from "@/features/chat/model/chatTypes"
 
 /** 每个 Agent 终端在前端最多保留和显示的输出行数，超出后丢弃最早历史。 */
 const MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL = 1000
@@ -61,6 +61,7 @@ export type SceneSlice = {
   rootAgentInstanceId: string | null
   timeline: TimelineItem[]
   messages: ChatMessage[]
+  queuedUserMessages: QueuedUserMessage[]
   activities: ToolActivity[]
   terminalSessions: TerminalSession[]
   pendingInteraction: PendingInteraction | null
@@ -86,6 +87,8 @@ export type ChatStore = {
   setRootAgentInstanceId: (sceneId: string, rootAgentInstanceId: string | null) => void
   setComposerDraft: (sceneId: string, draft: string) => void
   appendUserMessage: (sceneId: string, text: string, clientMessageId: string, interactionSelection?: InteractionSelection) => void
+  enqueueUserMessage: (sceneId: string, message: QueuedUserMessage, interactionSelection?: InteractionSelection) => void
+  markQueuedUserMessageFailed: (sceneId: string, clientMessageId: string, errorMessage: string) => void
   appendAssistantMessage: (sceneId: string, text: string) => void
   appendEvent: (sceneId: string, event: AgentEvent) => void
   hydrateScene: (sceneId: string, events: AgentEvent[]) => void
@@ -102,6 +105,7 @@ function createEmptySceneSlice(sceneId: string, sceneName: string): SceneSlice {
     rootAgentInstanceId: null,
     timeline: [],
     messages: [],
+    queuedUserMessages: [],
     activities: [],
     terminalSessions: [],
     pendingInteraction: null,
@@ -178,6 +182,9 @@ export const useChatStore = create<ChatStore>((set) => ({
   appendUserMessage: (sceneId, text, clientMessageId, interactionSelection) =>
     set((state) =>
       patchSlice(state, sceneId, (slice) => {
+        if (slice.messages.some((message) => message.clientMessageId === clientMessageId)) {
+          return finalizeUserSubmission(slice, interactionSelection)
+        }
         const appended = appendMessage(slice, {
           id: `user-${clientMessageId}`,
           role: "user",
@@ -187,25 +194,37 @@ export const useChatStore = create<ChatStore>((set) => ({
           clientMessageId,
           agentInstanceId: slice.rootAgentInstanceId ?? undefined,
         })
-        if (!interactionSelection) {
-          return { ...appended, pendingInteraction: null, composerDraft: "" }
-        }
-        const markSelected = (message: ChatMessage): ChatMessage =>
-          message.id === interactionSelection.interactionMessageId
-            ? { ...message, selectedOptionId: interactionSelection.optionId }
-            : message
-        return {
-          ...appended,
-          messages: appended.messages.map(markSelected),
-          timeline: appended.timeline.map((item) =>
-            item.kind === "message"
-              ? { ...item, message: markSelected(item.message) }
-              : item,
-          ),
-          pendingInteraction: null,
-          composerDraft: "",
-        }
+        return finalizeUserSubmission(appended, interactionSelection)
       }),
+    ),
+  enqueueUserMessage: (sceneId, message, interactionSelection) =>
+    set((state) =>
+      patchSlice(state, sceneId, (slice) => {
+        const alreadyAccepted = slice.messages.some((existing) => existing.clientMessageId === message.clientMessageId)
+        if (alreadyAccepted) {
+          return finalizeUserSubmission(slice, interactionSelection)
+        }
+        const duplicated = slice.queuedUserMessages.some(
+          (queued) =>
+            queued.pendingMessageId === message.pendingMessageId ||
+            queued.clientMessageId === message.clientMessageId,
+        )
+        const queuedUserMessages = duplicated
+          ? slice.queuedUserMessages
+          : [...slice.queuedUserMessages, message]
+        return finalizeUserSubmission({ ...slice, queuedUserMessages }, interactionSelection)
+      }),
+    ),
+  markQueuedUserMessageFailed: (sceneId, clientMessageId, errorMessage) =>
+    set((state) =>
+      patchSlice(state, sceneId, (slice) => ({
+        ...slice,
+        queuedUserMessages: slice.queuedUserMessages.map((message) =>
+          message.clientMessageId === clientMessageId
+            ? { ...message, status: "failed", errorMessage }
+            : message,
+        ),
+      })),
     ),
   appendAssistantMessage: (sceneId, text) =>
     set((state) =>
@@ -664,6 +683,27 @@ function appendMessage(state: SceneSlice, message: ChatMessage): SceneSlice {
   }
 }
 
+function finalizeUserSubmission(state: SceneSlice, interactionSelection?: InteractionSelection): SceneSlice {
+  if (!interactionSelection) {
+    return { ...state, pendingInteraction: null, composerDraft: "" }
+  }
+  const markSelected = (message: ChatMessage): ChatMessage =>
+    message.id === interactionSelection.interactionMessageId
+      ? { ...message, selectedOptionId: interactionSelection.optionId }
+      : message
+  return {
+    ...state,
+    messages: state.messages.map(markSelected),
+    timeline: state.timeline.map((item) =>
+      item.kind === "message"
+        ? { ...item, message: markSelected(item.message) }
+        : item,
+    ),
+    pendingInteraction: null,
+    composerDraft: "",
+  }
+}
+
 function accumulateTokenUsage(totals: TokenUsageTotals, usage: TokenUsage): TokenUsageTotals {
   return {
     input_tokens: totals.input_tokens + (usage.input_tokens || 0),
@@ -677,7 +717,28 @@ function accumulateTokenUsage(totals: TokenUsageTotals, usage: TokenUsage): Toke
 }
 
 function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPayload, event: AgentEvent): SceneSlice {
+  const pendingMessageId = payload.pending_message_id ?? undefined
   const clientMessageId = payload.client_message_id ?? undefined
+  const queuedMessage = state.queuedUserMessages.find((message) =>
+    (pendingMessageId && message.pendingMessageId === pendingMessageId) ||
+    (clientMessageId && message.clientMessageId === clientMessageId),
+  )
+  if (queuedMessage) {
+    const withoutQueuedMessages = {
+      ...state,
+      queuedUserMessages: state.queuedUserMessages.filter((message) => message.id !== queuedMessage.id),
+    }
+    return appendMessage(withoutQueuedMessages, {
+      id: event.message_id,
+      role: "user",
+      createdAt: event.created_at,
+      status: "accepted",
+      content: { text: payload.text || queuedMessage.text, text_format: "markdown", channel: "web" },
+      clientMessageId: queuedMessage.clientMessageId,
+      backendMessageId: payload.user_message_id ?? null,
+      agentInstanceId: queuedMessage.agentInstanceId,
+    })
+  }
   let matched = false
   const messages = state.messages.map((message) => {
     if (clientMessageId && message.clientMessageId === clientMessageId) {

@@ -58,6 +58,9 @@ export type AgentMessageSubmissionResponse = {
   conversation_id: string | null
   communication_stream_id: string
   event_stream_url: string
+  pending_message_id: string
+  client_message_id?: string | null
+  queued_for_later: boolean
   root_agent_instance?: AgentRuntimeInstance | null
 }
 

@@ -14,7 +14,7 @@ import {
 } from "@/features/chat/api/agentRuntimeApi"
 import { listCommunicationMessages } from "@/features/chat/api/communicationApi"
 import type { AgentEvent } from "@/features/chat/model/agentEvents"
-import type { InteractionSelection } from "@/features/chat/model/chatTypes"
+import type { InteractionSelection, QueuedUserMessage } from "@/features/chat/model/chatTypes"
 import { loadWorkspaceTree, type WorkspaceTreeResponse } from "@/features/chat/api/workspacesApi"
 import { openOrCreateProject, type Scene } from "@/features/chat/api/sceneApi"
 import { Composer } from "@/features/chat/components/Composer"
@@ -43,6 +43,7 @@ const HYDRATE_EVENT_LIMIT = 50
 // 稳定引用的空集合：避免每次 selector 返回新数组造成 React re-render。
 const EMPTY_TIMELINE: SceneSlice["timeline"] = []
 const EMPTY_MESSAGES: SceneSlice["messages"] = []
+const EMPTY_QUEUED_USER_MESSAGES: SceneSlice["queuedUserMessages"] = []
 const EMPTY_ACTIVITIES: SceneSlice["activities"] = []
 const EMPTY_TERMINAL_SESSIONS: SceneSlice["terminalSessions"] = []
 const EMPTY_TOTALS: SceneSlice["tokenUsageTotals"] = {
@@ -85,6 +86,8 @@ export function ChatPage() {
   const setStreamId = useChatStore((state) => state.setStreamId)
   const setComposerDraft = useChatStore((state) => state.setComposerDraft)
   const appendUserMessage = useChatStore((state) => state.appendUserMessage)
+  const enqueueUserMessage = useChatStore((state) => state.enqueueUserMessage)
+  const markQueuedUserMessageFailed = useChatStore((state) => state.markQueuedUserMessageFailed)
   const appendAssistantMessage = useChatStore((state) => state.appendAssistantMessage)
   const appendEvent = useChatStore((state) => state.appendEvent)
   const clearAllScenes = useChatStore((state) => state.clearAllScenes)
@@ -95,6 +98,7 @@ export function ChatPage() {
   const agentInstance = activeSlice?.agentInstance ?? null
   const timeline = activeSlice?.timeline ?? EMPTY_TIMELINE
   const messages = activeSlice?.messages ?? EMPTY_MESSAGES
+  const queuedUserMessages = activeSlice?.queuedUserMessages ?? EMPTY_QUEUED_USER_MESSAGES
   const activities = activeSlice?.activities ?? EMPTY_ACTIVITIES
   const terminalSessions = activeSlice?.terminalSessions ?? EMPTY_TERMINAL_SESSIONS
   const pendingInteraction = activeSlice?.pendingInteraction ?? null
@@ -210,7 +214,7 @@ export function ChatPage() {
   })
 
   const sendMessageMutation = useMutation({
-    mutationFn: (args: { sceneId: string; instanceId: string; streamId: string | null; message: string; clientMessageId: string }) =>
+    mutationFn: (args: { sceneId: string; instanceId: string; streamId: string | null; message: string; clientMessageId: string; interactionSelection?: InteractionSelection }) =>
       sendAgentInstanceMessage(args.instanceId, {
         user_message: args.message,
         client_message_id: args.clientMessageId,
@@ -227,11 +231,32 @@ export function ChatPage() {
       }
       setStreamId(variables.sceneId, data.communication_stream_id)
       connectEventStream(variables.sceneId, data.event_stream_url)
+      if (data.queued_for_later) {
+        const queuedMessage: QueuedUserMessage = {
+          id: data.pending_message_id,
+          pendingMessageId: data.pending_message_id,
+          clientMessageId: data.client_message_id ?? variables.clientMessageId,
+          text: variables.message,
+          createdAt: new Date().toISOString(),
+          status: "queued",
+          agentInstanceId: data.agent_instance_id,
+        }
+        enqueueUserMessage(variables.sceneId, queuedMessage, variables.interactionSelection)
+        return
+      }
+      appendUserMessage(
+        variables.sceneId,
+        variables.message,
+        data.client_message_id ?? variables.clientMessageId,
+        variables.interactionSelection,
+      )
     },
     onError: (error, variables) => {
+      const errorMessage = error instanceof Error ? error.message : "Send failed."
+      markQueuedUserMessageFailed(variables.sceneId, variables.clientMessageId, errorMessage)
       appendAssistantMessage(
         variables.sceneId,
-        error instanceof Error ? error.message : "Send failed.",
+        errorMessage,
       )
     },
   })
@@ -303,13 +328,13 @@ export function ChatPage() {
     if (!trimmed) return
     if (!activeSceneId || !agentInstance) return
     const clientMessageId = `client-msg-${crypto.randomUUID()}`
-    appendUserMessage(activeSceneId, trimmed, clientMessageId, interactionSelection)
     sendMessageMutation.mutate({
       sceneId: activeSceneId,
       instanceId: agentInstance.instance_id,
       streamId,
       message: trimmed,
       clientMessageId,
+      interactionSelection,
     })
   }
 
@@ -594,6 +619,7 @@ export function ChatPage() {
               />
               <MessageList
                 timeline={timeline}
+                queuedUserMessages={queuedUserMessages}
                 pendingInteraction={pendingInteraction}
                 onSubmitUserMessage={submitUserMessage}
                 submitDisabled={sendMessageMutation.isPending}

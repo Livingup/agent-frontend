@@ -65,10 +65,12 @@ export type FrontendMessage = {
 }
 
 export type UserMessageAcceptedPayload = {
+  pending_message_id?: string | null
   client_message_id?: string | null
   user_message_id?: string | null
   text: string
   part_count?: number
+  queued_received_at?: string | null
 }
 
 export type LlmRequestStartedPayload = {

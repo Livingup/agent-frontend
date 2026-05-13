@@ -24,6 +24,17 @@ export type ChatMessage = {
   agentInstanceId?: string
 }
 
+export type QueuedUserMessage = {
+  id: string
+  clientMessageId: string
+  pendingMessageId: string
+  text: string
+  createdAt: string
+  status: "queued" | "failed"
+  errorMessage?: string
+  agentInstanceId?: string
+}
+
 export type ToolActivity = {
   id: string
   toolCallId: string

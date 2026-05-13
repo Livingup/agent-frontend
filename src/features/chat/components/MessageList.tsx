@@ -1,22 +1,24 @@
 import { Virtuoso } from "react-virtuoso"
-import { CheckCircle2, Circle, Loader2, XCircle } from "lucide-react"
+import { CheckCircle2, Circle, Clock3, Loader2, XCircle } from "lucide-react"
 
 import { MarkdownContent } from "@/features/chat/components/MarkdownContent"
-import type { ChatMessage, ExecutionBlock, InteractionSelection, PendingInteraction, TimelineItem, ToolActivity } from "@/features/chat/model/chatTypes"
+import type { ChatMessage, ExecutionBlock, InteractionSelection, PendingInteraction, QueuedUserMessage, TimelineItem, ToolActivity } from "@/features/chat/model/chatTypes"
 
 export function MessageList({
   timeline,
+  queuedUserMessages,
   pendingInteraction,
   onSubmitUserMessage,
   submitDisabled,
 }: {
   timeline: TimelineItem[]
+  queuedUserMessages: QueuedUserMessage[]
   pendingInteraction: PendingInteraction | null
   onSubmitUserMessage: (text: string, interactionSelection?: InteractionSelection) => void
   submitDisabled: boolean
 }) {
   return (
-    <div className="min-h-0 flex-1 overflow-hidden">
+    <div className="relative min-h-0 flex-1 overflow-hidden">
       <Virtuoso
         data={timeline}
         followOutput="smooth"
@@ -40,7 +42,43 @@ export function MessageList({
           />
         )}
       />
+      <QueuedUserMessagePanel messages={queuedUserMessages} />
     </div>
+  )
+}
+
+function QueuedUserMessagePanel({ messages }: { messages: QueuedUserMessage[] }) {
+  if (messages.length === 0) return null
+  return (
+    <aside className="pointer-events-none absolute bottom-4 right-4 z-20 w-80 max-w-[calc(100%-2rem)] rounded-2xl border border-amber-200 bg-amber-50/95 p-3 shadow-xl backdrop-blur">
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-sm font-semibold text-amber-900">
+          <Clock3 size={15} className="text-amber-700" />
+          <span>待发送队列</span>
+        </div>
+        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
+          {messages.length} 条
+        </span>
+      </div>
+      <div className="space-y-2">
+        {messages.slice(-3).map((message) => (
+          <div key={message.id} className="rounded-xl border border-amber-200 bg-white/80 px-3 py-2">
+            <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-amber-700">
+              <span className="flex items-center gap-1">
+                {message.status === "queued" ? <Loader2 size={12} className="animate-spin" /> : <XCircle size={12} />}
+                {message.status === "queued" ? "等待 Agent 当前轮次结束后发送" : "发送失败"}
+              </span>
+              <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
+            </div>
+            <div className="line-clamp-2 text-sm text-stone-900">{message.text}</div>
+            {message.errorMessage ? <div className="mt-1 line-clamp-2 text-xs text-red-700">{message.errorMessage}</div> : null}
+          </div>
+        ))}
+        {messages.length > 3 ? (
+          <div className="text-center text-xs text-amber-700">还有 {messages.length - 3} 条待发送消息</div>
+        ) : null}
+      </div>
+    </aside>
   )
 }
 
