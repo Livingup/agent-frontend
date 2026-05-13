@@ -189,6 +189,7 @@ export function ChatPage() {
       try {
         historyEvents = await listCommunicationMessages(response.communication_stream_id, {
           limit: HYDRATE_EVENT_LIMIT,
+          latest: true,
         })
       } catch (error) {
         // 历史事件拉取失败不应阻塞 UI 打开；仅记录到控制台，用户仍可继续对话。

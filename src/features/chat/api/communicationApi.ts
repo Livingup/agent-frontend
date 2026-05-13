@@ -14,6 +14,8 @@ export type ListCommunicationMessagesQuery = {
   after_seq?: number
   // 单次最多返回多少条；后端默认 500，最大 5000。
   limit?: number
+  // 是否读取最新 N 条消息窗口；用于打开 scene 时恢复最近对话上下文。
+  latest?: boolean
 }
 
 /**
@@ -28,6 +30,9 @@ export function listCommunicationMessages(streamId: string, query: ListCommunica
   }
   if (typeof query.limit === "number") {
     search.set("limit", String(query.limit))
+  }
+  if (typeof query.latest === "boolean") {
+    search.set("latest", String(query.latest))
   }
   const queryString = search.toString()
   const url = `/api/communication/streams/${encodeURIComponent(streamId)}/messages${
