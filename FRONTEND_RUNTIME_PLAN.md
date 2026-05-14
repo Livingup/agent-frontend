@@ -376,9 +376,15 @@ EventHub should remain a realtime channel, not the only source of historical tru
 
 ## Immediate execution priority
 
-1. Save plan and baseline current frontend structure.
-2. Add lifecycle-aware foreground/background foundation.
-3. Reduce high-frequency terminal output pressure.
-4. Split rendering subscriptions and selectors.
-5. Add ChatBubble persistence queue.
-6. Start Electron POC once core frontend runtime model is clear enough to validate inside a shell.
+1. Save plan and baseline current frontend structure. ✅
+2. Add lifecycle-aware foreground/background foundation. ✅
+3. Reduce high-frequency terminal output pressure. ✅
+4. Split rendering subscriptions and selectors. ✅
+5. Add ChatBubble persistence queue. ✅
+6. Start Electron POC once core frontend runtime model is clear enough to validate inside a shell. ✅
+
+## Electron POC status
+
+- `npm run electron:dev` starts Vite on `127.0.0.1:5173`, waits until the renderer responds, then opens Electron.
+- `npm run electron:start` builds the renderer and opens Electron against the local `dist/` bundle through the `app://renderer/` protocol.
+- The POC disables renderer background throttling for the BrowserWindow so foreground/background runtime behavior can be validated inside a desktop shell.
