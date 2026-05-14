@@ -78,6 +78,7 @@ export function ChatPage() {
   const sceneWorkspaceRef = useRef<Map<string, string>>(new Map())
   // 防止同一 scene 并发 re-attach（heartbeat 404 可能连续触发多次）。
   const isReattachingRef = useRef<Set<string>>(new Set())
+  const isResyncingChatBubblesRef = useRef<Set<string>>(new Set())
   // communication 事件日志只作为 SSE 续传游标使用，不再作为历史气泡列表数据源。
   const communicationSeqCursorRef = useRef<Map<string, number>>(new Map())
   // chatStore actions (per-scene)
@@ -156,6 +157,7 @@ export function ChatPage() {
       stopAllHeartbeats()
       sceneWorkspaceRef.current.clear()
       isReattachingRef.current.clear()
+      isResyncingChatBubblesRef.current.clear()
       communicationSeqCursorRef.current.clear()
       clearAllScenes()
       setWorkspace(data)
@@ -341,6 +343,7 @@ export function ChatPage() {
     // 不主动 detach：后端 session 过期后自动清理（can_expire 等待 running agent 完成）。
     sceneWorkspaceRef.current.delete(sceneId)
     isReattachingRef.current.delete(sceneId)
+    isResyncingChatBubblesRef.current.delete(sceneId)
     communicationSeqCursorRef.current.delete(sceneId)
     closeSceneInChatStore(sceneId)
   }
@@ -419,12 +422,14 @@ export function ChatPage() {
     const client = createAgentCommunicationClient(
       eventStreamUrl,
       (event) => {
-        communicationSeqCursorRef.current.set(sceneId, Math.max(
-          communicationSeqCursorRef.current.get(sceneId) ?? 0,
-          event.seq,
-        ))
+        const previousSeq = communicationSeqCursorRef.current.get(sceneId) ?? 0
+        const hasSeqGap = previousSeq > 0 && event.seq > previousSeq + 1
+        communicationSeqCursorRef.current.set(sceneId, Math.max(previousSeq, event.seq))
         appendEvent(sceneId, event)
-        persistChatBubbleFromEvent(sceneId, event)
+        const persistPromise = persistChatBubbleFromEvent(sceneId, event)
+        if (hasSeqGap) {
+          persistPromise.finally(() => resyncChatBubbles(sceneId))
+        }
       },
       {
         // 重连前从 communication 事件日志游标读取 after_seq；历史气泡恢复不再通过 event replay 完成。
@@ -435,7 +440,20 @@ export function ChatPage() {
     eventClientsRef.current.set(sceneId, client)
   }
 
-  const persistChatBubbleFromEvent = (sceneId: string, event: AgentEvent) => {
+  const resyncChatBubbles = async (sceneId: string) => {
+    if (isResyncingChatBubblesRef.current.has(sceneId)) return
+    isResyncingChatBubblesRef.current.add(sceneId)
+    try {
+      const chatBubbles = await listSceneChatBubbles(sceneId, { limit: 100 })
+      hydrateSceneFromBubbles(sceneId, chatBubbles.messages)
+    } catch (error) {
+      console.warn("[chat] resync chat bubbles failed:", error)
+    } finally {
+      isResyncingChatBubblesRef.current.delete(sceneId)
+    }
+  }
+
+  const persistChatBubbleFromEvent = (sceneId: string, event: AgentEvent): Promise<void> => {
     const metadata = event.metadata ?? {}
     const agentInstanceId = typeof metadata.agent_instance_id === "string"
       ? metadata.agent_instance_id
@@ -445,7 +463,7 @@ export function ChatPage() {
 
     if (event.type === "user.message.accepted") {
       const payload = event.payload as UserMessageAcceptedPayload
-      createSceneChatBubble(sceneId, {
+      return createSceneChatBubble(sceneId, {
         bubble_id: event.message_id,
         agent_instance_id: agentInstanceId,
         task_id: taskId,
@@ -459,13 +477,12 @@ export function ChatPage() {
         backend_message_id: payload.user_message_id ?? null,
         pending_message_id: payload.pending_message_id ?? null,
         metadata: { communication_message_id: event.message_id, communication_seq: event.seq },
-      }).catch((error) => console.warn("[chat] persist accepted user bubble failed:", error))
-      return
+      }).then(() => undefined).catch((error) => console.warn("[chat] persist accepted user bubble failed:", error))
     }
 
     if (event.type === "agent.lifecycle.message") {
       const payload = event.payload as LifecycleFrontendMessagePayload
-      createSceneChatBubble(sceneId, {
+      return createSceneChatBubble(sceneId, {
         bubble_id: event.message_id,
         agent_instance_id: agentInstanceId,
         task_id: taskId,
@@ -483,13 +500,12 @@ export function ChatPage() {
           lifecycle_action: payload.lifecycle_action ?? null,
           loop_decision: payload.loop_control.decision,
         },
-      }).catch((error) => console.warn("[chat] persist lifecycle bubble failed:", error))
-      return
+      }).then(() => undefined).catch((error) => console.warn("[chat] persist lifecycle bubble failed:", error))
     }
 
     if (event.type === "agent.interaction.requested") {
       const payload = event.payload as AskUserRequestedPayload
-      createSceneChatBubble(sceneId, {
+      return createSceneChatBubble(sceneId, {
         bubble_id: event.message_id,
         agent_instance_id: agentInstanceId,
         task_id: taskId,
@@ -507,8 +523,9 @@ export function ChatPage() {
           interaction_id: payload.interaction_id,
           allow_free_text: payload.allow_free_text,
         },
-      }).catch((error) => console.warn("[chat] persist interaction bubble failed:", error))
+      }).then(() => undefined).catch((error) => console.warn("[chat] persist interaction bubble failed:", error))
     }
+    return Promise.resolve()
   }
 
   const handleSplitDragStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
@@ -585,6 +602,7 @@ export function ChatPage() {
   useEffect(() => () => {
     closeAllEventClients(eventClientsRef)
     stopAllHeartbeats()
+    isResyncingChatBubblesRef.current.clear()
     splitDragCleanupRef.current?.()
   }, [])
 
