@@ -10,6 +10,15 @@ type DebugWindow = Window & {
 
 type ToolbarState = "idle" | "selecting" | "copying"
 
+type ToolbarDragState = {
+  pointerId: number
+  startX: number
+  startY: number
+  startLeft: number
+  startTop: number
+  moved: boolean
+}
+
 type DebugElementInfo = {
   page_url: string
   document_title: string
@@ -47,6 +56,8 @@ type DebugElementSnapshot = {
 
 const DEBUG_UI_ATTRIBUTE = "data-spread-electron-debug-ui"
 const DEBUG_UI_SELECTOR = `[${DEBUG_UI_ATTRIBUTE}]`
+const TOOLBAR_DRAG_THRESHOLD_PX = 3
+const TOOLBAR_VIEWPORT_MARGIN_PX = 8
 
 export function installElectronFrontendDebugMode() {
   const debugWindow = window as DebugWindow
@@ -57,6 +68,8 @@ export function installElectronFrontendDebugMode() {
   let selecting = false
   let selectedElement: Element | null = null
   let lastHoveredElement: Element | null = null
+  let toolbarDragState: ToolbarDragState | null = null
+  let suppressNextToolbarClick = false
 
   const overlay = document.createElement("div")
   overlay.setAttribute(DEBUG_UI_ATTRIBUTE, "overlay")
@@ -90,6 +103,9 @@ export function installElectronFrontendDebugMode() {
     fontFamily: "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
     fontSize: "12px",
     color: "#0f172a",
+    cursor: "move",
+    userSelect: "none",
+    touchAction: "none",
   })
 
   const chooseButton = createButton("选择元素")
@@ -113,6 +129,43 @@ export function installElectronFrontendDebugMode() {
       startSelecting()
     }
   })
+
+  toolbar.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return
+    const rect = toolbar.getBoundingClientRect()
+    toolbarDragState = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startLeft: rect.left,
+      startTop: rect.top,
+      moved: false,
+    }
+    toolbar.setPointerCapture(event.pointerId)
+  })
+
+  toolbar.addEventListener("pointermove", (event) => {
+    if (!toolbarDragState || toolbarDragState.pointerId !== event.pointerId) return
+    const deltaX = event.clientX - toolbarDragState.startX
+    const deltaY = event.clientY - toolbarDragState.startY
+    if (!toolbarDragState.moved && Math.hypot(deltaX, deltaY) < TOOLBAR_DRAG_THRESHOLD_PX) return
+    toolbarDragState.moved = true
+    suppressNextToolbarClick = true
+    placeToolbar(
+      toolbar,
+      toolbarDragState.startLeft + deltaX,
+      toolbarDragState.startTop + deltaY,
+    )
+  })
+
+  toolbar.addEventListener("pointerup", finishToolbarDrag)
+  toolbar.addEventListener("pointercancel", finishToolbarDrag)
+  toolbar.addEventListener("click", (event) => {
+    if (!suppressNextToolbarClick) return
+    suppressNextToolbarClick = false
+    event.preventDefault()
+    event.stopPropagation()
+  }, true)
 
   function renderToolbarState(state: ToolbarState, message?: string) {
     const hasMessage = Boolean(message)
@@ -217,6 +270,14 @@ export function installElectronFrontendDebugMode() {
 
   function hideOverlay() {
     overlay.style.display = "none"
+  }
+
+  function finishToolbarDrag(event: PointerEvent) {
+    if (!toolbarDragState || toolbarDragState.pointerId !== event.pointerId) return
+    if (toolbar.hasPointerCapture(event.pointerId)) {
+      toolbar.releasePointerCapture(event.pointerId)
+    }
+    toolbarDragState = null
   }
 }
 
@@ -326,6 +387,20 @@ function createButton(text: string): HTMLButtonElement {
 function applyStyles<TElement extends HTMLElement>(element: TElement, styles: Partial<CSSStyleDeclaration>): TElement {
   Object.assign(element.style, styles)
   return element
+}
+
+function placeToolbar(toolbar: HTMLElement, left: number, top: number) {
+  const rect = toolbar.getBoundingClientRect()
+  const maxLeft = Math.max(TOOLBAR_VIEWPORT_MARGIN_PX, window.innerWidth - rect.width - TOOLBAR_VIEWPORT_MARGIN_PX)
+  const maxTop = Math.max(TOOLBAR_VIEWPORT_MARGIN_PX, window.innerHeight - rect.height - TOOLBAR_VIEWPORT_MARGIN_PX)
+  toolbar.style.left = `${clamp(left, TOOLBAR_VIEWPORT_MARGIN_PX, maxLeft)}px`
+  toolbar.style.top = `${clamp(top, TOOLBAR_VIEWPORT_MARGIN_PX, maxTop)}px`
+  toolbar.style.right = "auto"
+  toolbar.style.bottom = "auto"
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max)
 }
 
 function elementText(element: Element): string {
