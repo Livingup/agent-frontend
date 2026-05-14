@@ -52,6 +52,12 @@ function createMainWindow() {
     minHeight: 720,
     show: false,
     title: "Spread AI Agent Workspace",
+    titleBarStyle: "hidden",
+    titleBarOverlay: {
+      color: "#1a1c1e",
+      symbolColor: "#cbd5e1",
+      height: 36,
+    },
     autoHideMenuBar: true,
     backgroundColor: "#f5efe5",
     webPreferences: {

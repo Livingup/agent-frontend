@@ -34,6 +34,7 @@ export function AppShell() {
   const location = useLocation()
   const currentWorkspace = useWorkspaceUiStore((state) => state.currentWorkspace)
   const isChatRoute = location.pathname === "/chat" || location.pathname.startsWith("/chat/")
+  const isDesktopShell = typeof window !== "undefined" && "spreadDesktop" in window
   const activeMain = mainNavItems.find((item) => {
     if (item.children?.some((child) => location.pathname === child.to || location.pathname.startsWith(`${child.to}/`))) return true
     return location.pathname === item.to || location.pathname.startsWith(`${item.to}/`)
@@ -41,22 +42,56 @@ export function AppShell() {
 
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-[#101112] text-slate-100">
-      <header className="flex h-9 shrink-0 items-center border-b border-white/10 bg-[#1a1c1e] px-3 text-xs">
+      <header className={[
+        "flex h-9 shrink-0 items-center border-b border-white/10 bg-[#1a1c1e] text-xs",
+        isDesktopShell ? "electron-drag-region pl-2 pr-[140px]" : "px-3",
+      ].join(" ")}>
+        {isDesktopShell && (
+          <div className="electron-no-drag mr-2 flex shrink-0 items-center gap-1 border-r border-white/10 pr-2">
+            {mainNavItems.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.children?.[0]?.to ?? item.to}
+                className={[
+                  "inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] transition",
+                  activeMain?.to === item.to ? "bg-white/12 text-white" : "text-slate-400 hover:bg-white/8 hover:text-white",
+                ].join(" ")}
+                title={item.label}
+              >
+                <item.icon size={14} />
+                <span>{item.label}</span>
+              </NavLink>
+            ))}
+            <NavLink
+              to="/settings"
+              className={({ isActive }) =>
+                [
+                  "inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] transition",
+                  isActive ? "bg-white/12 text-white" : "text-slate-400 hover:bg-white/8 hover:text-white",
+                ].join(" ")
+              }
+              title="Settings"
+            >
+              <Settings size={14} />
+              <span>Settings</span>
+            </NavLink>
+          </div>
+        )}
         <div className="flex min-w-0 flex-1 items-center">
-          <NavLink to="/chat" className="inline-flex min-w-0 items-center gap-1.5 rounded px-2.5 py-1 text-slate-400 hover:bg-white/8 hover:text-white">
+          <NavLink to="/chat" className="electron-no-drag inline-flex min-w-0 items-center gap-1.5 rounded px-2.5 py-1 text-slate-400 hover:bg-white/8 hover:text-white">
             <FolderOpen size={13} />
             <span className="truncate">{currentWorkspace?.name ?? "No workspace selected"}</span>
             <ChevronDown size={11} />
           </NavLink>
         </div>
-        <NavLink to="/chat" className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-slate-400 hover:bg-white/8 hover:text-white">
+        <NavLink to="/chat" className="electron-no-drag inline-flex items-center gap-1 rounded px-2.5 py-1 text-slate-400 hover:bg-white/8 hover:text-white">
           <Plus size={13} />
           New chat
         </NavLink>
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <aside className="flex w-12 shrink-0 flex-col items-center border-r border-white/10 bg-[#141719] py-2">
+        {!isDesktopShell && <aside className="flex w-12 shrink-0 flex-col items-center border-r border-white/10 bg-[#141719] py-2">
           <nav className="flex flex-1 flex-col gap-1">
             {mainNavItems.map((item) => (
               <NavLink
@@ -86,7 +121,7 @@ export function AppShell() {
             <Settings size={18} />
             <span className="text-[9px] leading-none">Settings</span>
           </NavLink>
-        </aside>
+        </aside>}
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
           {activeMain?.children && (

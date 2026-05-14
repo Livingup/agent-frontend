@@ -38,6 +38,14 @@ select {
   font: inherit;
 }
 
+.electron-drag-region {
+  -webkit-app-region: drag;
+}
+
+.electron-no-drag {
+  -webkit-app-region: no-drag;
+}
+
 .prose-stream pre {
   overflow: auto;
   border-radius: 0.75rem;
