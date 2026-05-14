@@ -13,7 +13,9 @@ import {
   sendAgentInstanceMessage,
   switchAgentInstanceLlmPolicy,
   type AgentRuntimeInstance,
+  type CreateChatBubbleMessageRequest,
   type HeartbeatResult,
+  type PatchChatBubbleMessageRequest,
 } from "@/features/chat/api/agentRuntimeApi"
 import { listCommunicationMessages } from "@/features/chat/api/communicationApi"
 import type { AgentEvent, AskUserRequestedPayload, LifecycleFrontendMessagePayload, UserMessageAcceptedPayload } from "@/features/chat/model/agentEvents"
@@ -63,12 +65,22 @@ const MAX_CHAT_PANEL_PERCENT = 75
 const FOREGROUND_EVENT_FLUSH_DELAY_MS = 16
 const BACKGROUND_EVENT_FLUSH_DELAY_MS = 250
 const MAX_PENDING_EVENTS_BEFORE_FORCE_FLUSH = 200
+const CHAT_BUBBLE_PERSISTENCE_TIMEOUT_MS = 8_000
+const CHAT_BUBBLE_PERSISTENCE_MAX_RETRIES = 2
+const CHAT_BUBBLE_PERSISTENCE_RETRY_DELAY_MS = 500
 
 type SceneTabViewModel = {
   sceneId: string
   sceneName: string
   messageCount: number
   runStatus: string
+}
+
+type ChatBubblePersistenceTask = {
+  id: string
+  sceneId: string
+  label: string
+  run: (signal: AbortSignal) => Promise<void>
 }
 
 export function ChatPage() {
@@ -88,6 +100,12 @@ export function ChatPage() {
   const heartbeatIntervalsRef = useRef<Map<string, ReturnType<typeof setInterval>>>(new Map())
   const eventFlushTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   const pendingEventsBySceneRef = useRef<Map<string, AgentEvent[]>>(new Map())
+  const chatBubblePersistenceQueuesRef = useRef<Map<string, ChatBubblePersistenceTask[]>>(new Map())
+  const chatBubblePersistenceTaskIdsRef = useRef<Map<string, Set<string>>>(new Map())
+  const activeChatBubblePersistenceControllersRef = useRef<Map<string, AbortController>>(new Map())
+  const runningChatBubblePersistenceScenesRef = useRef<Set<string>>(new Set())
+  const chatBubblePersistenceGenerationsRef = useRef<Map<string, number>>(new Map())
+  const pendingChatBubbleResyncScenesRef = useRef<Set<string>>(new Set())
   const dirtySceneIdsRef = useRef<Set<string>>(new Set())
   const lifecycleState = usePageLifecycleState()
   const lifecycleStateRef = useRef(lifecycleState)
@@ -186,10 +204,12 @@ export function ChatPage() {
       closeAllEventClients(eventClientsRef)
       stopAllHeartbeats()
       clearAllPendingEvents()
+      clearAllChatBubblePersistenceTasks()
       sceneWorkspaceRef.current.clear()
       isReattachingRef.current.clear()
       isResyncingChatBubblesRef.current.clear()
       dirtySceneIdsRef.current.clear()
+      pendingChatBubbleResyncScenesRef.current.clear()
       communicationSeqCursorRef.current.clear()
       clearAllScenes()
       setWorkspace(data)
@@ -276,11 +296,17 @@ export function ChatPage() {
       }),
     onSuccess: (data, variables) => {
       if (variables.interactionSelection) {
-        patchSceneChatBubble(
-          variables.sceneId,
-          variables.interactionSelection.interactionMessageId,
-          { selected_option_id: variables.interactionSelection.optionId },
-        ).catch((error) => console.warn("[chat] persist interaction selection failed:", error))
+        enqueueChatBubblePersistenceTask({
+          id: `patch-selection:${variables.interactionSelection.interactionMessageId}:${variables.interactionSelection.optionId}`,
+          sceneId: variables.sceneId,
+          label: "interaction selection",
+          run: (signal) => patchSceneChatBubble(
+            variables.sceneId,
+            variables.interactionSelection!.interactionMessageId,
+            { selected_option_id: variables.interactionSelection!.optionId },
+            { signal },
+          ).then(() => undefined),
+        })
       }
       if (data.root_agent_instance) {
         setAgentInstance(variables.sceneId, data.root_agent_instance)
@@ -373,11 +399,13 @@ export function ChatPage() {
     closeEventClient(eventClientsRef, sceneId)
     stopHeartbeat(sceneId)
     clearPendingEvents(sceneId)
+    clearChatBubblePersistenceTasks(sceneId)
     // 不主动 detach：后端 session 过期后自动清理（can_expire 等待 running agent 完成）。
     sceneWorkspaceRef.current.delete(sceneId)
     isReattachingRef.current.delete(sceneId)
     isResyncingChatBubblesRef.current.delete(sceneId)
     dirtySceneIdsRef.current.delete(sceneId)
+    pendingChatBubbleResyncScenesRef.current.delete(sceneId)
     communicationSeqCursorRef.current.delete(sceneId)
     closeSceneInChatStore(sceneId)
   }
@@ -496,6 +524,110 @@ export function ChatPage() {
     schedulePendingEventFlush(sceneId)
   }
 
+  function clearChatBubblePersistenceTasks(sceneId: string) {
+    chatBubblePersistenceQueuesRef.current.delete(sceneId)
+    chatBubblePersistenceTaskIdsRef.current.delete(sceneId)
+    activeChatBubblePersistenceControllersRef.current.get(sceneId)?.abort()
+    activeChatBubblePersistenceControllersRef.current.delete(sceneId)
+    runningChatBubblePersistenceScenesRef.current.delete(sceneId)
+    chatBubblePersistenceGenerationsRef.current.set(
+      sceneId,
+      (chatBubblePersistenceGenerationsRef.current.get(sceneId) ?? 0) + 1,
+    )
+    pendingChatBubbleResyncScenesRef.current.delete(sceneId)
+  }
+
+  function clearAllChatBubblePersistenceTasks() {
+    const sceneIds = new Set([
+      ...chatBubblePersistenceQueuesRef.current.keys(),
+      ...activeChatBubblePersistenceControllersRef.current.keys(),
+      ...runningChatBubblePersistenceScenesRef.current,
+      ...pendingChatBubbleResyncScenesRef.current,
+    ])
+    for (const sceneId of sceneIds) {
+      clearChatBubblePersistenceTasks(sceneId)
+    }
+    chatBubblePersistenceQueuesRef.current.clear()
+    chatBubblePersistenceTaskIdsRef.current.clear()
+    activeChatBubblePersistenceControllersRef.current.clear()
+    runningChatBubblePersistenceScenesRef.current.clear()
+    pendingChatBubbleResyncScenesRef.current.clear()
+  }
+
+  function enqueueChatBubblePersistenceTask(task: ChatBubblePersistenceTask) {
+    const queue = chatBubblePersistenceQueuesRef.current.get(task.sceneId) ?? []
+    const taskIds = chatBubblePersistenceTaskIdsRef.current.get(task.sceneId) ?? new Set<string>()
+    if (taskIds.has(task.id)) return
+    taskIds.add(task.id)
+    chatBubblePersistenceTaskIdsRef.current.set(task.sceneId, taskIds)
+    queue.push(task)
+    chatBubblePersistenceQueuesRef.current.set(task.sceneId, queue)
+    drainChatBubblePersistenceQueue(task.sceneId)
+  }
+
+  function requestChatBubbleResyncAfterPersistence(sceneId: string) {
+    pendingChatBubbleResyncScenesRef.current.add(sceneId)
+    drainChatBubblePersistenceQueue(sceneId)
+  }
+
+  async function drainChatBubblePersistenceQueue(sceneId: string) {
+    if (runningChatBubblePersistenceScenesRef.current.has(sceneId)) return
+    runningChatBubblePersistenceScenesRef.current.add(sceneId)
+    const generation = chatBubblePersistenceGenerationsRef.current.get(sceneId) ?? 0
+    try {
+      while (generation === (chatBubblePersistenceGenerationsRef.current.get(sceneId) ?? 0)) {
+        const queue = chatBubblePersistenceQueuesRef.current.get(sceneId)
+        if (!queue || queue.length === 0) {
+          chatBubblePersistenceQueuesRef.current.delete(sceneId)
+          break
+        }
+        const task = queue.shift()!
+        if (queue.length === 0) {
+          chatBubblePersistenceQueuesRef.current.delete(sceneId)
+        }
+        await runChatBubblePersistenceTask(task, generation)
+        if (generation === (chatBubblePersistenceGenerationsRef.current.get(sceneId) ?? 0)) {
+          chatBubblePersistenceTaskIdsRef.current.get(sceneId)?.delete(task.id)
+        }
+      }
+    } finally {
+      const isCurrentGeneration = generation === (chatBubblePersistenceGenerationsRef.current.get(sceneId) ?? 0)
+      if (!isCurrentGeneration) return
+      runningChatBubblePersistenceScenesRef.current.delete(sceneId)
+      const queue = chatBubblePersistenceQueuesRef.current.get(sceneId)
+      if (isCurrentGeneration && queue && queue.length > 0) {
+        drainChatBubblePersistenceQueue(sceneId)
+      } else if (isCurrentGeneration && pendingChatBubbleResyncScenesRef.current.delete(sceneId)) {
+        resyncChatBubbles(sceneId)
+      }
+    }
+  }
+
+  async function runChatBubblePersistenceTask(task: ChatBubblePersistenceTask, generation: number) {
+    for (let attempt = 0; attempt <= CHAT_BUBBLE_PERSISTENCE_MAX_RETRIES; attempt += 1) {
+      if (generation !== (chatBubblePersistenceGenerationsRef.current.get(task.sceneId) ?? 0)) return
+      const controller = new AbortController()
+      activeChatBubblePersistenceControllersRef.current.set(task.sceneId, controller)
+      const timeoutId = setTimeout(() => controller.abort(), CHAT_BUBBLE_PERSISTENCE_TIMEOUT_MS)
+      try {
+        await task.run(controller.signal)
+        return
+      } catch (error) {
+        if (generation !== (chatBubblePersistenceGenerationsRef.current.get(task.sceneId) ?? 0)) return
+        if (attempt >= CHAT_BUBBLE_PERSISTENCE_MAX_RETRIES) {
+          console.warn(`[chat] persist ${task.label} failed:`, error)
+          return
+        }
+        await sleep(CHAT_BUBBLE_PERSISTENCE_RETRY_DELAY_MS * (attempt + 1))
+      } finally {
+        clearTimeout(timeoutId)
+        if (activeChatBubblePersistenceControllersRef.current.get(task.sceneId) === controller) {
+          activeChatBubblePersistenceControllersRef.current.delete(task.sceneId)
+        }
+      }
+    }
+  }
+
   const connectEventStream = (sceneId: string, eventStreamUrl: string) => {
     const existing = eventClientsRef.current.get(sceneId)
     if (existing) existing.close()
@@ -509,9 +641,9 @@ export function ChatPage() {
           dirtySceneIdsRef.current.add(sceneId)
         }
         enqueueAgentEvent(sceneId, event)
-        const persistPromise = persistChatBubbleFromEvent(sceneId, event)
+        persistChatBubbleFromEvent(sceneId, event)
         if (hasSeqGap) {
-          persistPromise.finally(() => resyncChatBubbles(sceneId))
+          requestChatBubbleResyncAfterPersistence(sceneId)
         }
       },
       {
@@ -536,17 +668,20 @@ export function ChatPage() {
     }
   }, [hydrateSceneFromBubbles])
 
-  const persistChatBubbleFromEvent = (sceneId: string, event: AgentEvent): Promise<void> => {
+  const persistChatBubbleFromEvent = (sceneId: string, event: AgentEvent) => {
     const metadata = event.metadata ?? {}
     const agentInstanceId = typeof metadata.agent_instance_id === "string"
       ? metadata.agent_instance_id
       : useChatStore.getState().scenes[sceneId]?.rootAgentInstanceId ?? null
     const taskId = typeof metadata.task_id === "string" ? metadata.task_id : null
     const conversationId = typeof metadata.conversation_id === "string" ? metadata.conversation_id : null
+    let label: string | null = null
+    let body: CreateChatBubbleMessageRequest | null = null
 
     if (event.type === "user.message.accepted") {
       const payload = event.payload as UserMessageAcceptedPayload
-      return createSceneChatBubble(sceneId, {
+      label = "accepted user bubble"
+      body = {
         bubble_id: event.message_id,
         agent_instance_id: agentInstanceId,
         task_id: taskId,
@@ -560,12 +695,13 @@ export function ChatPage() {
         backend_message_id: payload.user_message_id ?? null,
         pending_message_id: payload.pending_message_id ?? null,
         metadata: { communication_message_id: event.message_id, communication_seq: event.seq },
-      }).then(() => undefined).catch((error) => console.warn("[chat] persist accepted user bubble failed:", error))
+      }
     }
 
     if (event.type === "agent.lifecycle.message") {
       const payload = event.payload as LifecycleFrontendMessagePayload
-      return createSceneChatBubble(sceneId, {
+      label = "lifecycle bubble"
+      body = {
         bubble_id: event.message_id,
         agent_instance_id: agentInstanceId,
         task_id: taskId,
@@ -583,12 +719,13 @@ export function ChatPage() {
           lifecycle_action: payload.lifecycle_action ?? null,
           loop_decision: payload.loop_control.decision,
         },
-      }).then(() => undefined).catch((error) => console.warn("[chat] persist lifecycle bubble failed:", error))
+      }
     }
 
     if (event.type === "agent.interaction.requested") {
       const payload = event.payload as AskUserRequestedPayload
-      return createSceneChatBubble(sceneId, {
+      label = "interaction bubble"
+      body = {
         bubble_id: event.message_id,
         agent_instance_id: agentInstanceId,
         task_id: taskId,
@@ -606,9 +743,15 @@ export function ChatPage() {
           interaction_id: payload.interaction_id,
           allow_free_text: payload.allow_free_text,
         },
-      }).then(() => undefined).catch((error) => console.warn("[chat] persist interaction bubble failed:", error))
+      }
     }
-    return Promise.resolve()
+    if (!label || !body) return
+    enqueueChatBubblePersistenceTask({
+      id: `create:${event.message_id}`,
+      sceneId,
+      label,
+      run: (signal) => createSceneChatBubble(sceneId, body, { signal }).then(() => undefined),
+    })
   }
 
   const handleSplitDragStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
@@ -683,13 +826,15 @@ export function ChatPage() {
       })
     }
     for (const sceneId of dirtySceneIds) {
-      resyncChatBubbles(sceneId)
+      requestChatBubbleResyncAfterPersistence(sceneId)
     }
   }, [handleHeartbeatExpired, lifecycleState.foregroundVersion, lifecycleState.isVisible, resyncChatBubbles])
 
   useEffect(() => () => {
     closeAllEventClients(eventClientsRef)
     stopAllHeartbeats()
+    clearAllPendingEvents()
+    clearAllChatBubblePersistenceTasks()
     isResyncingChatBubblesRef.current.clear()
     splitDragCleanupRef.current?.()
   }, [])
@@ -891,6 +1036,10 @@ function closeAllEventClients(eventClientsRef: { current: Map<string, SseClient<
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value))
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 function TokenMeterContainer({ sceneId }: { sceneId: string }) {

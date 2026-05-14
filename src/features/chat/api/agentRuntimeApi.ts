@@ -260,19 +260,30 @@ export function listSceneChatBubbles(
   return requestJson<ListChatBubbleMessagesResponse>(url)
 }
 
-export function createSceneChatBubble(sceneId: string, body: CreateChatBubbleMessageRequest) {
+export function createSceneChatBubble(
+  sceneId: string,
+  body: CreateChatBubbleMessageRequest,
+  options: { signal?: AbortSignal } = {},
+) {
   return requestJson<ChatBubbleMessageDto>(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/chat-bubbles`, {
     method: "POST",
     body,
+    signal: options.signal,
   })
 }
 
-export function patchSceneChatBubble(sceneId: string, bubbleId: string, body: PatchChatBubbleMessageRequest) {
+export function patchSceneChatBubble(
+  sceneId: string,
+  bubbleId: string,
+  body: PatchChatBubbleMessageRequest,
+  options: { signal?: AbortSignal } = {},
+) {
   return requestJson<ChatBubbleMessageDto>(
     `/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/chat-bubbles/${encodeURIComponent(bubbleId)}`,
     {
       method: "PATCH",
       body,
+      signal: options.signal,
     },
   )
 }
