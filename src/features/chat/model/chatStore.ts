@@ -649,7 +649,7 @@ function compactRawEvent(event: AgentEvent): AgentEvent {
   return { ...event, payload: { ...payload, chunk: "" } }
 }
 
-function formatFrontendDebugElementDraft(payload: FrontendDebugElementSelectedPayload): string {
+export function formatFrontendDebugElementDraft(payload: FrontendDebugElementSelectedPayload): string {
   const element = payload.element ?? {}
   const rect = element.bounding_rect
   const attributes = element.attributes ? JSON.stringify(element.attributes, null, 2) : "{}"

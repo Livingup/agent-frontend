@@ -8,6 +8,7 @@ const projectRoot = path.resolve(__dirname, "..")
 const distRoot = path.resolve(projectRoot, "dist")
 const distRootWithSeparator = `${distRoot}${path.sep}`
 const devServerUrl = process.env.ELECTRON_RENDERER_URL
+const isDebugMode = process.env.ELECTRON_DEBUG_MODE === "1" || Boolean(devServerUrl)
 
 let mainWindow = null
 
@@ -81,9 +82,12 @@ function createMainWindow() {
 
   if (devServerUrl) {
     mainWindow.loadURL(devServerUrl)
-    mainWindow.webContents.openDevTools({ mode: "detach" })
   } else {
     mainWindow.loadURL("app://renderer/")
+  }
+
+  if (isDebugMode) {
+    mainWindow.webContents.openDevTools({ mode: "detach" })
   }
 
   mainWindow.on("closed", () => {

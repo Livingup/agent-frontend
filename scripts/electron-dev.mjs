@@ -49,6 +49,7 @@ async function startElectron() {
     env: {
       ...process.env,
       ELECTRON_RENDERER_URL: rendererUrl,
+      ELECTRON_DEBUG_MODE: "1",
     },
     shell: isWindows,
   })
