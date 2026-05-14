@@ -52,6 +52,7 @@ function createMainWindow() {
     minHeight: 720,
     show: false,
     title: "Spread AI Agent Workspace",
+    autoHideMenuBar: true,
     backgroundColor: "#f5efe5",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -63,6 +64,7 @@ function createMainWindow() {
   })
 
   mainWindow.once("ready-to-show", () => {
+    mainWindow?.setMenuBarVisibility(false)
     mainWindow?.show()
   })
 
