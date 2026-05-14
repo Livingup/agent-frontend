@@ -11,6 +11,13 @@ export type AgentRuntimeTask = {
   updated_at: string
 }
 
+export type PendingAgentUserMessage = {
+  message_id: string
+  user_text: string
+  client_message_id?: string | null
+  received_at: string
+}
+
 export type AgentRuntimeInstance = {
   instance_id: string
   task_id: string
@@ -24,9 +31,66 @@ export type AgentRuntimeInstance = {
   conversation_id: string | null
   trace_id: string
   status: string
+  pending_user_message_count: number
+  pending_user_messages: PendingAgentUserMessage[]
   created_at: string
   updated_at: string
 }
+
+export type ChatBubbleInteractionOptionDto = {
+  id: string
+  label: string
+  description?: string | null
+}
+
+export type ChatBubbleMessageDto = {
+  bubble_id: string
+  scene_id: string
+  agent_instance_id?: string | null
+  task_id?: string | null
+  conversation_id?: string | null
+  role: "user" | "assistant" | "system"
+  status: "sending" | "accepted" | "completed" | "streaming" | "failed"
+  text: string
+  text_format: "plain_text" | "markdown" | "json" | "diff"
+  channel?: string | null
+  client_message_id?: string | null
+  backend_message_id?: string | null
+  pending_message_id?: string | null
+  interaction_options: ChatBubbleInteractionOptionDto[]
+  selected_option_id?: string | null
+  sort_order: number
+  created_at: string
+  updated_at: string
+  metadata: Record<string, unknown>
+}
+
+export type ListChatBubbleMessagesResponse = {
+  messages: ChatBubbleMessageDto[]
+  limit: number
+  before_sort_order?: number | null
+}
+
+export type CreateChatBubbleMessageRequest = {
+  bubble_id?: string | null
+  agent_instance_id?: string | null
+  task_id?: string | null
+  conversation_id?: string | null
+  role: ChatBubbleMessageDto["role"]
+  status?: ChatBubbleMessageDto["status"]
+  text: string
+  text_format?: ChatBubbleMessageDto["text_format"]
+  channel?: string | null
+  client_message_id?: string | null
+  backend_message_id?: string | null
+  pending_message_id?: string | null
+  interaction_options?: ChatBubbleInteractionOptionDto[]
+  selected_option_id?: string | null
+  sort_order?: number | null
+  metadata?: Record<string, unknown>
+}
+
+export type PatchChatBubbleMessageRequest = Partial<Omit<CreateChatBubbleMessageRequest, "bubble_id" | "agent_instance_id" | "task_id" | "conversation_id" | "role" | "sort_order">>
 
 export type CreateRootAgentInstanceRequest = {
   thread_id: string
@@ -178,6 +242,46 @@ export function switchAgentInstanceLlmPolicy(instanceId: string, body: SwitchAge
   return requestJson<AgentRuntimeInstance>(`/api/agent-runtime/instances/${encodeURIComponent(instanceId)}/llm-policy`, {
     method: "PATCH",
     body,
+  })
+}
+
+export function listSceneChatBubbles(
+  sceneId: string,
+  query: { limit?: number; before_sort_order?: number | null; agent_instance_id?: string | null } = {},
+) {
+  const search = new URLSearchParams()
+  if (typeof query.limit === "number") search.set("limit", String(query.limit))
+  if (typeof query.before_sort_order === "number") search.set("before_sort_order", String(query.before_sort_order))
+  if (query.agent_instance_id) search.set("agent_instance_id", query.agent_instance_id)
+  const queryString = search.toString()
+  const url = `/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/chat-bubbles${
+    queryString ? `?${queryString}` : ""
+  }`
+  return requestJson<ListChatBubbleMessagesResponse>(url)
+}
+
+export function createSceneChatBubble(sceneId: string, body: CreateChatBubbleMessageRequest) {
+  return requestJson<ChatBubbleMessageDto>(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/chat-bubbles`, {
+    method: "POST",
+    body,
+  })
+}
+
+export function patchSceneChatBubble(sceneId: string, bubbleId: string, body: PatchChatBubbleMessageRequest) {
+  return requestJson<ChatBubbleMessageDto>(
+    `/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/chat-bubbles/${encodeURIComponent(bubbleId)}`,
+    {
+      method: "PATCH",
+      body,
+    },
+  )
+}
+
+export function deleteSceneChatBubble(sceneId: string, bubbleId: string) {
+  return fetch(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/chat-bubbles/${encodeURIComponent(bubbleId)}`, {
+    method: "DELETE",
+  }).then((response) => {
+    if (!response.ok) throw new Error(response.statusText || "Delete chat bubble failed")
   })
 }
 

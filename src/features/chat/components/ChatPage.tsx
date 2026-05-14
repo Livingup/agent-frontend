@@ -5,6 +5,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 import {
   attachScene,
   createAgentCommunicationClient,
+  createSceneChatBubble,
+  listSceneChatBubbles,
+  patchSceneChatBubble,
   sceneHeartbeat,
   SCENE_HEARTBEAT_INTERVAL_MS,
   sendAgentInstanceMessage,
@@ -13,7 +16,7 @@ import {
   type HeartbeatResult,
 } from "@/features/chat/api/agentRuntimeApi"
 import { listCommunicationMessages } from "@/features/chat/api/communicationApi"
-import type { AgentEvent } from "@/features/chat/model/agentEvents"
+import type { AgentEvent, AskUserRequestedPayload, LifecycleFrontendMessagePayload, UserMessageAcceptedPayload } from "@/features/chat/model/agentEvents"
 import type { InteractionSelection, QueuedUserMessage } from "@/features/chat/model/chatTypes"
 import { loadWorkspaceTree, type WorkspaceTreeResponse } from "@/features/chat/api/workspacesApi"
 import { openOrCreateProject, type Scene } from "@/features/chat/api/sceneApi"
@@ -36,9 +39,6 @@ import {
 import { listLlmExecutionPolicies, type LlmExecutionPolicy } from "@/features/settings/settingsApi"
 import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
 import type { SseClient } from "@/shared/api/sseClient"
-
-/** 最近 N 条历史事件在 attach 后 hydrate 到 chatStore，用于快速恢复 UI 上下文。 */
-const HYDRATE_EVENT_LIMIT = 50
 
 // 稳定引用的空集合：避免每次 selector 返回新数组造成 React re-render。
 const EMPTY_TIMELINE: SceneSlice["timeline"] = []
@@ -78,6 +78,8 @@ export function ChatPage() {
   const sceneWorkspaceRef = useRef<Map<string, string>>(new Map())
   // 防止同一 scene 并发 re-attach（heartbeat 404 可能连续触发多次）。
   const isReattachingRef = useRef<Set<string>>(new Set())
+  // communication 事件日志只作为 SSE 续传游标使用，不再作为历史气泡列表数据源。
+  const communicationSeqCursorRef = useRef<Map<string, number>>(new Map())
   // chatStore actions (per-scene)
   const openSceneInChatStore = useChatStore((state) => state.openScene)
   const closeSceneInChatStore = useChatStore((state) => state.closeScene)
@@ -90,6 +92,8 @@ export function ChatPage() {
   const markQueuedUserMessageFailed = useChatStore((state) => state.markQueuedUserMessageFailed)
   const appendAssistantMessage = useChatStore((state) => state.appendAssistantMessage)
   const appendEvent = useChatStore((state) => state.appendEvent)
+  const hydrateSceneFromBubbles = useChatStore((state) => state.hydrateSceneFromBubbles)
+  const restoreQueuedUserMessages = useChatStore((state) => state.restoreQueuedUserMessages)
   const clearAllScenes = useChatStore((state) => state.clearAllScenes)
   // chatStore selectors (active slice + opened scenes)
   const activeSceneId = useChatStore((state) => state.activeSceneId)
@@ -152,6 +156,7 @@ export function ChatPage() {
       stopAllHeartbeats()
       sceneWorkspaceRef.current.clear()
       isReattachingRef.current.clear()
+      communicationSeqCursorRef.current.clear()
       clearAllScenes()
       setWorkspace(data)
       setWorkspacePathInput(data.path)
@@ -175,9 +180,8 @@ export function ChatPage() {
   }, [workspace, currentWorkspacePath])
 
   /**
-   * 进入 scene 的统一入口：自动恢复活跃 instance / 重建终态 instance / 首次创建。
-   * attach 成功后立即拉最近 HYDRATE_EVENT_LIMIT 条历史事件 replay，保证关闭 Tab 重开或
-   * mode=recreated 时 UI 能快速重建对话时间线；随后建立 SSE 订阅续写实时事件。
+   * 进入 scene 的统一入口：自动恢复活跃 root instance，并从 Chat Bubble 持久化表恢复前端消息气泡。
+   * Communication Event Log 只用于 SSE 实时续写、审计和调试，不再作为历史气泡列表的数据源。
    */
   const attachSceneMutation = useMutation({
     mutationFn: async (args: {
@@ -189,24 +193,35 @@ export function ChatPage() {
         workspace_path: args.workspacePath,
         llm_policy_group_id: args.fallbackLlm?.llm_policy_group_id ?? null,
       })
-      let historyEvents: AgentEvent[] = []
       try {
-        historyEvents = await listCommunicationMessages(response.communication_stream_id, {
-          limit: HYDRATE_EVENT_LIMIT,
-          latest: true,
-        })
+        const chatBubbles = await listSceneChatBubbles(args.sceneId, { limit: 100 })
+        let latestSeq = 0
+        try {
+          const latestEvents = await listCommunicationMessages(response.communication_stream_id, {
+            limit: 1,
+            latest: true,
+          })
+          latestSeq = latestEvents[latestEvents.length - 1]?.seq ?? 0
+        } catch (error) {
+          console.warn("[chat] load communication seq cursor failed:", error)
+        }
+        return { sceneId: args.sceneId, response, chatBubbles: chatBubbles.messages, latestSeq }
       } catch (error) {
-        // 历史事件拉取失败不应阻塞 UI 打开；仅记录到控制台，用户仍可继续对话。
-        console.warn("[chat] hydrate communication history failed:", error)
+        // 历史气泡拉取失败不应阻塞 Scene 打开；实时 SSE 和新消息发送仍然可用。
+        console.warn("[chat] hydrate chat bubbles failed:", error)
+        return { sceneId: args.sceneId, response, chatBubbles: [], latestSeq: 0 }
       }
-      return { sceneId: args.sceneId, response, historyEvents }
     },
-    onSuccess: ({ sceneId, response, historyEvents }) => {
+    onSuccess: ({ sceneId, response, chatBubbles, latestSeq }) => {
+      communicationSeqCursorRef.current.set(sceneId, latestSeq)
       setAgentInstance(sceneId, response.root_agent_instance)
       setStreamId(sceneId, response.communication_stream_id)
-      if (historyEvents.length > 0) {
-        useChatStore.getState().hydrateScene(sceneId, historyEvents)
-      }
+      hydrateSceneFromBubbles(sceneId, chatBubbles)
+      restoreQueuedUserMessages(
+        sceneId,
+        response.root_agent_instance.pending_user_messages ?? [],
+        response.root_agent_instance.instance_id,
+      )
       connectEventStream(sceneId, response.event_stream_url)
       // 启动心跳定时器，维持后端 scene session 活跃。
       startHeartbeat(sceneId)
@@ -226,11 +241,17 @@ export function ChatPage() {
         },
       }),
     onSuccess: (data, variables) => {
+      if (variables.interactionSelection) {
+        patchSceneChatBubble(
+          variables.sceneId,
+          variables.interactionSelection.interactionMessageId,
+          { selected_option_id: variables.interactionSelection.optionId },
+        ).catch((error) => console.warn("[chat] persist interaction selection failed:", error))
+      }
       if (data.root_agent_instance) {
         setAgentInstance(variables.sceneId, data.root_agent_instance)
       }
       setStreamId(variables.sceneId, data.communication_stream_id)
-      connectEventStream(variables.sceneId, data.event_stream_url)
       if (data.queued_for_later) {
         const queuedMessage: QueuedUserMessage = {
           id: data.pending_message_id,
@@ -320,6 +341,7 @@ export function ChatPage() {
     // 不主动 detach：后端 session 过期后自动清理（can_expire 等待 running agent 完成）。
     sceneWorkspaceRef.current.delete(sceneId)
     isReattachingRef.current.delete(sceneId)
+    communicationSeqCursorRef.current.delete(sceneId)
     closeSceneInChatStore(sceneId)
   }
 
@@ -396,14 +418,97 @@ export function ChatPage() {
     if (existing) existing.close()
     const client = createAgentCommunicationClient(
       eventStreamUrl,
-      (event) => appendEvent(sceneId, event),
+      (event) => {
+        communicationSeqCursorRef.current.set(sceneId, Math.max(
+          communicationSeqCursorRef.current.get(sceneId) ?? 0,
+          event.seq,
+        ))
+        appendEvent(sceneId, event)
+        persistChatBubbleFromEvent(sceneId, event)
+      },
       {
-        // 重连前从 store 取最新 lastSeq，构造 ?after_seq=N 续传。
-        getAfterSeq: () => useChatStore.getState().scenes[sceneId]?.lastSeq ?? 0,
+        // 重连前从 communication 事件日志游标读取 after_seq；历史气泡恢复不再通过 event replay 完成。
+        getAfterSeq: () => communicationSeqCursorRef.current.get(sceneId) ?? 0,
       },
     )
     client.connect()
     eventClientsRef.current.set(sceneId, client)
+  }
+
+  const persistChatBubbleFromEvent = (sceneId: string, event: AgentEvent) => {
+    const metadata = event.metadata ?? {}
+    const agentInstanceId = typeof metadata.agent_instance_id === "string"
+      ? metadata.agent_instance_id
+      : useChatStore.getState().scenes[sceneId]?.rootAgentInstanceId ?? null
+    const taskId = typeof metadata.task_id === "string" ? metadata.task_id : null
+    const conversationId = typeof metadata.conversation_id === "string" ? metadata.conversation_id : null
+
+    if (event.type === "user.message.accepted") {
+      const payload = event.payload as UserMessageAcceptedPayload
+      createSceneChatBubble(sceneId, {
+        bubble_id: event.message_id,
+        agent_instance_id: agentInstanceId,
+        task_id: taskId,
+        conversation_id: conversationId,
+        role: "user",
+        status: "accepted",
+        text: payload.text,
+        text_format: "markdown",
+        channel: "web",
+        client_message_id: payload.client_message_id ?? null,
+        backend_message_id: payload.user_message_id ?? null,
+        pending_message_id: payload.pending_message_id ?? null,
+        metadata: { communication_message_id: event.message_id, communication_seq: event.seq },
+      }).catch((error) => console.warn("[chat] persist accepted user bubble failed:", error))
+      return
+    }
+
+    if (event.type === "agent.lifecycle.message") {
+      const payload = event.payload as LifecycleFrontendMessagePayload
+      createSceneChatBubble(sceneId, {
+        bubble_id: event.message_id,
+        agent_instance_id: agentInstanceId,
+        task_id: taskId,
+        conversation_id: conversationId,
+        role: "assistant",
+        status: payload.loop_control.decision === "fail" ? "failed" : "completed",
+        text: payload.frontend_message.text,
+        text_format: payload.frontend_message.text_format,
+        channel: payload.frontend_message.channel ?? "web",
+        backend_message_id: event.message_id,
+        metadata: {
+          ...(payload.frontend_message.metadata ?? {}),
+          communication_message_id: event.message_id,
+          communication_seq: event.seq,
+          lifecycle_action: payload.lifecycle_action ?? null,
+          loop_decision: payload.loop_control.decision,
+        },
+      }).catch((error) => console.warn("[chat] persist lifecycle bubble failed:", error))
+      return
+    }
+
+    if (event.type === "agent.interaction.requested") {
+      const payload = event.payload as AskUserRequestedPayload
+      createSceneChatBubble(sceneId, {
+        bubble_id: event.message_id,
+        agent_instance_id: agentInstanceId,
+        task_id: taskId,
+        conversation_id: conversationId,
+        role: "assistant",
+        status: "completed",
+        text: payload.question.text,
+        text_format: payload.question.text_format,
+        channel: "web",
+        backend_message_id: event.message_id,
+        interaction_options: payload.options,
+        metadata: {
+          communication_message_id: event.message_id,
+          communication_seq: event.seq,
+          interaction_id: payload.interaction_id,
+          allow_free_text: payload.allow_free_text,
+        },
+      }).catch((error) => console.warn("[chat] persist interaction bubble failed:", error))
+    }
   }
 
   const handleSplitDragStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {

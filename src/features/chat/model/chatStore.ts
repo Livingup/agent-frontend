@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import { useShallow } from "zustand/react/shallow"
 
-import type { AgentRuntimeInstance } from "@/features/chat/api/agentRuntimeApi"
+import type { AgentRuntimeInstance, ChatBubbleMessageDto, PendingAgentUserMessage } from "@/features/chat/api/agentRuntimeApi"
 import type {
   AgentEvent,
   AskUserRequestedPayload,
@@ -92,6 +92,8 @@ export type ChatStore = {
   appendAssistantMessage: (sceneId: string, text: string) => void
   appendEvent: (sceneId: string, event: AgentEvent) => void
   hydrateScene: (sceneId: string, events: AgentEvent[]) => void
+  hydrateSceneFromBubbles: (sceneId: string, bubbles: ChatBubbleMessageDto[]) => void
+  restoreQueuedUserMessages: (sceneId: string, pendingMessages: PendingAgentUserMessage[], agentInstanceId?: string | null) => void
   clearAllScenes: () => void
 }
 
@@ -260,6 +262,48 @@ export const useChatStore = create<ChatStore>((set) => ({
       )
       return { scenes: { ...state.scenes, [sceneId]: replayed } }
     }),
+  hydrateSceneFromBubbles: (sceneId, bubbles) =>
+    set((state) => {
+      const existing = state.scenes[sceneId]
+      if (!existing) return state
+      const messages = bubbles.map(chatBubbleToMessage)
+      const timeline: TimelineItem[] = messages.map((message) => ({
+        id: message.id,
+        kind: "message",
+        message,
+      }))
+      const pendingInteraction = restorePendingInteractionFromMessages(messages)
+      const hydrated: SceneSlice = {
+        ...createEmptySceneSlice(sceneId, existing.sceneName),
+        taskId: existing.taskId,
+        runStatus: pendingInteraction ? "paused" : existing.runStatus,
+        agentInstance: existing.agentInstance,
+        rootAgentInstanceId: existing.rootAgentInstanceId,
+        streamId: existing.streamId,
+        messages,
+        timeline,
+        queuedUserMessages: existing.queuedUserMessages,
+        pendingInteraction,
+      }
+      return { scenes: { ...state.scenes, [sceneId]: hydrated } }
+    }),
+  restoreQueuedUserMessages: (sceneId, pendingMessages, agentInstanceId) =>
+    set((state) =>
+      patchSlice(state, sceneId, (slice) => {
+        const queuedUserMessages = pendingMessages
+          .filter((message) => !slice.messages.some((accepted) => accepted.clientMessageId === (message.client_message_id ?? message.message_id)))
+          .map<QueuedUserMessage>((message) => ({
+            id: message.message_id,
+            pendingMessageId: message.message_id,
+            clientMessageId: message.client_message_id ?? message.message_id,
+            text: message.user_text,
+            createdAt: message.received_at,
+            status: "queued",
+            agentInstanceId: agentInstanceId ?? slice.rootAgentInstanceId ?? undefined,
+          }))
+        return { ...slice, queuedUserMessages }
+      }),
+    ),
   clearAllScenes: () => set(() => ({ scenes: {}, activeSceneId: null })),
 }))
 
@@ -681,6 +725,57 @@ function appendMessage(state: SceneSlice, message: ChatMessage): SceneSlice {
     messages: [...state.messages, message],
     timeline: [...state.timeline, { id: message.id, kind: "message", message }],
   }
+}
+
+function chatBubbleToMessage(bubble: ChatBubbleMessageDto): ChatMessage {
+  return {
+    id: bubble.bubble_id,
+    role: bubble.role,
+    createdAt: bubble.created_at,
+    status: bubble.status,
+    content: {
+      text: bubble.text,
+      text_format: bubble.text_format,
+      channel: bubble.channel ?? "web",
+      metadata: bubble.metadata,
+    },
+    clientMessageId: bubble.client_message_id ?? undefined,
+    backendMessageId: bubble.backend_message_id ?? null,
+    interactionOptions: bubble.interaction_options.length > 0
+      ? bubble.interaction_options.map((option) => ({
+        id: option.id,
+        label: option.label,
+        description: option.description ?? undefined,
+      }))
+      : undefined,
+    selectedOptionId: bubble.selected_option_id ?? undefined,
+    agentInstanceId: bubble.agent_instance_id ?? undefined,
+  }
+}
+
+function restorePendingInteractionFromMessages(messages: ChatMessage[]): PendingInteraction | null {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (message.role === "user") return null
+    if (!message.interactionOptions || message.interactionOptions.length === 0) continue
+    if (message.selectedOptionId) return null
+    const metadata = message.content.metadata ?? {}
+    const interactionId = typeof metadata.interaction_id === "string" && metadata.interaction_id
+      ? metadata.interaction_id
+      : message.id
+    return {
+      eventId: message.id,
+      interaction_id: interactionId,
+      question: {
+        text: message.content.text,
+        text_format: message.content.text_format,
+      },
+      options: message.interactionOptions,
+      allow_free_text: metadata.allow_free_text === true,
+      loop_control: { decision: "pause" },
+    }
+  }
+  return null
 }
 
 function finalizeUserSubmission(state: SceneSlice, interactionSelection?: InteractionSelection): SceneSlice {
