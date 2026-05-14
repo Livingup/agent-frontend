@@ -1,11 +1,27 @@
 import { spawn } from "node:child_process"
+import path from "node:path"
 import process from "node:process"
+import { fileURLToPath } from "node:url"
 
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const rendererUrl = process.env.ELECTRON_RENDERER_URL ?? "http://127.0.0.1:5173"
+const rendererPort = new URL(rendererUrl).port || "5173"
+const isWindows = process.platform === "win32"
 
-const vite = spawn(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "dev", "--", "--host", "127.0.0.1"], {
+const vite = spawn(isWindows ? "npm.cmd" : "npm", [
+  "run",
+  "dev",
+  "--",
+  "--host",
+  "127.0.0.1",
+  "--port",
+  rendererPort,
+  "--strictPort",
+], {
+  cwd: projectRoot,
   stdio: "inherit",
   env: process.env,
+  shell: isWindows,
 })
 
 let electron = null
@@ -27,12 +43,14 @@ async function waitForRenderer() {
 async function startElectron() {
   if (stopped) return
   await waitForRenderer()
-  electron = spawn(process.platform === "win32" ? "npx.cmd" : "npx", ["electron", "."], {
+  electron = spawn(isWindows ? "npx.cmd" : "npx", ["electron", "."], {
+    cwd: projectRoot,
     stdio: "inherit",
     env: {
       ...process.env,
       ELECTRON_RENDERER_URL: rendererUrl,
     },
+    shell: isWindows,
   })
 
   electron.on("exit", (code) => {
