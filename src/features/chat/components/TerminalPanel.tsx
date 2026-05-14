@@ -83,26 +83,22 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
 
   useEffect(() => {
     const paneIds = new Set(panes.map((pane) => pane.terminalId))
-    setUnreadTerminalIds((current) => {
-      const next = new Set(Array.from(current).filter((terminalId) => paneIds.has(terminalId)))
-      return setsAreEqual(current, next) ? current : next
-    })
+    const unreadTerminalIdsToAdd = new Set<string>()
 
     for (const pane of panes) {
       const runtime = ensureXtermRuntime(pane.terminalId, runtimeByTerminalIdRef.current)
       const chunks = buildTerminalPlaybackChunks(pane)
+      const currentChunkIds = new Set(chunks.map((chunk) => chunk.id))
+      pruneWrittenChunkIds(runtime.writtenChunkIds, currentChunkIds)
+      let wroteNewChunk = false
       for (const chunk of chunks) {
         if (runtime.writtenChunkIds.has(chunk.id)) continue
         runtime.terminal.write(chunk.text)
         runtime.writtenChunkIds.add(chunk.id)
-        if (pane.terminalId !== activeTerminalIdRef.current) {
-          setUnreadTerminalIds((current) => {
-            if (current.has(pane.terminalId)) return current
-            const next = new Set(current)
-            next.add(pane.terminalId)
-            return next
-          })
-        }
+        wroteNewChunk = true
+      }
+      if (wroteNewChunk && pane.terminalId !== activeTerminalIdRef.current) {
+        unreadTerminalIdsToAdd.add(pane.terminalId)
       }
     }
 
@@ -112,6 +108,14 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
       runtimeMap.get(terminalId)?.terminal.dispose()
       runtimeMap.delete(terminalId)
     }
+
+    setUnreadTerminalIds((current) => {
+      const next = new Set(Array.from(current).filter((terminalId) => paneIds.has(terminalId)))
+      for (const terminalId of unreadTerminalIdsToAdd) {
+        next.add(terminalId)
+      }
+      return setsAreEqual(current, next) ? current : next
+    })
   }, [activeTerminalId, panes])
 
   useEffect(() => {
@@ -266,4 +270,10 @@ function setsAreEqual(left: Set<string>, right: Set<string>): boolean {
     if (!right.has(item)) return false
   }
   return true
+}
+
+function pruneWrittenChunkIds(writtenChunkIds: Set<string>, currentChunkIds: Set<string>) {
+  for (const chunkId of Array.from(writtenChunkIds)) {
+    if (!currentChunkIds.has(chunkId)) writtenChunkIds.delete(chunkId)
+  }
 }

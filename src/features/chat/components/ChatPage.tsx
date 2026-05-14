@@ -39,6 +39,7 @@ import {
 import { listLlmExecutionPolicies, type LlmExecutionPolicy } from "@/features/settings/settingsApi"
 import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
 import type { SseClient } from "@/shared/api/sseClient"
+import { usePageLifecycleState } from "@/shared/hooks/usePageLifecycleState"
 
 // 稳定引用的空集合：避免每次 selector 返回新数组造成 React re-render。
 const EMPTY_TIMELINE: SceneSlice["timeline"] = []
@@ -58,6 +59,9 @@ const EMPTY_TOTALS: SceneSlice["tokenUsageTotals"] = {
 const DEFAULT_CHAT_PANEL_PERCENT = 62
 const MIN_CHAT_PANEL_PERCENT = 25
 const MAX_CHAT_PANEL_PERCENT = 75
+const FOREGROUND_EVENT_FLUSH_DELAY_MS = 16
+const BACKGROUND_EVENT_FLUSH_DELAY_MS = 250
+const MAX_PENDING_EVENTS_BEFORE_FORCE_FLUSH = 200
 
 export function ChatPage() {
   const currentWorkspace = useWorkspaceUiStore((state) => state.currentWorkspace)
@@ -74,6 +78,11 @@ export function ChatPage() {
   const autoLoadedWorkspacePathRef = useRef<string | null>(null)
   // 心跳定时器：sceneId → intervalId。attach 成功后启动，close tab / workspace 切换时清除。
   const heartbeatIntervalsRef = useRef<Map<string, ReturnType<typeof setInterval>>>(new Map())
+  const eventFlushTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+  const pendingEventsBySceneRef = useRef<Map<string, AgentEvent[]>>(new Map())
+  const dirtySceneIdsRef = useRef<Set<string>>(new Set())
+  const lifecycleState = usePageLifecycleState()
+  const lifecycleStateRef = useRef(lifecycleState)
   // 记录每个打开 scene 的 workspacePath，用于 re-attach 请求。
   const sceneWorkspaceRef = useRef<Map<string, string>>(new Map())
   // 防止同一 scene 并发 re-attach（heartbeat 404 可能连续触发多次）。
@@ -92,7 +101,7 @@ export function ChatPage() {
   const enqueueUserMessage = useChatStore((state) => state.enqueueUserMessage)
   const markQueuedUserMessageFailed = useChatStore((state) => state.markQueuedUserMessageFailed)
   const appendAssistantMessage = useChatStore((state) => state.appendAssistantMessage)
-  const appendEvent = useChatStore((state) => state.appendEvent)
+  const appendEvents = useChatStore((state) => state.appendEvents)
   const hydrateSceneFromBubbles = useChatStore((state) => state.hydrateSceneFromBubbles)
   const restoreQueuedUserMessages = useChatStore((state) => state.restoreQueuedUserMessages)
   const clearAllScenes = useChatStore((state) => state.clearAllScenes)
@@ -155,9 +164,11 @@ export function ChatPage() {
       // 不主动 detach：后端 session 过期后会自动清理（can_expire 等待 running agent 完成）。
       closeAllEventClients(eventClientsRef)
       stopAllHeartbeats()
+      clearAllPendingEvents()
       sceneWorkspaceRef.current.clear()
       isReattachingRef.current.clear()
       isResyncingChatBubblesRef.current.clear()
+      dirtySceneIdsRef.current.clear()
       communicationSeqCursorRef.current.clear()
       clearAllScenes()
       setWorkspace(data)
@@ -340,10 +351,12 @@ export function ChatPage() {
   const handleCloseTab = (sceneId: string) => {
     closeEventClient(eventClientsRef, sceneId)
     stopHeartbeat(sceneId)
+    clearPendingEvents(sceneId)
     // 不主动 detach：后端 session 过期后自动清理（can_expire 等待 running agent 完成）。
     sceneWorkspaceRef.current.delete(sceneId)
     isReattachingRef.current.delete(sceneId)
     isResyncingChatBubblesRef.current.delete(sceneId)
+    dirtySceneIdsRef.current.delete(sceneId)
     communicationSeqCursorRef.current.delete(sceneId)
     closeSceneInChatStore(sceneId)
   }
@@ -416,6 +429,52 @@ export function ChatPage() {
     heartbeatIntervalsRef.current.clear()
   }
 
+  function clearPendingEvents(sceneId: string) {
+    const timer = eventFlushTimersRef.current.get(sceneId)
+    if (timer) clearTimeout(timer)
+    eventFlushTimersRef.current.delete(sceneId)
+    pendingEventsBySceneRef.current.delete(sceneId)
+  }
+
+  function clearAllPendingEvents() {
+    for (const timer of eventFlushTimersRef.current.values()) {
+      clearTimeout(timer)
+    }
+    eventFlushTimersRef.current.clear()
+    pendingEventsBySceneRef.current.clear()
+  }
+
+  function flushPendingEvents(sceneId: string) {
+    const timer = eventFlushTimersRef.current.get(sceneId)
+    if (timer) clearTimeout(timer)
+    eventFlushTimersRef.current.delete(sceneId)
+
+    const events = pendingEventsBySceneRef.current.get(sceneId)
+    if (!events || events.length === 0) return
+    pendingEventsBySceneRef.current.delete(sceneId)
+    appendEvents(sceneId, events)
+  }
+
+  function schedulePendingEventFlush(sceneId: string) {
+    if (eventFlushTimersRef.current.has(sceneId)) return
+    const delay = lifecycleStateRef.current.isBackground
+      ? BACKGROUND_EVENT_FLUSH_DELAY_MS
+      : FOREGROUND_EVENT_FLUSH_DELAY_MS
+    const timer = setTimeout(() => flushPendingEvents(sceneId), delay)
+    eventFlushTimersRef.current.set(sceneId, timer)
+  }
+
+  function enqueueAgentEvent(sceneId: string, event: AgentEvent) {
+    const existingEvents = pendingEventsBySceneRef.current.get(sceneId) ?? []
+    existingEvents.push(event)
+    pendingEventsBySceneRef.current.set(sceneId, existingEvents)
+    if (existingEvents.length >= MAX_PENDING_EVENTS_BEFORE_FORCE_FLUSH) {
+      flushPendingEvents(sceneId)
+      return
+    }
+    schedulePendingEventFlush(sceneId)
+  }
+
   const connectEventStream = (sceneId: string, eventStreamUrl: string) => {
     const existing = eventClientsRef.current.get(sceneId)
     if (existing) existing.close()
@@ -425,7 +484,10 @@ export function ChatPage() {
         const previousSeq = communicationSeqCursorRef.current.get(sceneId) ?? 0
         const hasSeqGap = previousSeq > 0 && event.seq > previousSeq + 1
         communicationSeqCursorRef.current.set(sceneId, Math.max(previousSeq, event.seq))
-        appendEvent(sceneId, event)
+        if (lifecycleStateRef.current.isBackground) {
+          dirtySceneIdsRef.current.add(sceneId)
+        }
+        enqueueAgentEvent(sceneId, event)
         const persistPromise = persistChatBubbleFromEvent(sceneId, event)
         if (hasSeqGap) {
           persistPromise.finally(() => resyncChatBubbles(sceneId))
@@ -440,7 +502,7 @@ export function ChatPage() {
     eventClientsRef.current.set(sceneId, client)
   }
 
-  const resyncChatBubbles = async (sceneId: string) => {
+  const resyncChatBubbles = useCallback(async (sceneId: string) => {
     if (isResyncingChatBubblesRef.current.has(sceneId)) return
     isResyncingChatBubblesRef.current.add(sceneId)
     try {
@@ -451,7 +513,7 @@ export function ChatPage() {
     } finally {
       isResyncingChatBubblesRef.current.delete(sceneId)
     }
-  }
+  }, [hydrateSceneFromBubbles])
 
   const persistChatBubbleFromEvent = (sceneId: string, event: AgentEvent): Promise<void> => {
     const metadata = event.metadata ?? {}
@@ -587,17 +649,22 @@ export function ChatPage() {
   // visibilitychange：Tab 切回前台时立即补发心跳，及早检测 session 是否过期。
   // 浏览器对后台 Tab 的 setInterval 可能从 30s 节流到 ~1 次/分钟，切回时需要立即探活。
   useEffect(() => {
-    const handleVisibilityChange = () => {
-      if (document.visibilityState !== "visible") return
-      for (const sceneId of heartbeatIntervalsRef.current.keys()) {
-        sceneHeartbeat(sceneId).then((result) => {
-          if (result === "expired") handleHeartbeatExpired(sceneId)
-        })
-      }
+    lifecycleStateRef.current = lifecycleState
+  }, [lifecycleState])
+
+  useEffect(() => {
+    if (!lifecycleState.isVisible) return
+    const dirtySceneIds = Array.from(dirtySceneIdsRef.current)
+    dirtySceneIdsRef.current.clear()
+    for (const sceneId of heartbeatIntervalsRef.current.keys()) {
+      sceneHeartbeat(sceneId).then((result) => {
+        if (result === "expired") handleHeartbeatExpired(sceneId)
+      })
     }
-    document.addEventListener("visibilitychange", handleVisibilityChange)
-    return () => document.removeEventListener("visibilitychange", handleVisibilityChange)
-  }, [handleHeartbeatExpired])
+    for (const sceneId of dirtySceneIds) {
+      resyncChatBubbles(sceneId)
+    }
+  }, [handleHeartbeatExpired, lifecycleState.foregroundVersion, lifecycleState.isVisible, resyncChatBubbles])
 
   useEffect(() => () => {
     closeAllEventClients(eventClientsRef)

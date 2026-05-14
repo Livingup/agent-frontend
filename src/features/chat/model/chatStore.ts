@@ -91,6 +91,7 @@ export type ChatStore = {
   markQueuedUserMessageFailed: (sceneId: string, clientMessageId: string, errorMessage: string) => void
   appendAssistantMessage: (sceneId: string, text: string) => void
   appendEvent: (sceneId: string, event: AgentEvent) => void
+  appendEvents: (sceneId: string, events: AgentEvent[]) => void
   hydrateScene: (sceneId: string, events: AgentEvent[]) => void
   hydrateSceneFromBubbles: (sceneId: string, bubbles: ChatBubbleMessageDto[]) => void
   restoreQueuedUserMessages: (sceneId: string, pendingMessages: PendingAgentUserMessage[], agentInstanceId?: string | null) => void
@@ -242,6 +243,10 @@ export const useChatStore = create<ChatStore>((set) => ({
     ),
   appendEvent: (sceneId, event) =>
     set((state) => patchSlice(state, sceneId, (slice) => reduceAgentEvent(slice, event))),
+  appendEvents: (sceneId, events) => {
+    if (events.length === 0) return
+    set((state) => patchSlice(state, sceneId, (slice) => reduceAgentEvents(slice, events)))
+  },
   hydrateScene: (sceneId, events) =>
     set((state) => {
       const existing = state.scenes[sceneId]
@@ -543,17 +548,7 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
   }
 
   if (event.type === "terminal.output.delta") {
-    const payload = event.payload as TerminalOutputDeltaPayload
-    return {
-      ...baseState,
-      terminalSessions: compactTerminalSessions(
-        state.terminalSessions.map((session) =>
-          session.id === payload.terminal_session_id
-            ? { ...session, output: [...session.output, payload] }
-            : session,
-        ),
-      ),
-    }
+    return reduceTerminalOutputDeltaEvents(state, [event], true)
   }
 
   if (event.type === "terminal.session.completed") {
@@ -579,6 +574,73 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
   }
 
   return baseState
+}
+
+function reduceAgentEvents(state: SceneSlice, events: AgentEvent[]): SceneSlice {
+  let current = state
+  let hasUncompactedTerminalOutput = false
+  let pendingTerminalOutputEvents: AgentEvent[] = []
+
+  const flushPendingTerminalOutputEvents = () => {
+    if (pendingTerminalOutputEvents.length === 0) return
+    const previous = current
+    current = reduceTerminalOutputDeltaEvents(current, pendingTerminalOutputEvents, false)
+    if (current !== previous) hasUncompactedTerminalOutput = true
+    pendingTerminalOutputEvents = []
+  }
+
+  for (const event of events) {
+    if (event.type === "terminal.output.delta") {
+      pendingTerminalOutputEvents.push(event)
+      continue
+    }
+
+    flushPendingTerminalOutputEvents()
+    current = reduceAgentEvent(current, event)
+    if (event.type === "terminal.session.started" || event.type === "terminal.session.completed") {
+      hasUncompactedTerminalOutput = false
+    }
+  }
+
+  flushPendingTerminalOutputEvents()
+  if (hasUncompactedTerminalOutput) {
+    return { ...current, terminalSessions: compactTerminalSessions(current.terminalSessions) }
+  }
+  return current
+}
+
+function reduceTerminalOutputDeltaEvents(state: SceneSlice, events: AgentEvent[], compact: boolean): SceneSlice {
+  const acceptedEvents = events.filter((event) => event.seq > state.lastSeq)
+  if (acceptedEvents.length === 0) return state
+
+  let taskId = state.taskId
+  for (const event of acceptedEvents) {
+    if (event.metadata.task_id && event.metadata.task_id !== taskId) {
+      taskId = event.metadata.task_id
+    }
+  }
+
+  const rawEvents = [...state.rawEvents, ...acceptedEvents.map(compactRawEvent)].slice(-300)
+  const lastEvent = acceptedEvents[acceptedEvents.length - 1]
+  const baseState = { ...state, rawEvents, lastSeq: lastEvent.seq, streamId: lastEvent.stream_id, taskId }
+  const outputBySessionId = new Map<string, TerminalOutputDeltaPayload[]>()
+
+  for (const event of acceptedEvents) {
+    const payload = event.payload as TerminalOutputDeltaPayload
+    const output = outputBySessionId.get(payload.terminal_session_id) ?? []
+    output.push(payload)
+    outputBySessionId.set(payload.terminal_session_id, output)
+  }
+
+  const terminalSessions = state.terminalSessions.map((session) =>
+    outputBySessionId.has(session.id)
+      ? { ...session, output: [...session.output, ...(outputBySessionId.get(session.id) ?? [])] }
+      : session,
+  )
+  return {
+    ...baseState,
+    terminalSessions: compact ? compactTerminalSessions(terminalSessions) : terminalSessions,
+  }
 }
 
 function compactRawEvent(event: AgentEvent): AgentEvent {
