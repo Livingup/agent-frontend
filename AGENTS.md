@@ -67,11 +67,17 @@ src/
     └── studio/                  # AI Studio
 ```
 
-## 开发命令
+## 启动方式与开发命令
 
 ```bash
 npm install
-npm run dev
 npm run typecheck
 npm run build
 ```
+
+- **浏览器调试**：运行 `npm run dev` 启动 Vite dev server，用浏览器访问控制台输出的本地地址。
+- **Electron 桌面调试**：运行 `npm run electron:dev`，脚本会启动 Vite dev server，等待 renderer 可访问后打开 Electron 窗口。
+- **浏览器生产预览**：运行 `npm run build` 后运行 `npm run preview`，用 Vite preview 检查生产构建产物。
+- **Electron 正式启动验证**：运行 `npm run electron:start`，脚本会先构建 renderer，再用 Electron 加载本地 `dist/` 产物。
+- **桌面应用打包状态**：当前项目已有 Electron 壳和本地 `dist/` 加载能力，但还未接入安装包打包配置。后续可用 `electron-builder` 或 Electron Forge 生成 Windows `.exe` 安装包/便携包，以及 macOS `.app`/`.dmg`，实现双击运行。
+- **正式桌面产品注意事项**：打包前需要明确 AgentRuntime 后端是随应用一起启动、作为外部服务连接，还是由用户单独安装；macOS 正式分发还需要代码签名和 notarization，Windows 正式分发建议做代码签名。
