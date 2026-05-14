@@ -1,26 +1,29 @@
 import { AtSign, Paperclip, RotateCcw, Send } from "lucide-react"
+import { memo } from "react"
 
-export function Composer({
+import { useChatStore } from "@/features/chat/model/chatStore"
+
+export const Composer = memo(function Composer({
+  sceneId,
   disabled,
   placeholder = "输入消息，或使用 / 触发指令",
-  value,
-  onChange,
   onReset,
   onSubmit,
 }: {
+  sceneId: string
   disabled?: boolean
   placeholder?: string
-  value: string
-  onChange: (value: string) => void
   onReset: () => void
   onSubmit: (message: string) => void
 }) {
+  const value = useChatStore((state) => state.scenes[sceneId]?.composerDraft ?? "")
+  const setComposerDraft = useChatStore((state) => state.setComposerDraft)
 
   const submit = () => {
     const text = value.trim()
     if (!text || disabled) return
     onSubmit(text)
-    onChange("")
+    setComposerDraft(sceneId, "")
   }
 
   return (
@@ -28,7 +31,7 @@ export function Composer({
       <div className="rounded-xl border border-stone-300 bg-white/80 p-3 shadow-sm">
         <textarea
           value={value}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => setComposerDraft(sceneId, event.target.value)}
           disabled={disabled}
           className="h-20 w-full resize-none bg-transparent px-1 text-sm leading-6 text-stone-900 outline-none placeholder:text-stone-400"
           placeholder={placeholder}
@@ -56,4 +59,4 @@ export function Composer({
       </div>
     </div>
   )
-}
+})

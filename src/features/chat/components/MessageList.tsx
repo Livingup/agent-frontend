@@ -1,22 +1,33 @@
 import { Virtuoso } from "react-virtuoso"
 import { CheckCircle2, Circle, Clock3, Loader2, XCircle } from "lucide-react"
+import { memo } from "react"
+import { useShallow } from "zustand/react/shallow"
 
 import { MarkdownContent } from "@/features/chat/components/MarkdownContent"
 import type { ChatMessage, ExecutionBlock, InteractionSelection, PendingInteraction, QueuedUserMessage, TimelineItem, ToolActivity } from "@/features/chat/model/chatTypes"
+import { useChatStore } from "@/features/chat/model/chatStore"
 
-export function MessageList({
-  timeline,
-  queuedUserMessages,
-  pendingInteraction,
+const EMPTY_TIMELINE: TimelineItem[] = []
+const EMPTY_QUEUED_USER_MESSAGES: QueuedUserMessage[] = []
+
+export const MessageList = memo(function MessageList({
+  sceneId,
   onSubmitUserMessage,
   submitDisabled,
 }: {
-  timeline: TimelineItem[]
-  queuedUserMessages: QueuedUserMessage[]
-  pendingInteraction: PendingInteraction | null
+  sceneId: string
   onSubmitUserMessage: (text: string, interactionSelection?: InteractionSelection) => void
   submitDisabled: boolean
 }) {
+  const { timeline, queuedUserMessages, pendingInteraction } = useChatStore(useShallow((state) => {
+    const slice = state.scenes[sceneId]
+    return {
+      timeline: slice?.timeline ?? EMPTY_TIMELINE,
+      queuedUserMessages: slice?.queuedUserMessages ?? EMPTY_QUEUED_USER_MESSAGES,
+      pendingInteraction: slice?.pendingInteraction ?? null,
+    }
+  }))
+
   return (
     <div className="relative min-h-0 flex-1 overflow-hidden">
       <Virtuoso
@@ -45,7 +56,7 @@ export function MessageList({
       <QueuedUserMessagePanel messages={queuedUserMessages} />
     </div>
   )
-}
+})
 
 function QueuedUserMessagePanel({ messages }: { messages: QueuedUserMessage[] }) {
   if (messages.length === 0) return null

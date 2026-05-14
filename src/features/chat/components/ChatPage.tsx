@@ -26,7 +26,7 @@ import { SceneSelector, type SceneFallbackLlm } from "@/features/chat/components
 import { TerminalPanel } from "@/features/chat/components/TerminalPanel"
 import { TokenMeter } from "@/features/chat/components/TokenMeter"
 import { WorkspaceTree, type WorkspaceTreeStatus } from "@/features/chat/components/WorkspaceTree"
-import { selectActiveSlice, useChatStore, useOpenedScenes, type SceneSlice } from "@/features/chat/model/chatStore"
+import { useChatStore, type SceneSlice } from "@/features/chat/model/chatStore"
 import { useSceneUiStore } from "@/features/chat/model/sceneStore"
 import { useWorkspaceUiStore } from "@/features/chat/model/workspaceStore"
 import {
@@ -40,6 +40,7 @@ import { listLlmExecutionPolicies, type LlmExecutionPolicy } from "@/features/se
 import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
 import type { SseClient } from "@/shared/api/sseClient"
 import { usePageLifecycleState } from "@/shared/hooks/usePageLifecycleState"
+import { useShallow } from "zustand/react/shallow"
 
 // 稳定引用的空集合：避免每次 selector 返回新数组造成 React re-render。
 const EMPTY_TIMELINE: SceneSlice["timeline"] = []
@@ -62,6 +63,13 @@ const MAX_CHAT_PANEL_PERCENT = 75
 const FOREGROUND_EVENT_FLUSH_DELAY_MS = 16
 const BACKGROUND_EVENT_FLUSH_DELAY_MS = 250
 const MAX_PENDING_EVENTS_BEFORE_FORCE_FLUSH = 200
+
+type SceneTabViewModel = {
+  sceneId: string
+  sceneName: string
+  messageCount: number
+  runStatus: string
+}
 
 export function ChatPage() {
   const currentWorkspace = useWorkspaceUiStore((state) => state.currentWorkspace)
@@ -96,7 +104,6 @@ export function ChatPage() {
   const setActiveScene = useChatStore((state) => state.setActiveScene)
   const setAgentInstance = useChatStore((state) => state.setAgentInstance)
   const setStreamId = useChatStore((state) => state.setStreamId)
-  const setComposerDraft = useChatStore((state) => state.setComposerDraft)
   const appendUserMessage = useChatStore((state) => state.appendUserMessage)
   const enqueueUserMessage = useChatStore((state) => state.enqueueUserMessage)
   const markQueuedUserMessageFailed = useChatStore((state) => state.markQueuedUserMessageFailed)
@@ -107,21 +114,35 @@ export function ChatPage() {
   const clearAllScenes = useChatStore((state) => state.clearAllScenes)
   // chatStore selectors (active slice + opened scenes)
   const activeSceneId = useChatStore((state) => state.activeSceneId)
-  const activeSlice = useChatStore(selectActiveSlice)
-  const openedScenes = useOpenedScenes()
-  const agentInstance = activeSlice?.agentInstance ?? null
-  const timeline = activeSlice?.timeline ?? EMPTY_TIMELINE
-  const messages = activeSlice?.messages ?? EMPTY_MESSAGES
-  const queuedUserMessages = activeSlice?.queuedUserMessages ?? EMPTY_QUEUED_USER_MESSAGES
-  const activities = activeSlice?.activities ?? EMPTY_ACTIVITIES
-  const terminalSessions = activeSlice?.terminalSessions ?? EMPTY_TERMINAL_SESSIONS
-  const pendingInteraction = activeSlice?.pendingInteraction ?? null
-  const composerDraft = activeSlice?.composerDraft ?? ""
-  const runStatus = activeSlice?.runStatus ?? "created"
-  const streamId = activeSlice?.streamId ?? null
-  const lastTokenUsage = activeSlice?.lastTokenUsage ?? null
-  const tokenUsageTotals = activeSlice?.tokenUsageTotals ?? EMPTY_TOTALS
-  const contextWindowMax = activeSlice?.contextWindowMax ?? null
+  const activeSceneSummary = useChatStore(useShallow((state) => {
+    const slice = state.activeSceneId ? state.scenes[state.activeSceneId] ?? null : null
+    return {
+      agentInstance: slice?.agentInstance ?? null,
+      runStatus: slice?.runStatus ?? "created",
+      streamId: slice?.streamId ?? null,
+      messageCount: slice?.messages.length ?? 0,
+      activityCount: slice?.activities.length ?? 0,
+      terminalCount: slice?.terminalSessions.length ?? 0,
+    }
+  }))
+  const openedSceneTabKeys = useChatStore(useShallow((state) =>
+    Object.values(state.scenes).map((slice) => JSON.stringify([
+      slice.sceneId,
+      slice.sceneName,
+      slice.messages.length,
+      slice.runStatus,
+    ])),
+  ))
+  const openedSceneTabs = useMemo<SceneTabViewModel[]>(
+    () => openedSceneTabKeys.map((key) => {
+      const [sceneId, sceneName, messageCount, runStatus] = JSON.parse(key) as [string, string, number, string]
+      return { sceneId, sceneName, messageCount, runStatus }
+    }),
+    [openedSceneTabKeys],
+  )
+  const agentInstance = activeSceneSummary.agentInstance
+  const runStatus = activeSceneSummary.runStatus
+  const streamId = activeSceneSummary.streamId
   const splitContainerRef = useRef<HTMLDivElement | null>(null)
   const splitDragCleanupRef = useRef<(() => void) | null>(null)
   const [chatPanelPercent, setChatPanelPercent] = useState(DEFAULT_CHAT_PANEL_PERCENT)
@@ -712,25 +733,19 @@ export function ChatPage() {
             ) : null}
           </div>
           <div className="flex items-center gap-4 text-[11px] text-stone-400">
-            {agentInstance ? (
-              <TokenMeter
-                lastTokenUsage={lastTokenUsage}
-                totals={tokenUsageTotals}
-                contextWindowMax={contextWindowMax}
-              />
-            ) : null}
+            {agentInstance && activeSceneId ? <TokenMeterContainer sceneId={activeSceneId} /> : null}
             {activeSceneId ? <span className="max-w-32 truncate">Scene {activeSceneId}</span> : null}
             {agentInstance ? <span className="max-w-48 truncate">Instance {agentInstance.instance_id}</span> : null}
             {selectedPath ? <span className="max-w-56 truncate">Selected {selectedPath}</span> : null}
-            <span>Messages {messages.length}</span>
-            <span>Tools {activities.length}</span>
-            <span>Terminals {terminalSessions.length}</span>
+            <span>Messages {activeSceneSummary.messageCount}</span>
+            <span>Tools {activeSceneSummary.activityCount}</span>
+            <span>Terminals {activeSceneSummary.terminalCount}</span>
           </div>
         </header>
 
-        {currentProject && openedScenes.length > 0 ? (
+        {currentProject && openedSceneTabs.length > 0 ? (
           <SceneTabsBar
-            openedScenes={openedScenes}
+            openedScenes={openedSceneTabs}
             activeSceneId={activeSceneId}
             onSelectTab={(sceneId) => setActiveScene(sceneId)}
             onCloseTab={handleCloseTab}
@@ -808,17 +823,14 @@ export function ChatPage() {
                 }
               />
               <MessageList
-                timeline={timeline}
-                queuedUserMessages={queuedUserMessages}
-                pendingInteraction={pendingInteraction}
+                sceneId={activeSceneId}
                 onSubmitUserMessage={submitUserMessage}
                 submitDisabled={sendMessageMutation.isPending}
               />
               <Composer
+                sceneId={activeSceneId}
                 disabled={sendMessageMutation.isPending}
                 placeholder={`Send to ${agentInstance.agent_definition_id}, instance ${agentInstance.instance_id}`}
-                value={composerDraft}
-                onChange={(value) => setComposerDraft(activeSceneId!, value)}
                 onReset={resetChat}
                 onSubmit={submitUserMessage}
               />
@@ -853,7 +865,7 @@ export function ChatPage() {
         </div>
 
         <div className="flex min-h-0 min-w-0 flex-1">
-          <TerminalPanel sessions={terminalSessions} />
+          {activeSceneId ? <TerminalPanelContainer sceneId={activeSceneId} /> : <TerminalPanel sessions={EMPTY_TERMINAL_SESSIONS} />}
         </div>
       </div>
     </div>
@@ -881,6 +893,29 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value))
 }
 
+function TokenMeterContainer({ sceneId }: { sceneId: string }) {
+  const { lastTokenUsage, tokenUsageTotals, contextWindowMax } = useChatStore(useShallow((state) => {
+    const slice = state.scenes[sceneId]
+    return {
+      lastTokenUsage: slice?.lastTokenUsage ?? null,
+      tokenUsageTotals: slice?.tokenUsageTotals ?? EMPTY_TOTALS,
+      contextWindowMax: slice?.contextWindowMax ?? null,
+    }
+  }))
+  return (
+    <TokenMeter
+      lastTokenUsage={lastTokenUsage}
+      totals={tokenUsageTotals}
+      contextWindowMax={contextWindowMax}
+    />
+  )
+}
+
+function TerminalPanelContainer({ sceneId }: { sceneId: string }) {
+  const terminalSessions = useChatStore((state) => state.scenes[sceneId]?.terminalSessions ?? EMPTY_TERMINAL_SESSIONS)
+  return <TerminalPanel sessions={terminalSessions} />
+}
+
 function SceneTabsBar({
   openedScenes,
   activeSceneId,
@@ -888,7 +923,7 @@ function SceneTabsBar({
   onCloseTab,
   onNewScene,
 }: {
-  openedScenes: SceneSlice[]
+  openedScenes: SceneTabViewModel[]
   activeSceneId: string | null
   onSelectTab: (sceneId: string) => void
   onCloseTab: (sceneId: string) => void
@@ -912,7 +947,7 @@ function SceneTabsBar({
               type="button"
               onClick={() => onSelectTab(slice.sceneId)}
               className="flex max-w-48 items-center gap-1.5"
-              title={`${slice.sceneName}\nID ${slice.sceneId}\n${slice.messages.length} 条消息·${slice.runStatus}`}
+              title={`${slice.sceneName}\nID ${slice.sceneId}\n${slice.messageCount} 条消息·${slice.runStatus}`}
             >
               <span className="truncate">{slice.sceneName}</span>
               {slice.runStatus === "running" ? (
