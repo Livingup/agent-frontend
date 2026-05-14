@@ -1,6 +1,3 @@
-import { formatFrontendDebugElementDraft, useChatStore } from "@/features/chat/model/chatStore"
-import type { FrontendDebugElementInfo, FrontendDebugElementSelectedPayload } from "@/features/chat/model/agentEvents"
-
 type SpreadDesktopBridge = {
   isElectron?: boolean
   isDebugMode?: boolean
@@ -11,7 +8,42 @@ type DebugWindow = Window & {
   __spreadElectronFrontendDebugInstalled?: boolean
 }
 
-type ToolbarState = "idle" | "selecting" | "selected" | "sending"
+type ToolbarState = "idle" | "selecting" | "copying"
+
+type DebugElementInfo = {
+  page_url: string
+  document_title: string
+  selector: string
+  xpath: string
+  tag_name: string
+  id: string | null
+  class_name: string | null
+  text: string
+  outer_html: string
+  attributes: Record<string, string>
+  bounding_rect: {
+    x: number
+    y: number
+    width: number
+    height: number
+    top: number
+    left: number
+    bottom: number
+    right: number
+  }
+  viewport: { width: number; height: number }
+}
+
+type DebugElementSnapshot = {
+  source: "web-frontend.electron-debug"
+  captured_at: string
+  page: {
+    url: string
+    title: string
+    viewport: { width: number; height: number }
+  }
+  element: DebugElementInfo
+}
 
 const DEBUG_UI_ATTRIBUTE = "data-spread-electron-debug-ui"
 const DEBUG_UI_SELECTOR = `[${DEBUG_UI_ATTRIBUTE}]`
@@ -22,7 +54,6 @@ export function installElectronFrontendDebugMode() {
   if (!debugWindow.spreadDesktop?.isElectron || !debugWindow.spreadDesktop.isDebugMode) return
   debugWindow.__spreadElectronFrontendDebugInstalled = true
 
-  const sessionId = createSessionId()
   let selecting = false
   let selectedElement: Element | null = null
   let lastHoveredElement: Element | null = null
@@ -62,7 +93,6 @@ export function installElectronFrontendDebugMode() {
   })
 
   const chooseButton = createButton("选择元素")
-  const sendButton = createButton("发送")
   const statusText = document.createElement("span")
   applyStyles(statusText, {
     maxWidth: "220px",
@@ -70,7 +100,7 @@ export function installElectronFrontendDebugMode() {
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   })
-  toolbar.append(chooseButton, sendButton, statusText)
+  toolbar.append(chooseButton, statusText)
   document.documentElement.appendChild(toolbar)
   renderToolbarState("idle")
 
@@ -84,17 +114,10 @@ export function installElectronFrontendDebugMode() {
     }
   })
 
-  sendButton.addEventListener("click", (event) => {
-    event.preventDefault()
-    event.stopPropagation()
-    sendSelectedElement()
-  })
-
   function renderToolbarState(state: ToolbarState, message?: string) {
     const hasMessage = Boolean(message)
     chooseButton.textContent = state === "idle" ? "选择元素" : "取消选择"
-    sendButton.style.display = state === "selected" || state === "sending" ? "inline-flex" : "none"
-    sendButton.disabled = state !== "selected"
+    chooseButton.disabled = state === "copying"
     statusText.style.display = hasMessage ? "inline" : "none"
     statusText.textContent = hasMessage ? message ?? "" : ""
   }
@@ -150,7 +173,7 @@ export function installElectronFrontendDebugMode() {
     selectedElement = element
     showOverlay(element)
     stopSelecting()
-    renderToolbarState("selected", `已选择 ${describeElement(element)}，点击发送到聊天框`)
+    void copySelectedElement()
   }
 
   function handleKeyDown(event: KeyboardEvent) {
@@ -160,20 +183,19 @@ export function installElectronFrontendDebugMode() {
     cancelSelection()
   }
 
-  function sendSelectedElement() {
+  async function copySelectedElement() {
     if (!selectedElement) return
-    const state = useChatStore.getState()
-    const sceneId = state.activeSceneId
-    if (!sceneId) {
-      renderToolbarState("selected", "请先打开一个聊天场景")
-      return
+    renderToolbarState("copying", "正在复制到剪切板...")
+    const snapshot = buildElementSnapshot(selectedElement)
+    try {
+      await writeClipboardText(formatElementClipboardText(snapshot))
+      resetSelection()
+      renderToolbarState("idle", "已复制元素信息")
+    } catch (error) {
+      console.error("[electron-frontend-debug] copy selected element failed", error)
+      resetSelection()
+      renderToolbarState("idle", "复制失败，查看控制台")
     }
-    renderToolbarState("sending", "正在填入聊天输入框...")
-    const payload = buildElementSelectedPayload(sessionId, selectedElement)
-    state.setComposerDraft(sceneId, formatFrontendDebugElementDraft(payload))
-    resetSelection()
-    renderToolbarState("idle", "已填入聊天输入框")
-    focusLikelyComposer()
   }
 
   function findSelectableElement(candidate: EventTarget | null): Element | null {
@@ -198,25 +220,26 @@ export function installElectronFrontendDebugMode() {
   }
 }
 
-function buildElementSelectedPayload(sessionId: string, element: Element): FrontendDebugElementSelectedPayload {
+function buildElementSnapshot(element: Element): DebugElementSnapshot {
   return {
-    session_id: sessionId,
-    session_name: "Electron 调试模式",
-    target_url: location.href,
-    debug_url: location.href,
-    selected_at: new Date().toISOString(),
-    element: serializeElement(sessionId, element),
+    source: "web-frontend.electron-debug",
+    captured_at: new Date().toISOString(),
+    page: {
+      url: location.href,
+      title: document.title,
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+    },
+    element: serializeElement(element),
   }
 }
 
-function serializeElement(sessionId: string, element: Element): FrontendDebugElementInfo {
+function serializeElement(element: Element): DebugElementInfo {
   const rect = element.getBoundingClientRect()
   const attributes: Record<string, string> = {}
   for (const attr of Array.from(element.attributes || []).slice(0, 30)) {
     attributes[attr.name] = limit(attr.value, 1000)
   }
   return {
-    session_id: sessionId,
     page_url: location.href,
     document_title: document.title,
     selector: buildCssSelector(element),
@@ -239,6 +262,42 @@ function serializeElement(sessionId: string, element: Element): FrontendDebugEle
     },
     viewport: { width: window.innerWidth, height: window.innerHeight },
   }
+}
+
+function formatElementClipboardText(snapshot: DebugElementSnapshot): string {
+  const element = snapshot.element
+  const rect = element.bounding_rect
+  const lines = [
+    "前端页面元素信息：",
+    "",
+    `- 来源：${snapshot.source}`,
+    `- 采集时间：${snapshot.captured_at}`,
+    `- 页面 URL：${snapshot.page.url}`,
+    `- 文档标题：${snapshot.page.title || "未知"}`,
+    `- 元素标签：${element.tag_name || "未知"}`,
+    `- CSS Selector：${element.selector || "未知"}`,
+    `- XPath：${element.xpath || "未知"}`,
+    `- 元素 ID：${element.id || "无"}`,
+    `- 元素 class：${element.class_name || "无"}`,
+    `- 元素位置：x=${rect.x}, y=${rect.y}, width=${rect.width}, height=${rect.height}`,
+    `- 视口尺寸：width=${element.viewport.width}, height=${element.viewport.height}`,
+    "",
+    "元素文本：",
+    "```text",
+    element.text || "<empty>",
+    "```",
+    "",
+    "元素属性：",
+    "```json",
+    JSON.stringify(element.attributes, null, 2),
+    "```",
+    "",
+    "元素 HTML：",
+    "```html",
+    element.outer_html || "<empty>",
+    "```",
+  ]
+  return lines.join("\n")
 }
 
 function createButton(text: string): HTMLButtonElement {
@@ -331,16 +390,25 @@ function buildXPath(element: Element): string {
   return `/${parts.join("/")}`
 }
 
-function focusLikelyComposer() {
-  const textareas = Array.from(document.querySelectorAll("textarea"))
-  textareas[textareas.length - 1]?.focus()
-}
-
-function createSessionId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return `electron-debug-${crypto.randomUUID()}`
+async function writeClipboardText(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text)
+    return
   }
-  return `electron-debug-${Date.now()}-${Math.random().toString(16).slice(2)}`
+  const textarea = document.createElement("textarea")
+  textarea.value = text
+  textarea.setAttribute("readonly", "true")
+  applyStyles(textarea, {
+    position: "fixed",
+    left: "-9999px",
+    top: "0",
+    opacity: "0",
+  })
+  document.body.appendChild(textarea)
+  textarea.select()
+  const copied = document.execCommand("copy")
+  textarea.remove()
+  if (!copied) throw new Error("document.execCommand copy failed")
 }
 
 function limit(value: string | null | undefined, maxLength: number): string {
