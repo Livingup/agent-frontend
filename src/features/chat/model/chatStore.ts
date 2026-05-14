@@ -271,15 +271,12 @@ export const useChatStore = create<ChatStore>((set) => ({
     set((state) => {
       const existing = state.scenes[sceneId]
       if (!existing) return state
-      const messages = bubbles.map(chatBubbleToMessage)
-      const timeline: TimelineItem[] = messages.map((message) => ({
-        id: message.id,
-        kind: "message",
-        message,
-      }))
+      const hydratedMessages = bubbles.map(chatBubbleToMessage)
+      const messages = mergeHydratedMessages(existing.messages, hydratedMessages)
+      const timeline = mergeHydratedMessagesIntoTimeline(existing.timeline, messages)
       const pendingInteraction = restorePendingInteractionFromMessages(messages)
       const hydrated: SceneSlice = {
-        ...createEmptySceneSlice(sceneId, existing.sceneName),
+        ...existing,
         taskId: existing.taskId,
         runStatus: pendingInteraction ? "paused" : existing.runStatus,
         agentInstance: existing.agentInstance,
@@ -787,6 +784,79 @@ function appendMessage(state: SceneSlice, message: ChatMessage): SceneSlice {
     messages: [...state.messages, message],
     timeline: [...state.timeline, { id: message.id, kind: "message", message }],
   }
+}
+
+function mergeHydratedMessages(existingMessages: ChatMessage[], hydratedMessages: ChatMessage[]): ChatMessage[] {
+  const hydratedByIdentity = indexMessagesByIdentity(hydratedMessages)
+  const consumedHydratedIds = new Set<string>()
+  const messages: ChatMessage[] = []
+
+  for (const existingMessage of existingMessages) {
+    const hydratedMessage = findMessageByIdentity(existingMessage, hydratedByIdentity, consumedHydratedIds)
+    if (hydratedMessage) {
+      messages.push(hydratedMessage)
+      consumedHydratedIds.add(hydratedMessage.id)
+    } else {
+      messages.push(existingMessage)
+    }
+  }
+
+  for (const hydratedMessage of hydratedMessages) {
+    if (consumedHydratedIds.has(hydratedMessage.id)) continue
+    messages.push(hydratedMessage)
+    consumedHydratedIds.add(hydratedMessage.id)
+  }
+
+  return messages
+}
+
+function mergeHydratedMessagesIntoTimeline(existingTimeline: TimelineItem[], messages: ChatMessage[]): TimelineItem[] {
+  const messageByIdentity = indexMessagesByIdentity(messages)
+  const consumedMessageIds = new Set<string>()
+  const timeline = existingTimeline.map((item) => {
+    if (item.kind !== "message") return item
+    const message = findMessageByIdentity(item.message, messageByIdentity, consumedMessageIds)
+    if (!message) return item
+    consumedMessageIds.add(message.id)
+    return { id: message.id, kind: "message" as const, message }
+  })
+
+  for (const message of messages) {
+    if (consumedMessageIds.has(message.id)) continue
+    timeline.push({ id: message.id, kind: "message", message })
+    consumedMessageIds.add(message.id)
+  }
+
+  return timeline
+}
+
+function indexMessagesByIdentity(messages: ChatMessage[]): Map<string, ChatMessage> {
+  const index = new Map<string, ChatMessage>()
+  for (const message of messages) {
+    for (const key of messageIdentityKeys(message)) {
+      if (!index.has(key)) index.set(key, message)
+    }
+  }
+  return index
+}
+
+function findMessageByIdentity(
+  message: ChatMessage,
+  index: Map<string, ChatMessage>,
+  consumedIds: Set<string>,
+): ChatMessage | null {
+  for (const key of messageIdentityKeys(message)) {
+    const candidate = index.get(key)
+    if (candidate && !consumedIds.has(candidate.id)) return candidate
+  }
+  return null
+}
+
+function messageIdentityKeys(message: ChatMessage): string[] {
+  const keys = [`id:${message.id}`]
+  if (message.clientMessageId) keys.push(`client:${message.clientMessageId}`)
+  if (message.backendMessageId) keys.push(`backend:${message.backendMessageId}`)
+  return keys
 }
 
 function chatBubbleToMessage(bubble: ChatBubbleMessageDto): ChatMessage {
