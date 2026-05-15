@@ -132,6 +132,10 @@ export function installElectronFrontendDebugMode() {
 
   toolbar.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return
+    if (event.target instanceof Node && chooseButton.contains(event.target)) {
+      suppressNextToolbarClick = false
+      return
+    }
     const rect = toolbar.getBoundingClientRect()
     toolbarDragState = {
       pointerId: event.pointerId,
