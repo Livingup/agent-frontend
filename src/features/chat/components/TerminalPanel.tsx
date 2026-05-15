@@ -35,7 +35,7 @@ const XTERM_THEME = {
   brightWhite: "#f8fafc",
 }
 
-const TERMINAL_RIGHT_GUTTER_PX = 4
+const TERMINAL_RIGHT_GUTTER_PX = 6
 
 type XtermRuntime = {
   terminal: XtermTerminal
@@ -205,7 +205,7 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
       ) : null}
 
       {activePane ? (
-        <div ref={setActiveTerminalHost} className="min-h-0 flex-1 overflow-hidden bg-[#0d0f10] py-4 pl-4" />
+        <div ref={setActiveTerminalHost} className="min-h-0 flex-1 overflow-hidden bg-[#0d0f10] pb-4 pl-3 pt-3" />
       ) : (
         <div className="flex flex-1 items-center justify-center px-6 text-center text-sm leading-6 text-slate-500">
           Agent 执行命令后，会在这里以终端 UI 显示输出。
