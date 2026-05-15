@@ -86,3 +86,38 @@ select {
   background: rgba(148, 163, 184, 0.46);
   background-clip: content-box;
 }
+
+.xterm .xterm-scrollable-element > .scrollbar {
+  background: transparent !important;
+}
+
+.xterm .xterm-scrollable-element > .scrollbar.vertical {
+  width: 10px !important;
+}
+
+.xterm .xterm-scrollable-element > .scrollbar.horizontal {
+  height: 10px !important;
+}
+
+.xterm .xterm-scrollable-element > .scrollbar > .scra {
+  display: none !important;
+}
+
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
+  left: 2px !important;
+  width: 6px !important;
+}
+
+.xterm .xterm-scrollable-element > .scrollbar.horizontal > .slider {
+  top: 2px !important;
+  height: 6px !important;
+}
+
+.xterm .xterm-scrollable-element > .scrollbar > .slider {
+  border-radius: 999px !important;
+  background: rgba(148, 163, 184, 0.32) !important;
+}
+
+.xterm .xterm-scrollable-element > .scrollbar:hover > .slider {
+  background: rgba(148, 163, 184, 0.46) !important;
+}
