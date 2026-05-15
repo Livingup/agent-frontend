@@ -204,7 +204,7 @@ export type TerminalOutputDeltaPayload = {
   terminal_session_id: string
   terminal_id?: string
   tool_call_id: string
-  stream: "stdout" | "stderr"
+  stream: "stdout" | "stderr" | "pty"
   chunk: string
   chunk_index: number
   encoding: string

@@ -1208,7 +1208,7 @@ async function loadTerminalSession(
           terminal_session_id: command.command_id,
           terminal_id: terminal.terminal_id,
           tool_call_id: command.tool_call_id ?? command.command_id,
-          stream: "stdout",
+          stream: "pty",
           chunk: output.text,
           chunk_index: output.start_chunk_index ?? 0,
           encoding: "utf-8",

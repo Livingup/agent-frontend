@@ -66,14 +66,15 @@ export function buildTerminalPanes(sessions: TerminalSession[]): TerminalPane[] 
 /**
  * 将某个终端下的命令会话转换为可顺序写入 xterm 的片段。
  *
- * 这里不解析 ANSI，而是保留命令原始输出给 xterm 解释；只额外插入 Agent 执行命令的
- * 真实终端 prompt 输入行和完成状态，让用户能清楚区分“Agent 执行的命令”和“命令自身输出”。
+ * 这里不解析 ANSI，而是保留命令原始输出给 xterm 解释；PTY/ConPTY 输出已经包含真实
+ * prompt 和命令回显，因此仅在非 PTY 输出时补充 Agent 命令行。
  */
 export function buildTerminalPlaybackChunks(pane: TerminalPane): TerminalPlaybackChunk[] {
   const chunks: TerminalPlaybackChunk[] = []
 
   for (const session of pane.sessions) {
-    if (session.commandVisible !== false) {
+    const hasPtyOutput = session.output.some((outputChunk) => outputChunk.stream === "pty")
+    if (session.commandVisible !== false && !hasPtyOutput) {
       chunks.push({ id: `${session.id}:command`, text: formatAgentCommandBlock(session) })
     }
 
