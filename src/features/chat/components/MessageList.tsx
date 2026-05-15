@@ -247,7 +247,7 @@ function ExecutionBlockView({ block }: { block: ExecutionBlock }) {
 
 function ToolActivityRow({ activity }: { activity: ToolActivity }) {
   return (
-    <div className="flex items-center justify-between gap-3 bg-stone-50 px-3 py-2">
+    <div className="flex items-center justify-between gap-3 px-3 py-2">
       <div className="flex min-w-0 items-center gap-2">
         {activity.status === "running" ? <Circle size={12} className="text-amber-600" /> : null}
         {activity.status === "completed" ? <CheckCircle2 size={14} className="text-emerald-600" /> : null}
