@@ -164,6 +164,11 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
     setActiveTerminalId(pane.terminalId)
   }, [])
 
+  const setActiveTerminalHost = useCallback((node: HTMLDivElement | null) => {
+    viewportRef.current = node
+    activeTerminalHostRef.current = node
+  }, [])
+
   return (
     <aside className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#0d0f10] text-slate-100">
       {panes.length > 0 ? (
@@ -197,9 +202,7 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
       ) : null}
 
       {activePane ? (
-        <div ref={viewportRef} className="min-h-0 flex-1 overflow-hidden px-2 py-2">
-          <div ref={activeTerminalHostRef} className="h-full min-h-0 overflow-hidden bg-[#0d0f10] p-2" />
-        </div>
+        <div ref={setActiveTerminalHost} className="min-h-0 flex-1 overflow-hidden bg-[#0d0f10] p-4" />
       ) : (
         <div className="flex flex-1 items-center justify-center px-6 text-center text-sm leading-6 text-slate-500">
           Agent 执行命令后，会在这里以终端 UI 显示输出。
