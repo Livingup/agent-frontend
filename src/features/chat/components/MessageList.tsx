@@ -201,12 +201,12 @@ function ExecutionBlockView({ block }: { block: ExecutionBlock }) {
   return (
     <div className="flex justify-center px-6 py-3">
       <section className="w-full max-w-2xl rounded-2xl border border-stone-300/80 bg-white/50 p-4 shadow-sm">
-        <div className="space-y-4">
+        <div>
           {block.iterations.map((iteration) => {
             const completedCount = iteration.tools.filter((tool) => tool.status !== "running").length
             const failedCount = iteration.tools.filter((tool) => tool.status === "failed").length
             return (
-              <div key={iteration.id} className="space-y-3">
+              <div key={iteration.id}>
                 {iteration.llm ? (
                   <div className="bg-white/70 px-3 py-2">
                     <div className="flex items-center justify-between gap-3">
@@ -224,12 +224,12 @@ function ExecutionBlockView({ block }: { block: ExecutionBlock }) {
                 ) : null}
                 {iteration.tools.length ? (
                   <div className="bg-white/70 px-3 py-2">
-                    <div className="mb-2 flex items-center justify-between gap-3 text-xs text-stone-500">
+                    <div className="flex items-center justify-between gap-3 text-xs text-stone-500">
                       <span className="font-medium text-stone-700">
                         工具执行中 · {completedCount}/{iteration.tools.length} 完成{failedCount ? ` · ${failedCount} 失败` : ""}
                       </span>
                     </div>
-                    <div className="space-y-2">
+                    <div>
                       {iteration.tools.map((activity) => (
                         <ToolActivityRow key={activity.toolCallId} activity={activity} />
                       ))}
