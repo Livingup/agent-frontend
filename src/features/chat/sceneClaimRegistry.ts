@@ -124,7 +124,7 @@ export function verifyClaimAlive(key: string): Promise<boolean> {
   return new Promise((resolve) => {
     const ch = getChannel()
     const onMsg = (event: MessageEvent) => {
-      if (event.data?.type === "pong" && event.data.key === key) {
+      if (event.data?.type === "pong" && event.data.key === key && event.data.tabId === entry.tabId) {
         ch.removeEventListener("message", onMsg)
         clearTimeout(timer)
         resolve(true)
@@ -174,23 +174,33 @@ export function subscribeOccupiedKeys(cb: (keys: Set<string>) => void): () => vo
     return () => {}
   }
 
+  let disposed = false
   const emit = () => cb(getKeysClaimedByOther())
-  emit()
+  const emitAndVerify = () => {
+    const keys = getKeysClaimedByOther()
+    cb(keys)
+    if (keys.size === 0) return
+    void Promise.all(Array.from(keys, verifyClaimAlive)).then(() => {
+      if (!disposed) emit()
+    })
+  }
+  emitAndVerify()
 
   // BroadcastChannel：即时通知（核心路径）
   const ch = getChannel()
   const onChannelMsg = (event: MessageEvent) => {
-    if (event.data?.type === "changed") emit()
+    if (event.data?.type === "changed") emitAndVerify()
   }
   ch.addEventListener("message", onChannelMsg)
 
   // storage 事件：兜底（BroadcastChannel 的补充，例如 beforeunload 写 localStorage 但无法 postMessage）
   const onStorage = (event: StorageEvent) => {
-    if (event.key === STORAGE_KEY || event.key === null) emit()
+    if (event.key === STORAGE_KEY || event.key === null) emitAndVerify()
   }
   window.addEventListener("storage", onStorage)
 
   return () => {
+    disposed = true
     ch.removeEventListener("message", onChannelMsg)
     window.removeEventListener("storage", onStorage)
   }

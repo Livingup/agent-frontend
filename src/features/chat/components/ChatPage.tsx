@@ -403,6 +403,7 @@ export function ChatPage() {
   }
 
   const handleCloseTab = (sceneId: string) => {
+    if (currentWorkspacePath) releaseScene(`${currentWorkspacePath}::${sceneId}`)
     closeEventClient(eventClientsRef, sceneId)
     stopHeartbeat(sceneId)
     clearPendingEvents(sceneId)
