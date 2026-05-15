@@ -2,7 +2,6 @@ import { FitAddon } from "@xterm/addon-fit"
 import { Terminal as XtermTerminal } from "@xterm/xterm"
 import "@xterm/xterm/css/xterm.css"
 import clsx from "clsx"
-import { Terminal } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import type { TerminalSession } from "@/features/chat/model/chatTypes"
@@ -10,7 +9,6 @@ import {
   buildTerminalPanes,
   buildTerminalPlaybackChunks,
   TERMINAL_SCROLLBACK_LINE_LIMIT,
-  terminalPaneStatusLabel,
   terminalPaneTitle,
   type TerminalPane,
 } from "@/features/chat/components/terminalXtermPresentation"
@@ -168,43 +166,37 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
 
   return (
     <aside className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#0d0f10] text-slate-100">
-      <div className="flex shrink-0 flex-col border-b border-white/10">
-        <div className="flex h-10 items-center justify-between px-4">
-          <div className="flex min-w-0 items-center gap-2 font-mono text-xs font-semibold text-slate-100">
-            <Terminal size={17} />
-            <span className="truncate">Agent 终端</span>
-          </div>
-          {activePane ? <span className={statusClassName(activePane)}>{terminalPaneStatusLabel(activePane)}</span> : null}
-        </div>
-
-        {panes.length > 0 ? (
-          <div className="terminal-scrollbar flex gap-1 overflow-x-auto px-2 pb-2">
+      {panes.length > 0 ? (
+        <div className="flex shrink-0 flex-col border-b border-white/10">
+          <div className="terminal-scrollbar flex gap-1 overflow-x-auto px-2 py-2">
             {panes.map((pane) => {
               const isActive = activePane?.terminalId === pane.terminalId
               const hasUnread = unreadTerminalIds.has(pane.terminalId)
+              const paneTitle = terminalPaneTitle(pane)
               return (
                 <button
                   key={pane.terminalId}
                   type="button"
                   onClick={() => handleSelectPane(pane)}
                   className={clsx(
-                    "flex max-w-[220px] shrink-0 items-center gap-2 rounded-md border px-3 py-1.5 text-left font-mono text-[11px] transition",
+                    "flex shrink-0 items-center gap-2 rounded-md border px-3 py-1.5 text-left font-mono text-[11px] transition",
                     isActive
                       ? "border-cyan-400/70 bg-cyan-400/12 text-cyan-100"
-                      : "border-white/10 bg-white/[0.03] text-slate-400 hover:border-white/20 hover:bg-white/[0.06] hover:text-slate-200",
+                      : "max-w-[96px] border-white/10 bg-white/[0.03] text-slate-400 hover:border-white/20 hover:bg-white/[0.06] hover:text-slate-200",
                     pane.hasFailure && !isActive ? "border-red-400/40 text-red-200" : null,
+                    hasUnread && !isActive ? "ring-1 ring-cyan-300/50" : null,
                   )}
-                  title={`${terminalPaneTitle(pane)}\n${pane.latestSession.cwd}`}
+                  title={`${paneTitle}\n${pane.latestSession.cwd}`}
                 >
-                  <span className={clsx("h-2 w-2 shrink-0 rounded-full", paneDotClassName(pane, hasUnread))} />
-                  <span className="truncate">{terminalPaneTitle(pane)}</span>
+                  <span className={clsx("h-2 w-2 shrink-0 rounded-full", paneDotClassName(pane))} />
+                  <span className={isActive ? "whitespace-nowrap" : "truncate"}>{isActive ? paneTitle : shortTerminalPaneTitle(paneTitle)}</span>
                   <span className="shrink-0 rounded bg-white/10 px-1 text-[10px] text-slate-300">{pane.sessions.length}</span>
                 </button>
               )
             })}
           </div>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
 
       {activePane ? (
         <div ref={viewportRef} className="min-h-0 flex-1 overflow-hidden px-2 py-2">
@@ -251,17 +243,18 @@ function fitAndScrollToBottom(runtime: XtermRuntime) {
   runtime.terminal.scrollToBottom()
 }
 
-function statusClassName(pane: TerminalPane): string {
-  if (pane.isRunning) return "text-xs font-medium text-emerald-300"
-  if (pane.hasFailure) return "text-xs font-medium text-red-300"
-  return "text-xs font-medium text-slate-400"
-}
-
-function paneDotClassName(pane: TerminalPane, hasUnread: boolean): string {
-  if (hasUnread) return "bg-cyan-300 shadow-[0_0_8px_rgba(103,232,249,0.9)]"
+function paneDotClassName(pane: TerminalPane): string {
   if (pane.isRunning) return "animate-pulse bg-emerald-300"
   if (pane.hasFailure) return "bg-red-400"
   return "bg-slate-500"
+}
+
+function shortTerminalPaneTitle(title: string): string {
+  const normalizedTitle = title.trim()
+  if (normalizedTitle.length <= 8) return normalizedTitle
+  const tailSegment = normalizedTitle.split(/[-_:./\\]+/).filter(Boolean).at(-1)
+  if (tailSegment && tailSegment.length >= 4 && tailSegment.length <= 8) return tailSegment
+  return normalizedTitle.slice(-6)
 }
 
 function setsAreEqual(left: Set<string>, right: Set<string>): boolean {
