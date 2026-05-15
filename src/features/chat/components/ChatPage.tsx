@@ -7,6 +7,7 @@ import {
   createAgentCommunicationClient,
   createSceneChatBubble,
   listSceneChatBubbles,
+  listSceneTerminals,
   patchSceneChatBubble,
   readSceneTerminalOutput,
   sceneHeartbeat,
@@ -17,9 +18,10 @@ import {
   type CreateChatBubbleMessageRequest,
   type HeartbeatResult,
   type PatchChatBubbleMessageRequest,
+  type SceneTerminal,
 } from "@/features/chat/api/agentRuntimeApi"
 import { listCommunicationMessages } from "@/features/chat/api/communicationApi"
-import type { AgentEvent, AskUserRequestedPayload, LifecycleFrontendMessagePayload, TerminalSessionCompletedPayload, TerminalSessionStartedPayload, UserMessageAcceptedPayload } from "@/features/chat/model/agentEvents"
+import type { AgentEvent, AskUserRequestedPayload, LifecycleFrontendMessagePayload, UserMessageAcceptedPayload } from "@/features/chat/model/agentEvents"
 import type { InteractionSelection, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
 import { loadWorkspaceTree, type WorkspaceTreeResponse } from "@/features/chat/api/workspacesApi"
 import { openOrCreateProject, type Scene } from "@/features/chat/api/sceneApi"
@@ -137,7 +139,7 @@ export function ChatPage() {
   const appendAssistantMessage = useChatStore((state) => state.appendAssistantMessage)
   const appendEvents = useChatStore((state) => state.appendEvents)
   const hydrateSceneFromBubbles = useChatStore((state) => state.hydrateSceneFromBubbles)
-  const hydrateLatestTerminalSession = useChatStore((state) => state.hydrateLatestTerminalSession)
+  const hydrateTerminalSessions = useChatStore((state) => state.hydrateTerminalSessions)
   const restoreQueuedUserMessages = useChatStore((state) => state.restoreQueuedUserMessages)
   const clearAllScenes = useChatStore((state) => state.clearAllScenes)
   // chatStore selectors (active slice + opened scenes)
@@ -274,30 +276,29 @@ export function ChatPage() {
         } catch (error) {
           console.warn("[chat] load communication seq cursor failed:", error)
         }
-        let latestTerminalSession: TerminalSession | null = null
+        let terminalSessions: TerminalSession[] = []
         try {
-          latestTerminalSession = await loadLatestTerminalSession(
+          terminalSessions = await loadSceneTerminalSessions(
             args.sceneId,
             args.workspacePath,
-            latestEvents,
             response.root_agent_instance.instance_id,
           )
         } catch (error) {
-          console.warn("[chat] hydrate latest terminal output failed:", error)
+          console.warn("[chat] hydrate terminal output failed:", error)
         }
-        return { sceneId: args.sceneId, response, chatBubbles: chatBubbles.messages, latestSeq, latestTerminalSession }
+        return { sceneId: args.sceneId, response, chatBubbles: chatBubbles.messages, latestSeq, terminalSessions }
       } catch (error) {
         // 历史气泡拉取失败不应阻塞 Scene 打开；实时 SSE 和新消息发送仍然可用。
         console.warn("[chat] hydrate chat bubbles failed:", error)
-        return { sceneId: args.sceneId, response, chatBubbles: [], latestSeq: 0, latestTerminalSession: null }
+        return { sceneId: args.sceneId, response, chatBubbles: [], latestSeq: 0, terminalSessions: [] }
       }
     },
-    onSuccess: ({ sceneId, response, chatBubbles, latestSeq, latestTerminalSession }) => {
+    onSuccess: ({ sceneId, response, chatBubbles, latestSeq, terminalSessions }) => {
       communicationSeqCursorRef.current.set(sceneId, latestSeq)
       setAgentInstance(sceneId, response.root_agent_instance)
       setStreamId(sceneId, response.communication_stream_id)
       hydrateSceneFromBubbles(sceneId, chatBubbles)
-      hydrateLatestTerminalSession(sceneId, latestTerminalSession)
+      hydrateTerminalSessions(sceneId, terminalSessions)
       restoreQueuedUserMessages(
         sceneId,
         response.root_agent_instance.pending_user_messages ?? [],
@@ -1159,78 +1160,69 @@ function closeEventClient(
   eventClientsRef.current.delete(sceneId)
 }
 
-async function loadLatestTerminalSession(
+async function loadSceneTerminalSessions(
   sceneId: string,
   workspacePath: string,
-  latestEvents: AgentEvent[],
+  agentInstanceId: string,
+): Promise<TerminalSession[]> {
+  const terminals = await listSceneTerminals(sceneId, workspacePath)
+  const sessions = await Promise.all(terminals.map(async (terminal) => {
+    try {
+      return await loadTerminalSession(sceneId, workspacePath, terminal, agentInstanceId)
+    } catch (error) {
+      console.warn("[chat] hydrate terminal output failed:", terminal.terminal_id, error)
+      return null
+    }
+  }))
+  return sessions.filter((session): session is TerminalSession => session !== null)
+}
+
+async function loadTerminalSession(
+  sceneId: string,
+  workspacePath: string,
+  terminal: SceneTerminal,
   agentInstanceId: string,
 ): Promise<TerminalSession | null> {
-  const startedEvent = findLatestTerminalSessionStartedEvent(latestEvents)
-  if (!startedEvent) return null
+  const command = terminal.latest_command
+  if (!command) return null
 
-  const started = startedEvent.payload
-  const terminalId = findTerminalIdForSession(latestEvents, started.terminal_session_id) ?? started.terminal_id
-  if (!terminalId) return null
-
-  const output = await readSceneTerminalOutput(sceneId, terminalId, {
+  const output = await readSceneTerminalOutput(sceneId, terminal.terminal_id, {
     workspace_path: workspacePath,
-    command_id: started.terminal_session_id,
+    command_id: command.command_id,
     mode: "tail",
     tail_lines: LATEST_TERMINAL_OUTPUT_LINE_LIMIT,
     limit_chars: LATEST_TERMINAL_OUTPUT_CHAR_LIMIT,
   })
-  const completed = findLatestTerminalSessionCompletedPayload(latestEvents, started.terminal_session_id)
 
   return {
-    id: started.terminal_session_id,
-    terminalId,
+    id: command.command_id,
+    terminalId: terminal.terminal_id,
     commandVisible: true,
-    toolCallId: started.tool_call_id,
-    commandLine: started.command_line,
-    cwd: started.cwd,
-    shell: started.shell,
-    status: completed ? (completed.exit_code === 0 ? "completed" : "failed") : "running",
+    toolCallId: command.tool_call_id ?? command.command_id,
+    commandLine: command.command_line,
+    cwd: command.actual_cwd || terminal.cwd || workspacePath,
+    shell: command.shell || terminal.shell,
+    status: terminalSessionStatus(command.status, command.exit_code),
     output: output.text
       ? [{
-          terminal_session_id: started.terminal_session_id,
-          terminal_id: terminalId,
-          tool_call_id: started.tool_call_id,
+          terminal_session_id: command.command_id,
+          terminal_id: terminal.terminal_id,
+          tool_call_id: command.tool_call_id ?? command.command_id,
           stream: "stdout",
           chunk: output.text,
           chunk_index: output.start_chunk_index ?? 0,
           encoding: "utf-8",
         }]
       : [],
-    exitCode: completed?.exit_code,
+    exitCode: command.exit_code,
     agentInstanceId,
   }
 }
 
-function findLatestTerminalSessionStartedEvent(events: AgentEvent[]): AgentEvent<TerminalSessionStartedPayload> | null {
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index]
-    if (event.type === "terminal.session.started") return event as AgentEvent<TerminalSessionStartedPayload>
-  }
-  return null
-}
-
-function findLatestTerminalSessionCompletedPayload(events: AgentEvent[], sessionId: string): TerminalSessionCompletedPayload | null {
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index]
-    if (event.type !== "terminal.session.completed") continue
-    const payload = event.payload as TerminalSessionCompletedPayload
-    if (payload.terminal_session_id === sessionId) return payload
-  }
-  return null
-}
-
-function findTerminalIdForSession(events: AgentEvent[], sessionId: string): string | null {
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const payload = events[index].payload as { terminal_session_id?: unknown; terminal_id?: unknown }
-    if (payload.terminal_session_id !== sessionId) continue
-    if (typeof payload.terminal_id === "string" && payload.terminal_id.length > 0) return payload.terminal_id
-  }
-  return null
+function terminalSessionStatus(commandStatus: string, exitCode?: number | null): TerminalSession["status"] {
+  if (commandStatus === "running" || commandStatus === "accepted") return "running"
+  if (commandStatus === "completed" && exitCode === 0) return "completed"
+  return "failed"
 }
 
 function closeAllEventClients(eventClientsRef: { current: Map<string, SseClient<AgentEvent>> }) {

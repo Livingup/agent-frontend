@@ -162,6 +162,25 @@ export type SceneTerminal = {
   updated_at: string
   last_active_at: string
   metadata: Record<string, unknown>
+  latest_command?: SceneTerminalCommand | null
+}
+
+export type SceneTerminalCommand = {
+  command_id: string
+  terminal_id: string
+  command_line: string
+  actual_cwd: string
+  shell: string
+  status: string
+  requested_cwd?: string | null
+  tool_call_id?: string | null
+  started_at?: string | null
+  completed_at?: string | null
+  exit_code?: number | null
+  duration_ms?: number | null
+  stdout_bytes: number
+  stderr_bytes: number
+  error_message?: string | null
 }
 
 export type ReadSceneTerminalOutputResponse = {
