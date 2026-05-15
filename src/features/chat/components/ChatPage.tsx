@@ -164,6 +164,7 @@ export function ChatPage() {
   const splitContainerRef = useRef<HTMLDivElement | null>(null)
   const splitDragCleanupRef = useRef<(() => void) | null>(null)
   const [chatPanelPercent, setChatPanelPercent] = useState(DEFAULT_CHAT_PANEL_PERCENT)
+  const showTerminalPanel = activeSceneSummary.terminalCount > 0
 
   // 同浏览器多 Tab 重复打开同 scene 的拦截信息。仅在 SceneSelector 上点击被占用 scene 时设置。
   const [sceneOccupiedError, setSceneOccupiedError] = useState<string | null>(null)
@@ -854,7 +855,7 @@ export function ChatPage() {
       <div ref={splitContainerRef} className="flex min-h-0 min-w-0 overflow-hidden">
       <section
         className="flex min-h-0 min-w-0 shrink-0 flex-col border-r border-stone-300/80 bg-[#f7f1e8] text-stone-950"
-        style={{ flexBasis: `${chatPanelPercent}%` }}
+        style={{ flexBasis: showTerminalPanel ? `${chatPanelPercent}%` : "100%" }}
       >
         <header className="flex h-10 shrink-0 items-center justify-between border-b border-stone-300/70 px-5">
           <div className="flex min-w-0 items-center gap-2">
@@ -984,34 +985,38 @@ export function ChatPage() {
         </div>
       </section>
 
-        <div
-          role="separator"
-          aria-label="调整对话区和终端区宽度"
-          aria-orientation="vertical"
-          aria-valuemin={MIN_CHAT_PANEL_PERCENT}
-          aria-valuemax={MAX_CHAT_PANEL_PERCENT}
-          aria-valuenow={Math.round(chatPanelPercent)}
-          tabIndex={0}
-          title="拖动调整对话区和终端区宽度，双击恢复默认比例"
-          onDoubleClick={() => setChatPanelPercent(DEFAULT_CHAT_PANEL_PERCENT)}
-          onKeyDown={(event) => {
-            if (!["ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(event.key)) return
-            event.preventDefault()
-            if (event.key === "ArrowLeft") setChatPanelPercent((value) => clamp(value - 2, MIN_CHAT_PANEL_PERCENT, MAX_CHAT_PANEL_PERCENT))
-            if (event.key === "ArrowRight") setChatPanelPercent((value) => clamp(value + 2, MIN_CHAT_PANEL_PERCENT, MAX_CHAT_PANEL_PERCENT))
-            if (event.key === "Home") setChatPanelPercent(MIN_CHAT_PANEL_PERCENT)
-            if (event.key === "End") setChatPanelPercent(MAX_CHAT_PANEL_PERCENT)
-            if (event.key === "Enter") setChatPanelPercent(DEFAULT_CHAT_PANEL_PERCENT)
-          }}
-          onPointerDown={handleSplitDragStart}
-          className="group relative z-10 flex w-2 shrink-0 cursor-col-resize items-stretch justify-center bg-stone-300/70 transition-colors hover:bg-stone-400/80 focus:outline-none focus:ring-2 focus:ring-stone-500"
-        >
-          <div className="my-2 w-px rounded-full bg-stone-500/40 transition-colors group-hover:bg-stone-700/70" />
-        </div>
+        {showTerminalPanel ? (
+          <>
+            <div
+              role="separator"
+              aria-label="调整对话区和终端区宽度"
+              aria-orientation="vertical"
+              aria-valuemin={MIN_CHAT_PANEL_PERCENT}
+              aria-valuemax={MAX_CHAT_PANEL_PERCENT}
+              aria-valuenow={Math.round(chatPanelPercent)}
+              tabIndex={0}
+              title="拖动调整对话区和终端区宽度，双击恢复默认比例"
+              onDoubleClick={() => setChatPanelPercent(DEFAULT_CHAT_PANEL_PERCENT)}
+              onKeyDown={(event) => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(event.key)) return
+                event.preventDefault()
+                if (event.key === "ArrowLeft") setChatPanelPercent((value) => clamp(value - 2, MIN_CHAT_PANEL_PERCENT, MAX_CHAT_PANEL_PERCENT))
+                if (event.key === "ArrowRight") setChatPanelPercent((value) => clamp(value + 2, MIN_CHAT_PANEL_PERCENT, MAX_CHAT_PANEL_PERCENT))
+                if (event.key === "Home") setChatPanelPercent(MIN_CHAT_PANEL_PERCENT)
+                if (event.key === "End") setChatPanelPercent(MAX_CHAT_PANEL_PERCENT)
+                if (event.key === "Enter") setChatPanelPercent(DEFAULT_CHAT_PANEL_PERCENT)
+              }}
+              onPointerDown={handleSplitDragStart}
+              className="group relative z-10 flex w-2 shrink-0 cursor-col-resize items-stretch justify-center bg-stone-300/70 transition-colors hover:bg-stone-400/80 focus:outline-none focus:ring-2 focus:ring-stone-500"
+            >
+              <div className="my-2 w-px rounded-full bg-stone-500/40 transition-colors group-hover:bg-stone-700/70" />
+            </div>
 
-        <div className="flex min-h-0 min-w-0 flex-1">
-          {activeSceneId ? <TerminalPanelContainer sceneId={activeSceneId} /> : <TerminalPanel sessions={EMPTY_TERMINAL_SESSIONS} />}
-        </div>
+            <div className="flex min-h-0 min-w-0 flex-1">
+              {activeSceneId ? <TerminalPanelContainer sceneId={activeSceneId} /> : null}
+            </div>
+          </>
+        ) : null}
       </div>
     </div>
   )
