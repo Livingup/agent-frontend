@@ -183,7 +183,6 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
                     isActive
                       ? "bg-white/[0.08] text-cyan-100"
                       : "max-w-[96px] bg-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-200",
-                    pane.hasFailure && !isActive ? "text-red-200" : null,
                     hasUnread && !isActive ? "shadow-[inset_0_-2px_0_rgba(103,232,249,0.65)]" : null,
                   )}
                   title={`${paneTitle}\n${pane.latestSession.cwd}`}
@@ -244,7 +243,6 @@ function fitAndScrollToBottom(runtime: XtermRuntime) {
 
 function paneDotClassName(pane: TerminalPane): string {
   if (pane.isRunning) return "animate-pulse bg-emerald-300"
-  if (pane.hasFailure) return "bg-red-400"
   return "bg-slate-500"
 }
 

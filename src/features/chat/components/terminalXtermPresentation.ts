@@ -20,8 +20,6 @@ export type TerminalPane = {
   sessions: TerminalSession[]
   /** 当前终端是否仍有 Agent 命令在运行。 */
   isRunning: boolean
-  /** 当前终端最近一次命令是否失败。 */
-  hasFailure: boolean
 }
 
 export type TerminalPlaybackChunk = {
@@ -56,7 +54,6 @@ export function buildTerminalPanes(sessions: TerminalSession[]): TerminalPane[] 
       latestSession,
       sessions: sessionsOldestFirst,
       isRunning: sessionsNewestFirst.some((session) => session.status === "running"),
-      hasFailure: sessionsNewestFirst.some((session) => session.status === "failed"),
     }
   })
 }
@@ -95,7 +92,6 @@ export function terminalPaneTitle(pane: TerminalPane): string {
 /** 生成终端 tab 的状态文案，表达该 terminal 最近业务状态。 */
 export function terminalPaneStatusLabel(pane: TerminalPane): string {
   if (pane.isRunning) return "running"
-  if (pane.hasFailure) return "failed"
   return pane.latestSession.status
 }
 
