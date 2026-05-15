@@ -7,8 +7,6 @@ const ANSI_RESET = "\x1b[0m"
 const ANSI_DIM = "\x1b[2m"
 const ANSI_BOLD = "\x1b[1m"
 const ANSI_CYAN = "\x1b[36m"
-const ANSI_GREEN = "\x1b[32m"
-const ANSI_RED = "\x1b[31m"
 const ANSI_YELLOW = "\x1b[33m"
 const ANSI_BRIGHT_BLACK = "\x1b[90m"
 const ANSI_BRIGHT_WHITE = "\x1b[97m"
@@ -29,7 +27,7 @@ export type TerminalPane = {
 export type TerminalPlaybackChunk = {
   /** 同一终端内用于 xterm 增量回放去重的稳定片段 ID。 */
   id: string
-  /** 写入 xterm 的内容，可能是命令头、stdout/stderr 输出或命令完成状态。 */
+  /** 写入 xterm 的内容，可能是命令头或 stdout/stderr/pty 输出。 */
   text: string
 }
 
@@ -83,10 +81,6 @@ export function buildTerminalPlaybackChunks(pane: TerminalPane): TerminalPlaybac
         id: `${session.id}:output:${outputChunk.chunk_index}`,
         text: normalizeTerminalNewlines(outputChunk.chunk),
       })
-    }
-
-    if (session.status !== "running") {
-      chunks.push({ id: `${session.id}:completed`, text: formatCommandCompletedBlock(session) })
     }
   }
 
@@ -142,15 +136,6 @@ function highlightCommandLine(commandLine: string): string {
 
 function looksLikePath(token: string): boolean {
   return /^[A-Za-z]:[\\/]/.test(token) || token.includes("/") || token.includes("\\\\") || token.startsWith(".")
-}
-
-function formatCommandCompletedBlock(session: TerminalSession): string {
-  const isSuccess = session.status === "completed" && session.exitCode === 0
-  const color = isSuccess ? ANSI_GREEN : ANSI_RED
-  const icon = isSuccess ? "✓" : "✗"
-  const label = isSuccess ? "命令完成" : "命令失败"
-  const exitCode = session.exitCode ?? "unknown"
-  return `${color}${ANSI_BOLD}${icon} ${label}${ANSI_RESET} ${ANSI_DIM}exit_code=${exitCode}${ANSI_RESET}\r\n`
 }
 
 function terminalPrompt(session: TerminalSession) {
