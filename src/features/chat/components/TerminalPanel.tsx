@@ -162,7 +162,7 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
     <aside className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#0d0f10] text-slate-100">
       {panes.length > 0 ? (
         <div className="flex shrink-0 items-center border-b border-white/10">
-          <div className="terminal-scrollbar flex min-w-0 flex-1 overflow-x-auto px-2 pt-1">
+          <div className="terminal-scrollbar flex min-w-0 flex-1 overflow-x-auto px-2">
             {panes.map((pane) => {
               const isActive = activePane?.terminalId === pane.terminalId
               const paneTitle = terminalPaneTitle(pane)
