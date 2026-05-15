@@ -55,7 +55,6 @@ type XtermRuntime = {
 export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
   const panes = useMemo(() => buildTerminalPanes(sessions), [sessions])
   const [activeTerminalId, setActiveTerminalId] = useState<string | null>(null)
-  const [unreadTerminalIds, setUnreadTerminalIds] = useState<Set<string>>(() => new Set())
   const activeTerminalIdRef = useRef<string | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const activeTerminalHostRef = useRef<HTMLDivElement | null>(null)
@@ -83,22 +82,16 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
 
   useEffect(() => {
     const paneIds = new Set(panes.map((pane) => pane.terminalId))
-    const unreadTerminalIdsToAdd = new Set<string>()
 
     for (const pane of panes) {
       const runtime = ensureXtermRuntime(pane.terminalId, runtimeByTerminalIdRef.current)
       const chunks = buildTerminalPlaybackChunks(pane)
       const currentChunkIds = new Set(chunks.map((chunk) => chunk.id))
       pruneWrittenChunkIds(runtime.writtenChunkIds, currentChunkIds)
-      let wroteNewChunk = false
       for (const chunk of chunks) {
         if (runtime.writtenChunkIds.has(chunk.id)) continue
         runtime.terminal.write(chunk.text)
         runtime.writtenChunkIds.add(chunk.id)
-        wroteNewChunk = true
-      }
-      if (wroteNewChunk && pane.terminalId !== activeTerminalIdRef.current) {
-        unreadTerminalIdsToAdd.add(pane.terminalId)
       }
     }
 
@@ -108,15 +101,7 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
       runtimeMap.get(terminalId)?.terminal.dispose()
       runtimeMap.delete(terminalId)
     }
-
-    setUnreadTerminalIds((current) => {
-      const next = new Set(Array.from(current).filter((terminalId) => paneIds.has(terminalId)))
-      for (const terminalId of unreadTerminalIdsToAdd) {
-        next.add(terminalId)
-      }
-      return setsAreEqual(current, next) ? current : next
-    })
-  }, [activeTerminalId, panes])
+  }, [panes])
 
   useEffect(() => {
     const host = activeTerminalHostRef.current
@@ -130,12 +115,6 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
     }
     runtime.terminal.element?.style.setProperty("padding-right", `${TERMINAL_RIGHT_GUTTER_PX}px`)
     requestAnimationFrame(() => fitAndScrollToBottom(runtime))
-    setUnreadTerminalIds((current) => {
-      if (!current.has(activePane.terminalId)) return current
-      const next = new Set(current)
-      next.delete(activePane.terminalId)
-      return next
-    })
   }, [activePane?.terminalId])
 
   useEffect(() => {
@@ -186,7 +165,6 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
           <div className="terminal-scrollbar flex min-w-0 flex-1 overflow-x-auto px-2 pt-1">
             {panes.map((pane) => {
               const isActive = activePane?.terminalId === pane.terminalId
-              const hasUnread = unreadTerminalIds.has(pane.terminalId)
               const paneTitle = terminalPaneTitle(pane)
               return (
                 <button
@@ -196,9 +174,8 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
                   className={clsx(
                     "flex h-8 shrink-0 items-center gap-2 px-3 text-left font-mono text-[11px] transition",
                     isActive
-                      ? "bg-white/[0.08] text-cyan-100"
+                      ? "bg-white/[0.08] text-cyan-100 shadow-[inset_0_-2px_0_rgba(103,232,249,0.75)]"
                       : "max-w-[96px] bg-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-200",
-                    hasUnread && !isActive ? "shadow-[inset_0_-2px_0_rgba(103,232,249,0.65)]" : null,
                   )}
                   title={`${paneTitle}\n${pane.latestSession.cwd}`}
                 >
@@ -281,14 +258,6 @@ function shortTerminalPaneTitle(title: string): string {
   const tailSegment = normalizedTitle.split(/[-_:./\\]+/).filter(Boolean).at(-1)
   if (tailSegment && tailSegment.length >= 4 && tailSegment.length <= 8) return tailSegment
   return normalizedTitle.slice(-6)
-}
-
-function setsAreEqual(left: Set<string>, right: Set<string>): boolean {
-  if (left.size !== right.size) return false
-  for (const item of left) {
-    if (!right.has(item)) return false
-  }
-  return true
 }
 
 function pruneWrittenChunkIds(writtenChunkIds: Set<string>, currentChunkIds: Set<string>) {
