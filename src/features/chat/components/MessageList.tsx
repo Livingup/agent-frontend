@@ -208,7 +208,7 @@ function ExecutionBlockView({ block }: { block: ExecutionBlock }) {
             return (
               <div key={iteration.id}>
                 {iteration.llm ? (
-                  <div className="bg-white/70 px-3 py-2">
+                  <div className="px-3 py-2">
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-2 text-sm font-medium text-stone-800">
                         {iteration.llm.status === "waiting" || iteration.llm.status === "thinking" ? <Loader2 size={14} className="animate-spin text-stone-500" /> : null}
@@ -223,7 +223,7 @@ function ExecutionBlockView({ block }: { block: ExecutionBlock }) {
                   </div>
                 ) : null}
                 {iteration.tools.length ? (
-                  <div className="bg-white/70 px-3 py-2">
+                  <div className="px-3 py-2">
                     <div className="flex items-center justify-between gap-3 text-xs text-stone-500">
                       <span className="font-medium text-stone-700">
                         工具执行中 · {completedCount}/{iteration.tools.length} 完成{failedCount ? ` · ${failedCount} 失败` : ""}
