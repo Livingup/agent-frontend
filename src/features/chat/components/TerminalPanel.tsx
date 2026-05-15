@@ -167,6 +167,13 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
     setActiveTerminalId(pane.terminalId)
   }, [])
 
+  const handleClearActiveTerminal = useCallback(() => {
+    if (!activePane) return
+    const runtime = runtimeByTerminalIdRef.current.get(activePane.terminalId)
+    if (!runtime) return
+    clearTerminal(runtime)
+  }, [activePane])
+
   const setActiveTerminalHost = useCallback((node: HTMLDivElement | null) => {
     viewportRef.current = node
     activeTerminalHostRef.current = node
@@ -175,8 +182,8 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
   return (
     <aside className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#0d0f10] text-slate-100">
       {panes.length > 0 ? (
-        <div className="flex shrink-0 flex-col border-b border-white/10">
-          <div className="terminal-scrollbar flex overflow-x-auto px-2 pt-1">
+        <div className="flex shrink-0 items-center border-b border-white/10">
+          <div className="terminal-scrollbar flex min-w-0 flex-1 overflow-x-auto px-2 pt-1">
             {panes.map((pane) => {
               const isActive = activePane?.terminalId === pane.terminalId
               const hasUnread = unreadTerminalIds.has(pane.terminalId)
@@ -201,6 +208,14 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
               )
             })}
           </div>
+          <button
+            type="button"
+            onClick={handleClearActiveTerminal}
+            className="mr-2 h-7 shrink-0 rounded px-2 text-[11px] text-slate-400 transition hover:bg-white/[0.06] hover:text-slate-100"
+            title="清空当前终端视图，不删除历史记录"
+          >
+            清屏
+          </button>
         </div>
       ) : null}
 
@@ -231,7 +246,7 @@ function ensureXtermRuntime(terminalId: string, runtimeByTerminalId: Map<string,
     scrollback: TERMINAL_SCROLLBACK_LINE_LIMIT,
     theme: XTERM_THEME,
   })
-  installTerminalCopyHandler(terminal)
+  installTerminalKeyHandlers(terminal)
   const fitAddon = new FitAddon()
   terminal.loadAddon(fitAddon)
 
@@ -246,6 +261,12 @@ function fitAndScrollToBottom(runtime: XtermRuntime) {
   } catch {
     // xterm 在 DOM 尚未完成布局时 fit 可能失败；下一次 resize / session 更新会再次触发 fit。
   }
+  runtime.terminal.scrollToBottom()
+}
+
+function clearTerminal(runtime: XtermRuntime) {
+  runtime.terminal.clearSelection()
+  runtime.terminal.clear()
   runtime.terminal.scrollToBottom()
 }
 
@@ -276,17 +297,26 @@ function pruneWrittenChunkIds(writtenChunkIds: Set<string>, currentChunkIds: Set
   }
 }
 
-function installTerminalCopyHandler(terminal: XtermTerminal) {
+function installTerminalKeyHandlers(terminal: XtermTerminal) {
   terminal.attachCustomKeyEventHandler((event) => {
     if (event.type !== "keydown") return true
-    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "c") return true
-    if (!terminal.hasSelection()) return true
-    event.preventDefault()
-    event.stopPropagation()
-    void writeClipboardText(terminal.getSelection()).catch((error) => {
-      console.warn("[terminal] copy selection failed:", error)
-    })
-    return false
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c" && terminal.hasSelection()) {
+      event.preventDefault()
+      event.stopPropagation()
+      void writeClipboardText(terminal.getSelection()).catch((error) => {
+        console.warn("[terminal] copy selection failed:", error)
+      })
+      return false
+    }
+    if (event.ctrlKey && event.key.toLowerCase() === "l") {
+      event.preventDefault()
+      event.stopPropagation()
+      terminal.clearSelection()
+      terminal.clear()
+      terminal.scrollToBottom()
+      return false
+    }
+    return true
   })
 }
 
