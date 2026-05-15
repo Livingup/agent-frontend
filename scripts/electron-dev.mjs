@@ -1,12 +1,15 @@
 import { spawn } from "node:child_process"
+import { createRequire } from "node:module"
 import path from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 
+const require = createRequire(import.meta.url)
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const rendererUrl = process.env.ELECTRON_RENDERER_URL ?? "http://127.0.0.1:5173"
 const rendererPort = new URL(rendererUrl).port || "5173"
 const isWindows = process.platform === "win32"
+const electronBinary = require("electron")
 
 const vite = spawn(isWindows ? "npm.cmd" : "npm", [
   "run",
@@ -43,15 +46,15 @@ async function waitForRenderer() {
 async function startElectron() {
   if (stopped) return
   await waitForRenderer()
-  electron = spawn(isWindows ? "npx.cmd" : "npx", ["electron", "."], {
+  electron = spawn(electronBinary, ["."], {
     cwd: projectRoot,
     stdio: "inherit",
     env: {
       ...process.env,
+      ELECTRON_RUN_AS_NODE: undefined,
       ELECTRON_RENDERER_URL: rendererUrl,
       ELECTRON_DEBUG_MODE: "1",
     },
-    shell: isWindows,
   })
 
   electron.on("exit", (code) => {

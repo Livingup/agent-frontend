@@ -1,8 +1,10 @@
-import { app, BrowserWindow, net, protocol, shell } from "electron"
+import { createRequire } from "node:module"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
+const require = createRequire(import.meta.url)
+const { app, BrowserWindow, net, protocol, shell } = require("electron")
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const projectRoot = path.resolve(__dirname, "..")
 const distRoot = path.resolve(projectRoot, "dist")
