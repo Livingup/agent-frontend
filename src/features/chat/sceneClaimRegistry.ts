@@ -208,14 +208,14 @@ export function subscribeOccupiedKeys(cb: (keys: Set<string>) => void): () => vo
 
 // ── 全局生命周期 ─────────────────────────────────────────────────────
 
-// beforeunload：Tab 正常关闭时立即释放所有 claim。
-// 注意：beforeunload 中 BroadcastChannel.postMessage 不可靠，但 localStorage 写入会触发
+// pagehide / beforeunload：Tab 正常关闭时立即释放所有 claim。
+// 注意：卸载期间 BroadcastChannel.postMessage 不可靠，但 localStorage 写入会触发
 // 其他 Tab 的 storage 事件，确保通知送达。
 if (typeof window !== "undefined") {
   // 确保 channel 创建（激活 ping 监听）
   getChannel()
 
-  window.addEventListener("beforeunload", () => {
+  const releaseHeldClaims = () => {
     if (heldKeys.size === 0) return
     const claims = readClaims()
     let changed = false
@@ -226,5 +226,10 @@ if (typeof window !== "undefined") {
       }
     }
     if (changed) writeClaims(claims)
+  }
+
+  window.addEventListener("pagehide", (event) => {
+    if (!event.persisted) releaseHeldClaims()
   })
+  window.addEventListener("beforeunload", releaseHeldClaims)
 }
