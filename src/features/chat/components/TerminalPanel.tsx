@@ -168,7 +168,7 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
     <aside className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#0d0f10] text-slate-100">
       {panes.length > 0 ? (
         <div className="flex shrink-0 flex-col border-b border-white/10">
-          <div className="terminal-scrollbar flex gap-1 overflow-x-auto px-2 py-2">
+          <div className="terminal-scrollbar flex overflow-x-auto px-2 pt-1">
             {panes.map((pane) => {
               const isActive = activePane?.terminalId === pane.terminalId
               const hasUnread = unreadTerminalIds.has(pane.terminalId)
@@ -179,18 +179,17 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
                   type="button"
                   onClick={() => handleSelectPane(pane)}
                   className={clsx(
-                    "flex shrink-0 items-center gap-2 rounded-md border px-3 py-1.5 text-left font-mono text-[11px] transition",
+                    "flex h-8 shrink-0 items-center gap-2 px-3 text-left font-mono text-[11px] transition",
                     isActive
-                      ? "border-cyan-400/70 bg-cyan-400/12 text-cyan-100"
-                      : "max-w-[96px] border-white/10 bg-white/[0.03] text-slate-400 hover:border-white/20 hover:bg-white/[0.06] hover:text-slate-200",
-                    pane.hasFailure && !isActive ? "border-red-400/40 text-red-200" : null,
-                    hasUnread && !isActive ? "ring-1 ring-cyan-300/50" : null,
+                      ? "bg-white/[0.08] text-cyan-100"
+                      : "max-w-[96px] bg-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-200",
+                    pane.hasFailure && !isActive ? "text-red-200" : null,
+                    hasUnread && !isActive ? "shadow-[inset_0_-2px_0_rgba(103,232,249,0.65)]" : null,
                   )}
                   title={`${paneTitle}\n${pane.latestSession.cwd}`}
                 >
                   <span className={clsx("h-2 w-2 shrink-0 rounded-full", paneDotClassName(pane))} />
                   <span className={isActive ? "whitespace-nowrap" : "truncate"}>{isActive ? paneTitle : shortTerminalPaneTitle(paneTitle)}</span>
-                  <span className="shrink-0 rounded bg-white/10 px-1 text-[10px] text-slate-300">{pane.sessions.length}</span>
                 </button>
               )
             })}
