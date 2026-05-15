@@ -35,6 +35,8 @@ const XTERM_THEME = {
   brightWhite: "#f8fafc",
 }
 
+const TERMINAL_RIGHT_GUTTER_PX = 4
+
 type XtermRuntime = {
   terminal: XtermTerminal
   fitAddon: FitAddon
@@ -126,6 +128,7 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
       host.replaceChildren()
       runtime.terminal.open(host)
     }
+    runtime.terminal.element?.style.setProperty("padding-right", `${TERMINAL_RIGHT_GUTTER_PX}px`)
     requestAnimationFrame(() => fitAndScrollToBottom(runtime))
     setUnreadTerminalIds((current) => {
       if (!current.has(activePane.terminalId)) return current
