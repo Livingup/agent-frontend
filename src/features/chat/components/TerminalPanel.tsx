@@ -202,7 +202,7 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
       ) : null}
 
       {activePane ? (
-        <div ref={setActiveTerminalHost} className="min-h-0 flex-1 overflow-hidden bg-[#0d0f10] p-4" />
+        <div ref={setActiveTerminalHost} className="min-h-0 flex-1 overflow-hidden bg-[#0d0f10] py-4 pl-4" />
       ) : (
         <div className="flex flex-1 items-center justify-center px-6 text-center text-sm leading-6 text-slate-500">
           Agent 执行命令后，会在这里以终端 UI 显示输出。
