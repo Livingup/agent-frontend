@@ -59,6 +59,10 @@ const EMPTY_TOTALS: SceneSlice["tokenUsageTotals"] = {
   cache_creation_tokens: 0,
   rounds: 0,
 }
+const DEFAULT_WORKSPACE_PANEL_WIDTH_PX = 250
+const MIN_WORKSPACE_PANEL_WIDTH_PX = 180
+const MAX_WORKSPACE_PANEL_WIDTH_PX = 520
+const MIN_WORKSPACE_MAIN_WIDTH_PX = 420
 const DEFAULT_CHAT_PANEL_PERCENT = 62
 const MIN_CHAT_PANEL_PERCENT = 25
 const MAX_CHAT_PANEL_PERCENT = 75
@@ -161,8 +165,10 @@ export function ChatPage() {
   const agentInstance = activeSceneSummary.agentInstance
   const runStatus = activeSceneSummary.runStatus
   const streamId = activeSceneSummary.streamId
+  const workspaceSplitContainerRef = useRef<HTMLDivElement | null>(null)
   const splitContainerRef = useRef<HTMLDivElement | null>(null)
   const splitDragCleanupRef = useRef<(() => void) | null>(null)
+  const [workspacePanelWidth, setWorkspacePanelWidth] = useState(DEFAULT_WORKSPACE_PANEL_WIDTH_PX)
   const [chatPanelPercent, setChatPanelPercent] = useState(DEFAULT_CHAT_PANEL_PERCENT)
   const showTerminalPanel = activeSceneSummary.terminalCount > 0
 
@@ -790,6 +796,47 @@ export function ChatPage() {
     splitDragCleanupRef.current = cleanup
   }, [])
 
+  const clampWorkspacePanelWidth = useCallback((value: number) => {
+    const container = workspaceSplitContainerRef.current
+    const maxByContainer = container ? container.getBoundingClientRect().width - MIN_WORKSPACE_MAIN_WIDTH_PX : MAX_WORKSPACE_PANEL_WIDTH_PX
+    const maxWidth = Math.max(MIN_WORKSPACE_PANEL_WIDTH_PX, Math.min(MAX_WORKSPACE_PANEL_WIDTH_PX, maxByContainer))
+    return clamp(value, MIN_WORKSPACE_PANEL_WIDTH_PX, maxWidth)
+  }, [])
+
+  const handleWorkspaceSplitDragStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const container = workspaceSplitContainerRef.current
+    if (!container) return
+    event.preventDefault()
+    splitDragCleanupRef.current?.()
+
+    const previousCursor = document.body.style.cursor
+    const previousUserSelect = document.body.style.userSelect
+
+    const updateWidth = (clientX: number) => {
+      const rect = container.getBoundingClientRect()
+      if (rect.width <= 0) return
+      setWorkspacePanelWidth(clampWorkspacePanelWidth(clientX - rect.left))
+    }
+
+    const handlePointerMove = (moveEvent: PointerEvent) => updateWidth(moveEvent.clientX)
+    const cleanup = () => {
+      document.body.style.cursor = previousCursor
+      document.body.style.userSelect = previousUserSelect
+      window.removeEventListener("pointermove", handlePointerMove)
+      window.removeEventListener("pointerup", cleanup)
+      window.removeEventListener("pointercancel", cleanup)
+      splitDragCleanupRef.current = null
+    }
+
+    document.body.style.cursor = "col-resize"
+    document.body.style.userSelect = "none"
+    updateWidth(event.clientX)
+    window.addEventListener("pointermove", handlePointerMove)
+    window.addEventListener("pointerup", cleanup)
+    window.addEventListener("pointercancel", cleanup)
+    splitDragCleanupRef.current = cleanup
+  }, [clampWorkspacePanelWidth])
+
   useEffect(() => {
     if (!currentWorkspace?.path) return
     setWorkspacePathInput(currentWorkspace.path)
@@ -841,7 +888,11 @@ export function ChatPage() {
   }, [])
 
   return (
-    <div className="grid h-full min-h-0 grid-cols-[250px_minmax(0,1fr)] bg-[#f5efe5]">
+    <div
+      ref={workspaceSplitContainerRef}
+      className="grid h-full min-h-0 bg-[#f5efe5]"
+      style={{ gridTemplateColumns: `${workspacePanelWidth}px 8px minmax(0,1fr)` }}
+    >
       <WorkspaceTree
         workspaceName={workspace?.name ?? currentWorkspace?.name ?? null}
         workspacePath={workspace?.path ?? currentWorkspace?.path ?? null}
@@ -851,6 +902,31 @@ export function ChatPage() {
         error={workspaceMutation.error instanceof Error ? workspaceMutation.error.message : null}
         onSelectNode={(node) => setSelectedPath(node.path)}
       />
+
+      <div
+        role="separator"
+        aria-label="调整文件树和主工作区宽度"
+        aria-orientation="vertical"
+        aria-valuemin={MIN_WORKSPACE_PANEL_WIDTH_PX}
+        aria-valuemax={MAX_WORKSPACE_PANEL_WIDTH_PX}
+        aria-valuenow={Math.round(workspacePanelWidth)}
+        tabIndex={0}
+        title="拖动调整文件树和主工作区宽度，双击恢复默认宽度"
+        onDoubleClick={() => setWorkspacePanelWidth(DEFAULT_WORKSPACE_PANEL_WIDTH_PX)}
+        onKeyDown={(event) => {
+          if (!["ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(event.key)) return
+          event.preventDefault()
+          if (event.key === "ArrowLeft") setWorkspacePanelWidth((value) => clampWorkspacePanelWidth(value - 16))
+          if (event.key === "ArrowRight") setWorkspacePanelWidth((value) => clampWorkspacePanelWidth(value + 16))
+          if (event.key === "Home") setWorkspacePanelWidth(clampWorkspacePanelWidth(MIN_WORKSPACE_PANEL_WIDTH_PX))
+          if (event.key === "End") setWorkspacePanelWidth(clampWorkspacePanelWidth(MAX_WORKSPACE_PANEL_WIDTH_PX))
+          if (event.key === "Enter") setWorkspacePanelWidth(clampWorkspacePanelWidth(DEFAULT_WORKSPACE_PANEL_WIDTH_PX))
+        }}
+        onPointerDown={handleWorkspaceSplitDragStart}
+        className="group relative z-20 flex w-2 cursor-col-resize items-stretch justify-center bg-stone-300/70 transition-colors hover:bg-stone-400/80 focus:outline-none focus:ring-2 focus:ring-stone-500"
+      >
+        <div className="my-2 w-px rounded-full bg-stone-500/40 transition-colors group-hover:bg-stone-700/70" />
+      </div>
 
       <div ref={splitContainerRef} className="flex min-h-0 min-w-0 overflow-hidden">
       <section
