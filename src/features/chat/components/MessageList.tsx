@@ -1,5 +1,5 @@
 import { Virtuoso } from "react-virtuoso"
-import { CheckCircle2, Clock3, Loader2, XCircle } from "lucide-react"
+import { Check, CheckCircle2, Circle, Clock3, Loader2, X, XCircle } from "lucide-react"
 import { memo } from "react"
 import { useShallow } from "zustand/react/shallow"
 
@@ -240,7 +240,10 @@ function ExecutionBlockView({ block }: { block: ExecutionBlock }) {
 function ToolActivityRow({ activity }: { activity: ToolActivity }) {
   return (
     <div className="flex items-center justify-between gap-3 py-1.5 pl-9 pr-3">
-      <div className="flex min-w-0 items-center">
+      <div className="flex min-w-0 items-center gap-2">
+        {activity.status === "running" ? <Circle size={10} className="shrink-0 text-amber-500" /> : null}
+        {activity.status === "completed" ? <Check size={12} className="shrink-0 text-stone-400" /> : null}
+        {activity.status === "failed" ? <X size={12} className="shrink-0 text-red-500" /> : null}
         <div className="min-w-0">
           <div className="truncate font-mono text-[13px] text-stone-900">{activity.toolName}</div>
           {activity.errorMessage ? <div className="truncate text-xs text-red-600">{activity.errorMessage}</div> : null}
