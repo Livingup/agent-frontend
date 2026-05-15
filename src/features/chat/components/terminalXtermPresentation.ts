@@ -29,6 +29,13 @@ export type TerminalPlaybackChunk = {
   text: string
 }
 
+type PendingPtyOutputChunk = TerminalPlaybackChunk
+
+type CommandEchoStripResult =
+  | { status: "stripped"; text: string }
+  | { status: "pending" }
+  | { status: "not-found" }
+
 /**
  * 将 scene 内的命令 session 按后端 terminal_id 聚合为终端面板 tab。
  *
@@ -69,6 +76,7 @@ export function buildTerminalPlaybackChunks(pane: TerminalPane): TerminalPlaybac
 
   for (const session of pane.sessions) {
     let shouldStripLeadingCommandEcho = session.output.some((outputChunk) => outputChunk.stream === "pty")
+    let pendingPtyOutputChunks: PendingPtyOutputChunk[] = []
     if (session.commandVisible !== false) {
       chunks.push({ id: `${session.id}:command`, text: formatAgentCommandBlock(session) })
     }
@@ -76,15 +84,33 @@ export function buildTerminalPlaybackChunks(pane: TerminalPane): TerminalPlaybac
     for (const outputChunk of session.output) {
       let text = normalizeTerminalNewlines(outputChunk.chunk)
       if (shouldStripLeadingCommandEcho && outputChunk.stream === "pty") {
-        const strippedText = stripLeadingCommandEcho(text, session.commandLine)
-        shouldStripLeadingCommandEcho = strippedText === text
-        text = strippedText
+        pendingPtyOutputChunks.push({ id: `${session.id}:output:${outputChunk.chunk_index}`, text })
+        const stripResult = stripLeadingCommandEcho(
+          pendingPtyOutputChunks.map((pendingChunk) => pendingChunk.text).join(""),
+          session.commandLine,
+        )
+        if (stripResult.status === "pending") continue
+        shouldStripLeadingCommandEcho = false
+        if (stripResult.status === "not-found") {
+          for (const pendingChunk of pendingPtyOutputChunks) {
+            if (!pendingChunk.text) continue
+            chunks.push(pendingChunk)
+          }
+          pendingPtyOutputChunks = []
+          continue
+        }
+        pendingPtyOutputChunks = []
+        text = stripResult.text
       }
       if (!text) continue
       chunks.push({
         id: `${session.id}:output:${outputChunk.chunk_index}`,
         text,
       })
+    }
+
+    if (pendingPtyOutputChunks.length > 0 && session.status !== "running") {
+      chunks.push(...pendingPtyOutputChunks.filter((pendingChunk) => pendingChunk.text))
     }
   }
 
@@ -110,9 +136,9 @@ function normalizeTerminalNewlines(text: string): string {
   return text.replace(/\r?\n/g, "\r\n")
 }
 
-function stripLeadingCommandEcho(text: string, commandLine: string): string {
+function stripLeadingCommandEcho(text: string, commandLine: string): CommandEchoStripResult {
   const expectedCommandLine = escapeControlCharacters(commandLine).trim()
-  if (!expectedCommandLine) return text
+  if (!expectedCommandLine) return { status: "not-found" }
   const expectedCommandLineForCompare = normalizeCommandEchoForCompare(expectedCommandLine)
   let offset = 0
   let joinedLeadingText = ""
@@ -120,25 +146,24 @@ function stripLeadingCommandEcho(text: string, commandLine: string): string {
   for (let lineCount = 0; offset < text.length && lineCount < 20; lineCount += 1) {
     const rest = text.slice(offset)
     const newlineMatch = rest.match(/\r\n|\r|\n/)
-    const nextOffset = newlineMatch ? offset + newlineMatch.index! + newlineMatch[0].length : text.length
+    const nextOffset = newlineMatch ? offset + (newlineMatch.index ?? 0) + newlineMatch[0].length : text.length
     joinedLeadingText += text.slice(offset, nextOffset).replace(/\r\n|\r|\n/g, "")
 
-    const leadingText = stripAnsi(joinedLeadingText).trim()
-    const leadingTextForCompare = normalizeCommandEchoForCompare(leadingText)
-    if (
-      leadingText === expectedCommandLine ||
-      leadingText.endsWith(expectedCommandLine) ||
-      leadingTextForCompare === expectedCommandLineForCompare ||
-      leadingTextForCompare.endsWith(expectedCommandLineForCompare)
-    ) {
-      return text.slice(nextOffset)
+    const leadingText = escapeControlCharacters(stripAnsi(joinedLeadingText)).trim()
+    if (isCommandEchoMatch(leadingText, expectedCommandLine, expectedCommandLineForCompare)) {
+      return { status: "stripped", text: text.slice(nextOffset) }
+    }
+    if (!isPotentialCommandEchoPrefix(leadingText, expectedCommandLineForCompare)) {
+      return { status: "not-found" }
+    }
+    if (!newlineMatch) {
+      return { status: "pending" }
     }
 
     offset = nextOffset
-    if (!newlineMatch) break
   }
 
-  return text
+  return { status: "pending" }
 }
 
 function formatAgentCommandBlock(session: TerminalSession): string {
@@ -189,4 +214,33 @@ function stripAnsi(text: string): string {
 
 function normalizeCommandEchoForCompare(text: string): string {
   return text.replace(/\s+/g, " ").trim()
+}
+
+function isCommandEchoMatch(text: string, expectedCommandLine: string, expectedCommandLineForCompare: string): boolean {
+  return commandEchoCandidates(text).some((candidate) => {
+    const candidateForCompare = normalizeCommandEchoForCompare(candidate)
+    return (
+      candidate === expectedCommandLine ||
+      candidate.endsWith(expectedCommandLine) ||
+      candidateForCompare === expectedCommandLineForCompare ||
+      candidateForCompare.endsWith(expectedCommandLineForCompare)
+    )
+  })
+}
+
+function isPotentialCommandEchoPrefix(text: string, expectedCommandLineForCompare: string): boolean {
+  return commandEchoCandidates(text).some((candidate) => {
+    const candidateForCompare = normalizeCommandEchoForCompare(candidate)
+    return candidateForCompare.length > 0 && expectedCommandLineForCompare.startsWith(candidateForCompare)
+  })
+}
+
+function commandEchoCandidates(text: string): string[] {
+  const trimmedText = text.trim()
+  const candidates = [trimmedText]
+  for (const marker of [">", "$"]) {
+    const markerIndex = trimmedText.lastIndexOf(marker)
+    if (markerIndex >= 0) candidates.push(trimmedText.slice(markerIndex + 1).trim())
+  }
+  return candidates.filter(Boolean)
 }
