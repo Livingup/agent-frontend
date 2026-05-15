@@ -1,5 +1,5 @@
 import { AtSign, Paperclip, RotateCcw, Send } from "lucide-react"
-import { memo } from "react"
+import { memo, type KeyboardEvent } from "react"
 
 import { useChatStore } from "@/features/chat/model/chatStore"
 
@@ -26,12 +26,25 @@ export const Composer = memo(function Composer({
     setComposerDraft(sceneId, "")
   }
 
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Escape") {
+      event.currentTarget.blur()
+      return
+    }
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.key !== "Enter") return
+    if (event.shiftKey) return
+    event.preventDefault()
+    submit()
+  }
+
   return (
     <div className="shrink-0 border-t border-stone-300/70 pt-4">
       <div className="rounded-xl border border-stone-300 bg-white/80 p-3 shadow-sm">
         <textarea
           value={value}
           onChange={(event) => setComposerDraft(sceneId, event.target.value)}
+          onKeyDown={handleKeyDown}
           disabled={disabled}
           className="h-20 w-full resize-none bg-transparent px-1 text-sm leading-6 text-stone-900 outline-none placeholder:text-stone-400"
           placeholder={placeholder}
