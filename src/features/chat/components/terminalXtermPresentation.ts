@@ -14,7 +14,7 @@ const ANSI_BRIGHT_BLACK = "\x1b[90m"
 const ANSI_BRIGHT_WHITE = "\x1b[97m"
 
 export type TerminalPane = {
-  /** 后端终端实例 ID；缺失时使用 session id 兜底，保证 UI tab 有稳定业务键。 */
+  /** 稳定业务终端 ID；缺失时使用 session id 兜底，保证 UI tab 有稳定业务键。 */
   terminalId: string
   /** 当前终端最近一次命令会话，用于 tab 状态、cwd、shell 和标题展示。 */
   latestSession: TerminalSession
