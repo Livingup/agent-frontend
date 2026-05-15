@@ -104,6 +104,7 @@ export function ChatPage() {
   const heartbeatIntervalsRef = useRef<Map<string, ReturnType<typeof setInterval>>>(new Map())
   const eventFlushTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   const pendingEventsBySceneRef = useRef<Map<string, AgentEvent[]>>(new Map())
+  const claimedSceneKeysRef = useRef<Set<string>>(new Set())
   const chatBubblePersistenceQueuesRef = useRef<Map<string, ChatBubblePersistenceTask[]>>(new Map())
   const chatBubblePersistenceTaskIdsRef = useRef<Map<string, Set<string>>>(new Map())
   const activeChatBubblePersistenceControllersRef = useRef<Map<string, AbortController>>(new Map())
@@ -147,6 +148,7 @@ export function ChatPage() {
       terminalCount: slice?.terminalSessions.length ?? 0,
     }
   }))
+  const openedSceneIds = useChatStore(useShallow((state) => Object.keys(state.scenes)))
   const openedSceneTabKeys = useChatStore(useShallow((state) =>
     Object.values(state.scenes).map((slice) => JSON.stringify([
       slice.sceneId,
@@ -383,6 +385,11 @@ export function ChatPage() {
   const handleSceneSelected = async (scene: Scene, fallbackLlm: SceneFallbackLlm | null) => {
     if (!currentWorkspacePath) return
     const claimKey = `${currentWorkspacePath}::${scene.scene_id}`
+    if (openedSceneIds.includes(scene.scene_id) || claimedSceneKeysRef.current.has(claimKey)) {
+      setSceneOccupiedError(null)
+      setActiveScene(scene.scene_id)
+      return
+    }
     const occupied = isClaimedByOther(claimKey)
     if (occupied.claimed) {
       // BroadcastChannel ping-pong 验证 owner 是否存活（500ms 超时）。
@@ -394,6 +401,8 @@ export function ChatPage() {
       }
     }
     setSceneOccupiedError(null)
+    claimScene(claimKey)
+    claimedSceneKeysRef.current.add(claimKey)
     openSceneInChatStore(scene.scene_id, scene.name)
     attachSceneMutation.mutate({
       sceneId: scene.scene_id,
@@ -403,7 +412,12 @@ export function ChatPage() {
   }
 
   const handleCloseTab = (sceneId: string) => {
-    if (currentWorkspacePath) releaseScene(`${currentWorkspacePath}::${sceneId}`)
+    const claimWorkspacePath = sceneWorkspaceRef.current.get(sceneId) ?? currentWorkspacePath
+    if (claimWorkspacePath) {
+      const claimKey = `${claimWorkspacePath}::${sceneId}`
+      releaseScene(claimKey)
+      claimedSceneKeysRef.current.delete(claimKey)
+    }
     closeEventClient(eventClientsRef, sceneId)
     stopHeartbeat(sceneId)
     clearPendingEvents(sceneId)
@@ -847,16 +861,32 @@ export function ChatPage() {
     workspaceMutation.mutate(currentWorkspace.path)
   }, [currentWorkspace?.path])
 
-  // 把当前 active scene 注册到本 Tab 的占用清单；切换 / 关闭时自动释放。
-  // 心跳由 sceneClaimRegistry 模块在内部维护，本组件无需关心。
+  // 把本 Tab 已打开的所有 scene 注册到占用清单；关闭 Tab / workspace 切换时自动释放。
+  // 占用状态由 sceneClaimRegistry 模块同步到其他浏览器 Tab。
   useEffect(() => {
-    if (!activeSceneId || !currentWorkspacePath) return
-    const claimKey = `${currentWorkspacePath}::${activeSceneId}`
-    claimScene(claimKey)
-    return () => releaseScene(claimKey)
-  }, [activeSceneId, currentWorkspacePath])
+    const nextClaimKeys = new Set<string>()
+    if (currentWorkspacePath) {
+      for (const sceneId of openedSceneIds) {
+        nextClaimKeys.add(`${currentWorkspacePath}::${sceneId}`)
+      }
+    }
 
-  // 订阅占用集合变化（storage 事件 + 2s poll），驱动 SceneSelector 实时置灰。
+    for (const claimKey of nextClaimKeys) {
+      if (!claimedSceneKeysRef.current.has(claimKey)) {
+        claimScene(claimKey)
+        claimedSceneKeysRef.current.add(claimKey)
+      }
+    }
+
+    for (const claimKey of Array.from(claimedSceneKeysRef.current)) {
+      if (!nextClaimKeys.has(claimKey)) {
+        releaseScene(claimKey)
+        claimedSceneKeysRef.current.delete(claimKey)
+      }
+    }
+  }, [currentWorkspacePath, openedSceneIds])
+
+  // 订阅占用集合变化（storage 事件 + 存活验证），驱动 SceneSelector 实时置灰。
   useEffect(() => subscribeOccupiedKeys(setOccupiedClaimKeys), [])
 
   // visibilitychange：Tab 切回前台时立即补发心跳，及早检测 session 是否过期。
@@ -884,6 +914,8 @@ export function ChatPage() {
     stopAllHeartbeats()
     clearAllPendingEvents()
     clearAllChatBubblePersistenceTasks()
+    for (const claimKey of claimedSceneKeysRef.current) releaseScene(claimKey)
+    claimedSceneKeysRef.current.clear()
     isResyncingChatBubblesRef.current.clear()
     splitDragCleanupRef.current?.()
   }, [])
