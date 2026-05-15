@@ -227,9 +227,11 @@ function ensureXtermRuntime(terminalId: string, runtimeByTerminalId: Map<string,
     fontFamily: "JetBrains Mono, Cascadia Code, Consolas, ui-monospace, SFMono-Regular, Menlo, Monaco, monospace",
     fontSize: 12,
     lineHeight: 1.45,
+    rightClickSelectsWord: true,
     scrollback: TERMINAL_SCROLLBACK_LINE_LIMIT,
     theme: XTERM_THEME,
   })
+  installTerminalCopyHandler(terminal)
   const fitAddon = new FitAddon()
   terminal.loadAddon(fitAddon)
 
@@ -272,4 +274,37 @@ function pruneWrittenChunkIds(writtenChunkIds: Set<string>, currentChunkIds: Set
   for (const chunkId of Array.from(writtenChunkIds)) {
     if (!currentChunkIds.has(chunkId)) writtenChunkIds.delete(chunkId)
   }
+}
+
+function installTerminalCopyHandler(terminal: XtermTerminal) {
+  terminal.attachCustomKeyEventHandler((event) => {
+    if (event.type !== "keydown") return true
+    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "c") return true
+    if (!terminal.hasSelection()) return true
+    event.preventDefault()
+    event.stopPropagation()
+    void writeClipboardText(terminal.getSelection()).catch((error) => {
+      console.warn("[terminal] copy selection failed:", error)
+    })
+    return false
+  })
+}
+
+async function writeClipboardText(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text)
+    return
+  }
+  const textarea = document.createElement("textarea")
+  textarea.value = text
+  textarea.setAttribute("readonly", "true")
+  textarea.style.position = "fixed"
+  textarea.style.left = "-9999px"
+  textarea.style.top = "0"
+  textarea.style.opacity = "0"
+  document.body.appendChild(textarea)
+  textarea.select()
+  const copied = document.execCommand("copy")
+  textarea.remove()
+  if (!copied) throw new Error("document.execCommand copy failed")
 }

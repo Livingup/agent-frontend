@@ -68,15 +68,22 @@ export function buildTerminalPlaybackChunks(pane: TerminalPane): TerminalPlaybac
   const chunks: TerminalPlaybackChunk[] = []
 
   for (const session of pane.sessions) {
-    const hasPtyOutput = session.output.some((outputChunk) => outputChunk.stream === "pty")
-    if (session.commandVisible !== false && !hasPtyOutput) {
+    let shouldStripLeadingCommandEcho = session.output.some((outputChunk) => outputChunk.stream === "pty")
+    if (session.commandVisible !== false) {
       chunks.push({ id: `${session.id}:command`, text: formatAgentCommandBlock(session) })
     }
 
     for (const outputChunk of session.output) {
+      let text = normalizeTerminalNewlines(outputChunk.chunk)
+      if (shouldStripLeadingCommandEcho && outputChunk.stream === "pty") {
+        const strippedText = stripLeadingCommandEcho(text, session.commandLine)
+        shouldStripLeadingCommandEcho = strippedText === text
+        text = strippedText
+      }
+      if (!text) continue
       chunks.push({
         id: `${session.id}:output:${outputChunk.chunk_index}`,
-        text: normalizeTerminalNewlines(outputChunk.chunk),
+        text,
       })
     }
   }
@@ -101,6 +108,16 @@ function terminalSessionKey(session: TerminalSession): string {
 
 function normalizeTerminalNewlines(text: string): string {
   return text.replace(/\r?\n/g, "\r\n")
+}
+
+function stripLeadingCommandEcho(text: string, commandLine: string): string {
+  const expectedCommandLine = escapeControlCharacters(commandLine).trim()
+  if (!expectedCommandLine) return text
+  const lineMatch = text.match(/^(.*?)(\r\n|\r|\n)/s)
+  const firstLine = lineMatch ? lineMatch[1] : text
+  const firstLineText = stripAnsi(firstLine).trim()
+  if (firstLineText !== expectedCommandLine && !firstLineText.endsWith(expectedCommandLine)) return text
+  return lineMatch ? text.slice(lineMatch[0].length) : ""
 }
 
 function formatAgentCommandBlock(session: TerminalSession): string {
@@ -143,4 +160,8 @@ function terminalPrompt(session: TerminalSession) {
 
 function escapeControlCharacters(text: string): string {
   return text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
+}
+
+function stripAnsi(text: string): string {
+  return text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
 }
