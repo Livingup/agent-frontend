@@ -94,6 +94,7 @@ export type ChatStore = {
   appendEvents: (sceneId: string, events: AgentEvent[]) => void
   hydrateScene: (sceneId: string, events: AgentEvent[]) => void
   hydrateSceneFromBubbles: (sceneId: string, bubbles: ChatBubbleMessageDto[]) => void
+  hydrateLatestTerminalSession: (sceneId: string, session: TerminalSession | null) => void
   restoreQueuedUserMessages: (sceneId: string, pendingMessages: PendingAgentUserMessage[], agentInstanceId?: string | null) => void
   clearAllScenes: () => void
 }
@@ -289,6 +290,13 @@ export const useChatStore = create<ChatStore>((set) => ({
       }
       return { scenes: { ...state.scenes, [sceneId]: hydrated } }
     }),
+  hydrateLatestTerminalSession: (sceneId, session) =>
+    set((state) =>
+      patchSlice(state, sceneId, (slice) => ({
+        ...slice,
+        terminalSessions: session ? compactTerminalSessions([session]) : [],
+      })),
+    ),
   restoreQueuedUserMessages: (sceneId, pendingMessages, agentInstanceId) =>
     set((state) =>
       patchSlice(state, sceneId, (slice) => {

@@ -8,6 +8,7 @@ import {
   createSceneChatBubble,
   listSceneChatBubbles,
   patchSceneChatBubble,
+  readSceneTerminalOutput,
   sceneHeartbeat,
   SCENE_HEARTBEAT_INTERVAL_MS,
   sendAgentInstanceMessage,
@@ -18,8 +19,8 @@ import {
   type PatchChatBubbleMessageRequest,
 } from "@/features/chat/api/agentRuntimeApi"
 import { listCommunicationMessages } from "@/features/chat/api/communicationApi"
-import type { AgentEvent, AskUserRequestedPayload, LifecycleFrontendMessagePayload, UserMessageAcceptedPayload } from "@/features/chat/model/agentEvents"
-import type { InteractionSelection, QueuedUserMessage } from "@/features/chat/model/chatTypes"
+import type { AgentEvent, AskUserRequestedPayload, LifecycleFrontendMessagePayload, TerminalSessionCompletedPayload, TerminalSessionStartedPayload, UserMessageAcceptedPayload } from "@/features/chat/model/agentEvents"
+import type { InteractionSelection, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
 import { loadWorkspaceTree, type WorkspaceTreeResponse } from "@/features/chat/api/workspacesApi"
 import { openOrCreateProject, type Scene } from "@/features/chat/api/sceneApi"
 import { Composer } from "@/features/chat/components/Composer"
@@ -68,9 +69,12 @@ const MIN_CHAT_PANEL_PERCENT = 25
 const MAX_CHAT_PANEL_PERCENT = 75
 const FOREGROUND_EVENT_FLUSH_DELAY_MS = 16
 const BACKGROUND_EVENT_FLUSH_DELAY_MS = 250
-const MAX_PENDING_EVENTS_BEFORE_FORCE_FLUSH = 200
-const CHAT_BUBBLE_PERSISTENCE_TIMEOUT_MS = 8_000
-const CHAT_BUBBLE_PERSISTENCE_MAX_RETRIES = 2
+const MAX_PENDING_EVENTS_PER_SCENE = 200
+const CHAT_BUBBLE_PERSISTENCE_TIMEOUT_MS = 12000
+const CHAT_BUBBLE_PERSISTENCE_RETRY_LIMIT = 2
+const TERMINAL_HISTORY_EVENT_LIMIT = 5000
+const LATEST_TERMINAL_OUTPUT_LINE_LIMIT = 1000
+const LATEST_TERMINAL_OUTPUT_CHAR_LIMIT = 50000
 const CHAT_BUBBLE_PERSISTENCE_RETRY_DELAY_MS = 500
 
 type SceneTabViewModel = {
@@ -133,6 +137,7 @@ export function ChatPage() {
   const appendAssistantMessage = useChatStore((state) => state.appendAssistantMessage)
   const appendEvents = useChatStore((state) => state.appendEvents)
   const hydrateSceneFromBubbles = useChatStore((state) => state.hydrateSceneFromBubbles)
+  const hydrateLatestTerminalSession = useChatStore((state) => state.hydrateLatestTerminalSession)
   const restoreQueuedUserMessages = useChatStore((state) => state.restoreQueuedUserMessages)
   const clearAllScenes = useChatStore((state) => state.clearAllScenes)
   // chatStore selectors (active slice + opened scenes)
@@ -259,27 +264,40 @@ export function ChatPage() {
       try {
         const chatBubbles = await listSceneChatBubbles(args.sceneId, { limit: 100 })
         let latestSeq = 0
+        let latestEvents: AgentEvent[] = []
         try {
-          const latestEvents = await listCommunicationMessages(response.communication_stream_id, {
-            limit: 1,
+          latestEvents = await listCommunicationMessages(response.communication_stream_id, {
+            limit: TERMINAL_HISTORY_EVENT_LIMIT,
             latest: true,
           })
           latestSeq = latestEvents[latestEvents.length - 1]?.seq ?? 0
         } catch (error) {
           console.warn("[chat] load communication seq cursor failed:", error)
         }
-        return { sceneId: args.sceneId, response, chatBubbles: chatBubbles.messages, latestSeq }
+        let latestTerminalSession: TerminalSession | null = null
+        try {
+          latestTerminalSession = await loadLatestTerminalSession(
+            args.sceneId,
+            args.workspacePath,
+            latestEvents,
+            response.root_agent_instance.instance_id,
+          )
+        } catch (error) {
+          console.warn("[chat] hydrate latest terminal output failed:", error)
+        }
+        return { sceneId: args.sceneId, response, chatBubbles: chatBubbles.messages, latestSeq, latestTerminalSession }
       } catch (error) {
         // 历史气泡拉取失败不应阻塞 Scene 打开；实时 SSE 和新消息发送仍然可用。
         console.warn("[chat] hydrate chat bubbles failed:", error)
-        return { sceneId: args.sceneId, response, chatBubbles: [], latestSeq: 0 }
+        return { sceneId: args.sceneId, response, chatBubbles: [], latestSeq: 0, latestTerminalSession: null }
       }
     },
-    onSuccess: ({ sceneId, response, chatBubbles, latestSeq }) => {
+    onSuccess: ({ sceneId, response, chatBubbles, latestSeq, latestTerminalSession }) => {
       communicationSeqCursorRef.current.set(sceneId, latestSeq)
       setAgentInstance(sceneId, response.root_agent_instance)
       setStreamId(sceneId, response.communication_stream_id)
       hydrateSceneFromBubbles(sceneId, chatBubbles)
+      hydrateLatestTerminalSession(sceneId, latestTerminalSession)
       restoreQueuedUserMessages(
         sceneId,
         response.root_agent_instance.pending_user_messages ?? [],
@@ -539,7 +557,7 @@ export function ChatPage() {
     const existingEvents = pendingEventsBySceneRef.current.get(sceneId) ?? []
     existingEvents.push(event)
     pendingEventsBySceneRef.current.set(sceneId, existingEvents)
-    if (existingEvents.length >= MAX_PENDING_EVENTS_BEFORE_FORCE_FLUSH) {
+    if (existingEvents.length >= MAX_PENDING_EVENTS_PER_SCENE) {
       flushPendingEvents(sceneId)
       return
     }
@@ -626,7 +644,7 @@ export function ChatPage() {
   }
 
   async function runChatBubblePersistenceTask(task: ChatBubblePersistenceTask, generation: number) {
-    for (let attempt = 0; attempt <= CHAT_BUBBLE_PERSISTENCE_MAX_RETRIES; attempt += 1) {
+    for (let attempt = 0; attempt <= CHAT_BUBBLE_PERSISTENCE_RETRY_LIMIT; attempt += 1) {
       if (generation !== (chatBubblePersistenceGenerationsRef.current.get(task.sceneId) ?? 0)) return
       const controller = new AbortController()
       activeChatBubblePersistenceControllersRef.current.set(task.sceneId, controller)
@@ -636,7 +654,7 @@ export function ChatPage() {
         return
       } catch (error) {
         if (generation !== (chatBubblePersistenceGenerationsRef.current.get(task.sceneId) ?? 0)) return
-        if (attempt >= CHAT_BUBBLE_PERSISTENCE_MAX_RETRIES) {
+        if (attempt >= CHAT_BUBBLE_PERSISTENCE_RETRY_LIMIT) {
           console.warn(`[chat] persist ${task.label} failed:`, error)
           return
         }
@@ -1139,6 +1157,80 @@ function closeEventClient(
   if (!client) return
   client.close()
   eventClientsRef.current.delete(sceneId)
+}
+
+async function loadLatestTerminalSession(
+  sceneId: string,
+  workspacePath: string,
+  latestEvents: AgentEvent[],
+  agentInstanceId: string,
+): Promise<TerminalSession | null> {
+  const startedEvent = findLatestTerminalSessionStartedEvent(latestEvents)
+  if (!startedEvent) return null
+
+  const started = startedEvent.payload
+  const terminalId = findTerminalIdForSession(latestEvents, started.terminal_session_id) ?? started.terminal_id
+  if (!terminalId) return null
+
+  const output = await readSceneTerminalOutput(sceneId, terminalId, {
+    workspace_path: workspacePath,
+    command_id: started.terminal_session_id,
+    mode: "tail",
+    tail_lines: LATEST_TERMINAL_OUTPUT_LINE_LIMIT,
+    limit_chars: LATEST_TERMINAL_OUTPUT_CHAR_LIMIT,
+  })
+  const completed = findLatestTerminalSessionCompletedPayload(latestEvents, started.terminal_session_id)
+
+  return {
+    id: started.terminal_session_id,
+    terminalId,
+    commandVisible: true,
+    toolCallId: started.tool_call_id,
+    commandLine: started.command_line,
+    cwd: started.cwd,
+    shell: started.shell,
+    status: completed ? (completed.exit_code === 0 ? "completed" : "failed") : "running",
+    output: output.text
+      ? [{
+          terminal_session_id: started.terminal_session_id,
+          terminal_id: terminalId,
+          tool_call_id: started.tool_call_id,
+          stream: "stdout",
+          chunk: output.text,
+          chunk_index: output.start_chunk_index ?? 0,
+          encoding: "utf-8",
+        }]
+      : [],
+    exitCode: completed?.exit_code,
+    agentInstanceId,
+  }
+}
+
+function findLatestTerminalSessionStartedEvent(events: AgentEvent[]): AgentEvent<TerminalSessionStartedPayload> | null {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]
+    if (event.type === "terminal.session.started") return event as AgentEvent<TerminalSessionStartedPayload>
+  }
+  return null
+}
+
+function findLatestTerminalSessionCompletedPayload(events: AgentEvent[], sessionId: string): TerminalSessionCompletedPayload | null {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]
+    if (event.type !== "terminal.session.completed") continue
+    const payload = event.payload as TerminalSessionCompletedPayload
+    if (payload.terminal_session_id === sessionId) return payload
+  }
+  return null
+}
+
+function findTerminalIdForSession(events: AgentEvent[], sessionId: string): string | null {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const payload = events[index].payload as { terminal_session_id?: unknown; terminal_id?: unknown }
+    if (payload.terminal_session_id !== sessionId) continue
+    if (typeof payload.terminal_id === "string" && payload.terminal_id.length > 0) return payload.terminal_id
+  }
+  return null
 }
 
 function closeAllEventClients(eventClientsRef: { current: Map<string, SseClient<AgentEvent>> }) {

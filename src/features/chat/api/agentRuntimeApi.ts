@@ -152,6 +152,31 @@ export type AttachSceneResponse = {
   event_stream_url: string
 }
 
+export type SceneTerminal = {
+  terminal_id: string
+  cwd?: string | null
+  shell: string
+  status: string
+  current_command_id?: string | null
+  created_at: string
+  updated_at: string
+  last_active_at: string
+  metadata: Record<string, unknown>
+}
+
+export type ReadSceneTerminalOutputResponse = {
+  terminal_id: string
+  command_id?: string | null
+  status: string
+  text: string
+  chunks_returned: number
+  truncated: boolean
+  start_chunk_index?: number | null
+  end_chunk_index?: number | null
+  next_chunk_index?: number | null
+  has_more: boolean
+}
+
 export function createRootAgentInstance(body: CreateRootAgentInstanceRequest) {
   return requestJson<CreateRootAgentInstanceResponse>("/api/agent-runtime/root-instances", {
     method: "POST",
@@ -243,6 +268,32 @@ export function switchAgentInstanceLlmPolicy(instanceId: string, body: SwitchAge
     method: "PATCH",
     body,
   })
+}
+
+export function listSceneTerminals(sceneId: string, workspacePath: string) {
+  const search = new URLSearchParams({ workspace_path: workspacePath })
+  return requestJson<SceneTerminal[]>(`/api/scene/${encodeURIComponent(sceneId)}/terminals?${search.toString()}`)
+}
+
+export function readSceneTerminalOutput(
+  sceneId: string,
+  terminalId: string,
+  query: {
+    workspace_path: string
+    command_id?: string | null
+    mode?: "tail" | "page" | "since" | "search"
+    tail_lines?: number
+    limit_chars?: number
+  },
+) {
+  const search = new URLSearchParams({ workspace_path: query.workspace_path })
+  if (query.command_id) search.set("command_id", query.command_id)
+  if (query.mode) search.set("mode", query.mode)
+  if (typeof query.tail_lines === "number") search.set("tail_lines", String(query.tail_lines))
+  if (typeof query.limit_chars === "number") search.set("limit_chars", String(query.limit_chars))
+  return requestJson<ReadSceneTerminalOutputResponse>(
+    `/api/scene/${encodeURIComponent(sceneId)}/terminals/${encodeURIComponent(terminalId)}/output?${search.toString()}`,
+  )
 }
 
 export function listSceneChatBubbles(
