@@ -113,11 +113,32 @@ function normalizeTerminalNewlines(text: string): string {
 function stripLeadingCommandEcho(text: string, commandLine: string): string {
   const expectedCommandLine = escapeControlCharacters(commandLine).trim()
   if (!expectedCommandLine) return text
-  const lineMatch = text.match(/^(.*?)(\r\n|\r|\n)/s)
-  const firstLine = lineMatch ? lineMatch[1] : text
-  const firstLineText = stripAnsi(firstLine).trim()
-  if (firstLineText !== expectedCommandLine && !firstLineText.endsWith(expectedCommandLine)) return text
-  return lineMatch ? text.slice(lineMatch[0].length) : ""
+  const expectedCommandLineForCompare = normalizeCommandEchoForCompare(expectedCommandLine)
+  let offset = 0
+  let joinedLeadingText = ""
+
+  for (let lineCount = 0; offset < text.length && lineCount < 20; lineCount += 1) {
+    const rest = text.slice(offset)
+    const newlineMatch = rest.match(/\r\n|\r|\n/)
+    const nextOffset = newlineMatch ? offset + newlineMatch.index! + newlineMatch[0].length : text.length
+    joinedLeadingText += text.slice(offset, nextOffset).replace(/\r\n|\r|\n/g, "")
+
+    const leadingText = stripAnsi(joinedLeadingText).trim()
+    const leadingTextForCompare = normalizeCommandEchoForCompare(leadingText)
+    if (
+      leadingText === expectedCommandLine ||
+      leadingText.endsWith(expectedCommandLine) ||
+      leadingTextForCompare === expectedCommandLineForCompare ||
+      leadingTextForCompare.endsWith(expectedCommandLineForCompare)
+    ) {
+      return text.slice(nextOffset)
+    }
+
+    offset = nextOffset
+    if (!newlineMatch) break
+  }
+
+  return text
 }
 
 function formatAgentCommandBlock(session: TerminalSession): string {
@@ -164,4 +185,8 @@ function escapeControlCharacters(text: string): string {
 
 function stripAnsi(text: string): string {
   return text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+}
+
+function normalizeCommandEchoForCompare(text: string): string {
+  return text.replace(/\s+/g, " ").trim()
 }
