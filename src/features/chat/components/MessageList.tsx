@@ -207,27 +207,23 @@ function ExecutionBlockView({ block }: { block: ExecutionBlock }) {
             const failedCount = iteration.tools.filter((tool) => tool.status === "failed").length
             return (
               <div key={iteration.id} className="space-y-3">
-                {iteration.llm?.modelAlias ? (
-                  <div className="flex justify-end">
-                    <div className="truncate text-[11px] text-stone-400">{iteration.llm.modelAlias}</div>
-                  </div>
-                ) : null}
                 {iteration.llm ? (
-                  <div className="rounded-xl border border-stone-200 bg-white/70 px-3 py-2">
+                  <div className="bg-white/70 px-3 py-2">
                     <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2 text-sm font-medium text-stone-800">
+                      <div className="flex min-w-0 items-center gap-2 text-sm font-medium text-stone-800">
                         {iteration.llm.status === "waiting" || iteration.llm.status === "thinking" ? <Loader2 size={14} className="animate-spin text-stone-500" /> : null}
                         {iteration.llm.status === "completed" ? <CheckCircle2 size={14} className="text-emerald-600" /> : null}
                         {iteration.llm.status === "failed" ? <XCircle size={14} className="text-red-600" /> : null}
                         <span>{iteration.llm.label}</span>
+                        {iteration.llm.durationMs !== undefined ? <span className="text-xs font-normal text-stone-500">{formatThinkingDuration(iteration.llm.durationMs)}</span> : null}
                       </div>
-                      {iteration.llm.durationMs !== undefined ? <span className="text-xs text-stone-500">用时 {formatDuration(iteration.llm.durationMs)}</span> : null}
+                      {iteration.llm.modelAlias ? <span className="min-w-0 max-w-[45%] truncate text-[11px] text-stone-400">{iteration.llm.modelAlias}</span> : null}
                     </div>
                     {iteration.llm.errorMessage ? <div className="mt-2 text-xs text-red-600">{iteration.llm.errorMessage}</div> : null}
                   </div>
                 ) : null}
                 {iteration.tools.length ? (
-                  <div className="rounded-xl border border-stone-200 bg-white/70 px-3 py-2">
+                  <div className="bg-white/70 px-3 py-2">
                     <div className="mb-2 flex items-center justify-between gap-3 text-xs text-stone-500">
                       <span className="font-medium text-stone-700">
                         工具执行中 · {completedCount}/{iteration.tools.length} 完成{failedCount ? ` · ${failedCount} 失败` : ""}
@@ -251,7 +247,7 @@ function ExecutionBlockView({ block }: { block: ExecutionBlock }) {
 
 function ToolActivityRow({ activity }: { activity: ToolActivity }) {
   return (
-    <div className="flex items-center justify-between gap-3 rounded-lg bg-stone-50 px-3 py-2">
+    <div className="flex items-center justify-between gap-3 bg-stone-50 px-3 py-2">
       <div className="flex min-w-0 items-center gap-2">
         {activity.status === "running" ? <Circle size={12} className="text-amber-600" /> : null}
         {activity.status === "completed" ? <CheckCircle2 size={14} className="text-emerald-600" /> : null}
@@ -266,6 +262,10 @@ function ToolActivityRow({ activity }: { activity: ToolActivity }) {
       </div>
     </div>
   )
+}
+
+function formatThinkingDuration(durationMs: number) {
+  return `${Math.max(0, Math.round(durationMs / 1000))}s`
 }
 
 function formatDuration(durationMs: number) {
