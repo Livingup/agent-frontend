@@ -634,6 +634,11 @@ type SceneTabViewModel = {
   runStatus: string
 }
 
+const ACTIVE_SCENE_TAB_CLASS = "relative z-10 -mb-px h-8 rounded-t-md rounded-b-none bg-[#f7f1e8] font-semibold text-stone-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] before:pointer-events-none before:absolute before:-left-2 before:bottom-0 before:size-2 before:rounded-br-lg before:bg-[#f7f1e8] before:content-[''] after:pointer-events-none after:absolute after:-right-2 after:bottom-0 after:size-2 after:rounded-bl-lg after:bg-[#f7f1e8] after:content-['']"
+const INACTIVE_SCENE_TAB_CLASS = "h-7 rounded-md text-slate-400 hover:bg-white/8 hover:text-white"
+const ACTIVE_SCENE_TAB_CLOSE_CLASS = "text-stone-500 opacity-70 hover:bg-stone-900/10 hover:text-stone-950 group-hover:opacity-100"
+const INACTIVE_SCENE_TAB_CLOSE_CLASS = "text-slate-500 opacity-80 hover:bg-white/8 hover:text-white group-hover:opacity-100"
+
 type ChatBubblePersistenceTask = {
   id: string
   sceneId: string
@@ -2628,7 +2633,7 @@ function SceneTabsBar({
   onNewScene: () => void
 }) {
   return (
-    <div className="flex h-full w-full min-w-0 max-w-full items-center justify-start gap-1 overflow-x-auto px-2 text-[11px]">
+    <div className="flex h-full w-full min-w-0 max-w-full items-end justify-start gap-1 overflow-x-auto px-2 text-[11px]">
       <button
         type="button"
         onClick={onNewScene}
@@ -2644,10 +2649,8 @@ function SceneTabsBar({
           <div
             key={slice.sceneId}
             className={[
-              "group inline-flex h-7 items-center gap-1.5 rounded-md px-2 transition",
-              isActive
-                ? "bg-white/[0.08] text-cyan-100 shadow-[inset_0_-2px_0_rgba(103,232,249,0.75)]"
-                : "text-slate-400 hover:bg-white/8 hover:text-white",
+              "group inline-flex items-center gap-1.5 px-2 transition",
+              isActive ? ACTIVE_SCENE_TAB_CLASS : INACTIVE_SCENE_TAB_CLASS,
             ].join(" ")}
           >
             <button
@@ -2664,7 +2667,10 @@ function SceneTabsBar({
                 event.stopPropagation()
                 onCloseTab(slice.sceneId)
               }}
-              className="inline-flex size-4 items-center justify-center rounded text-slate-500 opacity-80 hover:bg-white/8 hover:text-white group-hover:opacity-100"
+              className={[
+                "inline-flex size-4 items-center justify-center rounded",
+                isActive ? ACTIVE_SCENE_TAB_CLOSE_CLASS : INACTIVE_SCENE_TAB_CLOSE_CLASS,
+              ].join(" ")}
               title="关闭该对话 Tab"
             >
               <X size={12} />
