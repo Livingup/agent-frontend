@@ -29,8 +29,12 @@ export const MessageList = memo(function MessageList({
       pendingInteraction: slice?.pendingInteraction ?? null,
     }
   }))
+  const containerRef = useRef<HTMLDivElement>(null)
   const virtuosoRef = useRef<VirtuosoHandle>(null)
   const [isAtBottom, setIsAtBottom] = useState(true)
+  const [viewportHeight, setViewportHeight] = useState(0)
+  const [totalListHeight, setTotalListHeight] = useState(0)
+  const hasScrollableMessages = viewportHeight > 0 && totalListHeight > viewportHeight + 1
   const userMessageAnchors = useMemo(() => {
     const maxIndex = Math.max(1, messages.length - 1)
     return messages.flatMap((message, index) => {
@@ -53,14 +57,25 @@ export const MessageList = memo(function MessageList({
     scrollToIndex(messages.length - 1, "end")
   }
 
+  useEffect(() => {
+    const element = containerRef.current
+    if (!element) return
+    const updateViewportHeight = () => setViewportHeight(element.clientHeight)
+    updateViewportHeight()
+    const resizeObserver = new ResizeObserver(updateViewportHeight)
+    resizeObserver.observe(element)
+    return () => resizeObserver.disconnect()
+  }, [])
+
   return (
-    <div className="relative min-h-0 flex-1 overflow-hidden">
+    <div ref={containerRef} className="relative min-h-0 flex-1 overflow-hidden">
       <Virtuoso
         ref={virtuosoRef}
         data={messages}
         followOutput="smooth"
         atBottomThreshold={BOTTOM_VISIBILITY_THRESHOLD_PX}
         atBottomStateChange={setIsAtBottom}
+        totalListHeightChanged={setTotalListHeight}
         className="rounded-xl"
         components={{
           EmptyPlaceholder: () => (
@@ -81,7 +96,7 @@ export const MessageList = memo(function MessageList({
           />
         )}
       />
-      {userMessageAnchors.length > 0 ? (
+      {hasScrollableMessages && userMessageAnchors.length > 0 ? (
         <div className="pointer-events-none absolute bottom-5 right-2.5 top-5 z-10 w-4">
           {userMessageAnchors.map((anchor) => (
             <button
