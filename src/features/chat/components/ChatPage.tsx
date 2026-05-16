@@ -1829,7 +1829,7 @@ function SceneTabsBar({
   onNewScene: () => void
 }) {
   return (
-    <div className="flex h-full w-full min-w-0 max-w-full items-center justify-center gap-1 overflow-x-auto px-2 text-[11px]">
+    <div className="flex h-full w-full min-w-0 max-w-full items-center justify-start gap-1 overflow-x-auto px-2 text-[11px]">
       {openedScenes.map((slice) => {
         const isActive = slice.sceneId === activeSceneId
         return (
