@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query"
 import { FolderOpen, Loader2, Plus, RefreshCcw, X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { createPortal } from "react-dom"
+import { useNavigate } from "react-router-dom"
 
 import {
   attachScene,
@@ -256,6 +257,7 @@ function formatConnectionTime(value: string): string {
 }
 
 export function ChatPage() {
+  const navigate = useNavigate()
   const currentWorkspace = useWorkspaceUiStore((state) => state.currentWorkspace)
   const selectedPath = useWorkspaceUiStore((state) => state.selectedPath)
   const setCurrentWorkspace = useWorkspaceUiStore((state) => state.setCurrentWorkspace)
@@ -1372,13 +1374,19 @@ export function ChatPage() {
 
   return (
     <>
-    {sceneTabsPortalElement && currentProject && openedSceneTabs.length > 0 ? createPortal(
+    {sceneTabsPortalElement && currentProject ? createPortal(
       <SceneTabsBar
         openedScenes={openedSceneTabs}
         activeSceneId={activeSceneId}
-        onSelectTab={(sceneId) => setActiveScene(sceneId)}
+        onSelectTab={(sceneId) => {
+          setActiveScene(sceneId)
+          navigate("/chat")
+        }}
         onCloseTab={handleCloseTab}
-        onNewScene={() => setActiveScene(null)}
+        onNewScene={() => {
+          setActiveScene(null)
+          navigate("/chat")
+        }}
       />,
       sceneTabsPortalElement,
     ) : null}

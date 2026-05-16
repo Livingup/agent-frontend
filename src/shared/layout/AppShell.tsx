@@ -76,7 +76,7 @@ export function AppShell() {
         )}
         <div
           id="chat-scene-tabs-header-slot"
-          className={[isChatRoute ? "electron-no-drag flex" : "pointer-events-none invisible flex", "min-w-0 flex-1 items-center justify-center overflow-hidden"].join(" ")}
+          className="electron-no-drag flex min-w-0 flex-1 items-center justify-center overflow-hidden"
         />
       </header>
 
