@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { FolderOpen, Loader2, Plus, RefreshCcw, X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
+import { createPortal } from "react-dom"
 
 import {
   attachScene,
@@ -344,6 +345,7 @@ export function ChatPage() {
   const [workspacePanelWidth, setWorkspacePanelWidth] = useState(DEFAULT_WORKSPACE_PANEL_WIDTH_PX)
   const [chatPanelPercent, setChatPanelPercent] = useState(DEFAULT_CHAT_PANEL_PERCENT)
   const [communicationHealthStates, setCommunicationHealthStates] = useState<Record<string, CommunicationHealthState>>({})
+  const [sceneTabsPortalElement, setSceneTabsPortalElement] = useState<HTMLElement | null>(null)
   const communicationHealthStatesRef = useRef(communicationHealthStates)
   const showTerminalPanel = activeSceneSummary.terminalCount > 0
   const activeCommunicationHealthState = activeSceneId
@@ -1327,6 +1329,10 @@ export function ChatPage() {
   }, [lifecycleState])
 
   useEffect(() => {
+    setSceneTabsPortalElement(document.getElementById("chat-scene-tabs-header-slot"))
+  }, [])
+
+  useEffect(() => {
     if (!lifecycleState.isVisible) return
     const dirtySceneIds = Array.from(dirtySceneIdsRef.current)
     dirtySceneIdsRef.current.clear()
@@ -1365,6 +1371,17 @@ export function ChatPage() {
   }, [])
 
   return (
+    <>
+    {sceneTabsPortalElement && currentProject && openedSceneTabs.length > 0 ? createPortal(
+      <SceneTabsBar
+        openedScenes={openedSceneTabs}
+        activeSceneId={activeSceneId}
+        onSelectTab={(sceneId) => setActiveScene(sceneId)}
+        onCloseTab={handleCloseTab}
+        onNewScene={() => setActiveScene(null)}
+      />,
+      sceneTabsPortalElement,
+    ) : null}
     <div
       ref={workspaceSplitContainerRef}
       className="grid h-full min-h-0 bg-[#f5efe5]"
@@ -1437,16 +1454,6 @@ export function ChatPage() {
               <TokenMeterContainer sceneId={activeSceneId} />
             </div>
           </header>
-        ) : null}
-
-        {currentProject && openedSceneTabs.length > 0 ? (
-          <SceneTabsBar
-            openedScenes={openedSceneTabs}
-            activeSceneId={activeSceneId}
-            onSelectTab={(sceneId) => setActiveScene(sceneId)}
-            onCloseTab={handleCloseTab}
-            onNewScene={() => setActiveScene(null)}
-          />
         ) : null}
 
         <div className="flex min-h-0 flex-1 flex-col px-3 py-3">
@@ -1563,6 +1570,7 @@ export function ChatPage() {
         ) : null}
       </div>
     </div>
+    </>
   )
 }
 
@@ -1813,7 +1821,7 @@ function SceneTabsBar({
   onNewScene: () => void
 }) {
   return (
-    <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-stone-300/70 bg-stone-100/70 px-3 py-1 text-xs">
+    <div className="flex h-full w-full min-w-0 max-w-full items-center justify-center gap-1 overflow-x-auto px-2 text-xs">
       {openedScenes.map((slice) => {
         const isActive = slice.sceneId === activeSceneId
         return (
@@ -1822,8 +1830,8 @@ function SceneTabsBar({
             className={[
               "group flex items-center gap-1.5 rounded-md px-2 py-1 transition",
               isActive
-                ? "border border-stone-300 bg-white text-stone-900 shadow-sm"
-                : "border border-transparent text-stone-600 hover:bg-white/70",
+                ? "border border-white/15 bg-white/12 text-white shadow-sm"
+                : "border border-transparent text-slate-400 hover:bg-white/8 hover:text-white",
             ].join(" ")}
           >
             <button
@@ -1840,7 +1848,7 @@ function SceneTabsBar({
                 event.stopPropagation()
                 onCloseTab(slice.sceneId)
               }}
-              className="rounded p-0.5 text-stone-400 hover:bg-stone-200 hover:text-red-600"
+              className="rounded p-0.5 text-slate-500 hover:bg-white/10 hover:text-red-300"
               title="关闭该对话 Tab"
             >
               <X size={12} />
@@ -1851,7 +1859,7 @@ function SceneTabsBar({
       <button
         type="button"
         onClick={onNewScene}
-        className="ml-1 inline-flex items-center gap-1 rounded-md border border-dashed border-stone-300 px-2 py-1 text-stone-500 hover:border-stone-500 hover:text-stone-900"
+        className="ml-1 inline-flex items-center gap-1 rounded-md border border-dashed border-white/15 px-2 py-1 text-slate-400 hover:border-white/35 hover:text-white"
         title="返回场景选择页面并创建新对话"
       >
         <Plus size={12} />

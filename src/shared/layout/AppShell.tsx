@@ -77,14 +77,18 @@ export function AppShell() {
             </NavLink>
           </div>
         )}
-        <div className="flex min-w-0 flex-1 items-center">
+        <div className={[isChatRoute ? "hidden" : "flex", "min-w-0 flex-1 items-center"].join(" ")}>
           <NavLink to="/chat" className="electron-no-drag inline-flex min-w-0 items-center gap-1.5 rounded px-2.5 py-1 text-slate-400 hover:bg-white/8 hover:text-white">
             <FolderOpen size={13} />
             <span className="truncate">{currentWorkspace?.name ?? "No workspace selected"}</span>
             <ChevronDown size={11} />
           </NavLink>
         </div>
-        <NavLink to="/chat" className="electron-no-drag inline-flex items-center gap-1 rounded px-2.5 py-1 text-slate-400 hover:bg-white/8 hover:text-white">
+        <div
+          id="chat-scene-tabs-header-slot"
+          className={[isChatRoute ? "flex" : "hidden", "electron-no-drag min-w-0 flex-1 items-center justify-center overflow-hidden"].join(" ")}
+        />
+        <NavLink to="/chat" className={[isChatRoute ? "hidden" : "inline-flex", "electron-no-drag items-center gap-1 rounded px-2.5 py-1 text-slate-400 hover:bg-white/8 hover:text-white"].join(" ")}>
           <Plus size={13} />
           New chat
         </NavLink>
