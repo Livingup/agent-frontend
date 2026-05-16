@@ -12,6 +12,7 @@ import {
   readSceneTerminalOutput,
   sceneHeartbeat,
   SCENE_HEARTBEAT_INTERVAL_MS,
+  SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS,
   sendAgentInstanceMessage,
   switchAgentInstanceLlmPolicy,
   type AgentRuntimeInstance,
@@ -79,6 +80,8 @@ const LATEST_TERMINAL_OUTPUT_LINE_LIMIT = 1000
 const LATEST_TERMINAL_OUTPUT_CHAR_LIMIT = 50000
 const CHAT_BUBBLE_PERSISTENCE_RETRY_DELAY_MS = 500
 const HEARTBEAT_MIN_INTERVAL_MS = Math.min(10_000, SCENE_HEARTBEAT_INTERVAL_MS)
+const HEARTBEAT_STALE_TIMEOUT_MS = SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS * 1000
+const HEARTBEAT_STALE_WATCHDOG_INTERVAL_MS = 5000
 
 type SceneTabViewModel = {
   sceneId: string
@@ -95,7 +98,7 @@ type ChatBubblePersistenceTask = {
 }
 
 type CommunicationHealthState = {
-  sseStatus: "idle" | "connecting" | "connected" | "reconnecting" | "error"
+  sseStatus: "idle" | "connecting" | "connected" | "reconnecting" | "error" | "stale"
   heartbeatStatus: "idle" | "ok" | "error" | "expired"
   restoreStatus: "idle" | "reattaching" | "failed"
   lastEventAt?: string
@@ -182,6 +185,20 @@ function getSceneSessionView(state: CommunicationHealthState): StatusViewModel {
 }
 
 function getSseConnectionView(state: CommunicationHealthState): StatusViewModel {
+  if (state.sseStatus === "stale" || state.heartbeatStatus === "expired") {
+    const isRecovering = state.restoreStatus === "reattaching"
+    const message = isRecovering
+      ? "Scene 会话已过期，正在重新建立 SSE 实时事件流。"
+      : state.errorMessage ?? "Scene 会话保活已过期，SSE 实时事件流状态不再可信，请重新连接。"
+    return {
+      label: isRecovering ? "恢复中" : "待恢复",
+      detail: message,
+      tone: isRecovering ? "pending" : "warning",
+      bannerText: message,
+      isBusy: isRecovering,
+      canRetry: !isRecovering,
+    }
+  }
   if (state.sseStatus === "reconnecting") {
     return {
       label: "重连中",
@@ -222,6 +239,14 @@ function getSseConnectionView(state: CommunicationHealthState): StatusViewModel 
       : "SSE 实时事件流已连接。",
     tone: "ok",
   }
+}
+
+function shouldRecoverStaleHeartbeat(state: CommunicationHealthState, now: number): boolean {
+  if (state.restoreStatus !== "idle") return false
+  if (state.heartbeatStatus !== "ok" && state.heartbeatStatus !== "error") return false
+  if (!state.lastHeartbeatAt) return false
+  const lastHeartbeatAt = Date.parse(state.lastHeartbeatAt)
+  return Number.isFinite(lastHeartbeatAt) && now - lastHeartbeatAt > HEARTBEAT_STALE_TIMEOUT_MS
 }
 
 function formatConnectionTime(value: string): string {
@@ -319,6 +344,7 @@ export function ChatPage() {
   const [workspacePanelWidth, setWorkspacePanelWidth] = useState(DEFAULT_WORKSPACE_PANEL_WIDTH_PX)
   const [chatPanelPercent, setChatPanelPercent] = useState(DEFAULT_CHAT_PANEL_PERCENT)
   const [communicationHealthStates, setCommunicationHealthStates] = useState<Record<string, CommunicationHealthState>>({})
+  const communicationHealthStatesRef = useRef(communicationHealthStates)
   const showTerminalPanel = activeSceneSummary.terminalCount > 0
   const activeCommunicationHealthState = activeSceneId
     ? communicationHealthStates[activeSceneId] ?? IDLE_COMMUNICATION_HEALTH_STATE
@@ -601,6 +627,7 @@ export function ChatPage() {
     if (!activeSceneId) return
     const wsPath = sceneWorkspaceRef.current.get(activeSceneId) ?? currentWorkspacePath
     if (!wsPath) return
+    closeEventClient(eventClientsRef, activeSceneId)
     updateCommunicationHealthState(activeSceneId, (current) => ({
       ...current,
       sseStatus: "connecting",
@@ -691,6 +718,7 @@ export function ChatPage() {
     if (result === "ok") {
       updateCommunicationHealthState(sceneId, (current) => ({
         ...current,
+        sseStatus: current.sseStatus === "stale" ? "connected" : current.sseStatus,
         heartbeatStatus: "ok",
         lastHeartbeatAt: now,
         errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
@@ -700,6 +728,7 @@ export function ChatPage() {
     if (result === "expired") {
       updateCommunicationHealthState(sceneId, (current) => ({
         ...current,
+        sseStatus: "stale",
         heartbeatStatus: "expired",
         lastErrorAt: now,
         errorMessage: "前后端通信会话已过期，正在重新连接。",
@@ -745,12 +774,24 @@ export function ChatPage() {
 
   const handleHeartbeatExpired = useCallback((sceneId: string) => {
     if (isReattachingRef.current.has(sceneId)) return
-    const wsPath = sceneWorkspaceRef.current.get(sceneId)
-    if (!wsPath) return
+    const wsPath = sceneWorkspaceRef.current.get(sceneId) ?? currentWorkspacePath
+    closeEventClient(eventClientsRef, sceneId)
+    if (!wsPath) {
+      stopHeartbeat(sceneId)
+      updateCommunicationHealthState(sceneId, (current) => ({
+        ...current,
+        sseStatus: "stale",
+        heartbeatStatus: "expired",
+        lastErrorAt: new Date().toISOString(),
+        errorMessage: "前后端通信会话已过期，但缺少 workspacePath，无法自动重新连接。",
+      }))
+      return
+    }
     isReattachingRef.current.add(sceneId)
     stopHeartbeat(sceneId)
     updateCommunicationHealthState(sceneId, (current) => ({
       ...current,
+      sseStatus: "stale",
       heartbeatStatus: "expired",
       restoreStatus: "reattaching",
       lastErrorAt: new Date().toISOString(),
@@ -772,11 +813,15 @@ export function ChatPage() {
         onSettled: () => isReattachingRef.current.delete(sceneId),
       },
     )
-  }, [attachSceneMutation, updateCommunicationHealthState])
+  }, [attachSceneMutation, currentWorkspacePath, updateCommunicationHealthState])
 
   useEffect(() => {
     heartbeatExpiredHandlerRef.current = handleHeartbeatExpired
   }, [handleHeartbeatExpired])
+
+  useEffect(() => {
+    communicationHealthStatesRef.current = communicationHealthStates
+  }, [communicationHealthStates])
 
   const startHeartbeat = useCallback((sceneId: string) => {
     stopHeartbeat(sceneId)
@@ -1256,6 +1301,20 @@ export function ChatPage() {
       requestChatBubbleResyncAfterPersistence(sceneId)
     }
   }, [lifecycleState.foregroundVersion, lifecycleState.isVisible])
+
+  useEffect(() => {
+    const detectStaleHeartbeats = () => {
+      const now = Date.now()
+      for (const [sceneId, state] of Object.entries(communicationHealthStatesRef.current)) {
+        if (!heartbeatIntervalsRef.current.has(sceneId)) continue
+        if (!shouldRecoverStaleHeartbeat(state, now)) continue
+        heartbeatExpiredHandlerRef.current(sceneId)
+      }
+    }
+    detectStaleHeartbeats()
+    const intervalId = setInterval(detectStaleHeartbeats, HEARTBEAT_STALE_WATCHDOG_INTERVAL_MS)
+    return () => clearInterval(intervalId)
+  }, [])
 
   useEffect(() => () => {
     closeAllEventClients(eventClientsRef)
