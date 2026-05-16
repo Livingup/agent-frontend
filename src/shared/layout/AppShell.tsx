@@ -76,7 +76,7 @@ export function AppShell() {
         )}
         <div
           id="chat-scene-tabs-header-slot"
-          className="electron-no-drag flex min-w-0 flex-1 items-center justify-center overflow-hidden"
+          className="electron-no-drag flex h-full min-w-0 flex-1 items-end justify-center overflow-hidden"
         />
       </header>
 

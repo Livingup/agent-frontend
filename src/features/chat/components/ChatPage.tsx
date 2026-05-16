@@ -634,9 +634,9 @@ type SceneTabViewModel = {
   runStatus: string
 }
 
-const ACTIVE_SCENE_TAB_CLASS = "relative z-10 -mb-px h-8 rounded-t-md rounded-b-none bg-[#f7f1e8] font-semibold text-stone-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] before:pointer-events-none before:absolute before:-left-2 before:bottom-0 before:size-2 before:rounded-br-lg before:bg-[#f7f1e8] before:content-[''] after:pointer-events-none after:absolute after:-right-2 after:bottom-0 after:size-2 after:rounded-bl-lg after:bg-[#f7f1e8] after:content-['']"
+const ACTIVE_SCENE_TAB_CLASS = "relative z-10 h-full rounded-t-lg bg-[#f7f1e8] font-semibold text-stone-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] before:pointer-events-none before:absolute before:-left-2 before:bottom-0 before:size-2 before:bg-[radial-gradient(circle_at_top_left,transparent_8px,#f7f1e8_8px)] before:content-[''] after:pointer-events-none after:absolute after:-right-2 after:bottom-0 after:size-2 after:bg-[radial-gradient(circle_at_top_right,transparent_8px,#f7f1e8_8px)] after:content-['']"
 const INACTIVE_SCENE_TAB_CLASS = "h-7 rounded-md text-slate-400 hover:bg-white/8 hover:text-white"
-const ACTIVE_SCENE_TAB_CLOSE_CLASS = "text-stone-500 opacity-70 hover:bg-stone-900/10 hover:text-stone-950 group-hover:opacity-100"
+const ACTIVE_SCENE_TAB_CLOSE_CLASS = "text-stone-500 opacity-70 hover:bg-stone-900/10 hover:text-stone-900 group-hover:opacity-100"
 const INACTIVE_SCENE_TAB_CLOSE_CLASS = "text-slate-500 opacity-80 hover:bg-white/8 hover:text-white group-hover:opacity-100"
 
 type ChatBubblePersistenceTask = {
@@ -2633,11 +2633,11 @@ function SceneTabsBar({
   onNewScene: () => void
 }) {
   return (
-    <div className="flex h-full w-full min-w-0 max-w-full items-end justify-start gap-1 overflow-x-auto px-2 text-[11px]">
+    <div className="flex h-full w-full min-w-0 max-w-full items-end justify-start gap-2 overflow-x-auto px-3 text-[11px]">
       <button
         type="button"
         onClick={onNewScene}
-        className="mr-1 inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-slate-400 transition hover:bg-white/8 hover:text-white"
+        className="mb-1 mr-1 inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-slate-400 transition hover:bg-white/8 hover:text-white"
         title="返回场景选择页面并创建新对话"
       >
         <Plus size={12} />
