@@ -1830,6 +1830,15 @@ function SceneTabsBar({
 }) {
   return (
     <div className="flex h-full w-full min-w-0 max-w-full items-center justify-start gap-1 overflow-x-auto px-2 text-[11px]">
+      <button
+        type="button"
+        onClick={onNewScene}
+        className="mr-1 inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-slate-400 transition hover:bg-white/8 hover:text-white"
+        title="返回场景选择页面并创建新对话"
+      >
+        <Plus size={12} />
+        新对话
+      </button>
       {openedScenes.map((slice) => {
         const isActive = slice.sceneId === activeSceneId
         return (
@@ -1864,15 +1873,6 @@ function SceneTabsBar({
           </div>
         )
       })}
-      <button
-        type="button"
-        onClick={onNewScene}
-        className="ml-1 inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-slate-400 transition hover:bg-white/8 hover:text-white"
-        title="返回场景选择页面并创建新对话"
-      >
-        <Plus size={12} />
-        新对话
-      </button>
     </div>
   )
 }
