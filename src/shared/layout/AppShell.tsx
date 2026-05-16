@@ -1,11 +1,9 @@
-import { Bot, BookOpen, Brain, ChevronDown, Cpu, FileText, FolderOpen, MessageSquareText, Plug, Plus, Server, Settings, Sparkles, Wrench } from "lucide-react"
+import { Bot, BookOpen, Brain, Cpu, FileText, Plug, Server, Settings, Sparkles, Wrench } from "lucide-react"
 import { NavLink, Outlet, useLocation } from "react-router-dom"
 
 import { ChatPage } from "@/features/chat/components/ChatPage"
-import { useWorkspaceUiStore } from "@/features/chat/model/workspaceStore"
 
 const mainNavItems = [
-  { to: "/chat", label: "Chat", icon: MessageSquareText },
   {
     to: "/agents",
     label: "Agent",
@@ -32,7 +30,6 @@ const mainNavItems = [
 
 export function AppShell() {
   const location = useLocation()
-  const currentWorkspace = useWorkspaceUiStore((state) => state.currentWorkspace)
   const isChatRoute = location.pathname === "/chat" || location.pathname.startsWith("/chat/")
   const isDesktopShell = typeof window !== "undefined" && "spreadDesktop" in window
   const activeMain = mainNavItems.find((item) => {
@@ -77,21 +74,10 @@ export function AppShell() {
             </NavLink>
           </div>
         )}
-        <div className={[isChatRoute ? "hidden" : "flex", "min-w-0 flex-1 items-center"].join(" ")}>
-          <NavLink to="/chat" className="electron-no-drag inline-flex min-w-0 items-center gap-1.5 rounded px-2.5 py-1 text-slate-400 hover:bg-white/8 hover:text-white">
-            <FolderOpen size={13} />
-            <span className="truncate">{currentWorkspace?.name ?? "No workspace selected"}</span>
-            <ChevronDown size={11} />
-          </NavLink>
-        </div>
         <div
           id="chat-scene-tabs-header-slot"
-          className={[isChatRoute ? "flex" : "hidden", "electron-no-drag min-w-0 flex-1 items-center justify-center overflow-hidden"].join(" ")}
+          className={[isChatRoute ? "electron-no-drag flex" : "pointer-events-none invisible flex", "min-w-0 flex-1 items-center justify-center overflow-hidden"].join(" ")}
         />
-        <NavLink to="/chat" className={[isChatRoute ? "hidden" : "inline-flex", "electron-no-drag items-center gap-1 rounded px-2.5 py-1 text-slate-400 hover:bg-white/8 hover:text-white"].join(" ")}>
-          <Plus size={13} />
-          New chat
-        </NavLink>
       </header>
 
       <div className="flex min-h-0 flex-1">
