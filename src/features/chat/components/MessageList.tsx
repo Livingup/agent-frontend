@@ -1,6 +1,6 @@
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso"
 import { ArrowDown, Check, CheckCircle2, Circle, Clock3, Copy, Loader2, X, XCircle } from "lucide-react"
-import { memo, useMemo, useRef, useState } from "react"
+import { memo, useEffect, useMemo, useRef, useState } from "react"
 import { useShallow } from "zustand/react/shallow"
 
 import { MarkdownContent } from "@/features/chat/components/MarkdownContent"
@@ -10,6 +10,7 @@ import { useChatStore } from "@/features/chat/model/chatStore"
 const EMPTY_TIMELINE: TimelineItem[] = []
 const EMPTY_QUEUED_USER_MESSAGES: QueuedUserMessage[] = []
 const BOTTOM_VISIBILITY_THRESHOLD_PX = 96
+const COPY_FEEDBACK_DURATION_MS = 1200
 
 export const MessageList = memo(function MessageList({
   sceneId,
@@ -187,10 +188,30 @@ function ChatBubble({
   const buttonsDisabled = !isInteractionActive || submitDisabled
   const selectedOptionId = message.selectedOptionId
   const processedLabel = !isInteractionActive ? (selectedOptionId ? "已选择" : "已自定义回复") : null
+  const [copySucceeded, setCopySucceeded] = useState(false)
+  const copyFeedbackTimeoutRef = useRef<number | null>(null)
+  useEffect(() => {
+    return () => {
+      if (copyFeedbackTimeoutRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimeoutRef.current)
+      }
+    }
+  }, [])
   const handleCopyMessage = () => {
-    void writeClipboardText(message.content.text).catch((error) => {
-      console.warn("[chat] copy message failed:", error)
-    })
+    void writeClipboardText(message.content.text)
+      .then(() => {
+        setCopySucceeded(true)
+        if (copyFeedbackTimeoutRef.current !== null) {
+          window.clearTimeout(copyFeedbackTimeoutRef.current)
+        }
+        copyFeedbackTimeoutRef.current = window.setTimeout(() => {
+          setCopySucceeded(false)
+          copyFeedbackTimeoutRef.current = null
+        }, COPY_FEEDBACK_DURATION_MS)
+      })
+      .catch((error) => {
+        console.warn("[chat] copy message failed:", error)
+      })
   }
   const bubbleContainerClassName = isUser
     ? "flex max-w-[72%] min-w-0 flex-col items-end"
@@ -211,11 +232,15 @@ function ChatBubble({
           <button
             type="button"
             onClick={handleCopyMessage}
-            className="inline-flex size-6 items-center justify-center rounded-md text-stone-500 transition hover:bg-stone-200/70 hover:text-stone-900 focus:outline-none focus:ring-2 focus:ring-stone-400"
-            title="复制消息内容"
-            aria-label="复制消息内容"
+            className={`inline-flex size-6 items-center justify-center rounded-md transition focus:outline-none focus:ring-2 ${
+              copySucceeded
+                ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 focus:ring-emerald-400"
+                : "text-stone-500 hover:bg-stone-200/70 hover:text-stone-900 focus:ring-stone-400"
+            }`}
+            title={copySucceeded ? "已复制" : "复制消息内容"}
+            aria-label={copySucceeded ? "已复制消息内容" : "复制消息内容"}
           >
-            <Copy size={13} />
+            {copySucceeded ? <Check size={13} /> : <Copy size={13} />}
           </button>
         </div>
         <article className={bubbleClassName}>
