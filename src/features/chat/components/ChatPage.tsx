@@ -634,7 +634,7 @@ type SceneTabViewModel = {
   runStatus: string
 }
 
-const ACTIVE_SCENE_TAB_CLASS = "relative z-10 h-full rounded-t-lg bg-[#f7f1e8] font-semibold text-stone-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] before:pointer-events-none before:absolute before:-left-2 before:bottom-0 before:size-2 before:bg-[radial-gradient(circle_at_top_left,transparent_8px,#f7f1e8_8px)] before:content-[''] after:pointer-events-none after:absolute after:-right-2 after:bottom-0 after:size-2 after:bg-[radial-gradient(circle_at_top_right,transparent_8px,#f7f1e8_8px)] after:content-['']"
+const ACTIVE_SCENE_TAB_CLASS = "relative z-10 h-full rounded-t-lg bg-[#f7f1e8] font-semibold text-stone-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] before:pointer-events-none before:absolute before:-left-[10px] before:bottom-0 before:size-[10px] before:bg-[radial-gradient(circle_at_top_left,transparent_9.5px,#f7f1e8_10.5px)] before:content-[''] after:pointer-events-none after:absolute after:-right-[10px] after:bottom-0 after:size-[10px] after:bg-[radial-gradient(circle_at_top_right,transparent_9.5px,#f7f1e8_10.5px)] after:content-['']"
 const INACTIVE_SCENE_TAB_CLASS = "h-7 rounded-md text-slate-400 hover:bg-white/8 hover:text-white"
 const ACTIVE_SCENE_TAB_CLOSE_CLASS = "text-stone-500 opacity-70 hover:bg-stone-900/10 hover:text-stone-900 group-hover:opacity-100"
 const INACTIVE_SCENE_TAB_CLOSE_CLASS = "text-slate-500 opacity-80 hover:bg-white/8 hover:text-white group-hover:opacity-100"
@@ -2633,7 +2633,7 @@ function SceneTabsBar({
   onNewScene: () => void
 }) {
   return (
-    <div className="flex h-full w-full min-w-0 max-w-full items-end justify-start gap-2 overflow-x-auto px-3 text-[11px]">
+    <div className="flex h-full w-full min-w-0 max-w-full items-end justify-start gap-3 overflow-x-auto px-3 text-[11px]">
       <button
         type="button"
         onClick={onNewScene}
