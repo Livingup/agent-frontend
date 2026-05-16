@@ -20,7 +20,7 @@ import type {
   ToolCallStartedPayload,
   UserMessageAcceptedPayload,
 } from "@/features/chat/model/agentEvents"
-import type { ChatMessage, ExecutionBlock, ExecutionIteration, InteractionSelection, PendingInteraction, QueuedUserMessage, TerminalSession, TimelineItem, ToolActivity } from "@/features/chat/model/chatTypes"
+import type { ChatMessage, ExecutionBlock, ExecutionIteration, InteractionSelection, LlmStage, PendingInteraction, QueuedUserMessage, TerminalSession, TimelineItem, ToolActivity } from "@/features/chat/model/chatTypes"
 
 /** 每个 Agent 终端在前端最多保留和显示的输出行数，超出后丢弃最早历史。 */
 const MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL = 1000
@@ -358,19 +358,19 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
   }
 
   if (event.type === "agent.task.paused") {
-    return { ...baseState, runStatus: "paused" }
+    return completeAllExecutionBlocks({ ...baseState, runStatus: "paused" }, "completed", event.created_at)
   }
 
   if (event.type === "agent.task.completed") {
-    return completeAllExecutionBlocks({ ...baseState, runStatus: "completed" })
+    return completeAllExecutionBlocks({ ...baseState, runStatus: "completed" }, "completed", event.created_at)
   }
 
   if (event.type === "agent.task.failed") {
-    return completeAllExecutionBlocks({ ...baseState, runStatus: "failed" }, "failed")
+    return completeAllExecutionBlocks({ ...baseState, runStatus: "failed" }, "failed", event.created_at)
   }
 
   if (event.type === "agent.task.cancelled") {
-    return completeAllExecutionBlocks({ ...baseState, runStatus: "cancelled" }, "failed")
+    return completeAllExecutionBlocks({ ...baseState, runStatus: "cancelled" }, "failed", event.created_at)
   }
 
   if (event.type === "user.message.accepted") {
@@ -388,7 +388,7 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
       content: payload.frontend_message,
       agentInstanceId: eventAgentInstanceId,
     }
-    return appendMessage(closeAgentExecutionBlock(baseState, eventAgentInstanceId), message)
+    return appendMessage(closeAgentExecutionBlock(baseState, eventAgentInstanceId, event.created_at), message)
   }
 
   if (event.type === "agent.interaction.requested") {
@@ -407,7 +407,7 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
       interactionOptions: payload.options,
       agentInstanceId: eventAgentInstanceId,
     }
-    return { ...appendMessage(closeAgentExecutionBlock(baseState, eventAgentInstanceId), message), pendingInteraction, runStatus: "paused" }
+    return { ...appendMessage(closeAgentExecutionBlock(baseState, eventAgentInstanceId, event.created_at), message), pendingInteraction, runStatus: "paused" }
   }
 
   if (event.type === "llm.request.started") {
@@ -1005,24 +1005,56 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
   return nextState
 }
 
-function closeAgentExecutionBlock(state: SceneSlice, agentInstanceId: string | undefined): SceneSlice {
+function closeAgentExecutionBlock(state: SceneSlice, agentInstanceId: string | undefined, completedAt?: string): SceneSlice {
   const index = findLastExecutionBlockIndex(state.timeline, agentInstanceId)
   if (index < 0) return state
   const timeline = [...state.timeline]
   const item = timeline[index]
   if (item.kind !== "execution_block") return state
-  if (item.block.status === "completed" || item.block.status === "failed") return state
-  timeline[index] = { ...item, block: { ...item.block, status: "completed" } }
+  const status = item.block.status === "failed" ? "failed" : "completed"
+  timeline[index] = { ...item, block: finalizeExecutionBlock(item.block, status, completedAt) }
   return { ...state, timeline }
 }
 
-function completeAllExecutionBlocks(state: SceneSlice, status: ExecutionBlock["status"] = "completed"): SceneSlice {
+function completeAllExecutionBlocks(state: SceneSlice, status: ExecutionBlock["status"] = "completed", completedAt?: string): SceneSlice {
   const timeline = state.timeline.map((item) => {
     if (item.kind !== "execution_block") return item
-    if (item.block.status === "completed" || item.block.status === "failed") return item
-    return { ...item, block: { ...item.block, status } }
+    const blockStatus = item.block.status === "completed" || item.block.status === "failed"
+      ? item.block.status
+      : status
+    return { ...item, block: finalizeExecutionBlock(item.block, blockStatus, completedAt) }
   })
   return { ...state, timeline }
+}
+
+function finalizeExecutionBlock(block: ExecutionBlock, status: ExecutionBlock["status"], completedAt?: string): ExecutionBlock {
+  return {
+    ...block,
+    status,
+    iterations: block.iterations.map((iteration) => ({
+      ...iteration,
+      llm: finalizeLlmStage(iteration.llm, status, completedAt),
+    })),
+  }
+}
+
+function finalizeLlmStage(llm: LlmStage | undefined, blockStatus: ExecutionBlock["status"], completedAt?: string): LlmStage | undefined {
+  if (!llm || llm.status === "completed" || llm.status === "failed") return llm
+  const status = blockStatus === "failed" ? "failed" : "completed"
+  const nextCompletedAt = completedAt ?? llm.completedAt
+  return {
+    ...llm,
+    status,
+    label: status === "failed" ? "思考失败" : "思考完成",
+    completedAt: nextCompletedAt,
+    durationMs: llm.durationMs ?? inferDurationMs(llm.startedAt, nextCompletedAt),
+  }
+}
+
+function inferDurationMs(startedAt: string | undefined, completedAt: string | undefined): number | undefined {
+  if (!startedAt || !completedAt) return undefined
+  const durationMs = new Date(completedAt).getTime() - new Date(startedAt).getTime()
+  return Number.isFinite(durationMs) && durationMs >= 0 ? durationMs : undefined
 }
 
 function updateCurrentIteration(
