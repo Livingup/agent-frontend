@@ -597,9 +597,6 @@ export function ChatPage() {
     useChatStore.getState().resetScene(activeSceneId)
   }
 
-  /** 只取消当前活动 Tab 的选中，跟后面场景选择页。Tab 在顶部仍保留。 */
-  const switchScene = () => setActiveScene(null)
-
   const retryActiveCommunication = () => {
     if (!activeSceneId) return
     const wsPath = sceneWorkspaceRef.current.get(activeSceneId) ?? currentWorkspacePath
@@ -1324,17 +1321,6 @@ export function ChatPage() {
             </span>
             <AgentStatusBadge status={runStatus} hasInstance={!!agentInstance} />
             {activeSceneId ? <SseStatusBadge view={activeSseConnectionView} /> : null}
-            {activeSceneId ? (
-              <button
-                type="button"
-                onClick={switchScene}
-                className="ml-2 inline-flex items-center gap-1 rounded-md border border-stone-300 bg-white px-2 py-0.5 text-[11px] text-stone-600 hover:border-stone-500 hover:text-stone-900"
-                title="返回对话场景列表"
-              >
-                <RefreshCcw size={12} />
-                切换对话
-              </button>
-            ) : null}
           </div>
           <div className="flex items-center gap-4 text-[11px] text-stone-400">
             {agentInstance && activeSceneId ? <TokenMeterContainer sceneId={activeSceneId} /> : null}
