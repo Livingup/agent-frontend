@@ -54,15 +54,6 @@ const EMPTY_MESSAGES: SceneSlice["messages"] = []
 const EMPTY_QUEUED_USER_MESSAGES: SceneSlice["queuedUserMessages"] = []
 const EMPTY_ACTIVITIES: SceneSlice["activities"] = []
 const EMPTY_TERMINAL_SESSIONS: SceneSlice["terminalSessions"] = []
-const EMPTY_TOTALS: SceneSlice["tokenUsageTotals"] = {
-  input_tokens: 0,
-  output_tokens: 0,
-  total_tokens: 0,
-  cached_tokens: 0,
-  reasoning_tokens: 0,
-  cache_creation_tokens: 0,
-  rounds: 0,
-}
 const DEFAULT_WORKSPACE_PANEL_WIDTH_PX = 250
 const MIN_WORKSPACE_PANEL_WIDTH_PX = 180
 const MAX_WORKSPACE_PANEL_WIDTH_PX = 520
@@ -325,8 +316,6 @@ export function ChatPage() {
       agentInstance: slice?.agentInstance ?? null,
       runStatus: slice?.runStatus ?? "created",
       streamId: slice?.streamId ?? null,
-      messageCount: slice?.messages.length ?? 0,
-      activityCount: slice?.activities.length ?? 0,
       terminalCount: slice?.terminalSessions.length ?? 0,
     }
   }))
@@ -1431,12 +1420,6 @@ export function ChatPage() {
           </div>
           <div className="flex items-center gap-4 text-[11px] text-stone-400">
             {agentInstance && activeSceneId ? <TokenMeterContainer sceneId={activeSceneId} /> : null}
-            {activeSceneId ? <span className="max-w-32 truncate">Scene {activeSceneId}</span> : null}
-            {agentInstance ? <span className="max-w-48 truncate">Instance {agentInstance.instance_id}</span> : null}
-            {selectedPath ? <span className="max-w-56 truncate">Selected {selectedPath}</span> : null}
-            <span>Messages {activeSceneSummary.messageCount}</span>
-            <span>Tools {activeSceneSummary.activityCount}</span>
-            <span>Terminals {activeSceneSummary.terminalCount}</span>
           </div>
         </header>
 
@@ -1794,18 +1777,16 @@ function statusToneClasses(tone: StatusTone): {
 }
 
 function TokenMeterContainer({ sceneId }: { sceneId: string }) {
-  const { lastTokenUsage, tokenUsageTotals, contextWindowMax } = useChatStore(useShallow((state) => {
+  const { lastTokenUsage, contextWindowMax } = useChatStore(useShallow((state) => {
     const slice = state.scenes[sceneId]
     return {
       lastTokenUsage: slice?.lastTokenUsage ?? null,
-      tokenUsageTotals: slice?.tokenUsageTotals ?? EMPTY_TOTALS,
       contextWindowMax: slice?.contextWindowMax ?? null,
     }
   }))
   return (
     <TokenMeter
       lastTokenUsage={lastTokenUsage}
-      totals={tokenUsageTotals}
       contextWindowMax={contextWindowMax}
     />
   )
