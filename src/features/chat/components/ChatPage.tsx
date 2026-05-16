@@ -814,11 +814,11 @@ export function ChatPage() {
       return
     }
     const scene = useChatStore.getState().scenes[sceneId]
+    const shouldResync = Boolean(scene?.isDirty && scene.cacheTier !== "cold")
     const shouldRestore = Boolean(
       scene?.agentInstance &&
       (
         scene.cacheTier === "cold" ||
-        scene.isDirty ||
         !eventClientsRef.current.has(sceneId) ||
         !heartbeatIntervalsRef.current.has(sceneId)
       ),
@@ -828,6 +828,8 @@ export function ChatPage() {
     navigate("/chat")
     if (shouldRestore) {
       restoreSceneCommunication(sceneId, restoreReason)
+    } else if (shouldResync) {
+      requestChatBubbleResyncAfterPersistence(sceneId)
     }
   }
 
@@ -1742,7 +1744,12 @@ export function ChatPage() {
     if (!scene?.agentInstance || scene.isRestoring) return
     const healthState = communicationHealthStatesRef.current[activeSceneId]
     if (healthState?.restoreStatus === "failed") return
-    const shouldRestore = scene.isDirty || !eventClientsRef.current.has(activeSceneId) || !heartbeatIntervalsRef.current.has(activeSceneId)
+    const missingCommunication = !eventClientsRef.current.has(activeSceneId) || !heartbeatIntervalsRef.current.has(activeSceneId)
+    if (scene.isDirty && !missingCommunication && scene.cacheTier !== "cold") {
+      requestChatBubbleResyncAfterPersistence(activeSceneId)
+      return
+    }
+    const shouldRestore = scene.cacheTier === "cold" || missingCommunication
     if (!shouldRestore) return
     restoreSceneCommunication(activeSceneId, scene.cacheTier === "cold" ? "cold" : "manual")
   }, [activeSceneId, sceneCacheStateKeys])
