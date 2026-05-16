@@ -4,7 +4,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react"
 import { useShallow } from "zustand/react/shallow"
 
 import { MarkdownContent } from "@/features/chat/components/MarkdownContent"
-import type { ChatMessage, ExecutionBlock, InteractionSelection, PendingInteraction, QueuedUserMessage, TimelineItem, ToolActivity } from "@/features/chat/model/chatTypes"
+import type { ChatMessage, ExecutionBlock, InteractionSelection, PendingInteraction, QueuedUserMessage, TimelineItem } from "@/features/chat/model/chatTypes"
 import { useChatStore } from "@/features/chat/model/chatStore"
 
 const EMPTY_TIMELINE: TimelineItem[] = []
@@ -163,6 +163,9 @@ function TimelineItemView({
   if (item.kind === "execution_block") {
     return <ExecutionBlockView block={item.block} />
   }
+  if (item.message.content.metadata?.bubble_kind === "tool_call") {
+    return <ToolCallBubble message={item.message} />
+  }
   return (
     <ChatBubble
       message={item.message}
@@ -295,6 +298,57 @@ function ChatBubble({
   )
 }
 
+function ToolCallBubble({ message }: { message: ChatMessage }) {
+  const metadata = message.content.metadata ?? {}
+  const toolName = textMetadata(metadata.tool_name) ?? textMetadata(metadata.title) ?? message.content.text
+  const title = textMetadata(metadata.title) ?? toolName
+  const status = textMetadata(metadata.tool_status) ?? message.status
+  const durationMs = numberMetadata(metadata.duration_ms)
+  const errorMessage = textMetadata(metadata.error_message)
+  const statusLabel = status === "running"
+    ? "运行中"
+    : status === "completed"
+      ? durationMs !== undefined
+        ? formatDuration(durationMs)
+        : "完成"
+      : status === "failed"
+        ? "失败"
+        : status
+  return (
+    <div className="flex justify-start px-6 py-3">
+      <div className="flex w-full min-w-0 flex-col items-stretch">
+        <div className="mb-1.5 flex items-center gap-2 text-xs text-stone-500">
+          <span className="font-medium text-stone-800">Tool</span>
+          <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
+        </div>
+        <article className="min-w-0 rounded-2xl border border-stone-300/80 bg-white/70 p-4 text-stone-950 shadow-sm">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2">
+              {status === "running" ? <Circle size={10} className="shrink-0 text-amber-500" /> : null}
+              {status === "completed" ? <Check size={12} className="shrink-0 text-stone-400" /> : null}
+              {status === "failed" ? <X size={12} className="shrink-0 text-red-500" /> : null}
+              <div className="min-w-0">
+                <div className="truncate font-mono text-[13px] text-stone-900">{toolName}</div>
+                {title !== toolName ? <div className="truncate text-xs text-stone-500">{title}</div> : null}
+                {errorMessage ? <div className="truncate text-xs text-red-600">{errorMessage}</div> : null}
+              </div>
+            </div>
+            <div className="shrink-0 text-xs text-stone-500">{statusLabel}</div>
+          </div>
+        </article>
+      </div>
+    </div>
+  )
+}
+
+function textMetadata(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null
+}
+
+function numberMetadata(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
 function ExecutionBlockView({ block }: { block: ExecutionBlock }) {
   return (
     <div className="flex justify-center px-6 py-3">
@@ -320,36 +374,10 @@ function ExecutionBlockView({ block }: { block: ExecutionBlock }) {
                   {iteration.llm.errorMessage ? <div className="mt-2 text-xs text-red-600">{iteration.llm.errorMessage}</div> : null}
                 </div>
               ) : null}
-              {iteration.tools.length ? (
-                <div>
-                  {iteration.tools.map((activity) => (
-                    <ToolActivityRow key={activity.toolCallId} activity={activity} />
-                  ))}
-                </div>
-              ) : null}
             </div>
           ))}
         </div>
       </section>
-    </div>
-  )
-}
-
-function ToolActivityRow({ activity }: { activity: ToolActivity }) {
-  return (
-    <div className="flex items-center justify-between gap-3 py-1.5 pl-9 pr-3">
-      <div className="flex min-w-0 items-center gap-2">
-        {activity.status === "running" ? <Circle size={10} className="shrink-0 text-amber-500" /> : null}
-        {activity.status === "completed" ? <Check size={12} className="shrink-0 text-stone-400" /> : null}
-        {activity.status === "failed" ? <X size={12} className="shrink-0 text-red-500" /> : null}
-        <div className="min-w-0">
-          <div className="truncate font-mono text-[13px] text-stone-900">{activity.toolName}</div>
-          {activity.errorMessage ? <div className="truncate text-xs text-red-600">{activity.errorMessage}</div> : null}
-        </div>
-      </div>
-      <div className="shrink-0 text-xs text-stone-500">
-        {activity.status === "running" ? "运行中" : activity.durationMs !== undefined ? formatDuration(activity.durationMs) : activity.status}
-      </div>
     </div>
   )
 }

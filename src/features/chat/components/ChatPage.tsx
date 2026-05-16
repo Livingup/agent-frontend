@@ -18,13 +18,23 @@ import {
   sendAgentInstanceMessage,
   switchAgentInstanceLlmPolicy,
   type AgentRuntimeInstance,
+  type ChatBubbleMessageDto,
   type CreateChatBubbleMessageRequest,
   type HeartbeatResult,
   type PatchChatBubbleMessageRequest,
   type SceneTerminal,
 } from "@/features/chat/api/agentRuntimeApi"
 import { listCommunicationMessages } from "@/features/chat/api/communicationApi"
-import type { AgentEvent, AskUserRequestedPayload, LifecycleFrontendMessagePayload, UserMessageAcceptedPayload } from "@/features/chat/model/agentEvents"
+import type {
+  AgentEvent,
+  AskUserRequestedPayload,
+  LifecycleFrontendMessagePayload,
+  ToolCallCompletedPayload,
+  ToolCallFailedPayload,
+  ToolCallProgressPayload,
+  ToolCallStartedPayload,
+  UserMessageAcceptedPayload,
+} from "@/features/chat/model/agentEvents"
 import type { InteractionSelection, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
 import { loadWorkspaceTree, type WorkspaceTreeResponse } from "@/features/chat/api/workspacesApi"
 import { openOrCreateProject, type Scene } from "@/features/chat/api/sceneApi"
@@ -69,7 +79,7 @@ const BACKGROUND_EVENT_FLUSH_DELAY_MS = 250
 const MAX_PENDING_EVENTS_PER_SCENE = 200
 const CHAT_BUBBLE_PERSISTENCE_TIMEOUT_MS = 12000
 const CHAT_BUBBLE_PERSISTENCE_RETRY_LIMIT = 2
-const TERMINAL_HISTORY_EVENT_LIMIT = 5000
+const LATEST_COMMUNICATION_CURSOR_EVENT_LIMIT = 1
 const LATEST_TERMINAL_OUTPUT_LINE_LIMIT = 1000
 const LATEST_TERMINAL_OUTPUT_CHAR_LIMIT = 50000
 const CHAT_BUBBLE_PERSISTENCE_RETRY_DELAY_MS = 500
@@ -141,6 +151,38 @@ function summarizeSceneRuntime(scene: SceneSlice | undefined) {
     executionBlocks: executionBlocks.length,
     tools: toolCount,
     runStatus: scene.runStatus,
+  }
+}
+
+function toolCallBubbleId(toolCallId: string): string {
+  return `tool-call-${toolCallId}`
+}
+
+function textValue(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null
+}
+
+function localChatBubbleFromRequest(sceneId: string, body: CreateChatBubbleMessageRequest, createdAt: string): ChatBubbleMessageDto {
+  return {
+    bubble_id: body.bubble_id ?? `chat-bubble-${crypto.randomUUID()}`,
+    scene_id: sceneId,
+    agent_instance_id: body.agent_instance_id ?? null,
+    task_id: body.task_id ?? null,
+    conversation_id: body.conversation_id ?? null,
+    role: body.role,
+    status: body.status ?? "completed",
+    text: body.text,
+    text_format: body.text_format ?? "markdown",
+    channel: body.channel ?? "web",
+    client_message_id: body.client_message_id ?? null,
+    backend_message_id: body.backend_message_id ?? null,
+    pending_message_id: body.pending_message_id ?? null,
+    interaction_options: body.interaction_options ?? [],
+    selected_option_id: body.selected_option_id ?? null,
+    sort_order: body.sort_order ?? 0,
+    created_at: createdAt,
+    updated_at: createdAt,
+    metadata: body.metadata ?? {},
   }
 }
 
@@ -547,14 +589,13 @@ export function ChatPage() {
       try {
         const chatBubbles = await listSceneChatBubbles(args.sceneId, { limit: 100 })
         let latestSeq = 0
-        let latestEvents: AgentEvent[] = []
         try {
-          latestEvents = await listCommunicationMessages(response.communication_stream_id, {
-            limit: TERMINAL_HISTORY_EVENT_LIMIT,
+          const latestEvents = await listCommunicationMessages(response.communication_stream_id, {
+            limit: LATEST_COMMUNICATION_CURSOR_EVENT_LIMIT,
             latest: true,
           })
           latestSeq = latestEvents[latestEvents.length - 1]?.seq ?? 0
-          chatDebug("attach latest communication events", {
+          chatDebug("attach latest communication cursor", {
             sceneId: args.sceneId,
             streamId: response.communication_stream_id,
             restoreReason: args.restoreReason ?? null,
@@ -573,11 +614,11 @@ export function ChatPage() {
         } catch (error) {
           console.warn("[chat] hydrate terminal output failed:", error)
         }
-        return { sceneId: args.sceneId, response, chatBubbles: chatBubbles.messages, latestEvents, latestSeq, terminalSessions }
+        return { sceneId: args.sceneId, response, chatBubbles: chatBubbles.messages, latestSeq, terminalSessions }
       } catch (error) {
         // 历史气泡拉取失败不应阻塞 Scene 打开；实时 SSE 和新消息发送仍然可用。
         console.warn("[chat] hydrate chat bubbles failed:", error)
-        return { sceneId: args.sceneId, response, chatBubbles: [], latestEvents: [], latestSeq: 0, terminalSessions: [] }
+        return { sceneId: args.sceneId, response, chatBubbles: [], latestSeq: 0, terminalSessions: [] }
       }
     },
     onMutate: (args) => {
@@ -593,7 +634,7 @@ export function ChatPage() {
         errorMessage: undefined,
       }))
     },
-    onSuccess: ({ sceneId, response, chatBubbles, latestEvents, latestSeq, terminalSessions }) => {
+    onSuccess: ({ sceneId, response, chatBubbles, latestSeq, terminalSessions }) => {
       clearCommunicationRecoveryRetry(sceneId)
       markSceneDirty(sceneId, false)
       markSceneRestoring(sceneId, false)
@@ -608,19 +649,13 @@ export function ChatPage() {
       }))
       setAgentInstance(sceneId, response.root_agent_instance)
       setStreamId(sceneId, response.communication_stream_id)
-      if (latestEvents.length > 0) {
-        appendEvents(sceneId, latestEvents)
-      }
       hydrateSceneFromBubbles(sceneId, chatBubbles)
-      communicationSeqCursorRef.current.set(sceneId, Math.max(
-        latestSeq,
-        useChatStore.getState().scenes[sceneId]?.lastSeq ?? 0,
-      ))
-      chatDebug("attach hydrated scene runtime", {
+      communicationSeqCursorRef.current.set(sceneId, latestSeq)
+      chatDebug("attach hydrated chat bubbles", {
         sceneId,
         streamId: response.communication_stream_id,
         latestSeq,
-        hydratedRuntimeEvents: latestEvents.length,
+        chatBubbles: chatBubbles.length,
         scene: summarizeSceneRuntime(useChatStore.getState().scenes[sceneId]),
       })
       hydrateTerminalSessions(sceneId, terminalSessions)
@@ -1303,6 +1338,7 @@ export function ChatPage() {
     const conversationId = typeof metadata.conversation_id === "string" ? metadata.conversation_id : null
     let label: string | null = null
     let body: CreateChatBubbleMessageRequest | null = null
+    let hydrateLocalBubble = false
 
     if (event.type === "user.message.accepted") {
       const payload = event.payload as UserMessageAcceptedPayload
@@ -1371,12 +1407,164 @@ export function ChatPage() {
         },
       }
     }
+
+    if (event.type === "tool.call.started") {
+      const payload = event.payload as ToolCallStartedPayload
+      const title = payload.title ?? payload.tool_name
+      label = "tool call bubble"
+      hydrateLocalBubble = true
+      body = {
+        bubble_id: toolCallBubbleId(payload.tool_call_id),
+        agent_instance_id: agentInstanceId,
+        task_id: taskId,
+        conversation_id: conversationId,
+        role: "assistant",
+        status: "streaming",
+        text: title,
+        text_format: "plain_text",
+        channel: "tool",
+        backend_message_id: event.message_id,
+        metadata: {
+          communication_message_id: event.message_id,
+          communication_seq: event.seq,
+          bubble_kind: "tool_call",
+          tool_call_id: payload.tool_call_id,
+          tool_name: payload.tool_name,
+          title,
+          tool_status: "running",
+          started_at: event.created_at,
+          arguments_preview: payload.arguments_preview ?? null,
+          terminal_session_id: payload.terminal_session_id ?? null,
+          source: payload.source ?? payload.tool_source ?? null,
+        },
+      }
+    }
+
+    if (event.type === "tool.call.progress") {
+      const payload = event.payload as ToolCallProgressPayload
+      const existingMetadata = useChatStore.getState().scenes[sceneId]?.messages
+        .find((message) => message.id === toolCallBubbleId(payload.tool_call_id))
+        ?.content.metadata ?? {}
+      const title = payload.message ||
+        textValue(existingMetadata.title) ||
+        textValue(existingMetadata.tool_name) ||
+        payload.tool_call_id
+      label = "tool call bubble"
+      hydrateLocalBubble = true
+      body = {
+        bubble_id: toolCallBubbleId(payload.tool_call_id),
+        agent_instance_id: agentInstanceId,
+        task_id: taskId,
+        conversation_id: conversationId,
+        role: "assistant",
+        status: "streaming",
+        text: title,
+        text_format: payload.text_format ?? "plain_text",
+        channel: "tool",
+        backend_message_id: event.message_id,
+        metadata: {
+          ...existingMetadata,
+          communication_message_id: event.message_id,
+          communication_seq: event.seq,
+          bubble_kind: "tool_call",
+          tool_call_id: payload.tool_call_id,
+          title,
+          message: payload.message,
+          progress: payload.progress ?? null,
+          tool_status: "running",
+          updated_at: event.created_at,
+        },
+      }
+    }
+
+    if (event.type === "tool.call.completed") {
+      const payload = event.payload as ToolCallCompletedPayload
+      const existingMetadata = useChatStore.getState().scenes[sceneId]?.messages
+        .find((message) => message.id === toolCallBubbleId(payload.tool_call_id))
+        ?.content.metadata ?? {}
+      const title = textValue(existingMetadata.title) ?? payload.tool_name
+      label = "tool call bubble"
+      hydrateLocalBubble = true
+      body = {
+        bubble_id: toolCallBubbleId(payload.tool_call_id),
+        agent_instance_id: agentInstanceId,
+        task_id: taskId,
+        conversation_id: conversationId,
+        role: "assistant",
+        status: payload.success ? "completed" : "failed",
+        text: payload.success ? title : payload.error_message ?? title,
+        text_format: "plain_text",
+        channel: "tool",
+        backend_message_id: event.message_id,
+        metadata: {
+          ...existingMetadata,
+          communication_message_id: event.message_id,
+          communication_seq: event.seq,
+          bubble_kind: "tool_call",
+          tool_call_id: payload.tool_call_id,
+          tool_name: payload.tool_name,
+          title,
+          tool_status: payload.success ? "completed" : "failed",
+          success: payload.success,
+          execution_status: payload.execution_status,
+          loop_decision: payload.loop_decision,
+          duration_ms: payload.duration_ms ?? null,
+          result_preview: payload.result_preview ?? null,
+          error_message: payload.error_message ?? null,
+          completed_at: event.created_at,
+          source: payload.source ?? payload.tool_source ?? null,
+        },
+      }
+    }
+
+    if (event.type === "tool.call.failed") {
+      const payload = event.payload as ToolCallFailedPayload
+      const existingMetadata = useChatStore.getState().scenes[sceneId]?.messages
+        .find((message) => message.id === toolCallBubbleId(payload.tool_call_id))
+        ?.content.metadata ?? {}
+      const title = textValue(existingMetadata.title) ?? payload.tool_name
+      label = "tool call bubble"
+      hydrateLocalBubble = true
+      body = {
+        bubble_id: toolCallBubbleId(payload.tool_call_id),
+        agent_instance_id: agentInstanceId,
+        task_id: taskId,
+        conversation_id: conversationId,
+        role: "assistant",
+        status: "failed",
+        text: payload.error_message || title,
+        text_format: "plain_text",
+        channel: "tool",
+        backend_message_id: event.message_id,
+        metadata: {
+          ...existingMetadata,
+          communication_message_id: event.message_id,
+          communication_seq: event.seq,
+          bubble_kind: "tool_call",
+          tool_call_id: payload.tool_call_id,
+          tool_name: payload.tool_name,
+          title,
+          tool_status: "failed",
+          error_type: payload.error_type,
+          error_message: payload.error_message,
+          duration_ms: payload.duration_ms ?? null,
+          completed_at: event.created_at,
+          source: payload.source ?? payload.tool_source ?? null,
+        },
+      }
+    }
+
     if (!label || !body) return
+    if (hydrateLocalBubble) {
+      flushPendingEvents(sceneId)
+      hydrateSceneFromBubbles(sceneId, [localChatBubbleFromRequest(sceneId, body, event.created_at)])
+    }
     enqueueChatBubblePersistenceTask({
-      id: `create:${event.message_id}`,
+      id: `upsert:${body.bubble_id ?? event.message_id}:${event.seq}`,
       sceneId,
       label,
-      run: (signal) => createSceneChatBubble(sceneId, body, { signal }).then(() => undefined),
+      run: (signal) => createSceneChatBubble(sceneId, body, { signal })
+        .then((bubble) => hydrateSceneFromBubbles(sceneId, [bubble])),
     })
   }
 
