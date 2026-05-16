@@ -82,7 +82,7 @@ export const MessageList = memo(function MessageList({
         )}
       />
       {userMessageAnchors.length > 0 ? (
-        <div className="pointer-events-none absolute bottom-5 right-5 top-5 z-10 w-4">
+        <div className="pointer-events-none absolute bottom-5 right-2.5 top-5 z-10 w-4">
           {userMessageAnchors.map((anchor) => (
             <button
               key={anchor.id}
@@ -90,10 +90,10 @@ export const MessageList = memo(function MessageList({
               onClick={() => scrollToIndex(anchor.index)}
               title={anchor.title}
               aria-label={anchor.title}
-              className="group pointer-events-auto absolute right-0 flex size-4 -translate-y-1/2 items-center justify-center rounded-full transition focus:outline-none focus:ring-2 focus:ring-indigo-400"
+              className="group pointer-events-auto absolute right-0 flex size-4 -translate-y-1/2 items-center justify-center rounded-full transition focus:outline-none"
               style={{ top: `${anchor.positionPercent}%` }}
             >
-              <span className="size-1.5 rounded-full bg-indigo-500/55 transition group-hover:bg-indigo-600" />
+              <span className="size-1.5 rounded-full bg-indigo-500/55 transition group-hover:bg-indigo-600 group-focus:bg-indigo-600 group-active:bg-indigo-700" />
             </button>
           ))}
         </div>
