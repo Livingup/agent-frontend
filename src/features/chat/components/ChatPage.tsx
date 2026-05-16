@@ -78,6 +78,7 @@ const TERMINAL_HISTORY_EVENT_LIMIT = 5000
 const LATEST_TERMINAL_OUTPUT_LINE_LIMIT = 1000
 const LATEST_TERMINAL_OUTPUT_CHAR_LIMIT = 50000
 const CHAT_BUBBLE_PERSISTENCE_RETRY_DELAY_MS = 500
+const HEARTBEAT_MIN_INTERVAL_MS = Math.min(10_000, SCENE_HEARTBEAT_INTERVAL_MS)
 
 type SceneTabViewModel = {
   sceneId: string
@@ -217,6 +218,10 @@ export function ChatPage() {
   const autoLoadedWorkspacePathRef = useRef<string | null>(null)
   // 心跳定时器：sceneId → intervalId。attach 成功后启动，close tab / workspace 切换时清除。
   const heartbeatIntervalsRef = useRef<Map<string, ReturnType<typeof setInterval>>>(new Map())
+  const heartbeatInFlightRef = useRef<Set<string>>(new Set())
+  const heartbeatGenerationRef = useRef<Map<string, number>>(new Map())
+  const lastHeartbeatAttemptAtRef = useRef<Map<string, number>>(new Map())
+  const heartbeatExpiredHandlerRef = useRef<(sceneId: string) => void>(() => undefined)
   const eventFlushTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   const pendingEventsBySceneRef = useRef<Map<string, AgentEvent[]>>(new Map())
   const claimedSceneKeysRef = useRef<Set<string>>(new Set())
@@ -629,6 +634,9 @@ export function ChatPage() {
     dirtySceneIdsRef.current.delete(sceneId)
     pendingChatBubbleResyncScenesRef.current.delete(sceneId)
     communicationSeqCursorRef.current.delete(sceneId)
+    heartbeatInFlightRef.current.delete(sceneId)
+    heartbeatGenerationRef.current.delete(sceneId)
+    lastHeartbeatAttemptAtRef.current.delete(sceneId)
     removeConnectionState(sceneId)
     closeSceneInChatStore(sceneId)
   }
@@ -683,6 +691,35 @@ export function ChatPage() {
     }))
   }, [updateConnectionState])
 
+  const sendSceneHeartbeat = useCallback(async (
+    sceneId: string,
+    options: { force?: boolean; generation?: number } = {},
+  ) => {
+    const currentGeneration = heartbeatGenerationRef.current.get(sceneId) ?? 0
+    const generation = options.generation ?? currentGeneration
+    if (generation !== currentGeneration) return
+    const now = Date.now()
+    const lastAttemptAt = lastHeartbeatAttemptAtRef.current.get(sceneId) ?? 0
+    if (!options.force && now - lastAttemptAt < HEARTBEAT_MIN_INTERVAL_MS) return
+    if (heartbeatInFlightRef.current.has(sceneId)) return
+    heartbeatInFlightRef.current.add(sceneId)
+    lastHeartbeatAttemptAtRef.current.set(sceneId, now)
+    try {
+      const result: HeartbeatResult = await sceneHeartbeat(sceneId)
+      if ((heartbeatGenerationRef.current.get(sceneId) ?? 0) !== generation) return
+      recordHeartbeatResult(sceneId, result)
+      if (result === "expired") {
+        heartbeatExpiredHandlerRef.current(sceneId)
+      }
+    } finally {
+      heartbeatInFlightRef.current.delete(sceneId)
+      if (!heartbeatIntervalsRef.current.has(sceneId)) {
+        lastHeartbeatAttemptAtRef.current.delete(sceneId)
+        heartbeatGenerationRef.current.delete(sceneId)
+      }
+    }
+  }, [recordHeartbeatResult])
+
   const handleHeartbeatExpired = useCallback((sceneId: string) => {
     if (isReattachingRef.current.has(sceneId)) return
     const wsPath = sceneWorkspaceRef.current.get(sceneId)
@@ -714,23 +751,24 @@ export function ChatPage() {
     )
   }, [attachSceneMutation, updateConnectionState])
 
+  useEffect(() => {
+    heartbeatExpiredHandlerRef.current = handleHeartbeatExpired
+  }, [handleHeartbeatExpired])
+
   const startHeartbeat = useCallback((sceneId: string) => {
     stopHeartbeat(sceneId)
     isReattachingRef.current.delete(sceneId)
-    const tick = async () => {
-      const result: HeartbeatResult = await sceneHeartbeat(sceneId)
-      recordHeartbeatResult(sceneId, result)
-      if (result === "expired") {
-        handleHeartbeatExpired(sceneId)
-      }
-    }
-    void tick()
+    const generation = (heartbeatGenerationRef.current.get(sceneId) ?? 0) + 1
+    heartbeatGenerationRef.current.set(sceneId, generation)
+    lastHeartbeatAttemptAtRef.current.delete(sceneId)
+    const tick = () => void sendSceneHeartbeat(sceneId, { generation })
+    void sendSceneHeartbeat(sceneId, { force: true, generation })
     const intervalId = setInterval(tick, SCENE_HEARTBEAT_INTERVAL_MS)
     heartbeatIntervalsRef.current.set(sceneId, intervalId)
     if (currentWorkspacePath) {
       sceneWorkspaceRef.current.set(sceneId, currentWorkspacePath)
     }
-  }, [currentWorkspacePath, handleHeartbeatExpired, recordHeartbeatResult])
+  }, [currentWorkspacePath, sendSceneHeartbeat])
 
   const stopHeartbeat = (sceneId: string) => {
     const existing = heartbeatIntervalsRef.current.get(sceneId)
@@ -738,13 +776,26 @@ export function ChatPage() {
       clearInterval(existing)
       heartbeatIntervalsRef.current.delete(sceneId)
     }
+    heartbeatGenerationRef.current.set(sceneId, (heartbeatGenerationRef.current.get(sceneId) ?? 0) + 1)
+    lastHeartbeatAttemptAtRef.current.delete(sceneId)
+    if (!heartbeatInFlightRef.current.has(sceneId)) {
+      heartbeatGenerationRef.current.delete(sceneId)
+    }
   }
 
   const stopAllHeartbeats = () => {
-    for (const intervalId of heartbeatIntervalsRef.current.values()) {
+    for (const [sceneId, intervalId] of heartbeatIntervalsRef.current.entries()) {
       clearInterval(intervalId)
+      heartbeatGenerationRef.current.set(sceneId, (heartbeatGenerationRef.current.get(sceneId) ?? 0) + 1)
     }
     heartbeatIntervalsRef.current.clear()
+    lastHeartbeatAttemptAtRef.current.clear()
+    for (const sceneId of Array.from(heartbeatGenerationRef.current.keys())) {
+      if (!heartbeatInFlightRef.current.has(sceneId)) {
+        heartbeatGenerationRef.current.delete(sceneId)
+      }
+    }
+    heartbeatInFlightRef.current.clear()
   }
 
   function clearPendingEvents(sceneId: string) {
@@ -1176,15 +1227,12 @@ export function ChatPage() {
     const dirtySceneIds = Array.from(dirtySceneIdsRef.current)
     dirtySceneIdsRef.current.clear()
     for (const sceneId of heartbeatIntervalsRef.current.keys()) {
-      sceneHeartbeat(sceneId).then((result) => {
-        recordHeartbeatResult(sceneId, result)
-        if (result === "expired") handleHeartbeatExpired(sceneId)
-      })
+      void sendSceneHeartbeat(sceneId)
     }
     for (const sceneId of dirtySceneIds) {
       requestChatBubbleResyncAfterPersistence(sceneId)
     }
-  }, [handleHeartbeatExpired, lifecycleState.foregroundVersion, lifecycleState.isVisible, recordHeartbeatResult, resyncChatBubbles])
+  }, [lifecycleState.foregroundVersion, lifecycleState.isVisible])
 
   useEffect(() => () => {
     closeAllEventClients(eventClientsRef)
