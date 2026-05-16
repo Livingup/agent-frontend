@@ -115,6 +115,11 @@ type SceneConnectionViewModel = {
   canRetry?: boolean
 }
 
+type RuntimeStatusViewModel = {
+  label: string
+  tone: SceneConnectionTone
+}
+
 const IDLE_SCENE_CONNECTION_STATE: SceneConnectionState = {
   sseStatus: "idle",
   heartbeatStatus: "idle",
@@ -292,6 +297,9 @@ export function ChatPage() {
     () => activeConnectionState ? getSceneConnectionView(activeConnectionState) : null,
     [activeConnectionState],
   )
+  const shouldShowConnectionBadge = activeConnectionView
+    ? !!agentInstance && activeConnectionView.tone !== "ok"
+    : false
 
   const updateConnectionState = useCallback((
     sceneId: string,
@@ -1240,11 +1248,8 @@ export function ChatPage() {
             <span className="truncate text-sm font-semibold">
               {agentInstance?.agent_definition_id ?? "No Agent selected"}
             </span>
-            <span className="inline-flex items-center gap-1 text-xs text-emerald-700">
-              <span className="size-1.5 rounded-full bg-emerald-600" />
-              {agentInstance ? (runStatus === "running" ? "Running" : runStatus === "paused" ? "Waiting" : "Ready") : "Not created"}
-            </span>
-            {activeSceneId ? <SceneConnectionBadge view={activeConnectionView} /> : null}
+            <RuntimeStatusBadge status={runStatus} hasInstance={!!agentInstance} />
+            {activeSceneId && shouldShowConnectionBadge ? <SceneConnectionBadge view={activeConnectionView} /> : null}
             {activeSceneId ? (
               <button
                 type="button"
@@ -1495,6 +1500,31 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function RuntimeStatusBadge({
+  status,
+  hasInstance,
+}: {
+  status: string
+  hasInstance: boolean
+}) {
+  const view = getRuntimeStatusView(status, hasInstance)
+  const classes = sceneConnectionToneClasses(view.tone)
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${classes.badge}`}>
+      {view.label}
+    </span>
+  )
+}
+
+function getRuntimeStatusView(status: string, hasInstance: boolean): RuntimeStatusViewModel {
+  if (!hasInstance) return { label: "未创建", tone: "neutral" }
+  if (status === "running") return { label: "执行中", tone: "ok" }
+  if (status === "paused") return { label: "等待用户", tone: "warning" }
+  if (status === "failed" || status === "cancelled") return { label: "已停止", tone: "danger" }
+  if (status === "completed") return { label: "已完成", tone: "neutral" }
+  return { label: "空闲", tone: "neutral" }
+}
+
 function SceneConnectionBadge({ view }: { view: SceneConnectionViewModel | null }) {
   if (!view) return null
   const classes = sceneConnectionToneClasses(view.tone)
@@ -1644,11 +1674,6 @@ function SceneTabsBar({
               title={`${slice.sceneName}\nID ${slice.sceneId}\n${slice.messageCount} 条消息·${slice.runStatus}`}
             >
               <span className="truncate">{slice.sceneName}</span>
-              {slice.runStatus === "running" ? (
-                <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
-              ) : slice.runStatus === "paused" ? (
-                <span className="size-1.5 shrink-0 rounded-full bg-amber-500" />
-              ) : null}
             </button>
             <button
               type="button"
