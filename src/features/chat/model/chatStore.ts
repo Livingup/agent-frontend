@@ -1432,6 +1432,12 @@ function findLastExecutionBlockIndex(timeline: TimelineItem[], agentInstanceId?:
 
 function hasLastTimelineMessageAfterBlock(timeline: TimelineItem[], blockIndex: number, agentInstanceId?: string): boolean {
   return timeline.slice(blockIndex + 1).some(
-    (item) => item.kind === "message" && (!agentInstanceId || item.message.agentInstanceId === agentInstanceId),
+    (item) => item.kind === "message" && isExecutionBlockSeparatorMessage(item.message, agentInstanceId),
   )
+}
+
+function isExecutionBlockSeparatorMessage(message: ChatMessage, agentInstanceId?: string): boolean {
+  if (agentInstanceId && message.agentInstanceId !== agentInstanceId) return false
+  const bubbleKind = message.content.metadata?.bubble_kind
+  return bubbleKind !== "execution_process" && bubbleKind !== "tool_call"
 }

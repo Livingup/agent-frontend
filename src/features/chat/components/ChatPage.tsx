@@ -31,6 +31,7 @@ import type {
   LifecycleFrontendMessagePayload,
   LlmRequestCompletedPayload,
   LlmRequestFailedPayload,
+  LlmRequestStartedPayload,
   ToolCallCompletedPayload,
   ToolCallFailedPayload,
   ToolCallProgressPayload,
@@ -85,6 +86,7 @@ const LATEST_COMMUNICATION_CURSOR_EVENT_LIMIT = 1
 const LATEST_TERMINAL_OUTPUT_LINE_LIMIT = 1000
 const LATEST_TERMINAL_OUTPUT_CHAR_LIMIT = 50000
 const CHAT_BUBBLE_PERSISTENCE_RETRY_DELAY_MS = 500
+const COMMUNICATION_GAP_REPLAY_LIMIT = 5000
 const HEARTBEAT_MIN_INTERVAL_MS = Math.min(10_000, SCENE_HEARTBEAT_INTERVAL_MS)
 const HEARTBEAT_STALE_TIMEOUT_MS = SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS * 1000
 const HEARTBEAT_STALE_WATCHDOG_INTERVAL_MS = 5000
@@ -187,10 +189,11 @@ type ExecutionProcessToolMetadata = {
 
 type ExecutionProcessLlmMetadata = {
   id: string
-  status: "completed" | "failed"
+  status: "waiting" | "thinking" | "completed" | "failed"
   label: string
   model_alias?: string
-  completed_at: string
+  started_at?: string
+  completed_at?: string
   duration_ms?: number
   tool_use_count?: number
   error_message?: string
@@ -214,7 +217,10 @@ type ExecutionProcessMetadata = Record<string, unknown> & {
 }
 
 function isExecutionProcessEvent(event: AgentEvent): boolean {
-  return event.type === "llm.request.completed" ||
+  return event.type === "llm.request.started" ||
+    event.type === "llm.request.attempt.started" ||
+    event.type === "llm.thinking.received" ||
+    event.type === "llm.request.completed" ||
     event.type === "llm.request.failed" ||
     event.type === "tool.call.started" ||
     event.type === "tool.call.progress" ||
@@ -302,17 +308,31 @@ function normalizeExecutionProcessLlm(value: unknown): ExecutionProcessLlmMetada
   const llm = recordValue(value)
   if (!llm) return undefined
   const id = textValue(llm.id)
-  const completedAt = textValue(llm.completed_at)
   const communicationMessageId = textValue(llm.communication_message_id)
   const communicationSeq = numberValue(llm.communication_seq)
-  const status = llm.status === "failed" ? "failed" : "completed"
-  if (!id || !completedAt || !communicationMessageId || communicationSeq === undefined) return undefined
+  const status = llm.status === "failed"
+    ? "failed"
+    : llm.status === "completed"
+      ? "completed"
+      : llm.status === "thinking"
+        ? "thinking"
+        : "waiting"
+  if (!id || !communicationMessageId || communicationSeq === undefined) return undefined
   return {
     id,
     status,
-    label: textValue(llm.label) ?? (status === "failed" ? "LLM 请求失败" : "思考完成"),
+    label: textValue(llm.label) ?? (
+      status === "failed"
+        ? "LLM 请求失败"
+        : status === "completed"
+          ? "思考完成"
+          : status === "thinking"
+            ? "思考中..."
+            : "等待 LLM 回复..."
+    ),
     model_alias: textValue(llm.model_alias) ?? undefined,
-    completed_at: completedAt,
+    started_at: textValue(llm.started_at) ?? undefined,
+    completed_at: textValue(llm.completed_at) ?? undefined,
     duration_ms: numberValue(llm.duration_ms),
     tool_use_count: numberValue(llm.tool_use_count),
     error_message: textValue(llm.error_message) ?? undefined,
@@ -348,9 +368,43 @@ function normalizeExecutionProcessTool(value: unknown): ExecutionProcessToolMeta
 }
 
 function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadata, event: AgentEvent): ExecutionProcessMetadata {
+  if (event.type === "llm.request.started") {
+    const payload = event.payload as LlmRequestStartedPayload
+    return upsertExecutionProcessLlm(metadata, {
+      id: `llm-${event.message_id}`,
+      status: "waiting",
+      label: "等待 LLM 回复...",
+      model_alias: payload.model_alias,
+      started_at: event.created_at,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
+  if (event.type === "llm.request.attempt.started") {
+    const payload = recordValue(event.payload) ?? {}
+    return upsertExecutionProcessLlm(metadata, {
+      id: `llm-${event.message_id}`,
+      status: "thinking",
+      label: "思考中...",
+      model_alias: textValue(payload.model_alias) ?? undefined,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
+  if (event.type === "llm.thinking.received") {
+    const payload = recordValue(event.payload) ?? {}
+    return upsertExecutionProcessLlm(metadata, {
+      id: `llm-${event.message_id}`,
+      status: "thinking",
+      label: "思考中...",
+      model_alias: textValue(payload.model_alias) ?? undefined,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
   if (event.type === "llm.request.completed") {
     const payload = event.payload as LlmRequestCompletedPayload
-    return appendExecutionProcessLlm(metadata, {
+    return upsertExecutionProcessLlm(metadata, {
       id: `llm-${event.message_id}`,
       status: "completed",
       label: "思考完成",
@@ -366,7 +420,7 @@ function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadata, even
   }
   if (event.type === "llm.request.failed") {
     const payload = event.payload as LlmRequestFailedPayload
-    return appendExecutionProcessLlm(metadata, {
+    return upsertExecutionProcessLlm(metadata, {
       id: `llm-${event.message_id}`,
       status: "failed",
       label: "LLM 请求失败",
@@ -437,14 +491,28 @@ function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadata, even
   return metadata
 }
 
-function appendExecutionProcessLlm(metadata: ExecutionProcessMetadata, llm: ExecutionProcessLlmMetadata): ExecutionProcessMetadata {
+function upsertExecutionProcessLlm(metadata: ExecutionProcessMetadata, llm: ExecutionProcessLlmMetadata): ExecutionProcessMetadata {
   let updated = false
   const iterations = metadata.iterations.map((iteration) => {
     if (iteration.llm?.communication_message_id !== llm.communication_message_id) return iteration
     updated = true
-    return { ...iteration, llm }
+    return { ...iteration, llm: mergeExecutionProcessLlm(iteration.llm, llm) }
   })
   if (updated) return { ...metadata, iterations }
+  const openIterationIndex = iterations.findIndex((iteration) => iteration.llm?.status === "waiting" || iteration.llm?.status === "thinking")
+  if (openIterationIndex >= 0) {
+    const target = iterations[openIterationIndex]
+    iterations[openIterationIndex] = {
+      ...target,
+      llm: mergeExecutionProcessLlm(target.llm, llm),
+    }
+    return { ...metadata, iterations }
+  }
+  const lastIteration = iterations[iterations.length - 1]
+  if (lastIteration && !lastIteration.llm) {
+    iterations[iterations.length - 1] = { ...lastIteration, llm }
+    return { ...metadata, iterations }
+  }
   const iteration: ExecutionProcessIterationMetadata = {
     id: `iteration-${llm.communication_message_id}`,
     index: iterations.length + 1,
@@ -453,6 +521,26 @@ function appendExecutionProcessLlm(metadata: ExecutionProcessMetadata, llm: Exec
   }
   iterations.push(iteration)
   return { ...metadata, iterations }
+}
+
+function mergeExecutionProcessLlm(
+  current: ExecutionProcessLlmMetadata | undefined,
+  patch: ExecutionProcessLlmMetadata,
+): ExecutionProcessLlmMetadata {
+  if (!current) return patch
+  return {
+    ...current,
+    ...patch,
+    id: current.id,
+    model_alias: patch.model_alias ?? current.model_alias,
+    started_at: current.started_at ?? patch.started_at,
+    completed_at: patch.completed_at ?? current.completed_at,
+    duration_ms: patch.duration_ms ?? current.duration_ms,
+    tool_use_count: patch.tool_use_count ?? current.tool_use_count,
+    token_usage: patch.token_usage ?? current.token_usage,
+    context_window_max: patch.context_window_max ?? current.context_window_max,
+    error_message: patch.error_message ?? current.error_message,
+  }
 }
 
 function upsertExecutionProcessTool(metadata: ExecutionProcessMetadata, patch: ExecutionProcessToolMetadata): ExecutionProcessMetadata {
@@ -491,6 +579,7 @@ function executionProcessStatus(metadata: ExecutionProcessMetadata): "streaming"
   const tools = metadata.iterations.flatMap((iteration) => iteration.tools)
   if (tools.some((tool) => tool.status === "running")) return "streaming"
   const llms = metadata.iterations.flatMap((iteration) => iteration.llm ? [iteration.llm] : [])
+  if (llms.some((llm) => llm.status === "waiting" || llm.status === "thinking")) return "streaming"
   if (llms.length > 0 && llms.every((llm) => llm.status === "failed")) return "failed"
   return "completed"
 }
@@ -525,6 +614,17 @@ function localChatBubbleFromRequest(sceneId: string, body: CreateChatBubbleMessa
     updated_at: createdAt,
     metadata: body.metadata ?? {},
   }
+}
+
+function chatBubbleCommunicationSeq(bubble: ChatBubbleMessageDto): number {
+  return numberValue(bubble.metadata?.communication_seq) ?? 0
+}
+
+function shouldHydratePersistedBubble(sceneId: string, bubble: ChatBubbleMessageDto): boolean {
+  const current = useChatStore.getState().scenes[sceneId]?.messages.find((message) => message.id === bubble.bubble_id)
+  if (!current) return true
+  const localSeq = numberValue(current.content.metadata?.communication_seq) ?? 0
+  return chatBubbleCommunicationSeq(bubble) >= localSeq
 }
 
 type SceneTabViewModel = {
@@ -734,8 +834,6 @@ export function ChatPage() {
   const activeChatBubblePersistenceControllersRef = useRef<Map<string, AbortController>>(new Map())
   const runningChatBubblePersistenceScenesRef = useRef<Set<string>>(new Set())
   const chatBubblePersistenceGenerationsRef = useRef<Map<string, number>>(new Map())
-  const pendingChatBubbleResyncScenesRef = useRef<Set<string>>(new Set())
-  const dirtySceneIdsRef = useRef<Set<string>>(new Set())
   const lifecycleState = usePageLifecycleState()
   const lifecycleStateRef = useRef(lifecycleState)
   // 记录每个打开 scene 的 workspacePath，用于 re-attach 请求。
@@ -743,9 +841,10 @@ export function ChatPage() {
   // 防止同一 scene 并发 re-attach（heartbeat 404 可能连续触发多次）。
   const isReattachingRef = useRef<Set<string>>(new Set())
   const communicationRecoveryRetryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
-  const isResyncingChatBubblesRef = useRef<Set<string>>(new Set())
   // communication 事件日志只作为 SSE 续传游标使用，不再作为历史气泡列表数据源。
   const communicationSeqCursorRef = useRef<Map<string, number>>(new Map())
+  const replayingCommunicationScenesRef = useRef<Set<string>>(new Set())
+  const bufferedCommunicationEventsRef = useRef<Map<string, Map<number, AgentEvent>>>(new Map())
   // chatStore actions (per-scene)
   const openSceneInChatStore = useChatStore((state) => state.openScene)
   const closeSceneInChatStore = useChatStore((state) => state.closeScene)
@@ -885,9 +984,6 @@ export function ChatPage() {
       clearAllCommunicationRecoveryRetries()
       sceneWorkspaceRef.current.clear()
       isReattachingRef.current.clear()
-      isResyncingChatBubblesRef.current.clear()
-      dirtySceneIdsRef.current.clear()
-      pendingChatBubbleResyncScenesRef.current.clear()
       communicationSeqCursorRef.current.clear()
       setCommunicationHealthStates({})
       clearAllScenes()
@@ -1170,7 +1266,7 @@ export function ChatPage() {
     if (shouldRestore) {
       restoreSceneCommunication(sceneId, restoreReason)
     } else if (shouldResync) {
-      requestChatBubbleResyncAfterPersistence(sceneId)
+      restoreSceneCommunication(sceneId, "sse_gap")
     }
   }
 
@@ -1218,9 +1314,6 @@ export function ChatPage() {
     // 不主动 detach：后端 session 过期后自动清理（can_expire 等待 running agent 完成）。
     sceneWorkspaceRef.current.delete(sceneId)
     isReattachingRef.current.delete(sceneId)
-    isResyncingChatBubblesRef.current.delete(sceneId)
-    dirtySceneIdsRef.current.delete(sceneId)
-    pendingChatBubbleResyncScenesRef.current.delete(sceneId)
     communicationSeqCursorRef.current.delete(sceneId)
     heartbeatInFlightRef.current.delete(sceneId)
     heartbeatGenerationRef.current.delete(sceneId)
@@ -1441,6 +1534,8 @@ export function ChatPage() {
     if (timer) clearTimeout(timer)
     eventFlushTimersRef.current.delete(sceneId)
     pendingEventsBySceneRef.current.delete(sceneId)
+    bufferedCommunicationEventsRef.current.delete(sceneId)
+    replayingCommunicationScenesRef.current.delete(sceneId)
   }
 
   function clearAllPendingEvents() {
@@ -1449,6 +1544,8 @@ export function ChatPage() {
     }
     eventFlushTimersRef.current.clear()
     pendingEventsBySceneRef.current.clear()
+    bufferedCommunicationEventsRef.current.clear()
+    replayingCommunicationScenesRef.current.clear()
   }
 
   function flushPendingEvents(sceneId: string) {
@@ -1487,6 +1584,118 @@ export function ChatPage() {
     schedulePendingEventFlush(sceneId)
   }
 
+  function applyCommunicationEvent(sceneId: string, event: AgentEvent) {
+    const lastAppliedSeq = communicationSeqCursorRef.current.get(sceneId) ?? 0
+    if (event.seq <= lastAppliedSeq) return
+    enqueueAgentEvent(sceneId, event)
+    persistChatBubbleFromEvent(sceneId, event)
+    communicationSeqCursorRef.current.set(sceneId, event.seq)
+  }
+
+  function bufferCommunicationEvent(sceneId: string, event: AgentEvent) {
+    const lastAppliedSeq = communicationSeqCursorRef.current.get(sceneId) ?? 0
+    if (event.seq <= lastAppliedSeq) return
+    const buffered = bufferedCommunicationEventsRef.current.get(sceneId) ?? new Map<number, AgentEvent>()
+    buffered.set(event.seq, event)
+    bufferedCommunicationEventsRef.current.set(sceneId, buffered)
+  }
+
+  function drainBufferedCommunicationEvents(sceneId: string) {
+    const buffered = bufferedCommunicationEventsRef.current.get(sceneId)
+    if (!buffered || buffered.size === 0) return
+    let lastAppliedSeq = communicationSeqCursorRef.current.get(sceneId) ?? 0
+    for (const seq of Array.from(buffered.keys())) {
+      if (seq <= lastAppliedSeq) buffered.delete(seq)
+    }
+    while (buffered.has(lastAppliedSeq + 1)) {
+      const next = buffered.get(lastAppliedSeq + 1)!
+      buffered.delete(lastAppliedSeq + 1)
+      applyCommunicationEvent(sceneId, next)
+      lastAppliedSeq = communicationSeqCursorRef.current.get(sceneId) ?? lastAppliedSeq
+    }
+    if (buffered.size === 0) {
+      bufferedCommunicationEventsRef.current.delete(sceneId)
+    }
+  }
+
+  function handleCommunicationEvent(sceneId: string, event: AgentEvent) {
+    const lastAppliedSeq = communicationSeqCursorRef.current.get(sceneId) ?? 0
+    if (event.seq <= lastAppliedSeq) return
+    if (replayingCommunicationScenesRef.current.has(sceneId)) {
+      bufferCommunicationEvent(sceneId, event)
+      return
+    }
+    if (lastAppliedSeq > 0 && event.seq > lastAppliedSeq + 1) {
+      bufferCommunicationEvent(sceneId, event)
+      void replayCommunicationGap(sceneId, lastAppliedSeq)
+      return
+    }
+    applyCommunicationEvent(sceneId, event)
+    drainBufferedCommunicationEvents(sceneId)
+  }
+
+  async function replayCommunicationGap(sceneId: string, afterSeq: number) {
+    if (replayingCommunicationScenesRef.current.has(sceneId)) return
+    const streamId = useChatStore.getState().scenes[sceneId]?.streamId
+    if (!streamId) {
+      markSceneDirty(sceneId, true)
+      restoreSceneCommunication(sceneId, "sse_gap")
+      return
+    }
+    replayingCommunicationScenesRef.current.add(sceneId)
+    updateCommunicationHealthState(sceneId, (current) => ({
+      ...current,
+      sseStatus: "reconnecting",
+      reconnectAttempt: current.reconnectAttempt + 1,
+      lastErrorAt: new Date().toISOString(),
+      errorMessage: "SSE 实时事件流检测到缺失消息，正在从 communication 日志补齐。",
+    }))
+    try {
+      const replayEvents = await listCommunicationMessages(streamId, {
+        after_seq: afterSeq,
+        limit: COMMUNICATION_GAP_REPLAY_LIMIT,
+      })
+      const orderedEvents = replayEvents
+        .filter((event) => event.seq > (communicationSeqCursorRef.current.get(sceneId) ?? afterSeq))
+        .sort((left, right) => left.seq - right.seq)
+      for (const replayEvent of orderedEvents) {
+        const lastAppliedSeq = communicationSeqCursorRef.current.get(sceneId) ?? afterSeq
+        if (replayEvent.seq <= lastAppliedSeq) continue
+        if (replayEvent.seq !== lastAppliedSeq + 1) {
+          throw new Error(`communication replay gap remains: expected ${lastAppliedSeq + 1}, got ${replayEvent.seq}`)
+        }
+        applyCommunicationEvent(sceneId, replayEvent)
+      }
+      drainBufferedCommunicationEvents(sceneId)
+      const buffered = bufferedCommunicationEventsRef.current.get(sceneId)
+      if (buffered && buffered.size > 0) {
+        const lastAppliedSeq = communicationSeqCursorRef.current.get(sceneId) ?? afterSeq
+        const nextBufferedSeq = Math.min(...buffered.keys())
+        if (nextBufferedSeq > lastAppliedSeq + 1) {
+          throw new Error(`communication replay incomplete: expected ${lastAppliedSeq + 1}, buffered ${nextBufferedSeq}`)
+        }
+      }
+      markSceneDirty(sceneId, false)
+      updateCommunicationHealthState(sceneId, (current) => ({
+        ...current,
+        sseStatus: "connected",
+        errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
+      }))
+    } catch (error) {
+      console.warn("[chat] communication gap replay failed:", error)
+      markSceneDirty(sceneId, true)
+      updateCommunicationHealthState(sceneId, (current) => ({
+        ...current,
+        sseStatus: "stale",
+        lastErrorAt: new Date().toISOString(),
+        errorMessage: "SSE 实时事件流缺失消息无法自动补齐，正在重新连接 Scene。",
+      }))
+      restoreSceneCommunication(sceneId, "sse_gap")
+    } finally {
+      replayingCommunicationScenesRef.current.delete(sceneId)
+    }
+  }
+
   function clearChatBubblePersistenceTasks(sceneId: string) {
     chatBubblePersistenceQueuesRef.current.delete(sceneId)
     chatBubblePersistenceTaskIdsRef.current.delete(sceneId)
@@ -1497,7 +1706,6 @@ export function ChatPage() {
       sceneId,
       (chatBubblePersistenceGenerationsRef.current.get(sceneId) ?? 0) + 1,
     )
-    pendingChatBubbleResyncScenesRef.current.delete(sceneId)
   }
 
   function clearAllChatBubblePersistenceTasks() {
@@ -1505,7 +1713,6 @@ export function ChatPage() {
       ...chatBubblePersistenceQueuesRef.current.keys(),
       ...activeChatBubblePersistenceControllersRef.current.keys(),
       ...runningChatBubblePersistenceScenesRef.current,
-      ...pendingChatBubbleResyncScenesRef.current,
     ])
     for (const sceneId of sceneIds) {
       clearChatBubblePersistenceTasks(sceneId)
@@ -1514,7 +1721,6 @@ export function ChatPage() {
     chatBubblePersistenceTaskIdsRef.current.clear()
     activeChatBubblePersistenceControllersRef.current.clear()
     runningChatBubblePersistenceScenesRef.current.clear()
-    pendingChatBubbleResyncScenesRef.current.clear()
   }
 
   function enqueueChatBubblePersistenceTask(task: ChatBubblePersistenceTask) {
@@ -1528,9 +1734,10 @@ export function ChatPage() {
     drainChatBubblePersistenceQueue(task.sceneId)
   }
 
-  function requestChatBubbleResyncAfterPersistence(sceneId: string) {
-    pendingChatBubbleResyncScenesRef.current.add(sceneId)
-    drainChatBubblePersistenceQueue(sceneId)
+
+  function hydratePersistedBubbleAck(sceneId: string, bubble: ChatBubbleMessageDto) {
+    if (!shouldHydratePersistedBubble(sceneId, bubble)) return
+    hydrateSceneFromBubbles(sceneId, [bubble])
   }
 
   async function drainChatBubblePersistenceQueue(sceneId: string) {
@@ -1560,8 +1767,6 @@ export function ChatPage() {
       const queue = chatBubblePersistenceQueuesRef.current.get(sceneId)
       if (isCurrentGeneration && queue && queue.length > 0) {
         drainChatBubblePersistenceQueue(sceneId)
-      } else if (isCurrentGeneration && pendingChatBubbleResyncScenesRef.current.delete(sceneId)) {
-        resyncChatBubbles(sceneId)
       }
     }
   }
@@ -1602,20 +1807,19 @@ export function ChatPage() {
     const client = createAgentCommunicationClient(
       eventStreamUrl,
       (event) => {
-        updateCommunicationHealthState(sceneId, (current) => ({
-          ...current,
-          sseStatus: "connected",
-          lastEventAt: event.created_at,
-          reconnectAttempt: 0,
-          errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
-        }))
         const previousSeq = communicationSeqCursorRef.current.get(sceneId) ?? 0
         const hasSeqGap = previousSeq > 0 && event.seq > previousSeq + 1
-        communicationSeqCursorRef.current.set(sceneId, Math.max(previousSeq, event.seq))
-        if (lifecycleStateRef.current.isBackground) {
-          dirtySceneIdsRef.current.add(sceneId)
-          markSceneDirty(sceneId, true)
-        }
+        updateCommunicationHealthState(sceneId, (current) => ({
+          ...current,
+          sseStatus: hasSeqGap ? "reconnecting" : "connected",
+          lastEventAt: event.created_at,
+          reconnectAttempt: hasSeqGap ? current.reconnectAttempt + 1 : 0,
+          errorMessage: hasSeqGap
+            ? "SSE 实时事件流检测到缺失消息，正在从 communication 日志补齐。"
+            : current.restoreStatus === "failed"
+              ? current.errorMessage
+              : undefined,
+        }))
         chatDebug("sse event", {
           sceneId,
           seq: event.seq,
@@ -1626,15 +1830,9 @@ export function ChatPage() {
           toolCallId: payloadValue(event.payload, "tool_call_id"),
           toolName: payloadValue(event.payload, "tool_name"),
         })
-        enqueueAgentEvent(sceneId, event)
-        persistChatBubbleFromEvent(sceneId, event)
-        if (hasSeqGap) {
-          markSceneDirty(sceneId, true)
-          requestChatBubbleResyncAfterPersistence(sceneId)
-        }
+        handleCommunicationEvent(sceneId, event)
       },
       {
-        // 重连前从 communication 事件日志游标读取 after_seq；历史气泡恢复不再通过 event replay 完成。
         getAfterSeq: () => communicationSeqCursorRef.current.get(sceneId) ?? 0,
         onOpen: () => {
           updateCommunicationHealthState(sceneId, (current) => ({
@@ -1659,18 +1857,6 @@ export function ChatPage() {
     eventClientsRef.current.set(sceneId, client)
   }
 
-  const resyncChatBubbles = useCallback(async (sceneId: string) => {
-    if (isResyncingChatBubblesRef.current.has(sceneId)) return
-    isResyncingChatBubblesRef.current.add(sceneId)
-    try {
-      const chatBubbles = await listSceneChatBubbles(sceneId, { limit: 100 })
-      hydrateSceneFromBubbles(sceneId, chatBubbles.messages)
-    } catch (error) {
-      console.warn("[chat] resync chat bubbles failed:", error)
-    } finally {
-      isResyncingChatBubblesRef.current.delete(sceneId)
-    }
-  }, [hydrateSceneFromBubbles])
 
   const persistChatBubbleFromEvent = (sceneId: string, event: AgentEvent) => {
     const metadata = event.metadata ?? {}
@@ -1770,7 +1956,7 @@ export function ChatPage() {
       sceneId,
       label,
       run: (signal) => createSceneChatBubble(sceneId, body, { signal })
-        .then((bubble) => hydrateSceneFromBubbles(sceneId, [bubble])),
+        .then((bubble) => hydratePersistedBubbleAck(sceneId, bubble)),
     })
   }
 
@@ -1950,7 +2136,7 @@ export function ChatPage() {
     if (healthState?.restoreStatus === "failed") return
     const missingCommunication = !eventClientsRef.current.has(activeSceneId) || !heartbeatIntervalsRef.current.has(activeSceneId)
     if (scene.isDirty && !missingCommunication && scene.cacheTier !== "cold") {
-      requestChatBubbleResyncAfterPersistence(activeSceneId)
+      restoreSceneCommunication(activeSceneId, "sse_gap")
       return
     }
     const shouldRestore = scene.cacheTier === "cold" || missingCommunication
@@ -1960,13 +2146,8 @@ export function ChatPage() {
 
   useEffect(() => {
     if (!lifecycleState.isVisible) return
-    const dirtySceneIds = Array.from(dirtySceneIdsRef.current)
-    dirtySceneIdsRef.current.clear()
     for (const sceneId of heartbeatIntervalsRef.current.keys()) {
       void sendSceneHeartbeat(sceneId)
-    }
-    for (const sceneId of dirtySceneIds) {
-      requestChatBubbleResyncAfterPersistence(sceneId)
     }
   }, [lifecycleState.foregroundVersion, lifecycleState.isVisible])
 
@@ -1992,7 +2173,6 @@ export function ChatPage() {
     clearAllCommunicationRecoveryRetries()
     for (const claimKey of claimedSceneKeysRef.current) releaseScene(claimKey)
     claimedSceneKeysRef.current.clear()
-    isResyncingChatBubblesRef.current.clear()
     splitDragCleanupRef.current?.()
   }, [])
 

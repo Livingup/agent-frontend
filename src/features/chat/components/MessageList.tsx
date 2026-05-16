@@ -4,10 +4,10 @@ import { memo, useEffect, useMemo, useRef, useState } from "react"
 import { useShallow } from "zustand/react/shallow"
 
 import { MarkdownContent } from "@/features/chat/components/MarkdownContent"
-import type { ChatMessage, ExecutionBlock, InteractionSelection, PendingInteraction, QueuedUserMessage, TimelineItem } from "@/features/chat/model/chatTypes"
+import type { ChatMessage, InteractionSelection, PendingInteraction, QueuedUserMessage } from "@/features/chat/model/chatTypes"
 import { useChatStore } from "@/features/chat/model/chatStore"
 
-const EMPTY_TIMELINE: TimelineItem[] = []
+const EMPTY_MESSAGES: ChatMessage[] = []
 const EMPTY_QUEUED_USER_MESSAGES: QueuedUserMessage[] = []
 const BOTTOM_VISIBILITY_THRESHOLD_PX = 96
 const COPY_FEEDBACK_DURATION_MS = 1200
@@ -21,44 +21,43 @@ export const MessageList = memo(function MessageList({
   onSubmitUserMessage: (text: string, interactionSelection?: InteractionSelection) => void
   submitDisabled: boolean
 }) {
-  const { timeline, queuedUserMessages, pendingInteraction } = useChatStore(useShallow((state) => {
+  const { messages, queuedUserMessages, pendingInteraction } = useChatStore(useShallow((state) => {
     const slice = state.scenes[sceneId]
     return {
-      timeline: slice?.timeline ?? EMPTY_TIMELINE,
+      messages: slice?.messages ?? EMPTY_MESSAGES,
       queuedUserMessages: slice?.queuedUserMessages ?? EMPTY_QUEUED_USER_MESSAGES,
       pendingInteraction: slice?.pendingInteraction ?? null,
     }
   }))
-  const displayTimeline = useMemo(() => compactExecutionProcessTimeline(timeline), [timeline])
   const virtuosoRef = useRef<VirtuosoHandle>(null)
   const [isAtBottom, setIsAtBottom] = useState(true)
   const userMessageAnchors = useMemo(() => {
-    const maxIndex = Math.max(1, displayTimeline.length - 1)
-    return displayTimeline.flatMap((item, index) => {
-      if (item.kind !== "message" || item.message.role !== "user") return []
-      const sentAt = new Date(item.message.createdAt).toLocaleTimeString()
-      const textPreview = item.message.content.text.trim().replace(/\s+/g, " ").slice(0, 80)
+    const maxIndex = Math.max(1, messages.length - 1)
+    return messages.flatMap((message, index) => {
+      if (message.role !== "user") return []
+      const sentAt = new Date(message.createdAt).toLocaleTimeString()
+      const textPreview = message.content.text.trim().replace(/\s+/g, " ").slice(0, 80)
       return [{
-        id: item.id,
+        id: message.id,
         index,
         positionPercent: (index / maxIndex) * 100,
         title: textPreview ? `跳转到 ${sentAt} 发送的消息：${textPreview}` : `跳转到 ${sentAt} 发送的消息`,
       }]
     })
-  }, [displayTimeline])
+  }, [messages])
   const scrollToIndex = (index: number, align: "center" | "end" = "center") => {
     virtuosoRef.current?.scrollToIndex({ index, align, behavior: "smooth" })
   }
   const scrollToBottom = () => {
-    if (displayTimeline.length === 0) return
-    scrollToIndex(displayTimeline.length - 1, "end")
+    if (messages.length === 0) return
+    scrollToIndex(messages.length - 1, "end")
   }
 
   return (
     <div className="relative min-h-0 flex-1 overflow-hidden">
       <Virtuoso
         ref={virtuosoRef}
-        data={displayTimeline}
+        data={messages}
         followOutput="smooth"
         atBottomThreshold={BOTTOM_VISIBILITY_THRESHOLD_PX}
         atBottomStateChange={setIsAtBottom}
@@ -73,9 +72,9 @@ export const MessageList = memo(function MessageList({
             </div>
           ),
         }}
-        itemContent={(_, item) => (
-          <TimelineItemView
-            item={item}
+        itemContent={(_, message) => (
+          <MessageItemView
+            message={message}
             pendingInteraction={pendingInteraction}
             onSubmitUserMessage={onSubmitUserMessage}
             submitDisabled={submitDisabled}
@@ -99,7 +98,7 @@ export const MessageList = memo(function MessageList({
           ))}
         </div>
       ) : null}
-      {!isAtBottom && displayTimeline.length > 0 ? (
+      {!isAtBottom && messages.length > 0 ? (
         <button
           type="button"
           onClick={scrollToBottom}
@@ -114,23 +113,6 @@ export const MessageList = memo(function MessageList({
     </div>
   )
 })
-
-function compactExecutionProcessTimeline(timeline: TimelineItem[]): TimelineItem[] {
-  return timeline.filter((item, index) => {
-    if (item.kind !== "execution_block") return true
-    return !hasFollowingExecutionProcessMessageBeforeSeparator(timeline, index)
-  })
-}
-
-function hasFollowingExecutionProcessMessageBeforeSeparator(timeline: TimelineItem[], index: number): boolean {
-  for (let nextIndex = index + 1; nextIndex < timeline.length; nextIndex += 1) {
-    const nextItem = timeline[nextIndex]
-    if (nextItem.kind !== "message") continue
-    if (isExecutionProcessMessage(nextItem.message)) return true
-    return false
-  }
-  return false
-}
 
 function QueuedUserMessagePanel({ messages }: { messages: QueuedUserMessage[] }) {
   if (messages.length === 0) return null
@@ -167,29 +149,26 @@ function QueuedUserMessagePanel({ messages }: { messages: QueuedUserMessage[] })
   )
 }
 
-function TimelineItemView({
-  item,
+function MessageItemView({
+  message,
   pendingInteraction,
   onSubmitUserMessage,
   submitDisabled,
 }: {
-  item: TimelineItem
+  message: ChatMessage
   pendingInteraction: PendingInteraction | null
   onSubmitUserMessage: (text: string, interactionSelection?: InteractionSelection) => void
   submitDisabled: boolean
 }) {
-  if (item.kind === "execution_block") {
-    return <ExecutionBlockView block={item.block} />
+  if (isExecutionProcessMessage(message)) {
+    return <ExecutionProcessBubble message={message} />
   }
-  if (isExecutionProcessMessage(item.message)) {
-    return <ExecutionProcessBubble message={item.message} />
-  }
-  if (item.message.content.metadata?.bubble_kind === "tool_call") {
-    return <ToolCallBubble message={item.message} />
+  if (message.content.metadata?.bubble_kind === "tool_call") {
+    return <ToolCallBubble message={message} />
   }
   return (
     <ChatBubble
-      message={item.message}
+      message={message}
       pendingInteraction={pendingInteraction}
       onSubmitUserMessage={onSubmitUserMessage}
       submitDisabled={submitDisabled}
@@ -199,7 +178,7 @@ function TimelineItemView({
 
 type ExecutionProcessLlmView = {
   id: string
-  status: "completed" | "failed"
+  status: "waiting" | "thinking" | "completed" | "failed"
   label: string
   modelAlias?: string
   durationMs?: number
@@ -241,6 +220,7 @@ function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
               <section key={iteration.id} className="space-y-2">
                 {iteration.llm ? (
                   <div className="flex min-w-0 items-center gap-2 text-sm font-medium text-stone-800">
+                    {iteration.llm.status === "waiting" || iteration.llm.status === "thinking" ? <Loader2 size={14} className="shrink-0 animate-spin text-stone-500" /> : null}
                     {iteration.llm.status === "completed" ? <CheckCircle2 size={14} className="shrink-0 text-emerald-600" /> : null}
                     {iteration.llm.status === "failed" ? <XCircle size={14} className="shrink-0 text-red-600" /> : null}
                     {iteration.llm.modelAlias ? (
@@ -485,11 +465,25 @@ function parseExecutionProcessLlm(value: unknown): ExecutionProcessLlmView | und
   if (!llm) return undefined
   const id = textMetadata(llm.id) ?? textMetadata(llm.communication_message_id)
   if (!id) return undefined
-  const status = llm.status === "failed" ? "failed" : "completed"
+  const status = llm.status === "failed"
+    ? "failed"
+    : llm.status === "completed"
+      ? "completed"
+      : llm.status === "thinking"
+        ? "thinking"
+        : "waiting"
   return {
     id,
     status,
-    label: textMetadata(llm.label) ?? (status === "failed" ? "LLM 请求失败" : "思考完成"),
+    label: textMetadata(llm.label) ?? (
+      status === "failed"
+        ? "LLM 请求失败"
+        : status === "completed"
+          ? "思考完成"
+          : status === "thinking"
+            ? "思考中..."
+            : "等待 LLM 回复..."
+    ),
     modelAlias: textMetadata(llm.model_alias) ?? undefined,
     durationMs: numberMetadata(llm.duration_ms),
     errorMessage: textMetadata(llm.error_message) ?? undefined,
@@ -517,39 +511,6 @@ function toolDurationLabel(tool: ExecutionProcessToolView): string {
   if (tool.status === "running") return "运行中"
   if (tool.status === "failed") return "失败"
   return tool.durationMs !== undefined ? formatDuration(tool.durationMs) : "完成"
-}
-
-function ExecutionBlockView({ block }: { block: ExecutionBlock }) {
-  return (
-    <div className="flex justify-center px-6 py-3">
-      <section className="w-full max-w-2xl rounded-2xl border border-stone-300/80 bg-white/50 p-4 shadow-sm">
-        <div>
-          {block.iterations.map((iteration) => (
-            <div key={iteration.id}>
-              {iteration.llm ? (
-                <div className="px-3 py-2">
-                  <div className="flex min-w-0 items-center gap-2 text-sm font-medium text-stone-800">
-                    {iteration.llm.status === "waiting" || iteration.llm.status === "thinking" ? <Loader2 size={14} className="animate-spin text-stone-500" /> : null}
-                    {iteration.llm.status === "completed" ? <CheckCircle2 size={14} className="text-emerald-600" /> : null}
-                    {iteration.llm.status === "failed" ? <XCircle size={14} className="text-red-600" /> : null}
-                    {iteration.llm.modelAlias ? (
-                      <>
-                        <span className="shrink-0 truncate text-[11px] font-normal text-stone-400">{iteration.llm.modelAlias}</span>
-                        <span className="text-xs font-normal text-stone-400">·</span>
-                      </>
-                    ) : null}
-                    <span>{iteration.llm.label}</span>
-                    {iteration.llm.durationMs !== undefined ? <span className="text-xs font-normal text-stone-500">{formatThinkingDuration(iteration.llm.durationMs)}</span> : null}
-                  </div>
-                  {iteration.llm.errorMessage ? <div className="mt-2 text-xs text-red-600">{iteration.llm.errorMessage}</div> : null}
-                </div>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      </section>
-    </div>
-  )
 }
 
 function formatThinkingDuration(durationMs: number) {
