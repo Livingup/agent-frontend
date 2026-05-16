@@ -78,6 +78,71 @@ const HEARTBEAT_STALE_TIMEOUT_MS = SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS * 1000
 const HEARTBEAT_STALE_WATCHDOG_INTERVAL_MS = 5000
 const COMMUNICATION_RECOVERY_RETRY_DELAY_MS = 10_000
 const SCENE_CACHE_POLICY_INTERVAL_MS = 30_000
+const CHAT_DEBUG_STORAGE_KEY = "chat.debug"
+
+function isChatDebugEnabled(): boolean {
+  if (typeof window === "undefined") return false
+  const value = window.localStorage.getItem(CHAT_DEBUG_STORAGE_KEY)
+  if (value === "0" || value === "false" || value === "no") return false
+  if (value === "1" || value === "true" || value === "yes") return true
+  return ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname)
+}
+
+function chatDebug(label: string, payload?: unknown) {
+  if (!isChatDebugEnabled()) return
+  if (payload === undefined) {
+    console.debug(`[chat] ${label}`)
+    return
+  }
+  console.debug(`[chat] ${label}`, payload)
+}
+
+function payloadValue(payload: unknown, key: string): unknown {
+  if (!payload || typeof payload !== "object") return undefined
+  return (payload as Record<string, unknown>)[key]
+}
+
+function summarizeAgentEvents(events: AgentEvent[]) {
+  const typeCounts: Record<string, number> = {}
+  for (const event of events) {
+    typeCounts[event.type] = (typeCounts[event.type] ?? 0) + 1
+  }
+  return {
+    count: events.length,
+    firstSeq: events[0]?.seq ?? 0,
+    lastSeq: events[events.length - 1]?.seq ?? 0,
+    typeCounts,
+    recentToolEvents: events
+      .filter((event) => event.type.startsWith("tool.call"))
+      .slice(-20)
+      .map((event) => ({
+        seq: event.seq,
+        type: event.type,
+        toolCallId: payloadValue(event.payload, "tool_call_id"),
+        toolName: payloadValue(event.payload, "tool_name"),
+      })),
+  }
+}
+
+function summarizeSceneRuntime(scene: SceneSlice | undefined) {
+  if (!scene) return null
+  const executionBlocks = scene.timeline.filter((item) => item.kind === "execution_block")
+  const toolCount = executionBlocks.reduce((sum, item) => {
+    if (item.kind !== "execution_block") return sum
+    return sum + item.block.iterations.reduce((iterationSum, iteration) => iterationSum + iteration.tools.length, 0)
+  }, 0)
+  return {
+    cacheTier: scene.cacheTier,
+    isDirty: scene.isDirty,
+    isRestoring: scene.isRestoring,
+    lastSeq: scene.lastSeq,
+    timelineItems: scene.timeline.length,
+    messages: scene.messages.length,
+    executionBlocks: executionBlocks.length,
+    tools: toolCount,
+    runStatus: scene.runStatus,
+  }
+}
 
 type SceneTabViewModel = {
   sceneId: string
@@ -489,6 +554,12 @@ export function ChatPage() {
             latest: true,
           })
           latestSeq = latestEvents[latestEvents.length - 1]?.seq ?? 0
+          chatDebug("attach latest communication events", {
+            sceneId: args.sceneId,
+            streamId: response.communication_stream_id,
+            restoreReason: args.restoreReason ?? null,
+            ...summarizeAgentEvents(latestEvents),
+          })
         } catch (error) {
           console.warn("[chat] load communication seq cursor failed:", error)
         }
@@ -502,11 +573,11 @@ export function ChatPage() {
         } catch (error) {
           console.warn("[chat] hydrate terminal output failed:", error)
         }
-        return { sceneId: args.sceneId, response, chatBubbles: chatBubbles.messages, latestSeq, terminalSessions }
+        return { sceneId: args.sceneId, response, chatBubbles: chatBubbles.messages, latestEvents, latestSeq, terminalSessions }
       } catch (error) {
         // 历史气泡拉取失败不应阻塞 Scene 打开；实时 SSE 和新消息发送仍然可用。
         console.warn("[chat] hydrate chat bubbles failed:", error)
-        return { sceneId: args.sceneId, response, chatBubbles: [], latestSeq: 0, terminalSessions: [] }
+        return { sceneId: args.sceneId, response, chatBubbles: [], latestEvents: [], latestSeq: 0, terminalSessions: [] }
       }
     },
     onMutate: (args) => {
@@ -522,7 +593,7 @@ export function ChatPage() {
         errorMessage: undefined,
       }))
     },
-    onSuccess: ({ sceneId, response, chatBubbles, latestSeq, terminalSessions }) => {
+    onSuccess: ({ sceneId, response, chatBubbles, latestEvents, latestSeq, terminalSessions }) => {
       clearCommunicationRecoveryRetry(sceneId)
       markSceneDirty(sceneId, false)
       markSceneRestoring(sceneId, false)
@@ -535,10 +606,23 @@ export function ChatPage() {
         lastHeartbeatAt: now,
         errorMessage: undefined,
       }))
-      communicationSeqCursorRef.current.set(sceneId, latestSeq)
       setAgentInstance(sceneId, response.root_agent_instance)
       setStreamId(sceneId, response.communication_stream_id)
+      if (latestEvents.length > 0) {
+        appendEvents(sceneId, latestEvents)
+      }
       hydrateSceneFromBubbles(sceneId, chatBubbles)
+      communicationSeqCursorRef.current.set(sceneId, Math.max(
+        latestSeq,
+        useChatStore.getState().scenes[sceneId]?.lastSeq ?? 0,
+      ))
+      chatDebug("attach hydrated scene runtime", {
+        sceneId,
+        streamId: response.communication_stream_id,
+        latestSeq,
+        hydratedRuntimeEvents: latestEvents.length,
+        scene: summarizeSceneRuntime(useChatStore.getState().scenes[sceneId]),
+      })
       hydrateTerminalSessions(sceneId, terminalSessions)
       restoreQueuedUserMessages(
         sceneId,
@@ -997,7 +1081,12 @@ export function ChatPage() {
     const events = pendingEventsBySceneRef.current.get(sceneId)
     if (!events || events.length === 0) return
     pendingEventsBySceneRef.current.delete(sceneId)
+    chatDebug("flush pending events", { sceneId, ...summarizeAgentEvents(events) })
     appendEvents(sceneId, events)
+    chatDebug("after pending event flush", {
+      sceneId,
+      scene: summarizeSceneRuntime(useChatStore.getState().scenes[sceneId]),
+    })
   }
 
   function schedulePendingEventFlush(sceneId: string) {
@@ -1149,6 +1238,16 @@ export function ChatPage() {
           dirtySceneIdsRef.current.add(sceneId)
           markSceneDirty(sceneId, true)
         }
+        chatDebug("sse event", {
+          sceneId,
+          seq: event.seq,
+          type: event.type,
+          previousSeq,
+          hasSeqGap,
+          cacheTier: useChatStore.getState().scenes[sceneId]?.cacheTier,
+          toolCallId: payloadValue(event.payload, "tool_call_id"),
+          toolName: payloadValue(event.payload, "tool_name"),
+        })
         enqueueAgentEvent(sceneId, event)
         persistChatBubbleFromEvent(sceneId, event)
         if (hasSeqGap) {
@@ -1432,6 +1531,10 @@ export function ChatPage() {
       const [sceneId, cacheTier] = JSON.parse(key) as [string, string, boolean, boolean]
       if (cacheTier !== "cold" || sceneId === activeSceneId) continue
       if (!eventClientsRef.current.has(sceneId) && !heartbeatIntervalsRef.current.has(sceneId)) continue
+      chatDebug("cold scene release communication", {
+        sceneId,
+        scene: summarizeSceneRuntime(useChatStore.getState().scenes[sceneId]),
+      })
       flushPendingEvents(sceneId)
       closeEventClient(eventClientsRef, sceneId)
       stopHeartbeat(sceneId)
