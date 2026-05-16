@@ -1413,11 +1413,25 @@ export function ChatPage() {
         {activeSceneId && agentInstance ? (
           <header className="flex h-10 shrink-0 items-center justify-between border-b border-stone-300/70 px-5">
             <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-sm font-semibold">
+              <span className="min-w-0 truncate text-sm font-semibold">
                 {agentInstance.agent_definition_id}
               </span>
               <AgentStatusBadge status={runStatus} hasInstance />
               <SseStatusBadge view={activeSseConnectionView} />
+              <RuntimePolicySwitcher
+                agent={availableAgents.find((agent) => agent.agent_id === agentInstance.agent_definition_id) ?? null}
+                instance={agentInstance}
+                policies={availablePolicies}
+                isSwitching={switchPolicyMutation.isPending}
+                error={switchPolicyMutation.error instanceof Error ? switchPolicyMutation.error.message : null}
+                onSwitch={(policyGroupId) =>
+                  switchPolicyMutation.mutate({
+                    sceneId: activeSceneId!,
+                    instanceId: agentInstance.instance_id,
+                    llmPolicyGroupId: policyGroupId,
+                  })
+                }
+              />
             </div>
             <div className="flex items-center gap-4 text-[11px] text-stone-400">
               <TokenMeterContainer sceneId={activeSceneId} />
@@ -1490,20 +1504,6 @@ export function ChatPage() {
             />
           ) : (
             <>
-              <RuntimePolicySwitcher
-                agent={availableAgents.find((agent) => agent.agent_id === agentInstance.agent_definition_id) ?? null}
-                instance={agentInstance}
-                policies={availablePolicies}
-                isSwitching={switchPolicyMutation.isPending}
-                error={switchPolicyMutation.error instanceof Error ? switchPolicyMutation.error.message : null}
-                onSwitch={(policyGroupId) =>
-                  switchPolicyMutation.mutate({
-                    sceneId: activeSceneId!,
-                    instanceId: agentInstance.instance_id,
-                    llmPolicyGroupId: policyGroupId,
-                  })
-                }
-              />
               <StatusBanner
                 view={activeSceneSessionView}
                 onRetry={retryActiveCommunication}
@@ -2006,15 +2006,15 @@ function RuntimePolicySwitcher({
 }) {
   const allowedPolicies = useMemo(() => filterPoliciesForAgent(policies, agent), [agent, policies])
   return (
-    <div className="mb-2 flex h-9 shrink-0 items-center gap-2 rounded-lg border border-stone-300 bg-white/70 px-3 text-xs">
-      <div className="shrink-0 font-medium text-stone-800">LLM 策略</div>
+    <div className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-stone-300 bg-white/70 px-2 text-[11px]">
+      <div className="shrink-0 font-medium text-stone-700">LLM 策略</div>
       <select
         value={instance.llm_policy_group_id ?? ""}
         onChange={(event) => {
           if (event.target.value && event.target.value !== instance.llm_policy_group_id) onSwitch(event.target.value)
         }}
         disabled={isSwitching || allowedPolicies.length === 0}
-        className="h-7 w-56 shrink-0 rounded-md border border-stone-300 bg-white px-2 text-xs text-stone-900 outline-none focus:border-stone-500 disabled:opacity-60"
+        className="h-5 w-48 shrink-0 rounded border border-stone-300 bg-white px-1.5 text-[11px] text-stone-900 outline-none focus:border-stone-500 disabled:opacity-60"
       >
         {!instance.llm_policy_group_id ? <option value="">直接模型</option> : null}
         {allowedPolicies.map((policy) => (
@@ -2023,7 +2023,7 @@ function RuntimePolicySwitcher({
           </option>
         ))}
       </select>
-      {error ? <div className="min-w-0 truncate text-red-700">{error}</div> : null}
+      {error ? <div className="max-w-48 truncate text-red-700">{error}</div> : null}
     </div>
   )
 }
