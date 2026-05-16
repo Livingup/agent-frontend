@@ -82,6 +82,7 @@ const CHAT_BUBBLE_PERSISTENCE_RETRY_DELAY_MS = 500
 const HEARTBEAT_MIN_INTERVAL_MS = Math.min(10_000, SCENE_HEARTBEAT_INTERVAL_MS)
 const HEARTBEAT_STALE_TIMEOUT_MS = SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS * 1000
 const HEARTBEAT_STALE_WATCHDOG_INTERVAL_MS = 5000
+const COMMUNICATION_RECOVERY_RETRY_DELAY_MS = 10_000
 
 type SceneTabViewModel = {
   sceneId: string
@@ -199,6 +200,15 @@ function getSseConnectionView(state: CommunicationHealthState): StatusViewModel 
       canRetry: !isRecovering,
     }
   }
+  if (state.heartbeatStatus === "error") {
+    return {
+      label: "断开",
+      detail: state.errorMessage ?? "前后端 heartbeat 保活失败，连接已判定为异常。",
+      tone: "danger",
+      bannerText: state.errorMessage ?? "前后端 heartbeat 保活失败，连接已判定为异常，请重新连接。",
+      canRetry: true,
+    }
+  }
   if (state.sseStatus === "reconnecting") {
     return {
       label: "重连中",
@@ -288,6 +298,7 @@ export function ChatPage() {
   const sceneWorkspaceRef = useRef<Map<string, string>>(new Map())
   // 防止同一 scene 并发 re-attach（heartbeat 404 可能连续触发多次）。
   const isReattachingRef = useRef<Set<string>>(new Set())
+  const communicationRecoveryRetryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   const isResyncingChatBubblesRef = useRef<Set<string>>(new Set())
   // communication 事件日志只作为 SSE 续传游标使用，不再作为历史气泡列表数据源。
   const communicationSeqCursorRef = useRef<Map<string, number>>(new Map())
@@ -418,6 +429,7 @@ export function ChatPage() {
       stopAllHeartbeats()
       clearAllPendingEvents()
       clearAllChatBubblePersistenceTasks()
+      clearAllCommunicationRecoveryRetries()
       sceneWorkspaceRef.current.clear()
       isReattachingRef.current.clear()
       isResyncingChatBubblesRef.current.clear()
@@ -501,11 +513,14 @@ export function ChatPage() {
       }))
     },
     onSuccess: ({ sceneId, response, chatBubbles, latestSeq, terminalSessions }) => {
+      clearCommunicationRecoveryRetry(sceneId)
+      const now = new Date().toISOString()
       updateCommunicationHealthState(sceneId, (current) => ({
         ...current,
         sseStatus: "connecting",
-        heartbeatStatus: current.heartbeatStatus === "expired" ? "idle" : current.heartbeatStatus,
+        heartbeatStatus: current.heartbeatStatus === "expired" || current.heartbeatStatus === "error" ? "idle" : current.heartbeatStatus,
         restoreStatus: "idle",
+        lastHeartbeatAt: now,
         errorMessage: undefined,
       }))
       communicationSeqCursorRef.current.set(sceneId, latestSeq)
@@ -677,6 +692,7 @@ export function ChatPage() {
     stopHeartbeat(sceneId)
     clearPendingEvents(sceneId)
     clearChatBubblePersistenceTasks(sceneId)
+    clearCommunicationRecoveryRetry(sceneId)
     // 不主动 detach：后端 session 过期后自动清理（can_expire 等待 running agent 完成）。
     sceneWorkspaceRef.current.delete(sceneId)
     isReattachingRef.current.delete(sceneId)
@@ -718,7 +734,9 @@ export function ChatPage() {
     if (result === "ok") {
       updateCommunicationHealthState(sceneId, (current) => ({
         ...current,
-        sseStatus: current.sseStatus === "stale" ? "connected" : current.sseStatus,
+        sseStatus: current.sseStatus === "stale" || (current.sseStatus === "error" && current.heartbeatStatus === "error")
+          ? "connected"
+          : current.sseStatus,
         heartbeatStatus: "ok",
         lastHeartbeatAt: now,
         errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
@@ -737,9 +755,10 @@ export function ChatPage() {
     }
     updateCommunicationHealthState(sceneId, (current) => ({
       ...current,
+      sseStatus: "error",
       heartbeatStatus: "error",
       lastErrorAt: now,
-      errorMessage: "前后端 heartbeat 保活失败，无法确认通信会话是否仍然在线。",
+      errorMessage: "前后端 heartbeat 保活失败，连接已判定为异常。",
     }))
   }, [updateCommunicationHealthState])
 
@@ -775,6 +794,7 @@ export function ChatPage() {
   const handleHeartbeatExpired = useCallback((sceneId: string) => {
     if (isReattachingRef.current.has(sceneId)) return
     const wsPath = sceneWorkspaceRef.current.get(sceneId) ?? currentWorkspacePath
+    clearCommunicationRecoveryRetry(sceneId)
     closeEventClient(eventClientsRef, sceneId)
     if (!wsPath) {
       stopHeartbeat(sceneId)
@@ -809,6 +829,7 @@ export function ChatPage() {
             lastErrorAt: new Date().toISOString(),
             errorMessage,
           }))
+          scheduleCommunicationRecoveryRetry(sceneId)
         },
         onSettled: () => isReattachingRef.current.delete(sceneId),
       },
@@ -826,6 +847,7 @@ export function ChatPage() {
   const startHeartbeat = useCallback((sceneId: string) => {
     stopHeartbeat(sceneId)
     isReattachingRef.current.delete(sceneId)
+    clearCommunicationRecoveryRetry(sceneId)
     const generation = (heartbeatGenerationRef.current.get(sceneId) ?? 0) + 1
     heartbeatGenerationRef.current.set(sceneId, generation)
     lastHeartbeatAttemptAtRef.current.delete(sceneId)
@@ -864,6 +886,31 @@ export function ChatPage() {
       }
     }
     heartbeatInFlightRef.current.clear()
+  }
+
+  function clearCommunicationRecoveryRetry(sceneId: string) {
+    const timer = communicationRecoveryRetryTimersRef.current.get(sceneId)
+    if (!timer) return
+    clearTimeout(timer)
+    communicationRecoveryRetryTimersRef.current.delete(sceneId)
+  }
+
+  function clearAllCommunicationRecoveryRetries() {
+    for (const timer of communicationRecoveryRetryTimersRef.current.values()) {
+      clearTimeout(timer)
+    }
+    communicationRecoveryRetryTimersRef.current.clear()
+  }
+
+  function scheduleCommunicationRecoveryRetry(sceneId: string) {
+    if (communicationRecoveryRetryTimersRef.current.has(sceneId)) return
+    if (!useChatStore.getState().scenes[sceneId]) return
+    const timer = setTimeout(() => {
+      communicationRecoveryRetryTimersRef.current.delete(sceneId)
+      if (!useChatStore.getState().scenes[sceneId]) return
+      heartbeatExpiredHandlerRef.current(sceneId)
+    }, COMMUNICATION_RECOVERY_RETRY_DELAY_MS)
+    communicationRecoveryRetryTimersRef.current.set(sceneId, timer)
   }
 
   function clearPendingEvents(sceneId: string) {
@@ -1321,6 +1368,7 @@ export function ChatPage() {
     stopAllHeartbeats()
     clearAllPendingEvents()
     clearAllChatBubblePersistenceTasks()
+    clearAllCommunicationRecoveryRetries()
     for (const claimKey of claimedSceneKeysRef.current) releaseScene(claimKey)
     claimedSceneKeysRef.current.clear()
     isResyncingChatBubblesRef.current.clear()
