@@ -1,6 +1,6 @@
-import { Virtuoso } from "react-virtuoso"
-import { Check, CheckCircle2, Circle, Clock3, Copy, Loader2, X, XCircle } from "lucide-react"
-import { memo } from "react"
+import { Virtuoso, type VirtuosoHandle } from "react-virtuoso"
+import { ArrowDown, Check, CheckCircle2, Circle, Clock3, Copy, Loader2, X, XCircle } from "lucide-react"
+import { memo, useMemo, useRef, useState } from "react"
 import { useShallow } from "zustand/react/shallow"
 
 import { MarkdownContent } from "@/features/chat/components/MarkdownContent"
@@ -9,6 +9,7 @@ import { useChatStore } from "@/features/chat/model/chatStore"
 
 const EMPTY_TIMELINE: TimelineItem[] = []
 const EMPTY_QUEUED_USER_MESSAGES: QueuedUserMessage[] = []
+const BOTTOM_VISIBILITY_THRESHOLD_PX = 96
 
 export const MessageList = memo(function MessageList({
   sceneId,
@@ -27,12 +28,38 @@ export const MessageList = memo(function MessageList({
       pendingInteraction: slice?.pendingInteraction ?? null,
     }
   }))
+  const virtuosoRef = useRef<VirtuosoHandle>(null)
+  const [isAtBottom, setIsAtBottom] = useState(true)
+  const userMessageAnchors = useMemo(() => {
+    const maxIndex = Math.max(1, timeline.length - 1)
+    return timeline.flatMap((item, index) => {
+      if (item.kind !== "message" || item.message.role !== "user") return []
+      const sentAt = new Date(item.message.createdAt).toLocaleTimeString()
+      const textPreview = item.message.content.text.trim().replace(/\s+/g, " ").slice(0, 80)
+      return [{
+        id: item.id,
+        index,
+        positionPercent: (index / maxIndex) * 100,
+        title: textPreview ? `跳转到 ${sentAt} 发送的消息：${textPreview}` : `跳转到 ${sentAt} 发送的消息`,
+      }]
+    })
+  }, [timeline])
+  const scrollToIndex = (index: number, align: "center" | "end" = "center") => {
+    virtuosoRef.current?.scrollToIndex({ index, align, behavior: "smooth" })
+  }
+  const scrollToBottom = () => {
+    if (timeline.length === 0) return
+    scrollToIndex(timeline.length - 1, "end")
+  }
 
   return (
     <div className="relative min-h-0 flex-1 overflow-hidden">
       <Virtuoso
+        ref={virtuosoRef}
         data={timeline}
         followOutput="smooth"
+        atBottomThreshold={BOTTOM_VISIBILITY_THRESHOLD_PX}
+        atBottomStateChange={setIsAtBottom}
         className="rounded-xl"
         components={{
           EmptyPlaceholder: () => (
@@ -53,6 +80,32 @@ export const MessageList = memo(function MessageList({
           />
         )}
       />
+      {userMessageAnchors.length > 0 ? (
+        <div className="pointer-events-none absolute bottom-5 right-1 top-5 z-10 w-3">
+          {userMessageAnchors.map((anchor) => (
+            <button
+              key={anchor.id}
+              type="button"
+              onClick={() => scrollToIndex(anchor.index)}
+              title={anchor.title}
+              aria-label={anchor.title}
+              className="pointer-events-auto absolute right-0 h-3 w-1.5 -translate-y-1/2 rounded-full bg-indigo-500/45 transition hover:h-4 hover:w-2 hover:bg-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+              style={{ top: `${anchor.positionPercent}%` }}
+            />
+          ))}
+        </div>
+      ) : null}
+      {!isAtBottom && timeline.length > 0 ? (
+        <button
+          type="button"
+          onClick={scrollToBottom}
+          className="absolute bottom-5 left-1/2 z-20 inline-flex size-10 -translate-x-1/2 items-center justify-center rounded-full border border-stone-300 bg-white/90 text-stone-700 shadow-lg backdrop-blur transition hover:-translate-y-0.5 hover:border-stone-400 hover:bg-white hover:text-stone-950 focus:outline-none focus:ring-2 focus:ring-stone-500"
+          title="快速滑到最底部"
+          aria-label="快速滑到最底部"
+        >
+          <ArrowDown size={18} />
+        </button>
+      ) : null}
       <QueuedUserMessagePanel messages={queuedUserMessages} />
     </div>
   )
