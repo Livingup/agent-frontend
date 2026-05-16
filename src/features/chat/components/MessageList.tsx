@@ -1,5 +1,5 @@
 import { Virtuoso } from "react-virtuoso"
-import { Check, CheckCircle2, Circle, Clock3, Loader2, X, XCircle } from "lucide-react"
+import { Check, CheckCircle2, Circle, Clock3, Copy, Loader2, X, XCircle } from "lucide-react"
 import { memo } from "react"
 import { useShallow } from "zustand/react/shallow"
 
@@ -134,65 +134,81 @@ function ChatBubble({
   const buttonsDisabled = !isInteractionActive || submitDisabled
   const selectedOptionId = message.selectedOptionId
   const processedLabel = !isInteractionActive ? (selectedOptionId ? "已选择" : "已自定义回复") : null
+  const handleCopyMessage = () => {
+    void writeClipboardText(message.content.text).catch((error) => {
+      console.warn("[chat] copy message failed:", error)
+    })
+  }
   return (
     <div className={`flex px-6 py-3 ${isUser ? "justify-end" : "justify-start"}`}>
-      <article
-        className={`max-w-[72%] rounded-2xl border p-4 shadow-sm ${
-          isUser
-            ? "border-indigo-900 bg-gradient-to-br from-indigo-700 to-indigo-800 text-indigo-50"
-            : "border-stone-300/80 bg-white/70 text-stone-950"
-        }`}
-      >
-        <div className={`mb-3 flex items-center gap-3 text-xs ${isUser ? "text-indigo-200" : "text-stone-500"}`}>
-          <span className={`font-medium ${isUser ? "text-white" : "text-stone-800"}`}>{isUser ? "你" : "Agent"}</span>
+      <div className={`flex max-w-[72%] min-w-0 flex-col ${isUser ? "items-end" : "items-start"}`}>
+        <div className="mb-1.5 flex items-center gap-2 text-xs text-stone-500">
+          {!isUser ? <span className="font-medium text-stone-800">Agent</span> : null}
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
           {message.status === "sending" ? <span>发送中</span> : null}
           {message.status === "accepted" ? <span>已接收</span> : null}
+          <button
+            type="button"
+            onClick={handleCopyMessage}
+            className="inline-flex size-6 items-center justify-center rounded-md text-stone-500 transition hover:bg-stone-200/70 hover:text-stone-900 focus:outline-none focus:ring-2 focus:ring-stone-400"
+            title="复制消息内容"
+            aria-label="复制消息内容"
+          >
+            <Copy size={13} />
+          </button>
         </div>
-        <MarkdownContent text={message.content.text} format={message.content.text_format} inverted={isUser} />
-        {options.length > 0 ? (
-          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-stone-200/80 pt-3">
-            {options.map((option) => {
-              const isSelected = selectedOptionId === option.id
-              const className = isInteractionActive
-                ? "rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-left text-sm text-stone-900 transition hover:border-stone-900 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50"
-                : isSelected
-                  ? "cursor-not-allowed rounded-lg border border-emerald-500 bg-emerald-50 px-3 py-1.5 text-left text-sm text-emerald-800 shadow-sm"
-                  : "cursor-not-allowed rounded-lg border border-dashed border-stone-300 bg-stone-100 px-3 py-1.5 text-left text-sm text-stone-400"
-              return (
-                <button
-                  key={option.id}
-                  type="button"
-                  disabled={buttonsDisabled}
-                  onClick={() => onSubmitUserMessage(option.label, { interactionMessageId: message.id, optionId: option.id })}
-                  className={className}
-                >
-                  <span className="flex items-center gap-1.5 font-medium">
-                    {isSelected && !isInteractionActive ? <CheckCircle2 size={14} className="text-emerald-600" /> : null}
-                    <span>{option.label}</span>
-                  </span>
-                  {option.description ? (
-                    <span
-                      className={`mt-0.5 block text-xs ${
-                        isInteractionActive ? "text-stone-500" : isSelected ? "text-emerald-700" : "text-stone-400"
-                      }`}
-                    >
-                      {option.description}
+        <article
+          className={`min-w-0 rounded-2xl border p-4 shadow-sm ${
+            isUser
+              ? "border-indigo-900 bg-gradient-to-br from-indigo-700 to-indigo-800 text-indigo-50"
+              : "border-stone-300/80 bg-white/70 text-stone-950"
+          }`}
+        >
+          <MarkdownContent text={message.content.text} format={message.content.text_format} inverted={isUser} />
+          {options.length > 0 ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-stone-200/80 pt-3">
+              {options.map((option) => {
+                const isSelected = selectedOptionId === option.id
+                const className = isInteractionActive
+                  ? "rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-left text-sm text-stone-900 transition hover:border-stone-900 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  : isSelected
+                    ? "cursor-not-allowed rounded-lg border border-emerald-500 bg-emerald-50 px-3 py-1.5 text-left text-sm text-emerald-800 shadow-sm"
+                    : "cursor-not-allowed rounded-lg border border-dashed border-stone-300 bg-stone-100 px-3 py-1.5 text-left text-sm text-stone-400"
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    disabled={buttonsDisabled}
+                    onClick={() => onSubmitUserMessage(option.label, { interactionMessageId: message.id, optionId: option.id })}
+                    className={className}
+                  >
+                    <span className="flex items-center gap-1.5 font-medium">
+                      {isSelected && !isInteractionActive ? <CheckCircle2 size={14} className="text-emerald-600" /> : null}
+                      <span>{option.label}</span>
                     </span>
-                  ) : null}
-                </button>
-              )
-            })}
-            {processedLabel ? (
-              <span
-                className={`ml-auto text-xs ${selectedOptionId ? "text-emerald-700" : "text-stone-400"}`}
-              >
-                {processedLabel}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
-      </article>
+                    {option.description ? (
+                      <span
+                        className={`mt-0.5 block text-xs ${
+                          isInteractionActive ? "text-stone-500" : isSelected ? "text-emerald-700" : "text-stone-400"
+                        }`}
+                      >
+                        {option.description}
+                      </span>
+                    ) : null}
+                  </button>
+                )
+              })}
+              {processedLabel ? (
+                <span
+                  className={`ml-auto text-xs ${selectedOptionId ? "text-emerald-700" : "text-stone-400"}`}
+                >
+                  {processedLabel}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+        </article>
+      </div>
     </div>
   )
 }
@@ -266,4 +282,21 @@ function formatDuration(durationMs: number) {
     return `${seconds.toFixed(seconds >= 10 ? 0 : 1)}s`
   }
   return `${durationMs}ms`
+}
+
+async function writeClipboardText(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text)
+    return
+  }
+  const textarea = document.createElement("textarea")
+  textarea.value = text
+  textarea.style.position = "fixed"
+  textarea.style.left = "-9999px"
+  textarea.style.opacity = "0"
+  document.body.appendChild(textarea)
+  textarea.select()
+  const copied = document.execCommand("copy")
+  textarea.remove()
+  if (!copied) throw new Error("document.execCommand copy failed")
 }
