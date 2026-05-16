@@ -1,4 +1,4 @@
-import { Virtuoso, type ListRange, type StateSnapshot, type VirtuosoHandle } from "react-virtuoso"
+import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso"
 import { ArrowDown, Check, CheckCircle2, Circle, Clock3, Copy, Loader2, X, XCircle } from "lucide-react"
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useShallow } from "zustand/react/shallow"
@@ -14,9 +14,7 @@ const COPY_FEEDBACK_DURATION_MS = 1200
 
 type MessageListScrollState = {
   isAtBottom: boolean
-  messageCount: number
-  snapshot: StateSnapshot | null
-  topItemIndex: number | null
+  topMessageId: string | null
 }
 
 const messageListScrollStates = new Map<string, MessageListScrollState>()
@@ -25,9 +23,7 @@ function patchMessageListScrollState(sceneId: string, patch: Partial<MessageList
   const existing = messageListScrollStates.get(sceneId)
   messageListScrollStates.set(sceneId, {
     isAtBottom: patch.isAtBottom ?? existing?.isAtBottom ?? true,
-    messageCount: patch.messageCount ?? existing?.messageCount ?? 0,
-    snapshot: patch.snapshot !== undefined ? patch.snapshot : existing?.snapshot ?? null,
-    topItemIndex: patch.topItemIndex !== undefined ? patch.topItemIndex : existing?.topItemIndex ?? null,
+    topMessageId: patch.topMessageId !== undefined ? patch.topMessageId : existing?.topMessageId ?? null,
   })
 }
 
@@ -56,15 +52,13 @@ export const MessageList = memo(function MessageList({
   const [totalListHeight, setTotalListHeight] = useState(0)
   const savedScrollState = messageListScrollStates.get(sceneId)
   const shouldRestorePreviousPosition = savedScrollState?.isAtBottom === false
-  const canRestoreSnapshot = shouldRestorePreviousPosition && savedScrollState?.messageCount === messages.length
-  const restoreStateFrom = canRestoreSnapshot ? savedScrollState?.snapshot ?? undefined : undefined
-  const boundedSavedTopItemIndex = savedScrollState?.topItemIndex !== null && savedScrollState?.topItemIndex !== undefined && messages.length > 0
-    ? Math.min(Math.max(savedScrollState.topItemIndex, 0), messages.length - 1)
-    : null
-  const initialTopMostItemIndex = messages.length === 0 || restoreStateFrom
+  const savedTopMessageIndex = shouldRestorePreviousPosition && savedScrollState?.topMessageId && messages.length > 0
+    ? messages.findIndex((message) => message.id === savedScrollState.topMessageId)
+    : -1
+  const initialTopMostItemIndex = messages.length === 0
     ? undefined
-    : shouldRestorePreviousPosition && boundedSavedTopItemIndex !== null
-      ? { index: boundedSavedTopItemIndex, align: "start" as const, behavior: "auto" as const }
+    : savedTopMessageIndex >= 0
+      ? { index: savedTopMessageIndex, align: "start" as const, behavior: "auto" as const }
       : { index: messages.length - 1, align: "end" as const, behavior: "auto" as const }
   const previousRender = previousRenderRef.current
   const isSceneSwitchRender = previousRender.sceneId !== sceneId
@@ -100,26 +94,19 @@ export const MessageList = memo(function MessageList({
     setIsAtBottom(atBottom)
     patchMessageListScrollState(sceneId, {
       isAtBottom: atBottom,
-      messageCount: messages.length,
     })
-  }, [messages.length, sceneId])
+  }, [sceneId])
   const handleRangeChanged = useCallback((range: ListRange) => {
+    const messagesNow = useChatStore.getState().scenes[sceneId]?.messages ?? EMPTY_MESSAGES
+    const startIdx = range.startIndex
+    const topMessageId = startIdx >= 0 && startIdx < messagesNow.length
+      ? messagesNow[startIdx]?.id ?? null
+      : null
     patchMessageListScrollState(sceneId, {
       isAtBottom,
-      messageCount: messages.length,
-      topItemIndex: range.startIndex,
+      topMessageId,
     })
-  }, [isAtBottom, messages.length, sceneId])
-  const handleIsScrolling = useCallback((scrolling: boolean) => {
-    if (scrolling || messages.length === 0) return
-    virtuosoRef.current?.getState((snapshot) => {
-      patchMessageListScrollState(sceneId, {
-        isAtBottom,
-        messageCount: messages.length,
-        snapshot,
-      })
-    })
-  }, [isAtBottom, messages.length, sceneId])
+  }, [isAtBottom, sceneId])
 
   useEffect(() => {
     const element = containerRef.current
@@ -135,6 +122,26 @@ export const MessageList = memo(function MessageList({
     setIsAtBottom(messageListScrollStates.get(sceneId)?.isAtBottom ?? true)
   }, [sceneId])
 
+  useLayoutEffect(() => {
+    const rafId = requestAnimationFrame(() => {
+      const handle = virtuosoRef.current
+      if (!handle) return
+      const messagesNow = useChatStore.getState().scenes[sceneId]?.messages ?? EMPTY_MESSAGES
+      if (messagesNow.length === 0) return
+      const saved = messageListScrollStates.get(sceneId)
+      const shouldBeAtBottom = saved?.isAtBottom !== false
+      if (!shouldBeAtBottom && saved?.topMessageId) {
+        const idx = messagesNow.findIndex((message) => message.id === saved.topMessageId)
+        if (idx >= 0) {
+          handle.scrollToIndex({ index: idx, align: "start", behavior: "auto" })
+          return
+        }
+      }
+      handle.scrollToIndex({ index: messagesNow.length - 1, align: "end", behavior: "auto" })
+    })
+    return () => cancelAnimationFrame(rafId)
+  }, [sceneId])
+
   useEffect(() => {
     if (messages.length === 0) {
       messageListScrollStates.delete(sceneId)
@@ -142,7 +149,6 @@ export const MessageList = memo(function MessageList({
     }
     patchMessageListScrollState(sceneId, {
       isAtBottom,
-      messageCount: messages.length,
     })
   }, [isAtBottom, messages.length, sceneId])
 
@@ -156,14 +162,12 @@ export const MessageList = memo(function MessageList({
         key={sceneId}
         ref={virtuosoRef}
         data={messages}
-        restoreStateFrom={restoreStateFrom}
         initialTopMostItemIndex={initialTopMostItemIndex}
         followOutput={followOutput}
         computeItemKey={(_, message) => message.id}
         atBottomThreshold={BOTTOM_VISIBILITY_THRESHOLD_PX}
         atBottomStateChange={handleAtBottomStateChange}
         rangeChanged={handleRangeChanged}
-        isScrolling={handleIsScrolling}
         totalListHeightChanged={setTotalListHeight}
         className="rounded-xl"
         components={{
