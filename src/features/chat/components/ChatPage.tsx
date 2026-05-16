@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { FolderOpen, Loader2, Plus, RefreshCcw, X } from "lucide-react"
+import { FolderOpen, Loader2, Plus, RefreshCcw, Wifi, WifiOff, X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { createPortal } from "react-dom"
 import { useNavigate } from "react-router-dom"
@@ -2222,7 +2222,6 @@ export function ChatPage() {
                 {agentInstance.agent_definition_id}
               </span>
               <AgentStatusBadge status={runStatus} hasInstance />
-              <SseStatusBadge view={activeSseConnectionView} />
               <RuntimePolicySwitcher
                 agent={availableAgents.find((agent) => agent.agent_id === agentInstance.agent_definition_id) ?? null}
                 instance={agentInstance}
@@ -2244,7 +2243,7 @@ export function ChatPage() {
           </header>
         ) : null}
 
-        <div className="flex min-h-0 flex-1 flex-col px-3 py-3">
+        <div className="relative flex min-h-0 flex-1 flex-col px-3 py-3">
           {!workspace ? (
             <WorkspacePicker
               value={workspacePathInput}
@@ -2299,6 +2298,7 @@ export function ChatPage() {
             />
           ) : (
             <>
+              <SseStatusIcon view={activeSseConnectionView} />
               <StatusBanner
                 view={activeSceneSessionView}
                 onRetry={retryActiveCommunication}
@@ -2462,12 +2462,10 @@ function AgentStatusBadge({
   const classes = statusToneClasses(view.tone)
   return (
     <span
-      className={`inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] ${classes.badge}`}
+      className={`inline-block size-2 shrink-0 rounded-full ${classes.dot}`}
       title={`Agent 实例状态：${view.label}`}
       aria-label={`Agent 实例状态：${view.label}`}
-    >
-      Agent：{view.label}
-    </span>
+    />
   )
 }
 
@@ -2480,19 +2478,27 @@ function getAgentInstanceStatusView(status: string, hasInstance: boolean): Agent
   return { label: "空闲", tone: "neutral" }
 }
 
-function SseStatusBadge({ view }: { view: StatusViewModel | null }) {
+function SseStatusIcon({ view }: { view: StatusViewModel | null }) {
   if (!view) return null
-  const classes = statusToneClasses(view.tone)
+  const Icon = view.tone === "danger" ? WifiOff : Wifi
+  const colorClass = sseIconColorForTone(view.tone)
   return (
     <span
-      className={`inline-flex min-w-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] ${classes.badge}`}
+      className={`pointer-events-auto absolute left-3 top-3 z-10 inline-flex items-center justify-center rounded-full border border-stone-300/70 bg-white/85 p-1 shadow-sm backdrop-blur-sm ${colorClass}`}
       title={`SSE 链接状态：${view.detail}`}
       aria-label={`SSE 链接状态：${view.label}`}
     >
-      <span className={`size-1.5 shrink-0 rounded-full ${classes.dot} ${view.isBusy ? "animate-pulse" : ""}`} />
-      <span className="truncate">SSE：{view.label}</span>
+      <Icon className={`size-3.5 ${view.isBusy ? "animate-pulse" : ""}`} aria-hidden="true" />
     </span>
   )
+}
+
+function sseIconColorForTone(tone: StatusTone): string {
+  if (tone === "ok") return "text-emerald-600"
+  if (tone === "pending") return "text-sky-600"
+  if (tone === "warning") return "text-amber-600"
+  if (tone === "danger") return "text-red-600"
+  return "text-stone-500"
 }
 
 function StatusBanner({
