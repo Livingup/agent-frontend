@@ -59,10 +59,11 @@ const EMPTY_TERMINAL_SESSIONS: SceneSlice["terminalSessions"] = []
 const DEFAULT_WORKSPACE_PANEL_WIDTH_PX = 250
 const MIN_WORKSPACE_PANEL_WIDTH_PX = 180
 const MAX_WORKSPACE_PANEL_WIDTH_PX = 520
-const MIN_WORKSPACE_MAIN_WIDTH_PX = 420
-const DEFAULT_CHAT_PANEL_PERCENT = 62
-const MIN_CHAT_PANEL_PERCENT = 25
-const MAX_CHAT_PANEL_PERCENT = 75
+const SPLIT_SEPARATOR_WIDTH_PX = 8
+const MIN_CHAT_PANEL_WIDTH_PX = 420
+const DEFAULT_TERMINAL_PANEL_WIDTH_PX = 560
+const MIN_TERMINAL_PANEL_WIDTH_PX = 320
+const MAX_TERMINAL_PANEL_WIDTH_PX = 900
 const FOREGROUND_EVENT_FLUSH_DELAY_MS = 16
 const BACKGROUND_EVENT_FLUSH_DELAY_MS = 250
 const MAX_PENDING_EVENTS_PER_SCENE = 200
@@ -342,10 +343,9 @@ export function ChatPage() {
   const runStatus = activeSceneSummary.runStatus
   const streamId = activeSceneSummary.streamId
   const workspaceSplitContainerRef = useRef<HTMLDivElement | null>(null)
-  const splitContainerRef = useRef<HTMLDivElement | null>(null)
   const splitDragCleanupRef = useRef<(() => void) | null>(null)
   const [workspacePanelWidth, setWorkspacePanelWidth] = useState(DEFAULT_WORKSPACE_PANEL_WIDTH_PX)
-  const [chatPanelPercent, setChatPanelPercent] = useState(DEFAULT_CHAT_PANEL_PERCENT)
+  const [terminalPanelWidth, setTerminalPanelWidth] = useState(DEFAULT_TERMINAL_PANEL_WIDTH_PX)
   const [communicationHealthStates, setCommunicationHealthStates] = useState<Record<string, CommunicationHealthState>>({})
   const [sceneTabsPortalElement, setSceneTabsPortalElement] = useState<HTMLElement | null>(null)
   const communicationHealthStatesRef = useRef(communicationHealthStates)
@@ -1211,8 +1211,21 @@ export function ChatPage() {
     })
   }
 
-  const handleSplitDragStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    const container = splitContainerRef.current
+  const clampTerminalPanelWidth = useCallback((value: number) => {
+    const container = workspaceSplitContainerRef.current
+    const maxByContainer = container
+      ? container.getBoundingClientRect().width
+        - workspacePanelWidth
+        - SPLIT_SEPARATOR_WIDTH_PX
+        - SPLIT_SEPARATOR_WIDTH_PX
+        - MIN_CHAT_PANEL_WIDTH_PX
+      : MAX_TERMINAL_PANEL_WIDTH_PX
+    const maxWidth = Math.max(MIN_TERMINAL_PANEL_WIDTH_PX, Math.min(MAX_TERMINAL_PANEL_WIDTH_PX, maxByContainer))
+    return clamp(value, MIN_TERMINAL_PANEL_WIDTH_PX, maxWidth)
+  }, [workspacePanelWidth])
+
+  const handleTerminalSplitDragStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const container = workspaceSplitContainerRef.current
     if (!container) return
     event.preventDefault()
     splitDragCleanupRef.current?.()
@@ -1220,14 +1233,13 @@ export function ChatPage() {
     const previousCursor = document.body.style.cursor
     const previousUserSelect = document.body.style.userSelect
 
-    const updatePercent = (clientX: number) => {
+    const updateWidth = (clientX: number) => {
       const rect = container.getBoundingClientRect()
       if (rect.width <= 0) return
-      const nextPercent = ((clientX - rect.left) / rect.width) * 100
-      setChatPanelPercent(clamp(nextPercent, MIN_CHAT_PANEL_PERCENT, MAX_CHAT_PANEL_PERCENT))
+      setTerminalPanelWidth(clampTerminalPanelWidth(rect.right - clientX - SPLIT_SEPARATOR_WIDTH_PX / 2))
     }
 
-    const handlePointerMove = (moveEvent: PointerEvent) => updatePercent(moveEvent.clientX)
+    const handlePointerMove = (moveEvent: PointerEvent) => updateWidth(moveEvent.clientX)
     const cleanup = () => {
       document.body.style.cursor = previousCursor
       document.body.style.userSelect = previousUserSelect
@@ -1239,19 +1251,24 @@ export function ChatPage() {
 
     document.body.style.cursor = "col-resize"
     document.body.style.userSelect = "none"
-    updatePercent(event.clientX)
+    updateWidth(event.clientX)
     window.addEventListener("pointermove", handlePointerMove)
     window.addEventListener("pointerup", cleanup)
     window.addEventListener("pointercancel", cleanup)
     splitDragCleanupRef.current = cleanup
-  }, [])
+  }, [clampTerminalPanelWidth])
 
   const clampWorkspacePanelWidth = useCallback((value: number) => {
     const container = workspaceSplitContainerRef.current
-    const maxByContainer = container ? container.getBoundingClientRect().width - MIN_WORKSPACE_MAIN_WIDTH_PX : MAX_WORKSPACE_PANEL_WIDTH_PX
+    const mainReservedWidth = showTerminalPanel
+      ? MIN_CHAT_PANEL_WIDTH_PX + SPLIT_SEPARATOR_WIDTH_PX + terminalPanelWidth
+      : MIN_CHAT_PANEL_WIDTH_PX
+    const maxByContainer = container
+      ? container.getBoundingClientRect().width - SPLIT_SEPARATOR_WIDTH_PX - mainReservedWidth
+      : MAX_WORKSPACE_PANEL_WIDTH_PX
     const maxWidth = Math.max(MIN_WORKSPACE_PANEL_WIDTH_PX, Math.min(MAX_WORKSPACE_PANEL_WIDTH_PX, maxByContainer))
     return clamp(value, MIN_WORKSPACE_PANEL_WIDTH_PX, maxWidth)
-  }, [])
+  }, [showTerminalPanel, terminalPanelWidth])
 
   const handleWorkspaceSplitDragStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const container = workspaceSplitContainerRef.current
@@ -1393,7 +1410,11 @@ export function ChatPage() {
     <div
       ref={workspaceSplitContainerRef}
       className="grid h-full min-h-0 bg-[#f5efe5]"
-      style={{ gridTemplateColumns: `${workspacePanelWidth}px 8px minmax(0,1fr)` }}
+      style={{
+        gridTemplateColumns: showTerminalPanel
+          ? `${workspacePanelWidth}px ${SPLIT_SEPARATOR_WIDTH_PX}px minmax(${MIN_CHAT_PANEL_WIDTH_PX}px,1fr) ${SPLIT_SEPARATOR_WIDTH_PX}px ${terminalPanelWidth}px`
+          : `${workspacePanelWidth}px ${SPLIT_SEPARATOR_WIDTH_PX}px minmax(${MIN_CHAT_PANEL_WIDTH_PX}px,1fr)`,
+      }}
     >
       <WorkspaceTree
         workspaceName={workspace?.name ?? currentWorkspace?.name ?? null}
@@ -1430,10 +1451,8 @@ export function ChatPage() {
         <div className="my-2 w-px rounded-full bg-stone-500/40 transition-colors group-hover:bg-stone-700/70" />
       </div>
 
-      <div ref={splitContainerRef} className="flex min-h-0 min-w-0 overflow-hidden">
       <section
-        className="flex min-h-0 min-w-0 shrink-0 flex-col border-r border-stone-300/80 bg-[#f7f1e8] text-stone-950"
-        style={{ flexBasis: showTerminalPanel ? `${chatPanelPercent}%` : "100%" }}
+        className="flex min-h-0 min-w-0 flex-col border-r border-stone-300/80 bg-[#f7f1e8] text-stone-950"
       >
         {activeSceneId && agentInstance ? (
           <header className="flex h-10 shrink-0 items-center justify-between border-b border-stone-300/70 px-5">
@@ -1544,39 +1563,38 @@ export function ChatPage() {
         </div>
       </section>
 
-        {showTerminalPanel ? (
-          <>
-            <div
-              role="separator"
-              aria-label="调整对话区和终端区宽度"
-              aria-orientation="vertical"
-              aria-valuemin={MIN_CHAT_PANEL_PERCENT}
-              aria-valuemax={MAX_CHAT_PANEL_PERCENT}
-              aria-valuenow={Math.round(chatPanelPercent)}
-              tabIndex={0}
-              title="拖动调整对话区和终端区宽度，双击恢复默认比例"
-              onDoubleClick={() => setChatPanelPercent(DEFAULT_CHAT_PANEL_PERCENT)}
-              onKeyDown={(event) => {
-                if (!["ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(event.key)) return
-                event.preventDefault()
-                if (event.key === "ArrowLeft") setChatPanelPercent((value) => clamp(value - 2, MIN_CHAT_PANEL_PERCENT, MAX_CHAT_PANEL_PERCENT))
-                if (event.key === "ArrowRight") setChatPanelPercent((value) => clamp(value + 2, MIN_CHAT_PANEL_PERCENT, MAX_CHAT_PANEL_PERCENT))
-                if (event.key === "Home") setChatPanelPercent(MIN_CHAT_PANEL_PERCENT)
-                if (event.key === "End") setChatPanelPercent(MAX_CHAT_PANEL_PERCENT)
-                if (event.key === "Enter") setChatPanelPercent(DEFAULT_CHAT_PANEL_PERCENT)
-              }}
-              onPointerDown={handleSplitDragStart}
-              className="group relative z-10 flex w-2 shrink-0 cursor-col-resize items-stretch justify-center bg-stone-300/70 transition-colors hover:bg-stone-400/80 focus:outline-none focus:ring-2 focus:ring-stone-500"
-            >
-              <div className="my-2 w-px rounded-full bg-stone-500/40 transition-colors group-hover:bg-stone-700/70" />
-            </div>
+      {showTerminalPanel ? (
+        <>
+          <div
+            role="separator"
+            aria-label="调整对话区和终端区宽度"
+            aria-orientation="vertical"
+            aria-valuemin={MIN_TERMINAL_PANEL_WIDTH_PX}
+            aria-valuemax={MAX_TERMINAL_PANEL_WIDTH_PX}
+            aria-valuenow={Math.round(terminalPanelWidth)}
+            tabIndex={0}
+            title="拖动调整对话区和终端区宽度，双击恢复默认宽度"
+            onDoubleClick={() => setTerminalPanelWidth(clampTerminalPanelWidth(DEFAULT_TERMINAL_PANEL_WIDTH_PX))}
+            onKeyDown={(event) => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(event.key)) return
+              event.preventDefault()
+              if (event.key === "ArrowLeft") setTerminalPanelWidth((value) => clampTerminalPanelWidth(value + 16))
+              if (event.key === "ArrowRight") setTerminalPanelWidth((value) => clampTerminalPanelWidth(value - 16))
+              if (event.key === "Home") setTerminalPanelWidth(clampTerminalPanelWidth(MAX_TERMINAL_PANEL_WIDTH_PX))
+              if (event.key === "End") setTerminalPanelWidth(clampTerminalPanelWidth(MIN_TERMINAL_PANEL_WIDTH_PX))
+              if (event.key === "Enter") setTerminalPanelWidth(clampTerminalPanelWidth(DEFAULT_TERMINAL_PANEL_WIDTH_PX))
+            }}
+            onPointerDown={handleTerminalSplitDragStart}
+            className="group relative z-10 flex w-2 cursor-col-resize items-stretch justify-center bg-stone-300/70 transition-colors hover:bg-stone-400/80 focus:outline-none focus:ring-2 focus:ring-stone-500"
+          >
+            <div className="my-2 w-px rounded-full bg-stone-500/40 transition-colors group-hover:bg-stone-700/70" />
+          </div>
 
-            <div className="flex min-h-0 min-w-0 flex-1">
-              {activeSceneId ? <TerminalPanelContainer sceneId={activeSceneId} /> : null}
-            </div>
-          </>
-        ) : null}
-      </div>
+          <div className="flex min-h-0 min-w-0">
+            {activeSceneId ? <TerminalPanelContainer sceneId={activeSceneId} /> : null}
+          </div>
+        </>
+      ) : null}
     </div>
     </>
   )
