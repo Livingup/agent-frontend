@@ -1821,23 +1821,23 @@ function SceneTabsBar({
   onNewScene: () => void
 }) {
   return (
-    <div className="flex h-full w-full min-w-0 max-w-full items-center justify-center gap-1 overflow-x-auto px-2 text-xs">
+    <div className="flex h-full w-full min-w-0 max-w-full items-center justify-center gap-1 overflow-x-auto px-2 text-[11px]">
       {openedScenes.map((slice) => {
         const isActive = slice.sceneId === activeSceneId
         return (
           <div
             key={slice.sceneId}
             className={[
-              "group flex items-center gap-1.5 rounded-md px-2 py-1 transition",
+              "group inline-flex h-7 items-center gap-1.5 rounded-md px-2 transition",
               isActive
-                ? "border border-white/15 bg-white/12 text-white shadow-sm"
-                : "border border-transparent text-slate-400 hover:bg-white/8 hover:text-white",
+                ? "bg-white/12 text-white"
+                : "text-slate-400 hover:bg-white/8 hover:text-white",
             ].join(" ")}
           >
             <button
               type="button"
               onClick={() => onSelectTab(slice.sceneId)}
-              className="flex max-w-48 items-center gap-1.5"
+              className="flex min-w-0 max-w-48 items-center gap-1.5"
               title={`${slice.sceneName}\nID ${slice.sceneId}\n${slice.messageCount} 条消息·${slice.runStatus}`}
             >
               <span className="truncate">{slice.sceneName}</span>
@@ -1848,7 +1848,7 @@ function SceneTabsBar({
                 event.stopPropagation()
                 onCloseTab(slice.sceneId)
               }}
-              className="rounded p-0.5 text-slate-500 hover:bg-white/10 hover:text-red-300"
+              className="inline-flex size-4 items-center justify-center rounded text-slate-500 opacity-80 hover:bg-white/8 hover:text-white group-hover:opacity-100"
               title="关闭该对话 Tab"
             >
               <X size={12} />
@@ -1859,7 +1859,7 @@ function SceneTabsBar({
       <button
         type="button"
         onClick={onNewScene}
-        className="ml-1 inline-flex items-center gap-1 rounded-md border border-dashed border-white/15 px-2 py-1 text-slate-400 hover:border-white/35 hover:text-white"
+        className="ml-1 inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-slate-400 transition hover:bg-white/8 hover:text-white"
         title="返回场景选择页面并创建新对话"
       >
         <Plus size={12} />
