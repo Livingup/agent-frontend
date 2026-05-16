@@ -219,7 +219,7 @@ export function attachScene(sceneId: string, body: AttachSceneRequest) {
 }
 
 /** 后端 scene session 心跳超时秒数（与 DEFAULT_STALE_TIMEOUT_SECONDS 一致）。 */
-export const SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS = 90
+export const SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS = 120
 
 /** 前端心跳发送间隔：stale_timeout / 3。 */
 export const SCENE_HEARTBEAT_INTERVAL_MS = (SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS / 3) * 1000
