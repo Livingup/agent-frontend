@@ -26,7 +26,8 @@ import type { ChatMessage, ExecutionBlock, ExecutionIteration, InteractionSelect
 /** 每个 Agent 终端在前端最多保留和显示的输出行数，超出后丢弃最早历史。 */
 const MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL = 1000
 const WARM_SCENE_COUNT = 3
-const COLD_AFTER_INACTIVE_MS = 10 * 60 * 1000
+const COLD_AFTER_INACTIVE_MS = 2 * 60 * 60 * 1000
+const MAX_HOT_MESSAGES = 200
 const MAX_WARM_MESSAGES = 200
 const MAX_COLD_MESSAGES = 30
 const MAX_HOT_RAW_EVENTS = 300
@@ -217,7 +218,7 @@ export const useChatStore = create<ChatStore>((set) => ({
             return [id, { ...slice, cacheTier: "hot" as const, lastActivatedAt: now, lastBackgroundAt: null }]
           }
           if (id === state.activeSceneId) {
-            return [id, { ...slice, lastBackgroundAt: now }]
+            return [id, { ...slice, lastActivatedAt: now, lastBackgroundAt: now }]
           }
           return [id, slice]
         }),
@@ -294,7 +295,7 @@ export const useChatStore = create<ChatStore>((set) => ({
     set((state) =>
       patchSlice(state, sceneId, (slice) => {
         if (slice.messages.some((message) => message.clientMessageId === clientMessageId)) {
-          return finalizeUserSubmission(slice, interactionSelection)
+          return touchSceneActivity(finalizeUserSubmission(slice, interactionSelection))
         }
         const appended = appendMessage(slice, {
           id: `user-${clientMessageId}`,
@@ -305,7 +306,7 @@ export const useChatStore = create<ChatStore>((set) => ({
           clientMessageId,
           agentInstanceId: slice.rootAgentInstanceId ?? undefined,
         })
-        return finalizeUserSubmission(appended, interactionSelection)
+        return touchSceneActivity(finalizeUserSubmission(appended, interactionSelection))
       }),
     ),
   enqueueUserMessage: (sceneId, message, interactionSelection) =>
@@ -313,7 +314,7 @@ export const useChatStore = create<ChatStore>((set) => ({
       patchSlice(state, sceneId, (slice) => {
         const alreadyAccepted = slice.messages.some((existing) => existing.clientMessageId === message.clientMessageId)
         if (alreadyAccepted) {
-          return finalizeUserSubmission(slice, interactionSelection)
+          return touchSceneActivity(finalizeUserSubmission(slice, interactionSelection))
         }
         const duplicated = slice.queuedUserMessages.some(
           (queued) =>
@@ -323,7 +324,7 @@ export const useChatStore = create<ChatStore>((set) => ({
         const queuedUserMessages = duplicated
           ? slice.queuedUserMessages
           : [...slice.queuedUserMessages, message]
-        return finalizeUserSubmission({ ...slice, queuedUserMessages }, interactionSelection)
+        return touchSceneActivity(finalizeUserSubmission({ ...slice, queuedUserMessages }, interactionSelection))
       }),
     ),
   markQueuedUserMessageFailed: (sceneId, clientMessageId, errorMessage) =>
@@ -340,20 +341,20 @@ export const useChatStore = create<ChatStore>((set) => ({
   appendAssistantMessage: (sceneId, text) =>
     set((state) =>
       patchSlice(state, sceneId, (slice) =>
-        appendMessage(slice, {
+        touchSceneActivity(appendMessage(slice, {
           id: `assistant-${crypto.randomUUID()}`,
           role: "assistant",
           createdAt: new Date().toISOString(),
           status: "completed",
           content: { text, text_format: "markdown", channel: "web" },
-        }),
+        })),
       ),
     ),
   appendEvent: (sceneId, event) =>
-    set((state) => patchSlice(state, sceneId, (slice) => normalizeSceneSlice(reduceAgentEvent(slice, event)))),
+    set((state) => patchSlice(state, sceneId, (slice) => touchSceneActivity(normalizeSceneSlice(reduceAgentEvent(slice, event))))),
   appendEvents: (sceneId, events) => {
     if (events.length === 0) return
-    set((state) => patchSlice(state, sceneId, (slice) => normalizeSceneSlice(reduceAgentEvents(slice, events))))
+    set((state) => patchSlice(state, sceneId, (slice) => touchSceneActivity(normalizeSceneSlice(reduceAgentEvents(slice, events)))))
   },
   hydrateScene: (sceneId, events) =>
     set((state) => {
@@ -443,6 +444,10 @@ function patchSlice(
   return { scenes: { ...state.scenes, [sceneId]: updater(existing) } }
 }
 
+function touchSceneActivity(slice: SceneSlice): SceneSlice {
+  return { ...slice, lastActivatedAt: Date.now() }
+}
+
 function applyCachePolicyToState(state: Pick<ChatStore, "scenes" | "activeSceneId">): Pick<ChatStore, "scenes" | "activeSceneId"> {
   const now = Date.now()
   const entries = Object.entries(state.scenes)
@@ -491,10 +496,10 @@ function normalizeSceneSlice(slice: SceneSlice): SceneSlice {
   }
 }
 
-function messageLimitForTier(tier: SceneCacheTier): number | null {
+function messageLimitForTier(tier: SceneCacheTier): number {
   if (tier === "cold") return MAX_COLD_MESSAGES
   if (tier === "warm") return MAX_WARM_MESSAGES
-  return null
+  return MAX_HOT_MESSAGES
 }
 
 function rawEventLimitForTier(tier: SceneCacheTier): number {
@@ -523,7 +528,7 @@ function activityLimitForTier(tier: SceneCacheTier): number | null {
 
 function trimMessagesForTier(messages: ChatMessage[], tier: SceneCacheTier, pendingInteraction: PendingInteraction | null): ChatMessage[] {
   const limit = messageLimitForTier(tier)
-  if (!limit || messages.length <= limit) return messages
+  if (messages.length <= limit) return messages
   const retained = messages.slice(-limit)
   if (!pendingInteraction) return retained
   if (retained.some((message) => message.id === pendingInteraction.eventId)) return retained

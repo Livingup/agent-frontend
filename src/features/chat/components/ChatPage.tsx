@@ -1256,20 +1256,18 @@ export function ChatPage() {
       return
     }
     const scene = useChatStore.getState().scenes[sceneId]
-    const shouldResync = Boolean(scene?.isDirty && scene.cacheTier !== "cold")
+    const shouldResync = Boolean(scene?.isDirty)
     const shouldRestore = Boolean(
       scene?.agentInstance &&
       (
-        scene.cacheTier === "cold" ||
         !eventClientsRef.current.has(sceneId) ||
         !heartbeatIntervalsRef.current.has(sceneId)
       ),
     )
-    const restoreReason: Exclude<SceneRestoreReason, null> = scene?.cacheTier === "cold" ? "cold" : "manual"
     setActiveScene(sceneId)
     navigate("/chat")
     if (shouldRestore) {
-      restoreSceneCommunication(sceneId, restoreReason)
+      restoreSceneCommunication(sceneId, "manual")
     } else if (shouldResync) {
       restoreSceneCommunication(sceneId, "sse_gap")
     }
@@ -2112,41 +2110,18 @@ export function ChatPage() {
   }, [applySceneCachePolicy])
 
   useEffect(() => {
-    for (const key of sceneCacheStateKeys) {
-      const [sceneId, cacheTier] = JSON.parse(key) as [string, string, boolean, boolean]
-      if (cacheTier !== "cold" || sceneId === activeSceneId) continue
-      if (!eventClientsRef.current.has(sceneId) && !heartbeatIntervalsRef.current.has(sceneId)) continue
-      chatDebug("cold scene release communication", {
-        sceneId,
-        scene: summarizeSceneRuntime(useChatStore.getState().scenes[sceneId]),
-      })
-      flushPendingEvents(sceneId)
-      closeEventClient(eventClientsRef, sceneId)
-      stopHeartbeat(sceneId)
-      clearCommunicationRecoveryRetry(sceneId)
-      updateCommunicationHealthState(sceneId, (current) => ({
-        ...current,
-        sseStatus: "idle",
-        heartbeatStatus: "idle",
-        errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
-      }))
-    }
-  }, [activeSceneId, sceneCacheStateKeys, updateCommunicationHealthState])
-
-  useEffect(() => {
     if (!activeSceneId) return
     const scene = useChatStore.getState().scenes[activeSceneId]
     if (!scene?.agentInstance || scene.isRestoring) return
     const healthState = communicationHealthStatesRef.current[activeSceneId]
     if (healthState?.restoreStatus === "failed") return
     const missingCommunication = !eventClientsRef.current.has(activeSceneId) || !heartbeatIntervalsRef.current.has(activeSceneId)
-    if (scene.isDirty && !missingCommunication && scene.cacheTier !== "cold") {
+    if (scene.isDirty && !missingCommunication) {
       restoreSceneCommunication(activeSceneId, "sse_gap")
       return
     }
-    const shouldRestore = scene.cacheTier === "cold" || missingCommunication
-    if (!shouldRestore) return
-    restoreSceneCommunication(activeSceneId, scene.cacheTier === "cold" ? "cold" : "manual")
+    if (!missingCommunication) return
+    restoreSceneCommunication(activeSceneId, "manual")
   }, [activeSceneId, sceneCacheStateKeys])
 
   useEffect(() => {
