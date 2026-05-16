@@ -3,6 +3,7 @@ import { useShallow } from "zustand/react/shallow"
 
 import type { AgentRuntimeInstance, ChatBubbleMessageDto, PendingAgentUserMessage } from "@/features/chat/api/agentRuntimeApi"
 import type {
+  AgentExecutionInterruptedPayload,
   AgentEvent,
   AskUserRequestedPayload,
   FrontendDebugElementSelectedPayload,
@@ -82,7 +83,7 @@ export type ChatStore = {
   closeScene: (sceneId: string) => void
   setActiveScene: (sceneId: string | null) => void
   resetScene: (sceneId: string) => void
-  setAgentInstance: (sceneId: string, instance: AgentRuntimeInstance | null) => void
+  setAgentInstance: (sceneId: string, instance: AgentRuntimeInstance | null, options?: { syncRunStatus?: boolean }) => void
   setStreamId: (sceneId: string, streamId: string | null) => void
   setRootAgentInstanceId: (sceneId: string, rootAgentInstanceId: string | null) => void
   setComposerDraft: (sceneId: string, draft: string) => void
@@ -168,9 +169,10 @@ export const useChatStore = create<ChatStore>((set) => ({
         },
       }
     }),
-  setAgentInstance: (sceneId, instance) =>
+  setAgentInstance: (sceneId, instance, options) =>
     set((state) =>
       patchSlice(state, sceneId, (slice) => {
+        const syncRunStatus = options?.syncRunStatus ?? true
         const contextUsage = instance?.context_usage
         const snapshotUsedTokens = typeof contextUsage?.context_window_used_tokens === "number"
           ? Math.max(0, Math.round(contextUsage.context_window_used_tokens))
@@ -191,6 +193,7 @@ export const useChatStore = create<ChatStore>((set) => ({
         return {
           ...slice,
           taskId: instance?.task_id ?? slice.taskId,
+          runStatus: syncRunStatus ? instance?.status ?? "created" : slice.runStatus,
           agentInstance: instance,
           rootAgentInstanceId: instance?.instance_id ?? null,
           lastTokenUsage: contextUsage ? snapshotTokenUsage : slice.lastTokenUsage,
@@ -392,6 +395,20 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
 
   if (event.type === "agent.task.cancelled") {
     return completeAllExecutionBlocks({ ...baseState, runStatus: "cancelled" }, "failed", event.created_at)
+  }
+
+  if (event.type === "agent.execution.interrupted") {
+    const payload = event.payload as AgentExecutionInterruptedPayload
+    const interruptedAgentInstanceId = payload.agent_instance_id || eventAgentInstanceId
+    return closeAgentExecutionBlock(
+      {
+        ...baseState,
+        runStatus: "ready",
+      },
+      interruptedAgentInstanceId,
+      event.created_at,
+      "failed",
+    )
   }
 
   if (event.type === "user.message.accepted") {
@@ -1026,13 +1043,18 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
   return nextState
 }
 
-function closeAgentExecutionBlock(state: SceneSlice, agentInstanceId: string | undefined, completedAt?: string): SceneSlice {
+function closeAgentExecutionBlock(
+  state: SceneSlice,
+  agentInstanceId: string | undefined,
+  completedAt?: string,
+  nextStatus: ExecutionBlock["status"] = "completed",
+): SceneSlice {
   const index = findLastExecutionBlockIndex(state.timeline, agentInstanceId)
   if (index < 0) return state
   const timeline = [...state.timeline]
   const item = timeline[index]
   if (item.kind !== "execution_block") return state
-  const status = item.block.status === "failed" ? "failed" : "completed"
+  const status = item.block.status === "failed" ? "failed" : nextStatus
   timeline[index] = { ...item, block: finalizeExecutionBlock(item.block, status, completedAt) }
   return { ...state, timeline }
 }

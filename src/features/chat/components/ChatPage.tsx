@@ -565,7 +565,7 @@ export function ChatPage() {
         })
       }
       if (data.root_agent_instance) {
-        setAgentInstance(variables.sceneId, data.root_agent_instance)
+        setAgentInstance(variables.sceneId, data.root_agent_instance, { syncRunStatus: false })
       }
       setStreamId(variables.sceneId, data.communication_stream_id)
       if (data.queued_for_later) {

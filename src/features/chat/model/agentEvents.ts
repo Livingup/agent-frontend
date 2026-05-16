@@ -1,6 +1,6 @@
 export type TextFormat = "plain_text" | "markdown" | "json" | "diff"
 
-export type AgentRuntimeStatus = "created" | "running" | "paused" | "completed" | "failed" | "cancelled"
+export type AgentRuntimeStatus = "created" | "ready" | "running" | "paused" | "completed" | "failed" | "cancelled"
 
 export type LoopDecision = "continue" | "pause" | "complete" | "terminate" | "fail"
 
@@ -11,6 +11,7 @@ export const AGENT_COMMUNICATION_EVENT_TYPES = [
   "agent.task.completed",
   "agent.task.failed",
   "agent.task.cancelled",
+  "agent.execution.interrupted",
   "agent.assistant.message.received",
   "agent.lifecycle.message",
   "agent.interaction.requested",
@@ -113,6 +114,15 @@ export type LlmRequestFailedPayload = {
   attempt_count?: number
   error_type: string
   error_message: string
+}
+
+export type AgentExecutionInterruptedPayload = {
+  task_id: string
+  agent_instance_id: string
+  error_type: string
+  error_message: string
+  resumable: boolean
+  retryable: boolean
 }
 
 export type ToolCallStartedPayload = {
