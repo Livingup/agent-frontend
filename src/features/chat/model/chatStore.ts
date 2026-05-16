@@ -170,12 +170,33 @@ export const useChatStore = create<ChatStore>((set) => ({
     }),
   setAgentInstance: (sceneId, instance) =>
     set((state) =>
-      patchSlice(state, sceneId, (slice) => ({
-        ...slice,
-        taskId: instance?.task_id ?? slice.taskId,
-        agentInstance: instance,
-        rootAgentInstanceId: instance?.instance_id ?? null,
-      })),
+      patchSlice(state, sceneId, (slice) => {
+        const contextUsage = instance?.context_usage
+        const snapshotUsedTokens = typeof contextUsage?.context_window_used_tokens === "number"
+          ? Math.max(0, Math.round(contextUsage.context_window_used_tokens))
+          : 0
+        const snapshotTokenUsage = contextUsage?.token_usage ?? (
+          contextUsage
+            ? {
+                input_tokens: snapshotUsedTokens,
+                output_tokens: 0,
+                total_tokens: snapshotUsedTokens,
+                cached_tokens: 0,
+              }
+            : null
+        )
+        const snapshotContextWindow = typeof contextUsage?.context_window_max === "number" && contextUsage.context_window_max > 0
+          ? contextUsage.context_window_max
+          : null
+        return {
+          ...slice,
+          taskId: instance?.task_id ?? slice.taskId,
+          agentInstance: instance,
+          rootAgentInstanceId: instance?.instance_id ?? null,
+          lastTokenUsage: contextUsage ? snapshotTokenUsage : slice.lastTokenUsage,
+          contextWindowMax: contextUsage ? snapshotContextWindow : slice.contextWindowMax,
+        }
+      }),
     ),
   setStreamId: (sceneId, streamId) =>
     set((state) => patchSlice(state, sceneId, (slice) => ({ ...slice, streamId }))),

@@ -1,6 +1,7 @@
 import { requestJson } from "@/shared/api/httpClient"
 import { SseClient } from "@/shared/api/sseClient"
 import { AGENT_COMMUNICATION_EVENT_TYPES, type AgentEvent } from "@/features/chat/model/agentEvents"
+import type { TokenUsage } from "@/features/chat/model/agentEvents"
 
 export type AgentRuntimeTask = {
   task_id: string
@@ -18,6 +19,16 @@ export type PendingAgentUserMessage = {
   received_at: string
 }
 
+export type AgentContextUsage = {
+  token_usage?: TokenUsage | null
+  context_window_used_tokens: number
+  context_window_max?: number | null
+  provider_id?: string | null
+  binding_id?: string | null
+  model_id?: string | null
+  model_alias?: string | null
+}
+
 export type AgentRuntimeInstance = {
   instance_id: string
   task_id: string
@@ -33,6 +44,7 @@ export type AgentRuntimeInstance = {
   status: string
   pending_user_message_count: number
   pending_user_messages: PendingAgentUserMessage[]
+  context_usage?: AgentContextUsage | null
   created_at: string
   updated_at: string
 }

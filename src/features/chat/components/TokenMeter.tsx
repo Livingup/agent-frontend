@@ -10,9 +10,8 @@ function formatNumber(value: number | null | undefined): string {
 function formatCompactTokenCount(value: number | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "-"
   const normalized = Math.max(0, Math.round(value))
-  if (normalized < 1000) return NUMBER_FORMATTER.format(normalized)
   const compact = normalized / 1000
-  return `${Number.isInteger(compact) ? compact.toFixed(0) : compact.toFixed(1)}k`
+  return `${compact.toFixed(1)}k`
 }
 
 function clampPercent(ratio: number): number {
@@ -52,7 +51,7 @@ export function TokenMeter({
     >
       <span className="text-stone-400">上下文</span>
       <span className="font-medium text-stone-700">{formatCompactTokenCount(lastTotal)}</span>
-      <span className="text-stone-400">/ {formatNumber(contextWindowMax!)}</span>
+      <span className="text-stone-400">/ {formatCompactTokenCount(contextWindowMax!)}</span>
     </div>
   ) : null
 }
