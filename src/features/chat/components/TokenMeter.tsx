@@ -1,3 +1,5 @@
+import { Gauge } from "lucide-react"
+
 import type { TokenUsage } from "@/features/chat/model/agentEvents"
 
 const NUMBER_FORMATTER = new Intl.NumberFormat("en-US")
@@ -41,17 +43,20 @@ export function TokenMeter({
   const lastTotal = lastTokenUsage?.total_tokens ?? 0
 
   const showWindow = typeof contextWindowMax === "number" && contextWindowMax > 0
-  const ratio = showWindow ? clampPercent(lastTotal / contextWindowMax!) : 0
+  if (!showWindow) return null
+
+  const ratio = clampPercent(lastTotal / contextWindowMax!)
   const ratioPercentLabel = `${(ratio * 100).toFixed(1)}%`
 
-  return showWindow ? (
+  return (
     <div
-      className="inline-flex items-center gap-1 text-[11px] text-stone-500"
+      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px]"
       title={`上下文窗口 ${formatNumber(contextWindowMax!)} · 当前占用 ${formatNumber(lastTotal)} (${ratioPercentLabel})`}
+      aria-label={`上下文窗口占用 ${ratioPercentLabel}`}
     >
-      <span className="text-stone-400">上下文</span>
-      <span className="font-medium text-stone-700">{formatCompactTokenCount(lastTotal)}</span>
-      <span className="text-stone-400">/ {formatCompactTokenCount(contextWindowMax!)}</span>
+      <Gauge size={12} className="shrink-0 text-stone-500" aria-hidden />
+      <span className="font-medium tabular-nums text-stone-800">{formatCompactTokenCount(lastTotal)}</span>
+      <span className="tabular-nums text-stone-400">/ {formatCompactTokenCount(contextWindowMax!)}</span>
     </div>
-  ) : null
+  )
 }
