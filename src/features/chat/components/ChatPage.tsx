@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { FolderOpen, Loader2, Plus, RefreshCcw, Wifi, WifiOff, X } from "lucide-react"
+import { ChevronDown, Cpu, FolderOpen, Loader2, Plus, RefreshCcw, Wifi, WifiOff, X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { createPortal } from "react-dom"
 import { useNavigate } from "react-router-dom"
@@ -2807,25 +2807,48 @@ function RuntimePolicySwitcher({
   onSwitch: (policyGroupId: string) => void
 }) {
   const allowedPolicies = useMemo(() => filterPoliciesForAgent(policies, agent), [agent, policies])
+  const currentPolicy = instance.llm_policy_group_id
+    ? allowedPolicies.find((policy) => policy.policy_group_id === instance.llm_policy_group_id) ?? null
+    : null
+  const currentLabel = currentPolicy
+    ? currentPolicy.name ?? currentPolicy.policy_group_id
+    : instance.llm_policy_group_id
+      ? instance.llm_policy_group_id
+      : "直接模型"
+  const isDisabled = isSwitching || allowedPolicies.length === 0
   return (
-    <div className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-stone-300 bg-white/70 px-2 text-[11px]">
-      <div className="shrink-0 font-medium text-stone-700">LLM 策略</div>
-      <select
-        value={instance.llm_policy_group_id ?? ""}
-        onChange={(event) => {
-          if (event.target.value && event.target.value !== instance.llm_policy_group_id) onSwitch(event.target.value)
-        }}
-        disabled={isSwitching || allowedPolicies.length === 0}
-        className="h-5 w-48 shrink-0 rounded border border-stone-300 bg-white px-1.5 text-[11px] text-stone-900 outline-none focus:border-stone-500 disabled:opacity-60"
+    <div className="flex min-w-0 items-center gap-2">
+      <div
+        className={`relative inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] transition-colors ${
+          isDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-stone-900/[0.04]"
+        }`}
+        title={`LLM 策略：${currentLabel}`}
       >
-        {!instance.llm_policy_group_id ? <option value="">直接模型</option> : null}
-        {allowedPolicies.map((policy) => (
-          <option key={policy.policy_group_id} value={policy.policy_group_id}>
-            {policy.name ?? policy.policy_group_id}
-          </option>
-        ))}
-      </select>
-      {error ? <div className="max-w-48 truncate text-red-700">{error}</div> : null}
+        <Cpu size={12} className="shrink-0 text-stone-500" aria-hidden />
+        <span className="max-w-[180px] truncate font-medium text-stone-800">{currentLabel}</span>
+        {isSwitching ? (
+          <Loader2 size={11} className="shrink-0 animate-spin text-stone-400" aria-hidden />
+        ) : (
+          <ChevronDown size={11} className="shrink-0 text-stone-400" aria-hidden />
+        )}
+        <select
+          value={instance.llm_policy_group_id ?? ""}
+          onChange={(event) => {
+            if (event.target.value && event.target.value !== instance.llm_policy_group_id) onSwitch(event.target.value)
+          }}
+          disabled={isDisabled}
+          aria-label="切换 LLM 策略"
+          className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-not-allowed"
+        >
+          {!instance.llm_policy_group_id ? <option value="">直接模型</option> : null}
+          {allowedPolicies.map((policy) => (
+            <option key={policy.policy_group_id} value={policy.policy_group_id}>
+              {policy.name ?? policy.policy_group_id}
+            </option>
+          ))}
+        </select>
+      </div>
+      {error ? <div className="max-w-48 truncate text-[11px] text-red-700">{error}</div> : null}
     </div>
   )
 }
