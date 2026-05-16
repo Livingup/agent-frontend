@@ -1410,18 +1410,20 @@ export function ChatPage() {
         className="flex min-h-0 min-w-0 shrink-0 flex-col border-r border-stone-300/80 bg-[#f7f1e8] text-stone-950"
         style={{ flexBasis: showTerminalPanel ? `${chatPanelPercent}%` : "100%" }}
       >
-        <header className="flex h-10 shrink-0 items-center justify-between border-b border-stone-300/70 px-5">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-sm font-semibold">
-              {agentInstance?.agent_definition_id ?? "No Agent selected"}
-            </span>
-            <AgentStatusBadge status={runStatus} hasInstance={!!agentInstance} />
-            {activeSceneId ? <SseStatusBadge view={activeSseConnectionView} /> : null}
-          </div>
-          <div className="flex items-center gap-4 text-[11px] text-stone-400">
-            {agentInstance && activeSceneId ? <TokenMeterContainer sceneId={activeSceneId} /> : null}
-          </div>
-        </header>
+        {activeSceneId && agentInstance ? (
+          <header className="flex h-10 shrink-0 items-center justify-between border-b border-stone-300/70 px-5">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="truncate text-sm font-semibold">
+                {agentInstance.agent_definition_id}
+              </span>
+              <AgentStatusBadge status={runStatus} hasInstance />
+              <SseStatusBadge view={activeSseConnectionView} />
+            </div>
+            <div className="flex items-center gap-4 text-[11px] text-stone-400">
+              <TokenMeterContainer sceneId={activeSceneId} />
+            </div>
+          </header>
+        ) : null}
 
         {currentProject && openedSceneTabs.length > 0 ? (
           <SceneTabsBar
