@@ -107,7 +107,7 @@ type CommunicationHealthState = {
 
 type StatusTone = "ok" | "pending" | "warning" | "danger" | "neutral"
 
-type CommunicationHealthViewModel = {
+type StatusViewModel = {
   label: string
   detail: string
   tone: StatusTone
@@ -116,7 +116,7 @@ type CommunicationHealthViewModel = {
   canRetry?: boolean
 }
 
-type SceneStatusViewModel = {
+type AgentInstanceStatusViewModel = {
   label: string
   tone: StatusTone
 }
@@ -128,73 +128,98 @@ const IDLE_COMMUNICATION_HEALTH_STATE: CommunicationHealthState = {
   reconnectAttempt: 0,
 }
 
-function getCommunicationHealthView(state: CommunicationHealthState): CommunicationHealthViewModel {
+function getSceneSessionView(state: CommunicationHealthState): StatusViewModel {
   if (state.restoreStatus === "failed") {
     return {
       label: "恢复失败",
-      detail: state.errorMessage ?? "前后端通信会话恢复失败，请重新连接。",
+      detail: state.errorMessage ?? "Scene 会话恢复失败，请重新连接。",
       tone: "danger",
-      bannerText: state.errorMessage ?? "前后端通信会话恢复失败，请重新连接。",
+      bannerText: state.errorMessage ?? "Scene 会话恢复失败，请重新连接。",
       canRetry: true,
     }
   }
   if (state.restoreStatus === "reattaching") {
     return {
       label: "恢复中",
-      detail: "前后端通信会话已过期，正在重新连接并同步消息。",
+      detail: "Scene 会话已过期，正在重新连接并同步消息。",
       tone: "pending",
-      bannerText: "前后端通信会话已过期，正在重新连接并同步消息。",
+      bannerText: "Scene 会话已过期，正在重新连接并同步消息。",
       isBusy: true,
     }
   }
   if (state.heartbeatStatus === "expired") {
     return {
-      label: "保活失效",
-      detail: "前后端 heartbeat 保活已失效，正在尝试重新连接。",
+      label: "已过期",
+      detail: "Scene heartbeat 保活已失效，正在尝试重新连接。",
       tone: "danger",
-      bannerText: "前后端 heartbeat 保活已失效，正在尝试重新连接。",
+      bannerText: "Scene heartbeat 保活已失效，正在尝试重新连接。",
       canRetry: true,
     }
   }
+  if (state.heartbeatStatus === "error") {
+    return {
+      label: "保活异常",
+      detail: "无法确认 Scene 会话保活是否正常，若持续失败 Scene 会话可能失效。",
+      tone: "warning",
+      bannerText: "无法确认 Scene 会话保活是否正常，若持续失败 Scene 会话可能失效。",
+    }
+  }
+  if (state.heartbeatStatus === "ok") {
+    return {
+      label: "正常",
+      detail: state.lastHeartbeatAt
+        ? `Scene 会话保活正常，最近心跳 ${formatConnectionTime(state.lastHeartbeatAt)}。`
+        : "Scene 会话保活正常。",
+      tone: "ok",
+    }
+  }
+  return {
+    label: "确认中",
+    detail: "正在确认 Scene 会话保活状态。",
+    tone: "pending",
+    isBusy: true,
+  }
+}
+
+function getSseConnectionView(state: CommunicationHealthState): StatusViewModel {
   if (state.sseStatus === "reconnecting") {
     return {
       label: "重连中",
-      detail: `前后端实时事件流连接异常，正在第 ${state.reconnectAttempt} 次重连。`,
+      detail: `SSE 实时事件流连接异常，正在第 ${state.reconnectAttempt} 次重连。`,
       tone: "warning",
-      bannerText: "前后端实时通信中断，正在重连。Agent 可能仍在后端运行，恢复后会自动同步消息。",
+      bannerText: "SSE 实时事件流中断，正在重连。Agent 可能仍在后端运行，恢复后会自动同步消息。",
       isBusy: true,
     }
   }
   if (state.sseStatus === "error") {
     return {
       label: "异常",
-      detail: state.errorMessage ?? "前后端实时事件流连接失败。",
+      detail: state.errorMessage ?? "SSE 实时事件流连接失败。",
       tone: "danger",
-      bannerText: state.errorMessage ?? "前后端实时事件流连接失败，请重新连接。",
+      bannerText: state.errorMessage ?? "SSE 实时事件流连接失败，请重新连接。",
       canRetry: true,
     }
   }
-  if (state.heartbeatStatus === "error") {
+  if (state.sseStatus === "connecting") {
     return {
-      label: "心跳异常",
-      detail: "无法确认前后端 heartbeat 保活是否正常，若持续失败通信会话可能失效。",
-      tone: "warning",
-      bannerText: "无法确认前后端 heartbeat 保活是否正常，若持续失败通信会话可能失效。",
-    }
-  }
-  if (state.sseStatus === "connecting" || state.sseStatus === "idle") {
-    return {
-      label: "建立中",
-      detail: "正在建立前后端实时事件连接。",
+      label: "连接中",
+      detail: "正在建立 SSE 实时事件流连接。",
       tone: "pending",
       isBusy: true,
     }
   }
+  if (state.sseStatus === "idle") {
+    return {
+      label: "未连接",
+      detail: "SSE 实时事件流尚未连接。",
+      tone: "neutral",
+    }
+  }
   return {
     label: "正常",
-    detail: state.lastHeartbeatAt
-      ? `前后端实时事件流已连接，最近心跳 ${formatConnectionTime(state.lastHeartbeatAt)}。`
-      : "前后端实时事件流已连接。",
+    detail: state.lastEventAt
+      ? `SSE 实时事件流已连接，最近事件 ${formatConnectionTime(state.lastEventAt)}。`
+      : "SSE 实时事件流已连接。",
     tone: "ok",
   }
 }
@@ -298,8 +323,12 @@ export function ChatPage() {
   const activeCommunicationHealthState = activeSceneId
     ? communicationHealthStates[activeSceneId] ?? IDLE_COMMUNICATION_HEALTH_STATE
     : null
-  const activeCommunicationHealthView = useMemo(
-    () => activeCommunicationHealthState ? getCommunicationHealthView(activeCommunicationHealthState) : null,
+  const activeSceneSessionView = useMemo(
+    () => activeCommunicationHealthState ? getSceneSessionView(activeCommunicationHealthState) : null,
+    [activeCommunicationHealthState],
+  )
+  const activeSseConnectionView = useMemo(
+    () => activeCommunicationHealthState ? getSseConnectionView(activeCommunicationHealthState) : null,
     [activeCommunicationHealthState],
   )
 
@@ -1293,8 +1322,8 @@ export function ChatPage() {
             <span className="truncate text-sm font-semibold">
               {agentInstance?.agent_definition_id ?? "No Agent selected"}
             </span>
-            <SceneStatusBadge status={runStatus} hasInstance={!!agentInstance} />
-            {activeSceneId ? <CommunicationStatusBadge view={activeCommunicationHealthView} /> : null}
+            <AgentStatusBadge status={runStatus} hasInstance={!!agentInstance} />
+            {activeSceneId ? <SseStatusBadge view={activeSseConnectionView} /> : null}
             {activeSceneId ? (
               <button
                 type="button"
@@ -1397,8 +1426,12 @@ export function ChatPage() {
                   })
                 }
               />
-              <CommunicationHealthBanner
-                view={activeCommunicationHealthView}
+              <StatusBanner
+                view={activeSceneSessionView}
+                onRetry={retryActiveCommunication}
+              />
+              <StatusBanner
+                view={activeSseConnectionView}
                 onRetry={retryActiveCommunication}
               />
               <MessageList
@@ -1545,27 +1578,27 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-function SceneStatusBadge({
+function AgentStatusBadge({
   status,
   hasInstance,
 }: {
   status: string
   hasInstance: boolean
 }) {
-  const view = getSceneStatusView(status, hasInstance)
+  const view = getAgentInstanceStatusView(status, hasInstance)
   const classes = statusToneClasses(view.tone)
   return (
     <span
       className={`inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] ${classes.badge}`}
-      title={`场景状态：${view.label}`}
-      aria-label={`场景状态：${view.label}`}
+      title={`Agent 实例状态：${view.label}`}
+      aria-label={`Agent 实例状态：${view.label}`}
     >
-      场景：{view.label}
+      Agent：{view.label}
     </span>
   )
 }
 
-function getSceneStatusView(status: string, hasInstance: boolean): SceneStatusViewModel {
+function getAgentInstanceStatusView(status: string, hasInstance: boolean): AgentInstanceStatusViewModel {
   if (!hasInstance) return { label: "未创建", tone: "neutral" }
   if (status === "running") return { label: "执行中", tone: "ok" }
   if (status === "paused") return { label: "等待用户", tone: "warning" }
@@ -1574,26 +1607,26 @@ function getSceneStatusView(status: string, hasInstance: boolean): SceneStatusVi
   return { label: "空闲", tone: "neutral" }
 }
 
-function CommunicationStatusBadge({ view }: { view: CommunicationHealthViewModel | null }) {
+function SseStatusBadge({ view }: { view: StatusViewModel | null }) {
   if (!view) return null
   const classes = statusToneClasses(view.tone)
   return (
     <span
       className={`inline-flex min-w-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] ${classes.badge}`}
-      title={`前后端通信连接：${view.detail}`}
-      aria-label={`前后端通信连接：${view.label}`}
+      title={`SSE 链接状态：${view.detail}`}
+      aria-label={`SSE 链接状态：${view.label}`}
     >
       <span className={`size-1.5 shrink-0 rounded-full ${classes.dot} ${view.isBusy ? "animate-pulse" : ""}`} />
-      <span className="truncate">通信：{view.label}</span>
+      <span className="truncate">SSE：{view.label}</span>
     </span>
   )
 }
 
-function CommunicationHealthBanner({
+function StatusBanner({
   view,
   onRetry,
 }: {
-  view: CommunicationHealthViewModel | null
+  view: StatusViewModel | null
   onRetry: () => void
 }) {
   if (!view?.bannerText) return null
