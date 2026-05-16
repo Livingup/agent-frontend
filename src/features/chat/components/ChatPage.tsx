@@ -94,7 +94,7 @@ type ChatBubblePersistenceTask = {
   run: (signal: AbortSignal) => Promise<void>
 }
 
-type SceneConnectionState = {
+type CommunicationHealthState = {
   sseStatus: "idle" | "connecting" | "connected" | "reconnecting" | "error"
   heartbeatStatus: "idle" | "ok" | "error" | "expired"
   restoreStatus: "idle" | "reattaching" | "failed"
@@ -105,96 +105,96 @@ type SceneConnectionState = {
   reconnectAttempt: number
 }
 
-type SceneConnectionTone = "ok" | "pending" | "warning" | "danger" | "neutral"
+type StatusTone = "ok" | "pending" | "warning" | "danger" | "neutral"
 
-type SceneConnectionViewModel = {
+type CommunicationHealthViewModel = {
   label: string
   detail: string
-  tone: SceneConnectionTone
+  tone: StatusTone
   bannerText?: string
   isBusy?: boolean
   canRetry?: boolean
 }
 
-type RuntimeStatusViewModel = {
+type SceneStatusViewModel = {
   label: string
-  tone: SceneConnectionTone
+  tone: StatusTone
 }
 
-const IDLE_SCENE_CONNECTION_STATE: SceneConnectionState = {
+const IDLE_COMMUNICATION_HEALTH_STATE: CommunicationHealthState = {
   sseStatus: "idle",
   heartbeatStatus: "idle",
   restoreStatus: "idle",
   reconnectAttempt: 0,
 }
 
-function getSceneConnectionView(state: SceneConnectionState): SceneConnectionViewModel {
+function getCommunicationHealthView(state: CommunicationHealthState): CommunicationHealthViewModel {
   if (state.restoreStatus === "failed") {
     return {
       label: "恢复失败",
-      detail: state.errorMessage ?? "Scene 会话恢复失败，请重新连接。",
+      detail: state.errorMessage ?? "前后端通信会话恢复失败，请重新连接。",
       tone: "danger",
-      bannerText: state.errorMessage ?? "Scene 会话恢复失败，请重新连接。",
+      bannerText: state.errorMessage ?? "前后端通信会话恢复失败，请重新连接。",
       canRetry: true,
     }
   }
   if (state.restoreStatus === "reattaching") {
     return {
-      label: "会话恢复中",
-      detail: "Scene 会话已过期，正在重新连接并同步消息。",
+      label: "恢复中",
+      detail: "前后端通信会话已过期，正在重新连接并同步消息。",
       tone: "pending",
-      bannerText: "Scene 会话已过期，正在重新连接并同步消息。",
+      bannerText: "前后端通信会话已过期，正在重新连接并同步消息。",
       isBusy: true,
     }
   }
   if (state.heartbeatStatus === "expired") {
     return {
-      label: "会话已过期",
-      detail: "后端 Scene 会话已过期，正在尝试重新连接。",
+      label: "保活失效",
+      detail: "前后端 heartbeat 保活已失效，正在尝试重新连接。",
       tone: "danger",
-      bannerText: "后端 Scene 会话已过期，正在尝试重新连接。",
+      bannerText: "前后端 heartbeat 保活已失效，正在尝试重新连接。",
       canRetry: true,
     }
   }
   if (state.sseStatus === "reconnecting") {
     return {
-      label: "实时重连中",
-      detail: `实时事件流连接异常，正在第 ${state.reconnectAttempt} 次重连。`,
+      label: "重连中",
+      detail: `前后端实时事件流连接异常，正在第 ${state.reconnectAttempt} 次重连。`,
       tone: "warning",
-      bannerText: "实时连接中断，正在重连。Agent 可能仍在后端运行，恢复后会自动同步消息。",
+      bannerText: "前后端实时通信中断，正在重连。Agent 可能仍在后端运行，恢复后会自动同步消息。",
       isBusy: true,
     }
   }
   if (state.sseStatus === "error") {
     return {
-      label: "实时连接异常",
-      detail: state.errorMessage ?? "实时事件流连接失败。",
+      label: "异常",
+      detail: state.errorMessage ?? "前后端实时事件流连接失败。",
       tone: "danger",
-      bannerText: state.errorMessage ?? "实时事件流连接失败，请重新连接。",
+      bannerText: state.errorMessage ?? "前后端实时事件流连接失败，请重新连接。",
       canRetry: true,
     }
   }
   if (state.heartbeatStatus === "error") {
     return {
       label: "心跳异常",
-      detail: "无法确认 Scene 会话在线状态，若持续失败后端可能自动关闭会话。",
+      detail: "无法确认前后端 heartbeat 保活是否正常，若持续失败通信会话可能失效。",
       tone: "warning",
-      bannerText: "无法确认 Scene 会话在线状态，若持续失败后端可能自动关闭会话。",
+      bannerText: "无法确认前后端 heartbeat 保活是否正常，若持续失败通信会话可能失效。",
     }
   }
   if (state.sseStatus === "connecting" || state.sseStatus === "idle") {
     return {
-      label: "实时连接中",
-      detail: "正在建立 Agent 实时事件连接。",
+      label: "建立中",
+      detail: "正在建立前后端实时事件连接。",
       tone: "pending",
       isBusy: true,
     }
   }
   return {
-    label: "实时已连接",
+    label: "正常",
     detail: state.lastHeartbeatAt
-      ? `实时事件流已连接，最近心跳 ${formatConnectionTime(state.lastHeartbeatAt)}。`
-      : "实时事件流已连接。",
+      ? `前后端实时事件流已连接，最近心跳 ${formatConnectionTime(state.lastHeartbeatAt)}。`
+      : "前后端实时事件流已连接。",
     tone: "ok",
   }
 }
@@ -293,33 +293,30 @@ export function ChatPage() {
   const splitDragCleanupRef = useRef<(() => void) | null>(null)
   const [workspacePanelWidth, setWorkspacePanelWidth] = useState(DEFAULT_WORKSPACE_PANEL_WIDTH_PX)
   const [chatPanelPercent, setChatPanelPercent] = useState(DEFAULT_CHAT_PANEL_PERCENT)
-  const [connectionStates, setConnectionStates] = useState<Record<string, SceneConnectionState>>({})
+  const [communicationHealthStates, setCommunicationHealthStates] = useState<Record<string, CommunicationHealthState>>({})
   const showTerminalPanel = activeSceneSummary.terminalCount > 0
-  const activeConnectionState = activeSceneId
-    ? connectionStates[activeSceneId] ?? IDLE_SCENE_CONNECTION_STATE
+  const activeCommunicationHealthState = activeSceneId
+    ? communicationHealthStates[activeSceneId] ?? IDLE_COMMUNICATION_HEALTH_STATE
     : null
-  const activeConnectionView = useMemo(
-    () => activeConnectionState ? getSceneConnectionView(activeConnectionState) : null,
-    [activeConnectionState],
+  const activeCommunicationHealthView = useMemo(
+    () => activeCommunicationHealthState ? getCommunicationHealthView(activeCommunicationHealthState) : null,
+    [activeCommunicationHealthState],
   )
-  const shouldShowConnectionBadge = activeConnectionView
-    ? !!agentInstance && activeConnectionView.tone !== "ok"
-    : false
 
-  const updateConnectionState = useCallback((
+  const updateCommunicationHealthState = useCallback((
     sceneId: string,
-    updater: (current: SceneConnectionState) => SceneConnectionState,
+    updater: (current: CommunicationHealthState) => CommunicationHealthState,
   ) => {
-    setConnectionStates((currentStates) => {
-      const current = currentStates[sceneId] ?? IDLE_SCENE_CONNECTION_STATE
+    setCommunicationHealthStates((currentStates) => {
+      const current = currentStates[sceneId] ?? IDLE_COMMUNICATION_HEALTH_STATE
       const next = updater(current)
       if (next === current) return currentStates
       return { ...currentStates, [sceneId]: next }
     })
   }, [])
 
-  const removeConnectionState = useCallback((sceneId: string) => {
-    setConnectionStates((currentStates) => {
+  const removeCommunicationHealthState = useCallback((sceneId: string) => {
+    setCommunicationHealthStates((currentStates) => {
       if (!currentStates[sceneId]) return currentStates
       const { [sceneId]: _removed, ...rest } = currentStates
       return rest
@@ -372,7 +369,7 @@ export function ChatPage() {
       dirtySceneIdsRef.current.clear()
       pendingChatBubbleResyncScenesRef.current.clear()
       communicationSeqCursorRef.current.clear()
-      setConnectionStates({})
+      setCommunicationHealthStates({})
       clearAllScenes()
       setWorkspace(data)
       setWorkspacePathInput(data.path)
@@ -441,7 +438,7 @@ export function ChatPage() {
     },
     onMutate: (args) => {
       const isReattach = isReattachingRef.current.has(args.sceneId)
-      updateConnectionState(args.sceneId, (current) => ({
+      updateCommunicationHealthState(args.sceneId, (current) => ({
         ...current,
         sseStatus: "connecting",
         restoreStatus: isReattach ? "reattaching" : "idle",
@@ -449,7 +446,7 @@ export function ChatPage() {
       }))
     },
     onSuccess: ({ sceneId, response, chatBubbles, latestSeq, terminalSessions }) => {
-      updateConnectionState(sceneId, (current) => ({
+      updateCommunicationHealthState(sceneId, (current) => ({
         ...current,
         sseStatus: "connecting",
         heartbeatStatus: current.heartbeatStatus === "expired" ? "idle" : current.heartbeatStatus,
@@ -471,8 +468,8 @@ export function ChatPage() {
       startHeartbeat(sceneId)
     },
     onError: (error, variables) => {
-      const errorMessage = error instanceof Error ? error.message : "Scene 连接失败"
-      updateConnectionState(variables.sceneId, (current) => ({
+      const errorMessage = error instanceof Error ? error.message : "前后端通信连接失败"
+      updateCommunicationHealthState(variables.sceneId, (current) => ({
         ...current,
         sseStatus: "error",
         restoreStatus: current.restoreStatus === "reattaching" ? "failed" : current.restoreStatus,
@@ -566,7 +563,7 @@ export function ChatPage() {
   const resetChat = () => {
     if (!activeSceneId) return
     closeEventClient(eventClientsRef, activeSceneId)
-    updateConnectionState(activeSceneId, (current) => ({ ...current, sseStatus: "idle" }))
+    updateCommunicationHealthState(activeSceneId, (current) => ({ ...current, sseStatus: "idle" }))
     setAgentInstance(activeSceneId, null)
     useChatStore.getState().resetScene(activeSceneId)
   }
@@ -574,11 +571,11 @@ export function ChatPage() {
   /** 只取消当前活动 Tab 的选中，跟后面场景选择页。Tab 在顶部仍保留。 */
   const switchScene = () => setActiveScene(null)
 
-  const retryActiveSceneConnection = () => {
+  const retryActiveCommunication = () => {
     if (!activeSceneId) return
     const wsPath = sceneWorkspaceRef.current.get(activeSceneId) ?? currentWorkspacePath
     if (!wsPath) return
-    updateConnectionState(activeSceneId, (current) => ({
+    updateCommunicationHealthState(activeSceneId, (current) => ({
       ...current,
       sseStatus: "connecting",
       restoreStatus: "reattaching",
@@ -637,7 +634,7 @@ export function ChatPage() {
     heartbeatInFlightRef.current.delete(sceneId)
     heartbeatGenerationRef.current.delete(sceneId)
     lastHeartbeatAttemptAtRef.current.delete(sceneId)
-    removeConnectionState(sceneId)
+    removeCommunicationHealthState(sceneId)
     closeSceneInChatStore(sceneId)
   }
 
@@ -666,7 +663,7 @@ export function ChatPage() {
   const recordHeartbeatResult = useCallback((sceneId: string, result: HeartbeatResult) => {
     const now = new Date().toISOString()
     if (result === "ok") {
-      updateConnectionState(sceneId, (current) => ({
+      updateCommunicationHealthState(sceneId, (current) => ({
         ...current,
         heartbeatStatus: "ok",
         lastHeartbeatAt: now,
@@ -675,21 +672,21 @@ export function ChatPage() {
       return
     }
     if (result === "expired") {
-      updateConnectionState(sceneId, (current) => ({
+      updateCommunicationHealthState(sceneId, (current) => ({
         ...current,
         heartbeatStatus: "expired",
         lastErrorAt: now,
-        errorMessage: "Scene 会话已过期，正在重新连接。",
+        errorMessage: "前后端通信会话已过期，正在重新连接。",
       }))
       return
     }
-    updateConnectionState(sceneId, (current) => ({
+    updateCommunicationHealthState(sceneId, (current) => ({
       ...current,
       heartbeatStatus: "error",
       lastErrorAt: now,
-      errorMessage: "Scene 心跳失败，无法确认会话是否仍然在线。",
+      errorMessage: "前后端 heartbeat 保活失败，无法确认通信会话是否仍然在线。",
     }))
-  }, [updateConnectionState])
+  }, [updateCommunicationHealthState])
 
   const sendSceneHeartbeat = useCallback(async (
     sceneId: string,
@@ -726,20 +723,20 @@ export function ChatPage() {
     if (!wsPath) return
     isReattachingRef.current.add(sceneId)
     stopHeartbeat(sceneId)
-    updateConnectionState(sceneId, (current) => ({
+    updateCommunicationHealthState(sceneId, (current) => ({
       ...current,
       heartbeatStatus: "expired",
       restoreStatus: "reattaching",
       lastErrorAt: new Date().toISOString(),
-      errorMessage: "Scene 会话已过期，正在重新连接并同步消息。",
+      errorMessage: "前后端通信会话已过期，正在重新连接并同步消息。",
     }))
     console.info("[chat] heartbeat 404 → re-attach scene:", sceneId)
     attachSceneMutation.mutate(
       { sceneId, workspacePath: wsPath, fallbackLlm: null },
       {
         onError: (error) => {
-          const errorMessage = error instanceof Error ? error.message : "Scene 会话恢复失败"
-          updateConnectionState(sceneId, (current) => ({
+          const errorMessage = error instanceof Error ? error.message : "前后端通信会话恢复失败"
+          updateCommunicationHealthState(sceneId, (current) => ({
             ...current,
             restoreStatus: "failed",
             lastErrorAt: new Date().toISOString(),
@@ -749,7 +746,7 @@ export function ChatPage() {
         onSettled: () => isReattachingRef.current.delete(sceneId),
       },
     )
-  }, [attachSceneMutation, updateConnectionState])
+  }, [attachSceneMutation, updateCommunicationHealthState])
 
   useEffect(() => {
     heartbeatExpiredHandlerRef.current = handleHeartbeatExpired
@@ -951,7 +948,7 @@ export function ChatPage() {
   const connectEventStream = (sceneId: string, eventStreamUrl: string) => {
     const existing = eventClientsRef.current.get(sceneId)
     if (existing) existing.close()
-    updateConnectionState(sceneId, (current) => ({
+    updateCommunicationHealthState(sceneId, (current) => ({
       ...current,
       sseStatus: "connecting",
       errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
@@ -959,7 +956,7 @@ export function ChatPage() {
     const client = createAgentCommunicationClient(
       eventStreamUrl,
       (event) => {
-        updateConnectionState(sceneId, (current) => ({
+        updateCommunicationHealthState(sceneId, (current) => ({
           ...current,
           sseStatus: "connected",
           lastEventAt: event.created_at,
@@ -982,7 +979,7 @@ export function ChatPage() {
         // 重连前从 communication 事件日志游标读取 after_seq；历史气泡恢复不再通过 event replay 完成。
         getAfterSeq: () => communicationSeqCursorRef.current.get(sceneId) ?? 0,
         onOpen: () => {
-          updateConnectionState(sceneId, (current) => ({
+          updateCommunicationHealthState(sceneId, (current) => ({
             ...current,
             sseStatus: "connected",
             reconnectAttempt: 0,
@@ -990,12 +987,12 @@ export function ChatPage() {
           }))
         },
         onError: () => {
-          updateConnectionState(sceneId, (current) => ({
+          updateCommunicationHealthState(sceneId, (current) => ({
             ...current,
             sseStatus: "reconnecting",
             reconnectAttempt: current.reconnectAttempt + 1,
             lastErrorAt: new Date().toISOString(),
-            errorMessage: "实时事件流连接异常，正在重连。",
+            errorMessage: "前后端实时事件流连接异常，正在重连。",
           }))
         },
       },
@@ -1296,8 +1293,8 @@ export function ChatPage() {
             <span className="truncate text-sm font-semibold">
               {agentInstance?.agent_definition_id ?? "No Agent selected"}
             </span>
-            <RuntimeStatusBadge status={runStatus} hasInstance={!!agentInstance} />
-            {activeSceneId && shouldShowConnectionBadge ? <SceneConnectionBadge view={activeConnectionView} /> : null}
+            <SceneStatusBadge status={runStatus} hasInstance={!!agentInstance} />
+            {activeSceneId ? <CommunicationStatusBadge view={activeCommunicationHealthView} /> : null}
             {activeSceneId ? (
               <button
                 type="button"
@@ -1400,9 +1397,9 @@ export function ChatPage() {
                   })
                 }
               />
-              <SceneConnectionBanner
-                view={activeConnectionView}
-                onRetry={retryActiveSceneConnection}
+              <CommunicationHealthBanner
+                view={activeCommunicationHealthView}
+                onRetry={retryActiveCommunication}
               />
               <MessageList
                 sceneId={activeSceneId}
@@ -1548,23 +1545,27 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-function RuntimeStatusBadge({
+function SceneStatusBadge({
   status,
   hasInstance,
 }: {
   status: string
   hasInstance: boolean
 }) {
-  const view = getRuntimeStatusView(status, hasInstance)
-  const classes = sceneConnectionToneClasses(view.tone)
+  const view = getSceneStatusView(status, hasInstance)
+  const classes = statusToneClasses(view.tone)
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${classes.badge}`}>
-      {view.label}
+    <span
+      className={`inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] ${classes.badge}`}
+      title={`场景状态：${view.label}`}
+      aria-label={`场景状态：${view.label}`}
+    >
+      场景：{view.label}
     </span>
   )
 }
 
-function getRuntimeStatusView(status: string, hasInstance: boolean): RuntimeStatusViewModel {
+function getSceneStatusView(status: string, hasInstance: boolean): SceneStatusViewModel {
   if (!hasInstance) return { label: "未创建", tone: "neutral" }
   if (status === "running") return { label: "执行中", tone: "ok" }
   if (status === "paused") return { label: "等待用户", tone: "warning" }
@@ -1573,29 +1574,30 @@ function getRuntimeStatusView(status: string, hasInstance: boolean): RuntimeStat
   return { label: "空闲", tone: "neutral" }
 }
 
-function SceneConnectionBadge({ view }: { view: SceneConnectionViewModel | null }) {
+function CommunicationStatusBadge({ view }: { view: CommunicationHealthViewModel | null }) {
   if (!view) return null
-  const classes = sceneConnectionToneClasses(view.tone)
+  const classes = statusToneClasses(view.tone)
   return (
     <span
-      className={`inline-flex min-w-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${classes.badge}`}
-      title={view.detail}
+      className={`inline-flex min-w-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] ${classes.badge}`}
+      title={`前后端通信连接：${view.detail}`}
+      aria-label={`前后端通信连接：${view.label}`}
     >
       <span className={`size-1.5 shrink-0 rounded-full ${classes.dot} ${view.isBusy ? "animate-pulse" : ""}`} />
-      <span className="truncate">{view.label}</span>
+      <span className="truncate">通信：{view.label}</span>
     </span>
   )
 }
 
-function SceneConnectionBanner({
+function CommunicationHealthBanner({
   view,
   onRetry,
 }: {
-  view: SceneConnectionViewModel | null
+  view: CommunicationHealthViewModel | null
   onRetry: () => void
 }) {
   if (!view?.bannerText) return null
-  const classes = sceneConnectionToneClasses(view.tone)
+  const classes = statusToneClasses(view.tone)
   return (
     <div
       className={`mb-3 flex shrink-0 items-start gap-2 rounded-md border px-3 py-2 text-xs ${classes.banner}`}
@@ -1619,7 +1621,7 @@ function SceneConnectionBanner({
   )
 }
 
-function sceneConnectionToneClasses(tone: SceneConnectionTone): {
+function statusToneClasses(tone: StatusTone): {
   badge: string
   banner: string
   button: string
