@@ -40,7 +40,8 @@ export function AppShell() {
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-[#101112] text-slate-100">
       <header className={[
-        "flex h-9 shrink-0 items-center border-b border-white/10 bg-[#1a1c1e] text-xs",
+        "flex h-9 shrink-0 items-center bg-[#1a1c1e] text-xs",
+        isChatRoute ? "" : "border-b border-white/10",
         isDesktopShell ? "electron-drag-region pl-2 pr-[140px]" : "px-3",
       ].join(" ")}>
         {isDesktopShell && (
