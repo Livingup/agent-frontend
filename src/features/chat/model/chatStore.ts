@@ -25,6 +25,22 @@ import type { ChatMessage, ExecutionBlock, ExecutionIteration, InteractionSelect
 
 /** 每个 Agent 终端在前端最多保留和显示的输出行数，超出后丢弃最早历史。 */
 const MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL = 1000
+const WARM_SCENE_COUNT = 3
+const COLD_AFTER_INACTIVE_MS = 10 * 60 * 1000
+const MAX_WARM_MESSAGES = 200
+const MAX_COLD_MESSAGES = 30
+const MAX_HOT_RAW_EVENTS = 300
+const MAX_WARM_RAW_EVENTS = 120
+const MAX_COLD_RAW_EVENTS = 30
+const MAX_WARM_TERMINAL_LINES = 300
+const MAX_COLD_TERMINAL_LINES = 50
+const MAX_WARM_TIMELINE_ITEMS = 260
+const MAX_COLD_TIMELINE_ITEMS = 50
+const MAX_WARM_ACTIVITIES = 80
+const MAX_COLD_ACTIVITIES = 20
+
+export type SceneCacheTier = "hot" | "warm" | "cold"
+export type SceneRestoreReason = "cold" | "heartbeat_expired" | "sse_gap" | "manual" | null
 
 export type TokenUsageTotals = {
   input_tokens: number
@@ -56,6 +72,15 @@ const EMPTY_TOKEN_USAGE_TOTALS: TokenUsageTotals = {
 export type SceneSlice = {
   sceneId: string
   sceneName: string
+  cacheTier: SceneCacheTier
+  lastActivatedAt: number
+  lastBackgroundAt: number | null
+  lastHydratedAt: number | null
+  isDirty: boolean
+  isRestoring: boolean
+  restoreReason: SceneRestoreReason
+  messageCount: number
+  retainedMessageCount: number
   taskId: string
   runStatus: string
   agentInstance: AgentRuntimeInstance | null
@@ -82,6 +107,9 @@ export type ChatStore = {
   renameScene: (sceneId: string, sceneName: string) => void
   closeScene: (sceneId: string) => void
   setActiveScene: (sceneId: string | null) => void
+  applySceneCachePolicy: () => void
+  markSceneDirty: (sceneId: string, isDirty?: boolean) => void
+  markSceneRestoring: (sceneId: string, isRestoring: boolean, reason?: SceneRestoreReason) => void
   resetScene: (sceneId: string) => void
   setAgentInstance: (sceneId: string, instance: AgentRuntimeInstance | null, options?: { syncRunStatus?: boolean }) => void
   setStreamId: (sceneId: string, streamId: string | null) => void
@@ -101,9 +129,19 @@ export type ChatStore = {
 }
 
 function createEmptySceneSlice(sceneId: string, sceneName: string): SceneSlice {
+  const now = Date.now()
   return {
     sceneId,
     sceneName,
+    cacheTier: "hot",
+    lastActivatedAt: now,
+    lastBackgroundAt: null,
+    lastHydratedAt: null,
+    isDirty: false,
+    isRestoring: false,
+    restoreReason: null,
+    messageCount: 0,
+    retainedMessageCount: 0,
     taskId: "",
     runStatus: "created",
     agentInstance: null,
@@ -129,14 +167,15 @@ export const useChatStore = create<ChatStore>((set) => ({
   activeSceneId: null,
   openScene: (sceneId, sceneName) =>
     set((state) => {
+      const now = Date.now()
       const existing = state.scenes[sceneId]
       const slice = existing
-        ? { ...existing, sceneName }
+        ? { ...existing, sceneName, cacheTier: "hot" as const, lastActivatedAt: now, lastBackgroundAt: null }
         : createEmptySceneSlice(sceneId, sceneName)
-      return {
+      return applyCachePolicyToState({
         scenes: { ...state.scenes, [sceneId]: slice },
         activeSceneId: sceneId,
-      }
+      })
     }),
   renameScene: (sceneId, sceneName) =>
     set((state) => {
@@ -155,17 +194,61 @@ export const useChatStore = create<ChatStore>((set) => ({
             ? remainingIds[0]
             : null
           : state.activeSceneId
-      return { scenes: rest, activeSceneId: nextActive }
+      const now = Date.now()
+      const scenes = nextActive && rest[nextActive]
+        ? {
+            ...rest,
+            [nextActive]: {
+              ...rest[nextActive],
+              cacheTier: "hot" as const,
+              lastActivatedAt: now,
+              lastBackgroundAt: null,
+            },
+          }
+        : rest
+      return applyCachePolicyToState({ scenes, activeSceneId: nextActive })
     }),
-  setActiveScene: (sceneId) => set(() => ({ activeSceneId: sceneId })),
+  setActiveScene: (sceneId) =>
+    set((state) => {
+      const now = Date.now()
+      const scenes = Object.fromEntries(
+        Object.entries(state.scenes).map(([id, slice]) => {
+          if (id === sceneId) {
+            return [id, { ...slice, cacheTier: "hot" as const, lastActivatedAt: now, lastBackgroundAt: null }]
+          }
+          if (id === state.activeSceneId) {
+            return [id, { ...slice, lastBackgroundAt: now }]
+          }
+          return [id, slice]
+        }),
+      )
+      return applyCachePolicyToState({ scenes, activeSceneId: sceneId })
+    }),
+  applySceneCachePolicy: () => set((state) => applyCachePolicyToState(state)),
+  markSceneDirty: (sceneId, isDirty = true) =>
+    set((state) => patchSlice(state, sceneId, (slice) => ({ ...slice, isDirty }))),
+  markSceneRestoring: (sceneId, isRestoring, reason = null) =>
+    set((state) =>
+      patchSlice(state, sceneId, (slice) => ({
+        ...slice,
+        isRestoring,
+        restoreReason: isRestoring ? reason : null,
+      })),
+    ),
   resetScene: (sceneId) =>
     set((state) => {
       const existing = state.scenes[sceneId]
       if (!existing) return state
+      const reset = createEmptySceneSlice(sceneId, existing.sceneName)
       return {
         scenes: {
           ...state.scenes,
-          [sceneId]: createEmptySceneSlice(sceneId, existing.sceneName),
+          [sceneId]: {
+            ...reset,
+            cacheTier: existing.cacheTier,
+            lastActivatedAt: existing.lastActivatedAt,
+            lastBackgroundAt: existing.lastBackgroundAt,
+          },
         },
       }
     }),
@@ -267,10 +350,10 @@ export const useChatStore = create<ChatStore>((set) => ({
       ),
     ),
   appendEvent: (sceneId, event) =>
-    set((state) => patchSlice(state, sceneId, (slice) => reduceAgentEvent(slice, event))),
+    set((state) => patchSlice(state, sceneId, (slice) => normalizeSceneSlice(reduceAgentEvent(slice, event)))),
   appendEvents: (sceneId, events) => {
     if (events.length === 0) return
-    set((state) => patchSlice(state, sceneId, (slice) => reduceAgentEvents(slice, events)))
+    set((state) => patchSlice(state, sceneId, (slice) => normalizeSceneSlice(reduceAgentEvents(slice, events))))
   },
   hydrateScene: (sceneId, events) =>
     set((state) => {
@@ -281,6 +364,9 @@ export const useChatStore = create<ChatStore>((set) => ({
       // 全部按空切片重置，再逐条 replay 历史事件。
       const reset: SceneSlice = {
         ...createEmptySceneSlice(sceneId, existing.sceneName),
+        cacheTier: existing.cacheTier,
+        lastActivatedAt: existing.lastActivatedAt,
+        lastBackgroundAt: existing.lastBackgroundAt,
         taskId: existing.taskId,
         agentInstance: existing.agentInstance,
         rootAgentInstanceId: existing.rootAgentInstanceId,
@@ -290,7 +376,7 @@ export const useChatStore = create<ChatStore>((set) => ({
         (slice, event) => reduceAgentEvent(slice, event),
         reset,
       )
-      return { scenes: { ...state.scenes, [sceneId]: replayed } }
+      return { scenes: { ...state.scenes, [sceneId]: normalizeSceneSlice(replayed) } }
     }),
   hydrateSceneFromBubbles: (sceneId, bubbles) =>
     set((state) => {
@@ -302,6 +388,12 @@ export const useChatStore = create<ChatStore>((set) => ({
       const pendingInteraction = restorePendingInteractionFromMessages(messages)
       const hydrated: SceneSlice = {
         ...existing,
+        lastHydratedAt: Date.now(),
+        isDirty: false,
+        isRestoring: false,
+        restoreReason: null,
+        messageCount: Math.max(existing.messageCount, messages.length),
+        retainedMessageCount: messages.length,
         taskId: existing.taskId,
         runStatus: pendingInteraction ? "paused" : existing.runStatus,
         agentInstance: existing.agentInstance,
@@ -312,13 +404,13 @@ export const useChatStore = create<ChatStore>((set) => ({
         queuedUserMessages: existing.queuedUserMessages,
         pendingInteraction,
       }
-      return { scenes: { ...state.scenes, [sceneId]: hydrated } }
+      return { scenes: { ...state.scenes, [sceneId]: normalizeSceneSlice(hydrated) } }
     }),
   hydrateTerminalSessions: (sceneId, sessions) =>
     set((state) =>
       patchSlice(state, sceneId, (slice) => ({
         ...slice,
-        terminalSessions: compactTerminalSessions(sessions),
+        terminalSessions: compactTerminalSessions(sessions, terminalLineLimitForTier(slice.cacheTier)),
       })),
     ),
   restoreQueuedUserMessages: (sceneId, pendingMessages, agentInstanceId) =>
@@ -349,6 +441,132 @@ function patchSlice(
   const existing = state.scenes[sceneId]
   if (!existing) return state
   return { scenes: { ...state.scenes, [sceneId]: updater(existing) } }
+}
+
+function applyCachePolicyToState(state: Pick<ChatStore, "scenes" | "activeSceneId">): Pick<ChatStore, "scenes" | "activeSceneId"> {
+  const now = Date.now()
+  const entries = Object.entries(state.scenes)
+  const warmSceneIds = new Set(
+    entries
+      .filter(([sceneId]) => sceneId !== state.activeSceneId)
+      .sort(([, left], [, right]) => right.lastActivatedAt - left.lastActivatedAt)
+      .filter(([, slice]) => now - slice.lastActivatedAt < COLD_AFTER_INACTIVE_MS)
+      .slice(0, WARM_SCENE_COUNT)
+      .map(([sceneId]) => sceneId),
+  )
+  const scenes = Object.fromEntries(
+    entries.map(([sceneId, slice]) => {
+      const cacheTier: SceneCacheTier = sceneId === state.activeSceneId
+        ? "hot"
+        : warmSceneIds.has(sceneId)
+          ? "warm"
+          : "cold"
+      return [
+        sceneId,
+        normalizeSceneSlice({
+          ...slice,
+          cacheTier,
+          lastBackgroundAt: cacheTier === "hot" ? null : slice.lastBackgroundAt ?? slice.lastActivatedAt,
+        }),
+      ]
+    }),
+  )
+  return { scenes, activeSceneId: state.activeSceneId }
+}
+
+function normalizeSceneSlice(slice: SceneSlice): SceneSlice {
+  const messages = trimMessagesForTier(slice.messages, slice.cacheTier, slice.pendingInteraction)
+  const timeline = trimTimelineForTier(slice.timeline, messages, slice.cacheTier)
+  const terminalSessions = compactTerminalSessions(slice.terminalSessions, terminalLineLimitForTier(slice.cacheTier))
+  const messageCount = Math.max(slice.messageCount, slice.messages.length, messages.length)
+  return {
+    ...slice,
+    messages,
+    timeline,
+    terminalSessions,
+    activities: trimByTier(slice.activities, activityLimitForTier(slice.cacheTier)),
+    rawEvents: trimTailByTier(slice.rawEvents, rawEventLimitForTier(slice.cacheTier)),
+    messageCount,
+    retainedMessageCount: messages.length,
+  }
+}
+
+function messageLimitForTier(tier: SceneCacheTier): number | null {
+  if (tier === "cold") return MAX_COLD_MESSAGES
+  if (tier === "warm") return MAX_WARM_MESSAGES
+  return null
+}
+
+function rawEventLimitForTier(tier: SceneCacheTier): number {
+  if (tier === "cold") return MAX_COLD_RAW_EVENTS
+  if (tier === "warm") return MAX_WARM_RAW_EVENTS
+  return MAX_HOT_RAW_EVENTS
+}
+
+function terminalLineLimitForTier(tier: SceneCacheTier): number {
+  if (tier === "cold") return MAX_COLD_TERMINAL_LINES
+  if (tier === "warm") return MAX_WARM_TERMINAL_LINES
+  return MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL
+}
+
+function timelineLimitForTier(tier: SceneCacheTier): number | null {
+  if (tier === "cold") return MAX_COLD_TIMELINE_ITEMS
+  if (tier === "warm") return MAX_WARM_TIMELINE_ITEMS
+  return null
+}
+
+function activityLimitForTier(tier: SceneCacheTier): number | null {
+  if (tier === "cold") return MAX_COLD_ACTIVITIES
+  if (tier === "warm") return MAX_WARM_ACTIVITIES
+  return null
+}
+
+function trimMessagesForTier(messages: ChatMessage[], tier: SceneCacheTier, pendingInteraction: PendingInteraction | null): ChatMessage[] {
+  const limit = messageLimitForTier(tier)
+  if (!limit || messages.length <= limit) return messages
+  const retained = messages.slice(-limit)
+  if (!pendingInteraction) return retained
+  if (retained.some((message) => message.id === pendingInteraction.eventId)) return retained
+  const pendingMessage = messages.find((message) => message.id === pendingInteraction.eventId)
+  return pendingMessage ? [pendingMessage, ...retained] : retained
+}
+
+function trimTimelineForTier(timeline: TimelineItem[], messages: ChatMessage[], tier: SceneCacheTier): TimelineItem[] {
+  const limit = timelineLimitForTier(tier)
+  if (!limit || timeline.length <= limit) return syncTimelineMessages(timeline, messages)
+  return syncTimelineMessages(timeline, messages).slice(-limit)
+}
+
+function syncTimelineMessages(timeline: TimelineItem[], messages: ChatMessage[]): TimelineItem[] {
+  const messageById = new Map(messages.map((message) => [message.id, message]))
+  const consumedMessageIds = new Set<string>()
+  const synced: TimelineItem[] = []
+  for (const item of timeline) {
+    if (item.kind !== "message") {
+      synced.push(item)
+      continue
+    }
+    const message = messageById.get(item.message.id)
+    if (message) {
+      synced.push({ id: message.id, kind: "message", message })
+      consumedMessageIds.add(message.id)
+    }
+  }
+  for (const message of messages) {
+    if (consumedMessageIds.has(message.id)) continue
+    synced.push({ id: message.id, kind: "message", message })
+  }
+  return synced
+}
+
+function trimByTier<T>(items: T[], limit: number | null): T[] {
+  if (!limit || items.length <= limit) return items
+  return items.slice(0, limit)
+}
+
+function trimTailByTier<T>(items: T[], limit: number): T[] {
+  if (items.length <= limit) return items
+  return items.slice(-limit)
 }
 
 /** 选中当前活动场景的切片，未选中时返回 null。 */
@@ -587,7 +805,7 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
       output: [],
       agentInstanceId: eventAgentInstanceId,
     }
-    return { ...baseState, terminalSessions: compactTerminalSessions([session, ...state.terminalSessions]) }
+    return { ...baseState, terminalSessions: compactTerminalSessions([session, ...state.terminalSessions], terminalLineLimitForTier(state.cacheTier)) }
   }
 
   if (event.type === "terminal.output.delta") {
@@ -604,6 +822,7 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
             ? { ...session, status: payload.exit_code === 0 ? "completed" : "failed", exitCode: payload.exit_code }
             : session,
         ),
+        terminalLineLimitForTier(state.cacheTier),
       ),
     }
   }
@@ -647,7 +866,7 @@ function reduceAgentEvents(state: SceneSlice, events: AgentEvent[]): SceneSlice 
 
   flushPendingTerminalOutputEvents()
   if (hasUncompactedTerminalOutput) {
-    return { ...current, terminalSessions: compactTerminalSessions(current.terminalSessions) }
+    return { ...current, terminalSessions: compactTerminalSessions(current.terminalSessions, terminalLineLimitForTier(current.cacheTier)) }
   }
   return current
 }
@@ -682,7 +901,7 @@ function reduceTerminalOutputDeltaEvents(state: SceneSlice, events: AgentEvent[]
   )
   return {
     ...baseState,
-    terminalSessions: compact ? compactTerminalSessions(terminalSessions) : terminalSessions,
+    terminalSessions: compact ? compactTerminalSessions(terminalSessions, terminalLineLimitForTier(state.cacheTier)) : terminalSessions,
   }
 }
 
@@ -733,7 +952,7 @@ function formatFrontendDebugElementDraft(payload: FrontendDebugElementSelectedPa
   return lines.join("\n")
 }
 
-function compactTerminalSessions(sessions: TerminalSession[]): TerminalSession[] {
+function compactTerminalSessions(sessions: TerminalSession[], maxVisibleLines: number = MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL): TerminalSession[] {
   const sessionsByTerminal = new Map<string, TerminalSession[]>()
 
   for (const session of sessions) {
@@ -746,7 +965,7 @@ function compactTerminalSessions(sessions: TerminalSession[]): TerminalSession[]
   const compactedBySessionId = new Map<string, TerminalSession>()
 
   for (const terminalSessions of sessionsByTerminal.values()) {
-    let remainingLines = MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL
+    let remainingLines = maxVisibleLines
 
     for (const session of terminalSessions) {
       if (remainingLines <= 0) break
@@ -825,10 +1044,13 @@ function trimOutputToLineLimit(output: TerminalOutputDeltaPayload[], maxLines: n
 }
 
 function appendMessage(state: SceneSlice, message: ChatMessage): SceneSlice {
+  const messages = [...state.messages, message]
   return {
     ...state,
-    messages: [...state.messages, message],
+    messages,
     timeline: [...state.timeline, { id: message.id, kind: "message", message }],
+    messageCount: Math.max(state.messageCount, messages.length),
+    retainedMessageCount: messages.length,
   }
 }
 

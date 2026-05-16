@@ -34,7 +34,7 @@ import { SceneSelector, type SceneFallbackLlm } from "@/features/chat/components
 import { TerminalPanel } from "@/features/chat/components/TerminalPanel"
 import { TokenMeter } from "@/features/chat/components/TokenMeter"
 import { WorkspaceTree, type WorkspaceTreeStatus } from "@/features/chat/components/WorkspaceTree"
-import { useChatStore, type SceneSlice } from "@/features/chat/model/chatStore"
+import { useChatStore, type SceneRestoreReason, type SceneSlice } from "@/features/chat/model/chatStore"
 import { useSceneUiStore } from "@/features/chat/model/sceneStore"
 import { useWorkspaceUiStore } from "@/features/chat/model/workspaceStore"
 import {
@@ -77,6 +77,7 @@ const HEARTBEAT_MIN_INTERVAL_MS = Math.min(10_000, SCENE_HEARTBEAT_INTERVAL_MS)
 const HEARTBEAT_STALE_TIMEOUT_MS = SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS * 1000
 const HEARTBEAT_STALE_WATCHDOG_INTERVAL_MS = 5000
 const COMMUNICATION_RECOVERY_RETRY_DELAY_MS = 10_000
+const SCENE_CACHE_POLICY_INTERVAL_MS = 30_000
 
 type SceneTabViewModel = {
   sceneId: string
@@ -301,6 +302,9 @@ export function ChatPage() {
   const openSceneInChatStore = useChatStore((state) => state.openScene)
   const closeSceneInChatStore = useChatStore((state) => state.closeScene)
   const setActiveScene = useChatStore((state) => state.setActiveScene)
+  const applySceneCachePolicy = useChatStore((state) => state.applySceneCachePolicy)
+  const markSceneDirty = useChatStore((state) => state.markSceneDirty)
+  const markSceneRestoring = useChatStore((state) => state.markSceneRestoring)
   const setAgentInstance = useChatStore((state) => state.setAgentInstance)
   const setStreamId = useChatStore((state) => state.setStreamId)
   const appendUserMessage = useChatStore((state) => state.appendUserMessage)
@@ -328,8 +332,16 @@ export function ChatPage() {
     Object.values(state.scenes).map((slice) => JSON.stringify([
       slice.sceneId,
       slice.sceneName,
-      slice.messages.length,
+      slice.messageCount || slice.messages.length,
       slice.runStatus,
+    ])),
+  ))
+  const sceneCacheStateKeys = useChatStore(useShallow((state) =>
+    Object.values(state.scenes).map((slice) => JSON.stringify([
+      slice.sceneId,
+      slice.cacheTier,
+      slice.isDirty,
+      slice.isRestoring,
     ])),
   ))
   const openedSceneTabs = useMemo<SceneTabViewModel[]>(
@@ -461,6 +473,7 @@ export function ChatPage() {
       sceneId: string
       workspacePath: string
       fallbackLlm: SceneFallbackLlm | null
+      restoreReason?: SceneRestoreReason
     }) => {
       const response = await attachScene(args.sceneId, {
         workspace_path: args.workspacePath,
@@ -498,15 +511,21 @@ export function ChatPage() {
     },
     onMutate: (args) => {
       const isReattach = isReattachingRef.current.has(args.sceneId)
+      const isRestoring = isReattach || Boolean(args.restoreReason)
+      if (args.restoreReason || isReattach) {
+        markSceneRestoring(args.sceneId, true, args.restoreReason ?? "heartbeat_expired")
+      }
       updateCommunicationHealthState(args.sceneId, (current) => ({
         ...current,
         sseStatus: "connecting",
-        restoreStatus: isReattach ? "reattaching" : "idle",
+        restoreStatus: isRestoring ? "reattaching" : "idle",
         errorMessage: undefined,
       }))
     },
     onSuccess: ({ sceneId, response, chatBubbles, latestSeq, terminalSessions }) => {
       clearCommunicationRecoveryRetry(sceneId)
+      markSceneDirty(sceneId, false)
+      markSceneRestoring(sceneId, false)
       const now = new Date().toISOString()
       updateCommunicationHealthState(sceneId, (current) => ({
         ...current,
@@ -532,6 +551,7 @@ export function ChatPage() {
     },
     onError: (error, variables) => {
       const errorMessage = error instanceof Error ? error.message : "前后端通信连接失败"
+      markSceneRestoring(variables.sceneId, false)
       updateCommunicationHealthState(variables.sceneId, (current) => ({
         ...current,
         sseStatus: "error",
@@ -642,7 +662,54 @@ export function ChatPage() {
       restoreStatus: "reattaching",
       errorMessage: undefined,
     }))
-    attachSceneMutation.mutate({ sceneId: activeSceneId, workspacePath: wsPath, fallbackLlm: null })
+    attachSceneMutation.mutate({ sceneId: activeSceneId, workspacePath: wsPath, fallbackLlm: null, restoreReason: "manual" })
+  }
+
+  const restoreSceneCommunication = (sceneId: string, reason: Exclude<SceneRestoreReason, null>) => {
+    if (isReattachingRef.current.has(sceneId)) return
+    const scene = useChatStore.getState().scenes[sceneId]
+    if (!scene?.agentInstance) return
+    const wsPath = sceneWorkspaceRef.current.get(sceneId) ?? currentWorkspacePath
+    if (!wsPath) return
+    isReattachingRef.current.add(sceneId)
+    clearCommunicationRecoveryRetry(sceneId)
+    closeEventClient(eventClientsRef, sceneId)
+    stopHeartbeat(sceneId)
+    markSceneRestoring(sceneId, true, reason)
+    updateCommunicationHealthState(sceneId, (current) => ({
+      ...current,
+      sseStatus: "connecting",
+      restoreStatus: "reattaching",
+      errorMessage: undefined,
+    }))
+    attachSceneMutation.mutate(
+      { sceneId, workspacePath: wsPath, fallbackLlm: null, restoreReason: reason },
+      { onSettled: () => isReattachingRef.current.delete(sceneId) },
+    )
+  }
+
+  const activateScene = (sceneId: string | null) => {
+    if (!sceneId) {
+      setActiveScene(null)
+      navigate("/chat")
+      return
+    }
+    const scene = useChatStore.getState().scenes[sceneId]
+    const shouldRestore = Boolean(
+      scene?.agentInstance &&
+      (
+        scene.cacheTier === "cold" ||
+        scene.isDirty ||
+        !eventClientsRef.current.has(sceneId) ||
+        !heartbeatIntervalsRef.current.has(sceneId)
+      ),
+    )
+    const restoreReason: Exclude<SceneRestoreReason, null> = scene?.cacheTier === "cold" ? "cold" : "manual"
+    setActiveScene(sceneId)
+    navigate("/chat")
+    if (shouldRestore) {
+      restoreSceneCommunication(sceneId, restoreReason)
+    }
   }
 
   const handleSceneSelected = async (scene: Scene, fallbackLlm: SceneFallbackLlm | null) => {
@@ -650,7 +717,7 @@ export function ChatPage() {
     const claimKey = `${currentWorkspacePath}::${scene.scene_id}`
     if (openedSceneIds.includes(scene.scene_id) || claimedSceneKeysRef.current.has(claimKey)) {
       setSceneOccupiedError(null)
-      setActiveScene(scene.scene_id)
+      activateScene(scene.scene_id)
       return
     }
     const occupied = isClaimedByOther(claimKey)
@@ -789,6 +856,7 @@ export function ChatPage() {
     const wsPath = sceneWorkspaceRef.current.get(sceneId) ?? currentWorkspacePath
     clearCommunicationRecoveryRetry(sceneId)
     closeEventClient(eventClientsRef, sceneId)
+    markSceneDirty(sceneId, true)
     if (!wsPath) {
       stopHeartbeat(sceneId)
       updateCommunicationHealthState(sceneId, (current) => ({
@@ -812,7 +880,7 @@ export function ChatPage() {
     }))
     console.info("[chat] heartbeat 404 → re-attach scene:", sceneId)
     attachSceneMutation.mutate(
-      { sceneId, workspacePath: wsPath, fallbackLlm: null },
+      { sceneId, workspacePath: wsPath, fallbackLlm: null, restoreReason: "heartbeat_expired" },
       {
         onError: (error) => {
           const errorMessage = error instanceof Error ? error.message : "前后端通信会话恢复失败"
@@ -1079,10 +1147,12 @@ export function ChatPage() {
         communicationSeqCursorRef.current.set(sceneId, Math.max(previousSeq, event.seq))
         if (lifecycleStateRef.current.isBackground) {
           dirtySceneIdsRef.current.add(sceneId)
+          markSceneDirty(sceneId, true)
         }
         enqueueAgentEvent(sceneId, event)
         persistChatBubbleFromEvent(sceneId, event)
         if (hasSeqGap) {
+          markSceneDirty(sceneId, true)
           requestChatBubbleResyncAfterPersistence(sceneId)
         }
       },
@@ -1352,6 +1422,41 @@ export function ChatPage() {
   }, [])
 
   useEffect(() => {
+    applySceneCachePolicy()
+    const intervalId = setInterval(() => applySceneCachePolicy(), SCENE_CACHE_POLICY_INTERVAL_MS)
+    return () => clearInterval(intervalId)
+  }, [applySceneCachePolicy])
+
+  useEffect(() => {
+    for (const key of sceneCacheStateKeys) {
+      const [sceneId, cacheTier] = JSON.parse(key) as [string, string, boolean, boolean]
+      if (cacheTier !== "cold" || sceneId === activeSceneId) continue
+      if (!eventClientsRef.current.has(sceneId) && !heartbeatIntervalsRef.current.has(sceneId)) continue
+      flushPendingEvents(sceneId)
+      closeEventClient(eventClientsRef, sceneId)
+      stopHeartbeat(sceneId)
+      clearCommunicationRecoveryRetry(sceneId)
+      updateCommunicationHealthState(sceneId, (current) => ({
+        ...current,
+        sseStatus: "idle",
+        heartbeatStatus: "idle",
+        errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
+      }))
+    }
+  }, [activeSceneId, sceneCacheStateKeys, updateCommunicationHealthState])
+
+  useEffect(() => {
+    if (!activeSceneId) return
+    const scene = useChatStore.getState().scenes[activeSceneId]
+    if (!scene?.agentInstance || scene.isRestoring) return
+    const healthState = communicationHealthStatesRef.current[activeSceneId]
+    if (healthState?.restoreStatus === "failed") return
+    const shouldRestore = scene.isDirty || !eventClientsRef.current.has(activeSceneId) || !heartbeatIntervalsRef.current.has(activeSceneId)
+    if (!shouldRestore) return
+    restoreSceneCommunication(activeSceneId, scene.cacheTier === "cold" ? "cold" : "manual")
+  }, [activeSceneId, sceneCacheStateKeys])
+
+  useEffect(() => {
     if (!lifecycleState.isVisible) return
     const dirtySceneIds = Array.from(dirtySceneIdsRef.current)
     dirtySceneIdsRef.current.clear()
@@ -1395,15 +1500,9 @@ export function ChatPage() {
       <SceneTabsBar
         openedScenes={openedSceneTabs}
         activeSceneId={activeSceneId}
-        onSelectTab={(sceneId) => {
-          setActiveScene(sceneId)
-          navigate("/chat")
-        }}
+        onSelectTab={activateScene}
         onCloseTab={handleCloseTab}
-        onNewScene={() => {
-          setActiveScene(null)
-          navigate("/chat")
-        }}
+        onNewScene={() => activateScene(null)}
       />,
       sceneTabsPortalElement,
     ) : null}
