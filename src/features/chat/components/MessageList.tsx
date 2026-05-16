@@ -139,9 +139,17 @@ function ChatBubble({
       console.warn("[chat] copy message failed:", error)
     })
   }
+  const bubbleContainerClassName = isUser
+    ? "flex max-w-[72%] min-w-0 flex-col items-end"
+    : "flex w-full min-w-0 flex-col items-stretch"
+  const bubbleClassName = `min-w-0 rounded-2xl border p-4 shadow-sm ${!isUser ? "w-full " : ""}${
+    isUser
+      ? "border-indigo-900 bg-gradient-to-br from-indigo-700 to-indigo-800 text-indigo-50"
+      : "border-stone-300/80 bg-white/70 text-stone-950"
+  }`
   return (
     <div className={`flex px-6 py-3 ${isUser ? "justify-end" : "justify-start"}`}>
-      <div className={`flex max-w-[72%] min-w-0 flex-col ${isUser ? "items-end" : "items-start"}`}>
+      <div className={bubbleContainerClassName}>
         <div className="mb-1.5 flex items-center gap-2 text-xs text-stone-500">
           {!isUser ? <span className="font-medium text-stone-800">Agent</span> : null}
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
@@ -157,13 +165,7 @@ function ChatBubble({
             <Copy size={13} />
           </button>
         </div>
-        <article
-          className={`min-w-0 rounded-2xl border p-4 shadow-sm ${
-            isUser
-              ? "border-indigo-900 bg-gradient-to-br from-indigo-700 to-indigo-800 text-indigo-50"
-              : "border-stone-300/80 bg-white/70 text-stone-950"
-          }`}
-        >
+        <article className={bubbleClassName}>
           <MarkdownContent text={message.content.text} format={message.content.text_format} inverted={isUser} />
           {options.length > 0 ? (
             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-stone-200/80 pt-3">
