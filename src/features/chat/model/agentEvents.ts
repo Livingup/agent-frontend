@@ -27,6 +27,7 @@ export const AGENT_COMMUNICATION_EVENT_TYPES = [
   "terminal.session.started",
   "terminal.output.delta",
   "terminal.session.completed",
+  "terminal.deleted",
   "frontend.debug.element.selected",
 ] as const
 
@@ -229,6 +230,11 @@ export type TerminalSessionCompletedPayload = {
   stdout_bytes: number
   stderr_bytes: number
   completed_at: string
+}
+
+export type TerminalDeletedPayload = {
+  terminal_id: string
+  status: string
 }
 
 export type FrontendDebugElementInfo = {

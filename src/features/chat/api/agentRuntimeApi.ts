@@ -327,6 +327,14 @@ export function readSceneTerminalOutput(
   )
 }
 
+export function deleteSceneTerminal(sceneId: string, terminalId: string, workspacePath: string) {
+  const search = new URLSearchParams({ workspace_path: workspacePath })
+  return requestJson<SceneTerminal>(
+    `/api/scene/${encodeURIComponent(sceneId)}/terminals/${encodeURIComponent(terminalId)}?${search.toString()}`,
+    { method: "DELETE" },
+  )
+}
+
 export function listSceneChatBubbles(
   sceneId: string,
   query: { limit?: number; before_sort_order?: number | null; agent_instance_id?: string | null } = {},

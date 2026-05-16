@@ -2,7 +2,8 @@ import { FitAddon } from "@xterm/addon-fit"
 import { Terminal as XtermTerminal } from "@xterm/xterm"
 import "@xterm/xterm/css/xterm.css"
 import clsx from "clsx"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { X } from "lucide-react"
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react"
 
 import type { TerminalSession } from "@/features/chat/model/chatTypes"
 import {
@@ -53,9 +54,16 @@ type XtermRuntime = {
  * - UI 按 terminal_id 提供多终端 tab，避免多个 Agent 终端输出混在一起。
  * - disableStdin=true，明确不提供用户直接输入命令能力，终端输入仍只能由 Agent 工具链触发。
  */
-export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
+export function TerminalPanel({
+  sessions,
+  onCloseTerminal,
+}: {
+  sessions: TerminalSession[]
+  onCloseTerminal?: (terminalId: string) => Promise<void> | void
+}) {
   const panes = useMemo(() => buildTerminalPanes(sessions), [sessions])
   const [activeTerminalId, setActiveTerminalId] = useState<string | null>(null)
+  const [closingTerminalIds, setClosingTerminalIds] = useState<Set<string>>(() => new Set())
   const activeTerminalIdRef = useRef<string | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const activeTerminalHostRef = useRef<HTMLDivElement | null>(null)
@@ -156,6 +164,23 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
     setActiveTerminalId(pane.terminalId)
   }, [])
 
+  const handleClosePane = useCallback(async (event: ReactMouseEvent, pane: TerminalPane) => {
+    event.stopPropagation()
+    if (!onCloseTerminal || closingTerminalIds.has(pane.terminalId)) return
+    setClosingTerminalIds((current) => new Set(current).add(pane.terminalId))
+    try {
+      await onCloseTerminal(pane.terminalId)
+    } catch (error) {
+      console.warn("[terminal] close terminal failed:", error)
+    } finally {
+      setClosingTerminalIds((current) => {
+        const next = new Set(current)
+        next.delete(pane.terminalId)
+        return next
+      })
+    }
+  }, [closingTerminalIds, onCloseTerminal])
+
   const handleClearActiveTerminal = useCallback(() => {
     if (!activePane) return
     const runtime = runtimeByTerminalIdRef.current.get(activePane.terminalId)
@@ -176,22 +201,42 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
             {panes.map((pane) => {
               const isActive = activePane?.terminalId === pane.terminalId
               const paneTitle = terminalPaneTitle(pane)
+              const isClosing = closingTerminalIds.has(pane.terminalId)
               return (
-                <button
+                <div
                   key={pane.terminalId}
-                  type="button"
-                  onClick={() => handleSelectPane(pane)}
                   className={clsx(
-                    "flex h-8 shrink-0 items-center gap-2 px-3 text-left font-mono text-[11px] transition",
+                    "group flex h-8 shrink-0 items-center font-mono text-[11px] transition",
                     isActive
                       ? "bg-white/[0.08] text-cyan-100 shadow-[inset_0_-2px_0_rgba(103,232,249,0.75)]"
-                      : "max-w-[96px] bg-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-200",
+                      : "max-w-[128px] bg-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-200",
                   )}
-                  title={`${paneTitle}\n${pane.latestSession.cwd}`}
                 >
-                  <span className={clsx("h-2 w-2 shrink-0 rounded-full", paneDotClassName(pane))} />
-                  <span className={isActive ? "whitespace-nowrap" : "truncate"}>{isActive ? paneTitle : shortTerminalPaneTitle(paneTitle)}</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPane(pane)}
+                    className="flex h-full min-w-0 items-center gap-2 px-3 text-left"
+                    title={`${paneTitle}\n${pane.latestSession.cwd}`}
+                  >
+                    <span className={clsx("h-2 w-2 shrink-0 rounded-full", paneDotClassName(pane))} />
+                    <span className={isActive ? "whitespace-nowrap" : "truncate"}>{isActive ? paneTitle : shortTerminalPaneTitle(paneTitle)}</span>
+                  </button>
+                  {onCloseTerminal ? (
+                    <button
+                      type="button"
+                      onClick={(event) => void handleClosePane(event, pane)}
+                      disabled={isClosing}
+                      className={clsx(
+                        "mr-1 inline-flex size-5 shrink-0 items-center justify-center rounded text-slate-500 transition hover:bg-white/[0.08] hover:text-slate-100 disabled:cursor-wait disabled:opacity-50",
+                        isActive ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+                      )}
+                      title="关闭终端并删除终端 ID"
+                      aria-label={`关闭终端 ${paneTitle}`}
+                    >
+                      <X size={12} />
+                    </button>
+                  ) : null}
+                </div>
               )
             })}
           </div>

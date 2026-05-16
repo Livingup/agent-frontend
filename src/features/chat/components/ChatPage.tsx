@@ -8,6 +8,7 @@ import {
   attachScene,
   createAgentCommunicationClient,
   createSceneChatBubble,
+  deleteSceneTerminal,
   listSceneChatBubbles,
   listSceneTerminals,
   patchSceneChatBubble,
@@ -2350,7 +2351,7 @@ export function ChatPage() {
           </div>
 
           <div className="flex min-h-0 min-w-0">
-            {activeSceneId ? <TerminalPanelContainer sceneId={activeSceneId} /> : null}
+            {activeSceneId ? <TerminalPanelContainer sceneId={activeSceneId} workspacePath={currentWorkspacePath} /> : null}
           </div>
         </>
       ) : null}
@@ -2593,9 +2594,15 @@ function TokenMeterContainer({ sceneId }: { sceneId: string }) {
   )
 }
 
-function TerminalPanelContainer({ sceneId }: { sceneId: string }) {
+function TerminalPanelContainer({ sceneId, workspacePath }: { sceneId: string; workspacePath: string | null }) {
   const terminalSessions = useChatStore((state) => state.scenes[sceneId]?.terminalSessions ?? EMPTY_TERMINAL_SESSIONS)
-  return <TerminalPanel sessions={terminalSessions} />
+  const removeTerminalSessions = useChatStore((state) => state.removeTerminalSessions)
+  const handleCloseTerminal = useCallback(async (terminalId: string) => {
+    if (!workspacePath) throw new Error("缺少 workspacePath，无法关闭终端。")
+    await deleteSceneTerminal(sceneId, terminalId, workspacePath)
+    removeTerminalSessions(sceneId, terminalId)
+  }, [removeTerminalSessions, sceneId, workspacePath])
+  return <TerminalPanel sessions={terminalSessions} onCloseTerminal={workspacePath ? handleCloseTerminal : undefined} />
 }
 
 function SceneTabsBar({

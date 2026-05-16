@@ -11,6 +11,7 @@ import type {
   LlmRequestCompletedPayload,
   LlmRequestFailedPayload,
   LlmRequestStartedPayload,
+  TerminalDeletedPayload,
   TerminalOutputDeltaPayload,
   TerminalSessionCompletedPayload,
   TerminalSessionStartedPayload,
@@ -125,6 +126,7 @@ export type ChatStore = {
   hydrateScene: (sceneId: string, events: AgentEvent[]) => void
   hydrateSceneFromBubbles: (sceneId: string, bubbles: ChatBubbleMessageDto[]) => void
   hydrateTerminalSessions: (sceneId: string, sessions: TerminalSession[]) => void
+  removeTerminalSessions: (sceneId: string, terminalId: string) => void
   restoreQueuedUserMessages: (sceneId: string, pendingMessages: PendingAgentUserMessage[], agentInstanceId?: string | null) => void
   clearAllScenes: () => void
 }
@@ -414,6 +416,8 @@ export const useChatStore = create<ChatStore>((set) => ({
         terminalSessions: compactTerminalSessions(sessions, terminalLineLimitForTier(slice.cacheTier)),
       })),
     ),
+  removeTerminalSessions: (sceneId, terminalId) =>
+    set((state) => patchSlice(state, sceneId, (slice) => removeTerminalSessionsById(slice, terminalId))),
   restoreQueuedUserMessages: (sceneId, pendingMessages, agentInstanceId) =>
     set((state) =>
       patchSlice(state, sceneId, (slice) => {
@@ -832,6 +836,11 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
     }
   }
 
+  if (event.type === "terminal.deleted") {
+    const payload = event.payload as TerminalDeletedPayload
+    return removeTerminalSessionsById(baseState, payload.terminal_id)
+  }
+
   if (event.type === "frontend.debug.element.selected") {
     const payload = event.payload as FrontendDebugElementSelectedPayload
     return {
@@ -908,6 +917,12 @@ function reduceTerminalOutputDeltaEvents(state: SceneSlice, events: AgentEvent[]
     ...baseState,
     terminalSessions: compact ? compactTerminalSessions(terminalSessions, terminalLineLimitForTier(state.cacheTier)) : terminalSessions,
   }
+}
+
+function removeTerminalSessionsById(state: SceneSlice, terminalId: string): SceneSlice {
+  const terminalSessions = state.terminalSessions.filter((session) => (session.terminalId ?? session.id) !== terminalId)
+  if (terminalSessions.length === state.terminalSessions.length) return state
+  return { ...state, terminalSessions }
 }
 
 function compactRawEvent(event: AgentEvent): AgentEvent {
