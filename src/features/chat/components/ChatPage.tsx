@@ -29,6 +29,8 @@ import type {
   AgentEvent,
   AskUserRequestedPayload,
   LifecycleFrontendMessagePayload,
+  LlmRequestCompletedPayload,
+  LlmRequestFailedPayload,
   ToolCallCompletedPayload,
   ToolCallFailedPayload,
   ToolCallProgressPayload,
@@ -154,12 +156,351 @@ function summarizeSceneRuntime(scene: SceneSlice | undefined) {
   }
 }
 
-function toolCallBubbleId(toolCallId: string): string {
-  return `tool-call-${toolCallId}`
-}
-
 function textValue(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null
+}
+
+function numberValue(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
+function recordValue(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+}
+
+type ExecutionProcessToolMetadata = {
+  tool_call_id: string
+  tool_name: string
+  title: string
+  status: "running" | "completed" | "failed"
+  started_at?: string
+  completed_at?: string
+  duration_ms?: number
+  error_message?: string | null
+  arguments_preview?: Record<string, unknown> | null
+  result_preview?: Record<string, unknown> | null
+  terminal_session_id?: string | null
+  source?: string | null
+  communication_message_id?: string
+  communication_seq?: number
+}
+
+type ExecutionProcessLlmMetadata = {
+  id: string
+  status: "completed" | "failed"
+  label: string
+  model_alias?: string
+  completed_at: string
+  duration_ms?: number
+  tool_use_count?: number
+  error_message?: string
+  token_usage?: unknown
+  context_window_max?: number
+  communication_message_id: string
+  communication_seq: number
+}
+
+type ExecutionProcessIterationMetadata = {
+  id: string
+  index: number
+  llm?: ExecutionProcessLlmMetadata
+  tools: ExecutionProcessToolMetadata[]
+}
+
+type ExecutionProcessMetadata = Record<string, unknown> & {
+  bubble_kind: "execution_process"
+  process_status: "streaming" | "completed" | "failed"
+  iterations: ExecutionProcessIterationMetadata[]
+}
+
+function isExecutionProcessEvent(event: AgentEvent): boolean {
+  return event.type === "llm.request.completed" ||
+    event.type === "llm.request.failed" ||
+    event.type === "tool.call.started" ||
+    event.type === "tool.call.progress" ||
+    event.type === "tool.call.completed" ||
+    event.type === "tool.call.failed"
+}
+
+function buildExecutionProcessBubbleBody(
+  sceneId: string,
+  event: AgentEvent,
+  agentInstanceId: string | null,
+  taskId: string | null,
+  conversationId: string | null,
+): CreateChatBubbleMessageRequest | null {
+  if (!isExecutionProcessEvent(event)) return null
+  const current = findOpenExecutionProcessMessage(sceneId, agentInstanceId)
+  const bubbleId = current?.id ?? `execution-process-${event.message_id}`
+  const metadata = reduceExecutionProcessMetadata(
+    normalizeExecutionProcessMetadata(current?.content.metadata),
+    event,
+  )
+  const status = executionProcessStatus(metadata)
+  metadata.process_status = status
+  metadata.communication_message_id = event.message_id
+  metadata.communication_seq = event.seq
+  metadata.updated_at = event.created_at
+  if (agentInstanceId) metadata.agent_instance_id = agentInstanceId
+  if (taskId) metadata.task_id = taskId
+  if (conversationId) metadata.conversation_id = conversationId
+  return {
+    bubble_id: bubbleId,
+    agent_instance_id: agentInstanceId,
+    task_id: taskId,
+    conversation_id: conversationId,
+    role: "assistant",
+    status,
+    text: executionProcessText(metadata),
+    text_format: "plain_text",
+    channel: "tool",
+    backend_message_id: event.message_id,
+    metadata,
+  }
+}
+
+function findOpenExecutionProcessMessage(sceneId: string, agentInstanceId: string | null) {
+  const messages = useChatStore.getState().scenes[sceneId]?.messages ?? []
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    const kind = message.content.metadata?.bubble_kind
+    if (kind === "execution_process") {
+      if (!agentInstanceId || !message.agentInstanceId || message.agentInstanceId === agentInstanceId) return message
+      continue
+    }
+    return null
+  }
+  return null
+}
+
+function normalizeExecutionProcessMetadata(metadata: unknown): ExecutionProcessMetadata {
+  const source = recordValue(metadata) ?? {}
+  const rawIterations = Array.isArray(source.iterations) ? source.iterations : []
+  const iterations = rawIterations.flatMap((item, index) => {
+    const iteration = recordValue(item)
+    if (!iteration) return []
+    const tools = Array.isArray(iteration.tools)
+      ? iteration.tools.flatMap((tool) => normalizeExecutionProcessTool(tool))
+      : []
+    const llm = normalizeExecutionProcessLlm(iteration.llm)
+    return [{
+      id: textValue(iteration.id) ?? `iteration-${index + 1}`,
+      index: numberValue(iteration.index) ?? index + 1,
+      ...(llm ? { llm } : {}),
+      tools,
+    }]
+  })
+  return {
+    ...source,
+    bubble_kind: "execution_process",
+    process_status: source.process_status === "failed" ? "failed" : source.process_status === "completed" ? "completed" : "streaming",
+    iterations,
+  }
+}
+
+function normalizeExecutionProcessLlm(value: unknown): ExecutionProcessLlmMetadata | undefined {
+  const llm = recordValue(value)
+  if (!llm) return undefined
+  const id = textValue(llm.id)
+  const completedAt = textValue(llm.completed_at)
+  const communicationMessageId = textValue(llm.communication_message_id)
+  const communicationSeq = numberValue(llm.communication_seq)
+  const status = llm.status === "failed" ? "failed" : "completed"
+  if (!id || !completedAt || !communicationMessageId || communicationSeq === undefined) return undefined
+  return {
+    id,
+    status,
+    label: textValue(llm.label) ?? (status === "failed" ? "LLM 请求失败" : "思考完成"),
+    model_alias: textValue(llm.model_alias) ?? undefined,
+    completed_at: completedAt,
+    duration_ms: numberValue(llm.duration_ms),
+    tool_use_count: numberValue(llm.tool_use_count),
+    error_message: textValue(llm.error_message) ?? undefined,
+    token_usage: llm.token_usage,
+    context_window_max: numberValue(llm.context_window_max),
+    communication_message_id: communicationMessageId,
+    communication_seq: communicationSeq,
+  }
+}
+
+function normalizeExecutionProcessTool(value: unknown): ExecutionProcessToolMetadata[] {
+  const tool = recordValue(value)
+  if (!tool) return []
+  const toolCallId = textValue(tool.tool_call_id)
+  const toolName = textValue(tool.tool_name)
+  if (!toolCallId || !toolName) return []
+  return [{
+    tool_call_id: toolCallId,
+    tool_name: toolName,
+    title: textValue(tool.title) ?? toolName,
+    status: tool.status === "failed" ? "failed" : tool.status === "completed" ? "completed" : "running",
+    started_at: textValue(tool.started_at) ?? undefined,
+    completed_at: textValue(tool.completed_at) ?? undefined,
+    duration_ms: numberValue(tool.duration_ms),
+    error_message: textValue(tool.error_message),
+    arguments_preview: recordValue(tool.arguments_preview) ?? null,
+    result_preview: recordValue(tool.result_preview) ?? null,
+    terminal_session_id: textValue(tool.terminal_session_id),
+    source: textValue(tool.source),
+    communication_message_id: textValue(tool.communication_message_id) ?? undefined,
+    communication_seq: numberValue(tool.communication_seq),
+  }]
+}
+
+function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadata, event: AgentEvent): ExecutionProcessMetadata {
+  if (event.type === "llm.request.completed") {
+    const payload = event.payload as LlmRequestCompletedPayload
+    return appendExecutionProcessLlm(metadata, {
+      id: `llm-${event.message_id}`,
+      status: "completed",
+      label: "思考完成",
+      model_alias: payload.model_alias,
+      completed_at: event.created_at,
+      duration_ms: payload.duration_ms,
+      tool_use_count: payload.tool_use_part_count,
+      token_usage: payload.token_usage,
+      context_window_max: payload.context_window_max,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
+  if (event.type === "llm.request.failed") {
+    const payload = event.payload as LlmRequestFailedPayload
+    return appendExecutionProcessLlm(metadata, {
+      id: `llm-${event.message_id}`,
+      status: "failed",
+      label: "LLM 请求失败",
+      model_alias: payload.model_alias,
+      completed_at: event.created_at,
+      error_message: payload.error_message,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
+  if (event.type === "tool.call.started") {
+    const payload = event.payload as ToolCallStartedPayload
+    return upsertExecutionProcessTool(metadata, {
+      tool_call_id: payload.tool_call_id,
+      tool_name: payload.tool_name,
+      title: payload.title ?? payload.tool_name,
+      status: "running",
+      started_at: event.created_at,
+      arguments_preview: payload.arguments_preview ?? null,
+      terminal_session_id: payload.terminal_session_id ?? null,
+      source: payload.source ?? payload.tool_source ?? null,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
+  if (event.type === "tool.call.progress") {
+    const payload = event.payload as ToolCallProgressPayload
+    return upsertExecutionProcessTool(metadata, {
+      tool_call_id: payload.tool_call_id,
+      tool_name: payload.tool_call_id,
+      title: payload.message || payload.tool_call_id,
+      status: "running",
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
+  if (event.type === "tool.call.completed") {
+    const payload = event.payload as ToolCallCompletedPayload
+    return upsertExecutionProcessTool(metadata, {
+      tool_call_id: payload.tool_call_id,
+      tool_name: payload.tool_name,
+      title: payload.tool_name,
+      status: payload.success ? "completed" : "failed",
+      completed_at: event.created_at,
+      duration_ms: payload.duration_ms,
+      result_preview: payload.result_preview ?? null,
+      error_message: payload.error_message ?? null,
+      source: payload.source ?? payload.tool_source ?? null,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
+  if (event.type === "tool.call.failed") {
+    const payload = event.payload as ToolCallFailedPayload
+    return upsertExecutionProcessTool(metadata, {
+      tool_call_id: payload.tool_call_id,
+      tool_name: payload.tool_name,
+      title: payload.tool_name,
+      status: "failed",
+      completed_at: event.created_at,
+      duration_ms: payload.duration_ms,
+      error_message: payload.error_message,
+      source: payload.source ?? payload.tool_source ?? null,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
+  return metadata
+}
+
+function appendExecutionProcessLlm(metadata: ExecutionProcessMetadata, llm: ExecutionProcessLlmMetadata): ExecutionProcessMetadata {
+  let updated = false
+  const iterations = metadata.iterations.map((iteration) => {
+    if (iteration.llm?.communication_message_id !== llm.communication_message_id) return iteration
+    updated = true
+    return { ...iteration, llm }
+  })
+  if (updated) return { ...metadata, iterations }
+  const iteration: ExecutionProcessIterationMetadata = {
+    id: `iteration-${llm.communication_message_id}`,
+    index: iterations.length + 1,
+    llm,
+    tools: [],
+  }
+  iterations.push(iteration)
+  return { ...metadata, iterations }
+}
+
+function upsertExecutionProcessTool(metadata: ExecutionProcessMetadata, patch: ExecutionProcessToolMetadata): ExecutionProcessMetadata {
+  let updated = false
+  const iterations = metadata.iterations.map((iteration) => {
+    const toolIndex = iteration.tools.findIndex((tool) => tool.tool_call_id === patch.tool_call_id)
+    if (toolIndex < 0) return iteration
+    const tools = [...iteration.tools]
+    const current = tools[toolIndex]
+    tools[toolIndex] = {
+      ...current,
+      ...patch,
+      tool_name: patch.tool_name === patch.tool_call_id ? current.tool_name : patch.tool_name,
+      title: patch.title === patch.tool_call_id ? current.title : patch.title,
+      started_at: patch.started_at ?? current.started_at,
+      arguments_preview: patch.arguments_preview ?? current.arguments_preview,
+      terminal_session_id: patch.terminal_session_id ?? current.terminal_session_id,
+      source: patch.source ?? current.source,
+    }
+    updated = true
+    return { ...iteration, tools }
+  })
+  if (updated) return { ...metadata, iterations }
+  const targetIterations = iterations.length > 0
+    ? iterations
+    : [{ id: `iteration-${patch.tool_call_id}`, index: 1, tools: [] }]
+  const lastIndex = targetIterations.length - 1
+  targetIterations[lastIndex] = {
+    ...targetIterations[lastIndex],
+    tools: [...targetIterations[lastIndex].tools, patch],
+  }
+  return { ...metadata, iterations: targetIterations }
+}
+
+function executionProcessStatus(metadata: ExecutionProcessMetadata): "streaming" | "completed" | "failed" {
+  const tools = metadata.iterations.flatMap((iteration) => iteration.tools)
+  if (tools.some((tool) => tool.status === "running")) return "streaming"
+  const llms = metadata.iterations.flatMap((iteration) => iteration.llm ? [iteration.llm] : [])
+  if (llms.length > 0 && llms.every((llm) => llm.status === "failed")) return "failed"
+  return "completed"
+}
+
+function executionProcessText(metadata: ExecutionProcessMetadata): string {
+  const iterationCount = metadata.iterations.length
+  const toolCount = metadata.iterations.reduce((sum, iteration) => sum + iteration.tools.length, 0)
+  if (iterationCount > 0 && toolCount > 0) return `Agent 执行过程：${iterationCount} 轮思考，${toolCount} 个工具调用`
+  if (iterationCount > 0) return `Agent 执行过程：${iterationCount} 轮思考`
+  return "Agent 执行过程"
 }
 
 function localChatBubbleFromRequest(sceneId: string, body: CreateChatBubbleMessageRequest, createdAt: string): ChatBubbleMessageDto {
@@ -1345,6 +1686,7 @@ export function ChatPage() {
     if (event.type === "user.message.accepted") {
       const payload = event.payload as UserMessageAcceptedPayload
       label = "accepted user bubble"
+      hydrateLocalBubble = true
       body = {
         bubble_id: event.message_id,
         agent_instance_id: agentInstanceId,
@@ -1365,6 +1707,7 @@ export function ChatPage() {
     if (event.type === "agent.lifecycle.message") {
       const payload = event.payload as LifecycleFrontendMessagePayload
       label = "lifecycle bubble"
+      hydrateLocalBubble = true
       body = {
         bubble_id: event.message_id,
         agent_instance_id: agentInstanceId,
@@ -1389,6 +1732,7 @@ export function ChatPage() {
     if (event.type === "agent.interaction.requested") {
       const payload = event.payload as AskUserRequestedPayload
       label = "interaction bubble"
+      hydrateLocalBubble = true
       body = {
         bubble_id: event.message_id,
         agent_instance_id: agentInstanceId,
@@ -1410,150 +1754,10 @@ export function ChatPage() {
       }
     }
 
-    if (event.type === "tool.call.started") {
-      const payload = event.payload as ToolCallStartedPayload
-      const title = payload.title ?? payload.tool_name
-      label = "tool call bubble"
+    if (isExecutionProcessEvent(event)) {
+      label = "execution process bubble"
       hydrateLocalBubble = true
-      body = {
-        bubble_id: toolCallBubbleId(payload.tool_call_id),
-        agent_instance_id: agentInstanceId,
-        task_id: taskId,
-        conversation_id: conversationId,
-        role: "assistant",
-        status: "streaming",
-        text: title,
-        text_format: "plain_text",
-        channel: "tool",
-        backend_message_id: event.message_id,
-        metadata: {
-          communication_message_id: event.message_id,
-          communication_seq: event.seq,
-          bubble_kind: "tool_call",
-          tool_call_id: payload.tool_call_id,
-          tool_name: payload.tool_name,
-          title,
-          tool_status: "running",
-          started_at: event.created_at,
-          arguments_preview: payload.arguments_preview ?? null,
-          terminal_session_id: payload.terminal_session_id ?? null,
-          source: payload.source ?? payload.tool_source ?? null,
-        },
-      }
-    }
-
-    if (event.type === "tool.call.progress") {
-      const payload = event.payload as ToolCallProgressPayload
-      const existingMetadata = useChatStore.getState().scenes[sceneId]?.messages
-        .find((message) => message.id === toolCallBubbleId(payload.tool_call_id))
-        ?.content.metadata ?? {}
-      const title = payload.message ||
-        textValue(existingMetadata.title) ||
-        textValue(existingMetadata.tool_name) ||
-        payload.tool_call_id
-      label = "tool call bubble"
-      hydrateLocalBubble = true
-      body = {
-        bubble_id: toolCallBubbleId(payload.tool_call_id),
-        agent_instance_id: agentInstanceId,
-        task_id: taskId,
-        conversation_id: conversationId,
-        role: "assistant",
-        status: "streaming",
-        text: title,
-        text_format: payload.text_format ?? "plain_text",
-        channel: "tool",
-        backend_message_id: event.message_id,
-        metadata: {
-          ...existingMetadata,
-          communication_message_id: event.message_id,
-          communication_seq: event.seq,
-          bubble_kind: "tool_call",
-          tool_call_id: payload.tool_call_id,
-          title,
-          message: payload.message,
-          progress: payload.progress ?? null,
-          tool_status: "running",
-          updated_at: event.created_at,
-        },
-      }
-    }
-
-    if (event.type === "tool.call.completed") {
-      const payload = event.payload as ToolCallCompletedPayload
-      const existingMetadata = useChatStore.getState().scenes[sceneId]?.messages
-        .find((message) => message.id === toolCallBubbleId(payload.tool_call_id))
-        ?.content.metadata ?? {}
-      const title = textValue(existingMetadata.title) ?? payload.tool_name
-      label = "tool call bubble"
-      hydrateLocalBubble = true
-      body = {
-        bubble_id: toolCallBubbleId(payload.tool_call_id),
-        agent_instance_id: agentInstanceId,
-        task_id: taskId,
-        conversation_id: conversationId,
-        role: "assistant",
-        status: payload.success ? "completed" : "failed",
-        text: payload.success ? title : payload.error_message ?? title,
-        text_format: "plain_text",
-        channel: "tool",
-        backend_message_id: event.message_id,
-        metadata: {
-          ...existingMetadata,
-          communication_message_id: event.message_id,
-          communication_seq: event.seq,
-          bubble_kind: "tool_call",
-          tool_call_id: payload.tool_call_id,
-          tool_name: payload.tool_name,
-          title,
-          tool_status: payload.success ? "completed" : "failed",
-          success: payload.success,
-          execution_status: payload.execution_status,
-          loop_decision: payload.loop_decision,
-          duration_ms: payload.duration_ms ?? null,
-          result_preview: payload.result_preview ?? null,
-          error_message: payload.error_message ?? null,
-          completed_at: event.created_at,
-          source: payload.source ?? payload.tool_source ?? null,
-        },
-      }
-    }
-
-    if (event.type === "tool.call.failed") {
-      const payload = event.payload as ToolCallFailedPayload
-      const existingMetadata = useChatStore.getState().scenes[sceneId]?.messages
-        .find((message) => message.id === toolCallBubbleId(payload.tool_call_id))
-        ?.content.metadata ?? {}
-      const title = textValue(existingMetadata.title) ?? payload.tool_name
-      label = "tool call bubble"
-      hydrateLocalBubble = true
-      body = {
-        bubble_id: toolCallBubbleId(payload.tool_call_id),
-        agent_instance_id: agentInstanceId,
-        task_id: taskId,
-        conversation_id: conversationId,
-        role: "assistant",
-        status: "failed",
-        text: payload.error_message || title,
-        text_format: "plain_text",
-        channel: "tool",
-        backend_message_id: event.message_id,
-        metadata: {
-          ...existingMetadata,
-          communication_message_id: event.message_id,
-          communication_seq: event.seq,
-          bubble_kind: "tool_call",
-          tool_call_id: payload.tool_call_id,
-          tool_name: payload.tool_name,
-          title,
-          tool_status: "failed",
-          error_type: payload.error_type,
-          error_message: payload.error_message,
-          duration_ms: payload.duration_ms ?? null,
-          completed_at: event.created_at,
-          source: payload.source ?? payload.tool_source ?? null,
-        },
-      }
+      body = buildExecutionProcessBubbleBody(sceneId, event, agentInstanceId, taskId, conversationId)
     }
 
     if (!label || !body) return

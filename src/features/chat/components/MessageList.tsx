@@ -29,11 +29,12 @@ export const MessageList = memo(function MessageList({
       pendingInteraction: slice?.pendingInteraction ?? null,
     }
   }))
+  const displayTimeline = useMemo(() => compactExecutionProcessTimeline(timeline), [timeline])
   const virtuosoRef = useRef<VirtuosoHandle>(null)
   const [isAtBottom, setIsAtBottom] = useState(true)
   const userMessageAnchors = useMemo(() => {
-    const maxIndex = Math.max(1, timeline.length - 1)
-    return timeline.flatMap((item, index) => {
+    const maxIndex = Math.max(1, displayTimeline.length - 1)
+    return displayTimeline.flatMap((item, index) => {
       if (item.kind !== "message" || item.message.role !== "user") return []
       const sentAt = new Date(item.message.createdAt).toLocaleTimeString()
       const textPreview = item.message.content.text.trim().replace(/\s+/g, " ").slice(0, 80)
@@ -44,20 +45,20 @@ export const MessageList = memo(function MessageList({
         title: textPreview ? `跳转到 ${sentAt} 发送的消息：${textPreview}` : `跳转到 ${sentAt} 发送的消息`,
       }]
     })
-  }, [timeline])
+  }, [displayTimeline])
   const scrollToIndex = (index: number, align: "center" | "end" = "center") => {
     virtuosoRef.current?.scrollToIndex({ index, align, behavior: "smooth" })
   }
   const scrollToBottom = () => {
-    if (timeline.length === 0) return
-    scrollToIndex(timeline.length - 1, "end")
+    if (displayTimeline.length === 0) return
+    scrollToIndex(displayTimeline.length - 1, "end")
   }
 
   return (
     <div className="relative min-h-0 flex-1 overflow-hidden">
       <Virtuoso
         ref={virtuosoRef}
-        data={timeline}
+        data={displayTimeline}
         followOutput="smooth"
         atBottomThreshold={BOTTOM_VISIBILITY_THRESHOLD_PX}
         atBottomStateChange={setIsAtBottom}
@@ -98,7 +99,7 @@ export const MessageList = memo(function MessageList({
           ))}
         </div>
       ) : null}
-      {!isAtBottom && timeline.length > 0 ? (
+      {!isAtBottom && displayTimeline.length > 0 ? (
         <button
           type="button"
           onClick={scrollToBottom}
@@ -113,6 +114,23 @@ export const MessageList = memo(function MessageList({
     </div>
   )
 })
+
+function compactExecutionProcessTimeline(timeline: TimelineItem[]): TimelineItem[] {
+  return timeline.filter((item, index) => {
+    if (item.kind !== "execution_block") return true
+    return !hasFollowingExecutionProcessMessageBeforeSeparator(timeline, index)
+  })
+}
+
+function hasFollowingExecutionProcessMessageBeforeSeparator(timeline: TimelineItem[], index: number): boolean {
+  for (let nextIndex = index + 1; nextIndex < timeline.length; nextIndex += 1) {
+    const nextItem = timeline[nextIndex]
+    if (nextItem.kind !== "message") continue
+    if (isExecutionProcessMessage(nextItem.message)) return true
+    return false
+  }
+  return false
+}
 
 function QueuedUserMessagePanel({ messages }: { messages: QueuedUserMessage[] }) {
   if (messages.length === 0) return null
@@ -163,6 +181,9 @@ function TimelineItemView({
   if (item.kind === "execution_block") {
     return <ExecutionBlockView block={item.block} />
   }
+  if (isExecutionProcessMessage(item.message)) {
+    return <ExecutionProcessBubble message={item.message} />
+  }
   if (item.message.content.metadata?.bubble_kind === "tool_call") {
     return <ToolCallBubble message={item.message} />
   }
@@ -173,6 +194,93 @@ function TimelineItemView({
       onSubmitUserMessage={onSubmitUserMessage}
       submitDisabled={submitDisabled}
     />
+  )
+}
+
+type ExecutionProcessLlmView = {
+  id: string
+  status: "completed" | "failed"
+  label: string
+  modelAlias?: string
+  durationMs?: number
+  errorMessage?: string
+}
+
+type ExecutionProcessToolView = {
+  toolCallId: string
+  toolName: string
+  title: string
+  status: "running" | "completed" | "failed"
+  durationMs?: number
+  errorMessage?: string
+}
+
+type ExecutionProcessIterationView = {
+  id: string
+  index: number
+  llm?: ExecutionProcessLlmView
+  tools: ExecutionProcessToolView[]
+}
+
+function isExecutionProcessMessage(message: ChatMessage): boolean {
+  return message.content.metadata?.bubble_kind === "execution_process"
+}
+
+function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
+  const iterations = parseExecutionProcessIterations(message.content.metadata ?? {})
+  return (
+    <div className="flex justify-start px-6 py-3">
+      <div className="flex w-full min-w-0 flex-col items-stretch">
+        <div className="mb-1.5 flex items-center gap-2 text-xs text-stone-500">
+          <span className="font-medium text-stone-800">Agent</span>
+          <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
+        </div>
+        <article className="min-w-0 rounded-2xl border border-stone-300/80 bg-white/70 p-4 text-stone-950 shadow-sm">
+          <div className="space-y-3">
+            {iterations.length > 0 ? iterations.map((iteration) => (
+              <section key={iteration.id} className="space-y-2">
+                {iteration.llm ? (
+                  <div className="flex min-w-0 items-center gap-2 text-sm font-medium text-stone-800">
+                    {iteration.llm.status === "completed" ? <CheckCircle2 size={14} className="shrink-0 text-emerald-600" /> : null}
+                    {iteration.llm.status === "failed" ? <XCircle size={14} className="shrink-0 text-red-600" /> : null}
+                    {iteration.llm.modelAlias ? (
+                      <>
+                        <span className="shrink-0 truncate text-[11px] font-normal text-stone-400">{iteration.llm.modelAlias}</span>
+                        <span className="text-xs font-normal text-stone-400">·</span>
+                      </>
+                    ) : null}
+                    <span>{iteration.llm.label}</span>
+                    {iteration.llm.durationMs !== undefined ? <span className="text-xs font-normal text-stone-500">{formatThinkingDuration(iteration.llm.durationMs)}</span> : null}
+                  </div>
+                ) : null}
+                {iteration.llm?.errorMessage ? <div className="text-xs text-red-600">{iteration.llm.errorMessage}</div> : null}
+                {iteration.tools.length > 0 ? (
+                  <div className="space-y-1 pl-6">
+                    {iteration.tools.map((tool) => (
+                      <div key={tool.toolCallId} className="flex min-w-0 items-center justify-between gap-3 rounded-lg bg-stone-50/80 px-3 py-2 text-sm">
+                        <div className="flex min-w-0 items-center gap-2">
+                          {tool.status === "running" ? <Circle size={10} className="shrink-0 text-amber-500" /> : null}
+                          {tool.status === "completed" ? <Check size={12} className="shrink-0 text-stone-400" /> : null}
+                          {tool.status === "failed" ? <X size={12} className="shrink-0 text-red-500" /> : null}
+                          <div className="min-w-0">
+                            <div className="truncate font-mono text-[13px] text-stone-900">{tool.toolName}</div>
+                            {tool.title !== tool.toolName ? <div className="truncate text-xs text-stone-500">{tool.title}</div> : null}
+                            {tool.errorMessage ? <div className="truncate text-xs text-red-600">{tool.errorMessage}</div> : null}
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-xs text-stone-500">{toolDurationLabel(tool)}</div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </section>
+            )) : (
+              <div className="text-sm text-stone-600">{message.content.text}</div>
+            )}
+          </div>
+        </article>
+      </div>
+    </div>
   )
 }
 
@@ -347,6 +455,68 @@ function textMetadata(value: unknown): string | null {
 
 function numberMetadata(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
+function recordMetadata(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null
+}
+
+function parseExecutionProcessIterations(metadata: Record<string, unknown>): ExecutionProcessIterationView[] {
+  const rawIterations = Array.isArray(metadata.iterations) ? metadata.iterations : []
+  return rawIterations.flatMap((rawIteration, index) => {
+    const iteration = recordMetadata(rawIteration)
+    if (!iteration) return []
+    const llm = parseExecutionProcessLlm(iteration.llm)
+    const tools = Array.isArray(iteration.tools)
+      ? iteration.tools.flatMap((tool) => parseExecutionProcessTool(tool))
+      : []
+    if (!llm && tools.length === 0) return []
+    return [{
+      id: textMetadata(iteration.id) ?? `iteration-${index + 1}`,
+      index: numberMetadata(iteration.index) ?? index + 1,
+      ...(llm ? { llm } : {}),
+      tools,
+    }]
+  })
+}
+
+function parseExecutionProcessLlm(value: unknown): ExecutionProcessLlmView | undefined {
+  const llm = recordMetadata(value)
+  if (!llm) return undefined
+  const id = textMetadata(llm.id) ?? textMetadata(llm.communication_message_id)
+  if (!id) return undefined
+  const status = llm.status === "failed" ? "failed" : "completed"
+  return {
+    id,
+    status,
+    label: textMetadata(llm.label) ?? (status === "failed" ? "LLM 请求失败" : "思考完成"),
+    modelAlias: textMetadata(llm.model_alias) ?? undefined,
+    durationMs: numberMetadata(llm.duration_ms),
+    errorMessage: textMetadata(llm.error_message) ?? undefined,
+  }
+}
+
+function parseExecutionProcessTool(value: unknown): ExecutionProcessToolView[] {
+  const tool = recordMetadata(value)
+  if (!tool) return []
+  const toolCallId = textMetadata(tool.tool_call_id)
+  const toolName = textMetadata(tool.tool_name)
+  if (!toolCallId || !toolName) return []
+  const status = tool.status === "failed" ? "failed" : tool.status === "completed" ? "completed" : "running"
+  return [{
+    toolCallId,
+    toolName,
+    title: textMetadata(tool.title) ?? toolName,
+    status,
+    durationMs: numberMetadata(tool.duration_ms),
+    errorMessage: textMetadata(tool.error_message) ?? undefined,
+  }]
+}
+
+function toolDurationLabel(tool: ExecutionProcessToolView): string {
+  if (tool.status === "running") return "运行中"
+  if (tool.status === "failed") return "失败"
+  return tool.durationMs !== undefined ? formatDuration(tool.durationMs) : "完成"
 }
 
 function ExecutionBlockView({ block }: { block: ExecutionBlock }) {
