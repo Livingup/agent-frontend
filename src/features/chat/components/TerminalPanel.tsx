@@ -40,6 +40,7 @@ const TERMINAL_RIGHT_GUTTER_PX = 6
 type XtermRuntime = {
   terminal: XtermTerminal
   fitAddon: FitAddon
+  isDisposed: boolean
   /** 已写入 xterm 的回放片段 ID，避免 terminal.output.delta 到达时重复写入历史。 */
   writtenChunkIds: Set<string>
 }
@@ -98,7 +99,7 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
     const runtimeMap = runtimeByTerminalIdRef.current
     for (const terminalId of Array.from(runtimeMap.keys())) {
       if (paneIds.has(terminalId)) continue
-      runtimeMap.get(terminalId)?.terminal.dispose()
+      disposeXtermRuntime(runtimeMap.get(terminalId) ?? null)
       runtimeMap.delete(terminalId)
     }
   }, [panes])
@@ -114,12 +115,21 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
       runtime.terminal.open(host)
     }
     runtime.terminal.element?.style.setProperty("padding-right", `${TERMINAL_RIGHT_GUTTER_PX}px`)
-    requestAnimationFrame(() => fitAndScrollToBottom(runtime))
+    const animationFrame = requestAnimationFrame(() => {
+      if (runtimeByTerminalIdRef.current.get(activePane.terminalId) !== runtime) return
+      fitAndScrollToBottom(runtime)
+    })
+    return () => cancelAnimationFrame(animationFrame)
   }, [activePane?.terminalId])
 
   useEffect(() => {
     if (!activeRuntime) return
-    requestAnimationFrame(() => fitAndScrollToBottom(activeRuntime))
+    const terminalId = activePane?.terminalId
+    const animationFrame = requestAnimationFrame(() => {
+      if (!terminalId || runtimeByTerminalIdRef.current.get(terminalId) !== activeRuntime) return
+      fitAndScrollToBottom(activeRuntime)
+    })
+    return () => cancelAnimationFrame(animationFrame)
   }, [activeRuntime, sessions])
 
   useEffect(() => {
@@ -136,7 +146,7 @@ export function TerminalPanel({ sessions }: { sessions: TerminalSession[] }) {
   useEffect(() => {
     return () => {
       for (const runtime of runtimeByTerminalIdRef.current.values()) {
-        runtime.terminal.dispose()
+        disposeXtermRuntime(runtime)
       }
       runtimeByTerminalIdRef.current.clear()
     }
@@ -227,24 +237,45 @@ function ensureXtermRuntime(terminalId: string, runtimeByTerminalId: Map<string,
   const fitAddon = new FitAddon()
   terminal.loadAddon(fitAddon)
 
-  const runtime: XtermRuntime = { terminal, fitAddon, writtenChunkIds: new Set() }
+  const runtime: XtermRuntime = { terminal, fitAddon, isDisposed: false, writtenChunkIds: new Set() }
   runtimeByTerminalId.set(terminalId, runtime)
   return runtime
 }
 
 function fitAndScrollToBottom(runtime: XtermRuntime) {
+  if (!isXtermRuntimeConnected(runtime)) return
   try {
     runtime.fitAddon.fit()
   } catch {
     // xterm 在 DOM 尚未完成布局时 fit 可能失败；下一次 resize / session 更新会再次触发 fit。
   }
-  runtime.terminal.scrollToBottom()
+  scrollTerminalToBottom(runtime.terminal)
+}
+
+function isXtermRuntimeConnected(runtime: XtermRuntime): boolean {
+  const element = runtime.terminal.element
+  if (runtime.isDisposed || !element || !element.isConnected || !element.parentElement) return false
+  const parentBounds = element.parentElement.getBoundingClientRect()
+  return parentBounds.width > 0 && parentBounds.height > 0
+}
+
+function scrollTerminalToBottom(terminal: XtermTerminal) {
+  try {
+    terminal.scrollToBottom()
+  } catch {
+  }
+}
+
+function disposeXtermRuntime(runtime: XtermRuntime | null) {
+  if (!runtime || runtime.isDisposed) return
+  runtime.isDisposed = true
+  runtime.terminal.dispose()
 }
 
 function clearTerminal(runtime: XtermRuntime) {
   runtime.terminal.clearSelection()
   runtime.terminal.clear()
-  runtime.terminal.scrollToBottom()
+  scrollTerminalToBottom(runtime.terminal)
 }
 
 function paneDotClassName(pane: TerminalPane): string {
@@ -282,7 +313,7 @@ function installTerminalKeyHandlers(terminal: XtermTerminal) {
       event.stopPropagation()
       terminal.clearSelection()
       terminal.clear()
-      terminal.scrollToBottom()
+      scrollTerminalToBottom(terminal)
       return false
     }
     return true
