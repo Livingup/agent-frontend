@@ -2484,21 +2484,21 @@ function SseStatusIcon({ view }: { view: StatusViewModel | null }) {
   const colorClass = sseIconColorForTone(view.tone)
   return (
     <span
-      className={`pointer-events-auto absolute left-3 top-3 z-10 inline-flex items-center justify-center rounded-full border border-stone-300/70 bg-white/85 p-1 shadow-sm backdrop-blur-sm ${colorClass}`}
+      className={`pointer-events-auto absolute left-3 top-3 z-10 inline-flex items-center justify-center rounded-full p-1 transition-colors hover:bg-white/70 hover:shadow-sm hover:backdrop-blur-sm ${colorClass}`}
       title={`SSE 链接状态：${view.detail}`}
       aria-label={`SSE 链接状态：${view.label}`}
     >
-      <Icon className={`size-3.5 ${view.isBusy ? "animate-pulse" : ""}`} aria-hidden="true" />
+      <Icon className={`size-4 ${view.isBusy ? "animate-pulse" : ""}`} aria-hidden="true" />
     </span>
   )
 }
 
 function sseIconColorForTone(tone: StatusTone): string {
   if (tone === "ok") return "text-emerald-600"
-  if (tone === "pending") return "text-sky-600"
+  if (tone === "pending") return "text-amber-500"
   if (tone === "warning") return "text-amber-600"
   if (tone === "danger") return "text-red-600"
-  return "text-stone-500"
+  return "text-stone-400"
 }
 
 function StatusBanner({
