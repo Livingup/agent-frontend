@@ -1847,7 +1847,7 @@ function SceneTabsBar({
             className={[
               "group inline-flex h-7 items-center gap-1.5 rounded-md px-2 transition",
               isActive
-                ? "bg-white/12 text-white"
+                ? "bg-white/[0.08] text-cyan-100 shadow-[inset_0_-2px_0_rgba(103,232,249,0.75)]"
                 : "text-slate-400 hover:bg-white/8 hover:text-white",
             ].join(" ")}
           >
