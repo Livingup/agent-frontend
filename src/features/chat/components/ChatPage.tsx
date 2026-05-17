@@ -681,83 +681,77 @@ const IDLE_COMMUNICATION_HEALTH_STATE: CommunicationHealthState = {
   reconnectAttempt: 0,
 }
 
-function getSceneSessionView(state: CommunicationHealthState): StatusViewModel {
+/**
+ * Scene 级前后端通信健康度统一视图。
+ *
+ * 底层维护 sseStatus / heartbeatStatus / restoreStatus 三个独立子状态，分别表示
+ * SSE 长连接、HTTP heartbeat 保活、re-attach 流程的进度。它们对应的是同一条
+ * 前后端通信链路，对前端用户来说就是「与后端的通信是否健康」一件事，因此
+ * 这里按事件严重度自上而下的优先级折叠为单个 ViewModel，避免出现多个相互
+ * 重叠的状态浮层。
+ */
+function getCommunicationView(state: CommunicationHealthState): StatusViewModel {
+  // 1. 自动恢复失败：需要用户介入手动「重新连接」
   if (state.restoreStatus === "failed") {
     return {
-      label: "恢复失败",
-      detail: state.errorMessage ?? "Scene 会话恢复失败，请重新连接。",
+      label: "连接失败",
+      detail: state.errorMessage ?? "前后端通信恢复失败，请手动重新连接。",
       tone: "danger",
-      bannerText: state.errorMessage ?? "Scene 会话恢复失败，请重新连接。",
+      bannerText: state.errorMessage ?? "前后端通信恢复失败，请手动重新连接。",
       canRetry: true,
     }
   }
+  // 2. 正在恢复：用户手动重连或 heartbeat 过期触发的自动重连
   if (state.restoreStatus === "reattaching") {
     return {
       label: "恢复中",
-      detail: "Scene 会话已过期，正在重新连接并同步消息。",
+      detail: "前后端通信会话恢复中，正在重新连接并同步消息。",
       tone: "pending",
-      bannerText: "Scene 会话已过期，正在重新连接并同步消息。",
+      bannerText: "前后端通信会话恢复中，正在重新连接并同步消息。",
       isBusy: true,
     }
   }
+  // 3. heartbeat 已过期但 reattach 尚未启动的短暂窗口期
   if (state.heartbeatStatus === "expired") {
     return {
-      label: "已过期",
-      detail: "Scene heartbeat 保活已失效，正在尝试重新连接。",
-      tone: "danger",
-      bannerText: "Scene heartbeat 保活已失效，正在尝试重新连接。",
-      canRetry: true,
-    }
-  }
-  if (state.heartbeatStatus === "error") {
-    return {
-      label: "保活异常",
-      detail: "无法确认 Scene 会话保活是否正常，若持续失败 Scene 会话可能失效。",
+      label: "会话过期",
+      detail: state.errorMessage ?? "Scene 会话已过期，正在尝试重新连接。",
       tone: "warning",
-      bannerText: "无法确认 Scene 会话保活是否正常，若持续失败 Scene 会话可能失效。",
+      bannerText: state.errorMessage ?? "Scene 会话已过期，正在尝试重新连接。",
+      isBusy: true,
     }
   }
-  if (state.heartbeatStatus === "ok") {
-    return {
-      label: "正常",
-      detail: state.lastHeartbeatAt
-        ? `Scene 会话保活正常，最近心跳 ${formatConnectionTime(state.lastHeartbeatAt)}。`
-        : "Scene 会话保活正常。",
-      tone: "ok",
-    }
-  }
-  return {
-    label: "确认中",
-    detail: "正在确认 Scene 会话保活状态。",
-    tone: "pending",
-    isBusy: true,
-  }
-}
-
-function getSseConnectionView(state: CommunicationHealthState): StatusViewModel {
-  if (state.sseStatus === "stale" || state.heartbeatStatus === "expired") {
-    const isRecovering = state.restoreStatus === "reattaching"
-    const message = isRecovering
-      ? "Scene 会话已过期，正在重新建立 SSE 实时事件流。"
-      : state.errorMessage ?? "Scene 会话保活已过期，SSE 实时事件流状态不再可信，请重新连接。"
-    return {
-      label: isRecovering ? "恢复中" : "待恢复",
-      detail: message,
-      tone: isRecovering ? "pending" : "warning",
-      bannerText: message,
-      isBusy: isRecovering,
-      canRetry: !isRecovering,
-    }
-  }
+  // 4. heartbeat 通信失败：后端不可达或返回非 404 错误
   if (state.heartbeatStatus === "error") {
     return {
-      label: "断开",
-      detail: state.errorMessage ?? "前后端 heartbeat 保活失败，连接已判定为异常。",
+      label: "通信异常",
+      detail: state.errorMessage ?? "前后端通信保活失败，连接已判定为异常。",
       tone: "danger",
-      bannerText: state.errorMessage ?? "前后端 heartbeat 保活失败，连接已判定为异常，请重新连接。",
+      bannerText: state.errorMessage ?? "前后端通信保活失败，请重新连接。",
       canRetry: true,
     }
   }
+  // 5. SSE 连接错误（首次 attach 失败、heartbeat 尚未启动的场景最常见）
+  if (state.sseStatus === "error") {
+    return {
+      label: "连接失败",
+      detail: state.errorMessage ?? "SSE 实时事件流连接失败。",
+      tone: "danger",
+      bannerText: state.errorMessage ?? "SSE 实时事件流连接失败，请重新连接。",
+      canRetry: true,
+    }
+  }
+  // 6. SSE 状态不可信（heartbeat 短暂报错或 SSE gap 回放失败）
+  if (state.sseStatus === "stale") {
+    return {
+      label: "待恢复",
+      detail: state.errorMessage ?? "SSE 实时事件流状态不再可信，请重新连接。",
+      tone: "warning",
+      bannerText: state.errorMessage ?? "SSE 实时事件流状态不再可信，请重新连接。",
+      canRetry: true,
+    }
+  }
+  // 7. SSE 长连接自动重连中
   if (state.sseStatus === "reconnecting") {
     return {
       label: "重连中",
@@ -767,35 +761,29 @@ function getSseConnectionView(state: CommunicationHealthState): StatusViewModel 
       isBusy: true,
     }
   }
-  if (state.sseStatus === "error") {
-    return {
-      label: "异常",
-      detail: state.errorMessage ?? "SSE 实时事件流连接失败。",
-      tone: "danger",
-      bannerText: state.errorMessage ?? "SSE 实时事件流连接失败，请重新连接。",
-      canRetry: true,
-    }
-  }
+  // 8. SSE 连接中（attach 成功后首次连接尚未建立完成）
   if (state.sseStatus === "connecting") {
     return {
       label: "连接中",
-      detail: "正在建立 SSE 实时事件流连接。",
+      detail: "正在建立前后端通信连接。",
       tone: "pending",
       isBusy: true,
     }
   }
+  // 9. SSE 尚未连接（scene 已打开但还未 attach）
   if (state.sseStatus === "idle") {
     return {
       label: "未连接",
-      detail: "SSE 实时事件流尚未连接。",
+      detail: "前后端通信尚未建立。",
       tone: "neutral",
     }
   }
+  // 10. 正常
   return {
     label: "正常",
     detail: state.lastEventAt
-      ? `SSE 实时事件流已连接，最近事件 ${formatConnectionTime(state.lastEventAt)}。`
-      : "SSE 实时事件流已连接。",
+      ? `前后端通信正常，最近事件 ${formatConnectionTime(state.lastEventAt)}。`
+      : "前后端通信正常。",
     tone: "ok",
   }
 }
@@ -918,12 +906,8 @@ export function ChatPage() {
   const activeCommunicationHealthState = activeSceneId
     ? communicationHealthStates[activeSceneId] ?? IDLE_COMMUNICATION_HEALTH_STATE
     : null
-  const activeSceneSessionView = useMemo(
-    () => activeCommunicationHealthState ? getSceneSessionView(activeCommunicationHealthState) : null,
-    [activeCommunicationHealthState],
-  )
-  const activeSseConnectionView = useMemo(
-    () => activeCommunicationHealthState ? getSseConnectionView(activeCommunicationHealthState) : null,
+  const activeCommunicationView = useMemo(
+    () => activeCommunicationHealthState ? getCommunicationView(activeCommunicationHealthState) : null,
     [activeCommunicationHealthState],
   )
 
@@ -1117,6 +1101,12 @@ export function ChatPage() {
       updateCommunicationHealthState(variables.sceneId, (current) => ({
         ...current,
         sseStatus: "error",
+        // attach 失败 = 本轮会话恢复彻底结束。把 heartbeat 的过渡态（expired）
+        // 与上一轮成功保活的「ok」一并折叠为明确的 error 终态，避免派生视图
+        // 同时命中 expired/error/failed 多个错误分支造成多浮层。
+        heartbeatStatus: current.heartbeatStatus === "expired" || current.heartbeatStatus === "ok"
+          ? "error"
+          : current.heartbeatStatus,
         restoreStatus: current.restoreStatus === "reattaching" ? "failed" : current.restoreStatus,
         lastErrorAt: new Date().toISOString(),
         errorMessage,
@@ -1445,6 +1435,10 @@ export function ChatPage() {
           const errorMessage = error instanceof Error ? error.message : "前后端通信会话恢复失败"
           updateCommunicationHealthState(sceneId, (current) => ({
             ...current,
+            sseStatus: "error",
+            // 恢复失败时把 heartbeat 从短暂的 expired 折叠为明确的 error 终态，
+            // 让派生视图只命中「连接失败」一个分支。
+            heartbeatStatus: "error",
             restoreStatus: "failed",
             lastErrorAt: new Date().toISOString(),
             errorMessage,
@@ -2297,13 +2291,8 @@ export function ChatPage() {
             />
           ) : (
             <>
-              <SseStatusIcon view={activeSseConnectionView} />
-              <StatusBanner
-                view={activeSceneSessionView}
-                onRetry={retryActiveCommunication}
-              />
-              <StatusBanner
-                view={activeSseConnectionView}
+              <CommunicationStatusOverlay
+                view={activeCommunicationView}
                 onRetry={retryActiveCommunication}
               />
               <MessageList
@@ -2477,47 +2466,60 @@ function getAgentInstanceStatusView(status: string, hasInstance: boolean): Agent
   return { label: "空闲", tone: "neutral" }
 }
 
-function SseStatusIcon({ view }: { view: StatusViewModel | null }) {
-  if (!view) return null
-  const Icon = view.tone === "danger" ? WifiOff : Wifi
-  const colorClass = sseIconColorForTone(view.tone)
-  return (
-    <span
-      className={`pointer-events-auto absolute left-3 top-3 z-10 inline-flex items-center justify-center rounded-full p-1 transition-colors hover:bg-white/70 hover:shadow-sm hover:backdrop-blur-sm ${colorClass}`}
-      title={`SSE 链接状态：${view.detail}`}
-      aria-label={`SSE 链接状态：${view.label}`}
-    >
-      <Icon className={`size-4 ${view.isBusy ? "animate-pulse" : ""}`} aria-hidden="true" />
-    </span>
-  )
-}
-
-function sseIconColorForTone(tone: StatusTone): string {
-  if (tone === "ok") return "text-emerald-600"
-  if (tone === "pending") return "text-amber-500"
-  if (tone === "warning") return "text-amber-600"
-  if (tone === "danger") return "text-red-600"
-  return "text-stone-400"
-}
-
-function StatusBanner({
+/**
+ * Scene 级前后端通信状态浮层。把 SSE 长连、heartbeat 保活、自动恢复三个底层
+ * 子流程的视觉表现合并为单一浮层组件——scene 内所有 agent 实例共享一个。
+ *
+ * 渲染策略：
+ * - 「正常 / 未连接」等用户无需关注的中性状态：紧凑的 wifi 图标，悬浮在
+ *   对话气泡列表面板左上角。
+ * - 「连接中 / 重连中 / 待恢复 / 通信异常 / 连接失败」等异常或过渡状态：
+ *   展开为带状态描述与「重新连接」按钮的小卡片，仍以浮层形式叠在面板上，
+ *   不占用聊天面板的布局空间。
+ */
+function CommunicationStatusOverlay({
   view,
   onRetry,
 }: {
   view: StatusViewModel | null
   onRetry: () => void
 }) {
-  if (!view?.bannerText) return null
+  if (!view) return null
+  const Icon = view.tone === "danger" ? WifiOff : Wifi
+  const colorClass = communicationIconColorForTone(view.tone)
+  // 任何 pending/warning/danger 都展开为卡片浮层，避免错误信息只靠图标颜色
+  // 难以察觉；只有 ok / neutral 状态保持紧凑图标。
+  const isCompact = view.tone === "ok" || view.tone === "neutral"
+  if (isCompact) {
+    return (
+      <span
+        className={`pointer-events-auto absolute left-3 top-3 z-10 inline-flex items-center justify-center rounded-full p-1 transition-colors hover:bg-white/70 hover:shadow-sm hover:backdrop-blur-sm ${colorClass}`}
+        title={`前后端通信：${view.detail}`}
+        aria-label={`前后端通信：${view.label}`}
+        role="status"
+      >
+        <Icon className="size-4" aria-hidden="true" />
+      </span>
+    )
+  }
   const classes = statusToneClasses(view.tone)
+  const headline = view.bannerText ?? view.detail
+  const showDetail = Boolean(view.detail) && view.detail !== headline
   return (
     <div
-      className={`mb-3 flex shrink-0 items-start gap-2 rounded-md border px-3 py-2 text-xs ${classes.banner}`}
+      className={`pointer-events-auto absolute left-3 top-3 z-10 flex max-w-md items-start gap-2 rounded-md border px-3 py-2 text-xs shadow-md ${classes.banner}`}
       role={view.tone === "danger" ? "alert" : "status"}
+      aria-label={`前后端通信：${view.label}`}
     >
-      <span className={`mt-1 size-1.5 shrink-0 rounded-full ${classes.dot} ${view.isBusy ? "animate-pulse" : ""}`} />
+      <Icon
+        className={`mt-0.5 size-4 shrink-0 ${colorClass} ${view.isBusy ? "animate-pulse" : ""}`}
+        aria-hidden="true"
+      />
       <div className="min-w-0 flex-1">
-        <div>{view.bannerText}</div>
-        <div className="mt-0.5 text-[11px] opacity-80">{view.detail}</div>
+        <div className="font-medium">{headline}</div>
+        {showDetail ? (
+          <div className="mt-0.5 text-[11px] opacity-80">{view.detail}</div>
+        ) : null}
       </div>
       {view.canRetry ? (
         <button
@@ -2530,6 +2532,14 @@ function StatusBanner({
       ) : null}
     </div>
   )
+}
+
+function communicationIconColorForTone(tone: StatusTone): string {
+  if (tone === "ok") return "text-emerald-600"
+  if (tone === "pending") return "text-amber-500"
+  if (tone === "warning") return "text-amber-600"
+  if (tone === "danger") return "text-red-600"
+  return "text-stone-400"
 }
 
 function statusToneClasses(tone: StatusTone): {
