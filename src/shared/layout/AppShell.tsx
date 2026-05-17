@@ -121,9 +121,15 @@ export function AppShell() {
             </NavLink>
           </div>
         )}
+        {/*
+          chat-scene-tabs-header-slot 不再整块 electron-no-drag。
+          header 整体是 electron-drag-region，slot 内部 SceneTabsBar 的 tabs 间隙、tabs 之外的空白会继承 drag，
+          用户可以从这片中央区域长按拖动整个 Electron 窗口；SceneTabsBar 内部的可点击按钮自身用 electron-no-drag 标记。
+          没有这一改动，header 中央被 no-drag 占满，加上左右两侧的导航/工具栏 no-drag，整个 header 会失去可拖拽像素。
+        */}
         <div
           id="chat-scene-tabs-header-slot"
-          className="electron-no-drag flex h-full min-w-0 flex-1 items-end justify-center overflow-hidden"
+          className="flex h-full min-w-0 flex-1 items-end justify-center overflow-hidden"
         />
         <div className="electron-no-drag ml-2 flex shrink-0 items-center gap-1 border-l border-white/10 pl-2">
             {isChatRoute && (

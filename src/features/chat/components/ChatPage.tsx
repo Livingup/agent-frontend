@@ -2809,7 +2809,7 @@ function SceneTabsBar({
       <button
         type="button"
         onClick={onNewScene}
-        className="mb-1 mr-1 inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-slate-400 transition hover:bg-white/8 hover:text-white"
+        className="electron-no-drag mb-1 mr-1 inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-slate-400 transition hover:bg-white/8 hover:text-white"
         title="返回场景选择页面并创建新对话"
       >
         <Plus size={12} />
@@ -2821,14 +2821,14 @@ function SceneTabsBar({
           <div
             key={slice.sceneId}
             className={[
-              "group inline-flex items-center gap-1.5 px-2 transition",
+              "electron-no-drag group inline-flex items-center gap-1.5 px-2 transition",
               isActive ? ACTIVE_SCENE_TAB_CLASS : INACTIVE_SCENE_TAB_CLASS,
             ].join(" ")}
           >
             <button
               type="button"
               onClick={() => onSelectTab(slice.sceneId)}
-              className="flex min-w-0 max-w-48 items-center gap-1.5"
+              className="electron-no-drag flex min-w-0 max-w-48 items-center gap-1.5"
               title={`${slice.sceneName}\nID ${slice.sceneId}\n${slice.messageCount} 条消息·${slice.runStatus}`}
             >
               <span className="truncate">{slice.sceneName}</span>
@@ -2840,7 +2840,7 @@ function SceneTabsBar({
                 onCloseTab(slice.sceneId)
               }}
               className={[
-                "inline-flex size-4 items-center justify-center rounded",
+                "electron-no-drag inline-flex size-4 items-center justify-center rounded",
                 isActive ? ACTIVE_SCENE_TAB_CLOSE_CLASS : INACTIVE_SCENE_TAB_CLOSE_CLASS,
               ].join(" ")}
               title="关闭该对话 Tab"
