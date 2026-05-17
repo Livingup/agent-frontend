@@ -1,0 +1,539 @@
+/**
+ * Execution Process metadata 模型与权威 reducer/parser。
+ *
+ * 角色定位
+ * - 此模块是「Agent 执行过程」（LLM 思考 + 工具调用聚合气泡）的唯一权威：
+ *   - 持久化 metadata 类型（snake_case，对齐后端 chat bubble metadata 字段命名）
+ *   - 事件 → metadata 的 reducer（供 ChatPage 在 SSE 事件到达时构造或更新 bubble body）
+ *   - metadata → 渲染视图模型的 parser（供 MessageList 渲染气泡）
+ * - 在重构前，类型/reducer/parser 同时分散在 ChatPage、chatStore、MessageList 三处，
+ *   字段命名风格也三套并存。本模块作为唯一来源，避免字段在多处漂移导致渲染/持久化不一致。
+ *
+ * 设计决策
+ * - 持久化 metadata 是「权威源」（方案 A）：所有 LLM/工具事件聚合状态最终都体现在
+ *   chat bubble 的 metadata 字段中；前端不再独立维护 ExecutionBlock 内存模型。
+ * - parser 输出的 view-model（camelCase）只取渲染需要的最小字段集，避免渲染层依赖
+ *   metadata 中持久化语义字段（如 communication_seq、token_usage 等）。
+ */
+
+import type {
+  AgentEvent,
+  LlmRequestCompletedPayload,
+  LlmRequestFailedPayload,
+  LlmRequestStartedPayload,
+  ToolCallCompletedPayload,
+  ToolCallFailedPayload,
+  ToolCallProgressPayload,
+  ToolCallStartedPayload,
+} from "@/features/chat/model/agentEvents"
+import type { ChatMessage } from "@/features/chat/model/chatTypes"
+
+// ── 内部辅助 ──────────────────────────────────────────────────────────
+
+function textValue(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null
+}
+
+function numberValue(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
+function recordValue(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
+}
+
+function defaultLlmLabel(status: "waiting" | "thinking" | "completed" | "failed"): string {
+  if (status === "failed") return "LLM 请求失败"
+  if (status === "completed") return "思考完成"
+  if (status === "thinking") return "思考中..."
+  return "等待 LLM 回复..."
+}
+
+// ── 持久化 metadata 类型（snake_case，对齐 chat bubble metadata 语义） ─
+
+export type ExecutionProcessLlmMetadata = {
+  id: string
+  status: "waiting" | "thinking" | "completed" | "failed"
+  label: string
+  model_alias?: string
+  started_at?: string
+  completed_at?: string
+  duration_ms?: number
+  tool_use_count?: number
+  error_message?: string
+  token_usage?: unknown
+  context_window_max?: number
+  communication_message_id: string
+  communication_seq: number
+}
+
+export type ExecutionProcessToolMetadata = {
+  tool_call_id: string
+  tool_name: string
+  title: string
+  status: "running" | "completed" | "failed"
+  started_at?: string
+  completed_at?: string
+  duration_ms?: number
+  error_message?: string | null
+  arguments_preview?: Record<string, unknown> | null
+  result_preview?: Record<string, unknown> | null
+  terminal_session_id?: string | null
+  source?: string | null
+  communication_message_id?: string
+  communication_seq?: number
+}
+
+export type ExecutionProcessIterationMetadata = {
+  id: string
+  index: number
+  llm?: ExecutionProcessLlmMetadata
+  tools: ExecutionProcessToolMetadata[]
+}
+
+export type ExecutionProcessMetadata = Record<string, unknown> & {
+  bubble_kind: "execution_process"
+  process_status: "streaming" | "completed" | "failed"
+  iterations: ExecutionProcessIterationMetadata[]
+}
+
+// ── 渲染视图类型（camelCase，metadata 的渲染投影） ────────────────────
+
+export type ExecutionProcessLlmView = {
+  id: string
+  status: "waiting" | "thinking" | "completed" | "failed"
+  label: string
+  modelAlias?: string
+  durationMs?: number
+  errorMessage?: string
+}
+
+export type ExecutionProcessToolView = {
+  toolCallId: string
+  toolName: string
+  title: string
+  status: "running" | "completed" | "failed"
+  durationMs?: number
+  errorMessage?: string
+}
+
+export type ExecutionProcessIterationView = {
+  id: string
+  index: number
+  llm?: ExecutionProcessLlmView
+  tools: ExecutionProcessToolView[]
+}
+
+// ── 事件归属判断 ──────────────────────────────────────────────────────
+
+/** 判断 AgentEvent 是否属于「执行过程」类（LLM/工具调用），属于则进入 metadata reducer。 */
+export function isExecutionProcessEvent(event: AgentEvent): boolean {
+  return event.type === "llm.request.started" ||
+    event.type === "llm.request.attempt.started" ||
+    event.type === "llm.thinking.received" ||
+    event.type === "llm.request.completed" ||
+    event.type === "llm.request.failed" ||
+    event.type === "tool.call.started" ||
+    event.type === "tool.call.progress" ||
+    event.type === "tool.call.completed" ||
+    event.type === "tool.call.failed"
+}
+
+/** 判断 ChatMessage 的 metadata.bubble_kind 是否为执行过程聚合气泡。 */
+export function isExecutionProcessMessage(message: ChatMessage): boolean {
+  return message.content.metadata?.bubble_kind === "execution_process"
+}
+
+// ── metadata 规范化（旧 metadata → 规范 metadata） ─────────────────────
+
+/**
+ * 把任意来源的 metadata（已持久化的旧版本、初始空对象等）规范为 ExecutionProcessMetadata。
+ * 用途：reducer 操作前先 normalize，确保字段齐全可下游修改。
+ */
+export function normalizeExecutionProcessMetadata(metadata: unknown): ExecutionProcessMetadata {
+  const source = recordValue(metadata) ?? {}
+  const rawIterations = Array.isArray(source.iterations) ? source.iterations : []
+  const iterations = rawIterations.flatMap((item, index) => {
+    const iteration = recordValue(item)
+    if (!iteration) return []
+    const tools = Array.isArray(iteration.tools)
+      ? iteration.tools.flatMap((tool) => normalizeExecutionProcessTool(tool))
+      : []
+    const llm = normalizeExecutionProcessLlm(iteration.llm)
+    return [{
+      id: textValue(iteration.id) ?? `iteration-${index + 1}`,
+      index: numberValue(iteration.index) ?? index + 1,
+      ...(llm ? { llm } : {}),
+      tools,
+    }]
+  })
+  return {
+    ...source,
+    bubble_kind: "execution_process",
+    process_status: source.process_status === "failed"
+      ? "failed"
+      : source.process_status === "completed"
+        ? "completed"
+        : "streaming",
+    iterations,
+  }
+}
+
+function normalizeExecutionProcessLlm(value: unknown): ExecutionProcessLlmMetadata | undefined {
+  const llm = recordValue(value)
+  if (!llm) return undefined
+  const id = textValue(llm.id)
+  const communicationMessageId = textValue(llm.communication_message_id)
+  const communicationSeq = numberValue(llm.communication_seq)
+  const status = llm.status === "failed"
+    ? "failed"
+    : llm.status === "completed"
+      ? "completed"
+      : llm.status === "thinking"
+        ? "thinking"
+        : "waiting"
+  if (!id || !communicationMessageId || communicationSeq === undefined) return undefined
+  return {
+    id,
+    status,
+    label: textValue(llm.label) ?? defaultLlmLabel(status),
+    model_alias: textValue(llm.model_alias) ?? undefined,
+    started_at: textValue(llm.started_at) ?? undefined,
+    completed_at: textValue(llm.completed_at) ?? undefined,
+    duration_ms: numberValue(llm.duration_ms),
+    tool_use_count: numberValue(llm.tool_use_count),
+    error_message: textValue(llm.error_message) ?? undefined,
+    token_usage: llm.token_usage,
+    context_window_max: numberValue(llm.context_window_max),
+    communication_message_id: communicationMessageId,
+    communication_seq: communicationSeq,
+  }
+}
+
+function normalizeExecutionProcessTool(value: unknown): ExecutionProcessToolMetadata[] {
+  const tool = recordValue(value)
+  if (!tool) return []
+  const toolCallId = textValue(tool.tool_call_id)
+  const toolName = textValue(tool.tool_name)
+  if (!toolCallId || !toolName) return []
+  return [{
+    tool_call_id: toolCallId,
+    tool_name: toolName,
+    title: textValue(tool.title) ?? toolName,
+    status: tool.status === "failed" ? "failed" : tool.status === "completed" ? "completed" : "running",
+    started_at: textValue(tool.started_at) ?? undefined,
+    completed_at: textValue(tool.completed_at) ?? undefined,
+    duration_ms: numberValue(tool.duration_ms),
+    error_message: textValue(tool.error_message),
+    arguments_preview: recordValue(tool.arguments_preview) ?? null,
+    result_preview: recordValue(tool.result_preview) ?? null,
+    terminal_session_id: textValue(tool.terminal_session_id),
+    source: textValue(tool.source),
+    communication_message_id: textValue(tool.communication_message_id) ?? undefined,
+    communication_seq: numberValue(tool.communication_seq),
+  }]
+}
+
+// ── 事件 → metadata reducer ───────────────────────────────────────────
+
+/**
+ * 给定当前规范化的 metadata 与一个 AgentEvent，返回新的 metadata。
+ * 入参 metadata 必须已经过 normalizeExecutionProcessMetadata 规范化。
+ */
+export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadata, event: AgentEvent): ExecutionProcessMetadata {
+  if (event.type === "llm.request.started") {
+    const payload = event.payload as LlmRequestStartedPayload
+    return upsertExecutionProcessLlm(metadata, {
+      id: `llm-${event.message_id}`,
+      status: "waiting",
+      label: "等待 LLM 回复...",
+      model_alias: payload.model_alias,
+      started_at: event.created_at,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
+  if (event.type === "llm.request.attempt.started") {
+    const payload = recordValue(event.payload) ?? {}
+    return upsertExecutionProcessLlm(metadata, {
+      id: `llm-${event.message_id}`,
+      status: "thinking",
+      label: "思考中...",
+      model_alias: textValue(payload.model_alias) ?? undefined,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
+  if (event.type === "llm.thinking.received") {
+    const payload = recordValue(event.payload) ?? {}
+    return upsertExecutionProcessLlm(metadata, {
+      id: `llm-${event.message_id}`,
+      status: "thinking",
+      label: "思考中...",
+      model_alias: textValue(payload.model_alias) ?? undefined,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
+  if (event.type === "llm.request.completed") {
+    const payload = event.payload as LlmRequestCompletedPayload
+    return upsertExecutionProcessLlm(metadata, {
+      id: `llm-${event.message_id}`,
+      status: "completed",
+      label: "思考完成",
+      model_alias: payload.model_alias,
+      completed_at: event.created_at,
+      duration_ms: payload.duration_ms,
+      tool_use_count: payload.tool_use_part_count,
+      token_usage: payload.token_usage,
+      context_window_max: payload.context_window_max,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
+  if (event.type === "llm.request.failed") {
+    const payload = event.payload as LlmRequestFailedPayload
+    return upsertExecutionProcessLlm(metadata, {
+      id: `llm-${event.message_id}`,
+      status: "failed",
+      label: "LLM 请求失败",
+      model_alias: payload.model_alias,
+      completed_at: event.created_at,
+      error_message: payload.error_message,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
+  if (event.type === "tool.call.started") {
+    const payload = event.payload as ToolCallStartedPayload
+    return upsertExecutionProcessTool(metadata, {
+      tool_call_id: payload.tool_call_id,
+      tool_name: payload.tool_name,
+      title: payload.title ?? payload.tool_name,
+      status: "running",
+      started_at: event.created_at,
+      arguments_preview: payload.arguments_preview ?? null,
+      terminal_session_id: payload.terminal_session_id ?? null,
+      source: payload.source ?? payload.tool_source ?? null,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
+  if (event.type === "tool.call.progress") {
+    const payload = event.payload as ToolCallProgressPayload
+    return upsertExecutionProcessTool(metadata, {
+      tool_call_id: payload.tool_call_id,
+      tool_name: payload.tool_call_id,
+      title: payload.message || payload.tool_call_id,
+      status: "running",
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
+  if (event.type === "tool.call.completed") {
+    const payload = event.payload as ToolCallCompletedPayload
+    return upsertExecutionProcessTool(metadata, {
+      tool_call_id: payload.tool_call_id,
+      tool_name: payload.tool_name,
+      title: payload.tool_name,
+      status: payload.success ? "completed" : "failed",
+      completed_at: event.created_at,
+      duration_ms: payload.duration_ms,
+      result_preview: payload.result_preview ?? null,
+      error_message: payload.error_message ?? null,
+      source: payload.source ?? payload.tool_source ?? null,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
+  if (event.type === "tool.call.failed") {
+    const payload = event.payload as ToolCallFailedPayload
+    return upsertExecutionProcessTool(metadata, {
+      tool_call_id: payload.tool_call_id,
+      tool_name: payload.tool_name,
+      title: payload.tool_name,
+      status: "failed",
+      completed_at: event.created_at,
+      duration_ms: payload.duration_ms,
+      error_message: payload.error_message,
+      source: payload.source ?? payload.tool_source ?? null,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
+  return metadata
+}
+
+function upsertExecutionProcessLlm(
+  metadata: ExecutionProcessMetadata,
+  llm: ExecutionProcessLlmMetadata,
+): ExecutionProcessMetadata {
+  let updated = false
+  const iterations = metadata.iterations.map((iteration) => {
+    if (iteration.llm?.communication_message_id !== llm.communication_message_id) return iteration
+    updated = true
+    return { ...iteration, llm: mergeExecutionProcessLlm(iteration.llm, llm) }
+  })
+  if (updated) return { ...metadata, iterations }
+  const openIterationIndex = iterations.findIndex(
+    (iteration) => iteration.llm?.status === "waiting" || iteration.llm?.status === "thinking",
+  )
+  if (openIterationIndex >= 0) {
+    const target = iterations[openIterationIndex]
+    iterations[openIterationIndex] = {
+      ...target,
+      llm: mergeExecutionProcessLlm(target.llm, llm),
+    }
+    return { ...metadata, iterations }
+  }
+  const lastIteration = iterations[iterations.length - 1]
+  if (lastIteration && !lastIteration.llm) {
+    iterations[iterations.length - 1] = { ...lastIteration, llm }
+    return { ...metadata, iterations }
+  }
+  const iteration: ExecutionProcessIterationMetadata = {
+    id: `iteration-${llm.communication_message_id}`,
+    index: iterations.length + 1,
+    llm,
+    tools: [],
+  }
+  iterations.push(iteration)
+  return { ...metadata, iterations }
+}
+
+function mergeExecutionProcessLlm(
+  current: ExecutionProcessLlmMetadata | undefined,
+  patch: ExecutionProcessLlmMetadata,
+): ExecutionProcessLlmMetadata {
+  if (!current) return patch
+  return {
+    ...current,
+    ...patch,
+    id: current.id,
+    model_alias: patch.model_alias ?? current.model_alias,
+    started_at: current.started_at ?? patch.started_at,
+    completed_at: patch.completed_at ?? current.completed_at,
+    duration_ms: patch.duration_ms ?? current.duration_ms,
+    tool_use_count: patch.tool_use_count ?? current.tool_use_count,
+    token_usage: patch.token_usage ?? current.token_usage,
+    context_window_max: patch.context_window_max ?? current.context_window_max,
+    error_message: patch.error_message ?? current.error_message,
+  }
+}
+
+function upsertExecutionProcessTool(
+  metadata: ExecutionProcessMetadata,
+  patch: ExecutionProcessToolMetadata,
+): ExecutionProcessMetadata {
+  let updated = false
+  const iterations = metadata.iterations.map((iteration) => {
+    const toolIndex = iteration.tools.findIndex((tool) => tool.tool_call_id === patch.tool_call_id)
+    if (toolIndex < 0) return iteration
+    const tools = [...iteration.tools]
+    const current = tools[toolIndex]
+    tools[toolIndex] = {
+      ...current,
+      ...patch,
+      tool_name: patch.tool_name === patch.tool_call_id ? current.tool_name : patch.tool_name,
+      title: patch.title === patch.tool_call_id ? current.title : patch.title,
+      started_at: patch.started_at ?? current.started_at,
+      arguments_preview: patch.arguments_preview ?? current.arguments_preview,
+      terminal_session_id: patch.terminal_session_id ?? current.terminal_session_id,
+      source: patch.source ?? current.source,
+    }
+    updated = true
+    return { ...iteration, tools }
+  })
+  if (updated) return { ...metadata, iterations }
+  const targetIterations = iterations.length > 0
+    ? iterations
+    : [{ id: `iteration-${patch.tool_call_id}`, index: 1, tools: [] }]
+  const lastIndex = targetIterations.length - 1
+  targetIterations[lastIndex] = {
+    ...targetIterations[lastIndex],
+    tools: [...targetIterations[lastIndex].tools, patch],
+  }
+  return { ...metadata, iterations: targetIterations }
+}
+
+// ── metadata 派生属性 ─────────────────────────────────────────────────
+
+/** 计算 metadata.process_status：所有工具完成且 LLM 不在 thinking/waiting 时为 completed/failed。 */
+export function executionProcessStatus(metadata: ExecutionProcessMetadata): "streaming" | "completed" | "failed" {
+  const tools = metadata.iterations.flatMap((iteration) => iteration.tools)
+  if (tools.some((tool) => tool.status === "running")) return "streaming"
+  const llms = metadata.iterations.flatMap((iteration) => (iteration.llm ? [iteration.llm] : []))
+  if (llms.some((llm) => llm.status === "waiting" || llm.status === "thinking")) return "streaming"
+  if (llms.length > 0 && llms.every((llm) => llm.status === "failed")) return "failed"
+  return "completed"
+}
+
+/** 生成执行过程气泡的纯文本摘要，用于 chat bubble 的 text 字段。 */
+export function executionProcessText(metadata: ExecutionProcessMetadata): string {
+  const iterationCount = metadata.iterations.length
+  const toolCount = metadata.iterations.reduce((sum, iteration) => sum + iteration.tools.length, 0)
+  if (iterationCount > 0 && toolCount > 0) return `Agent 执行过程：${iterationCount} 轮思考，${toolCount} 个工具调用`
+  if (iterationCount > 0) return `Agent 执行过程：${iterationCount} 轮思考`
+  return "Agent 执行过程"
+}
+
+// ── metadata → view-model parser（渲染用） ────────────────────────────
+
+/** 把 chat bubble metadata 解析为 MessageList 渲染需要的迭代视图列表。 */
+export function parseExecutionProcessIterations(metadata: Record<string, unknown>): ExecutionProcessIterationView[] {
+  const rawIterations = Array.isArray(metadata.iterations) ? metadata.iterations : []
+  return rawIterations.flatMap((rawIteration, index) => {
+    const iteration = recordValue(rawIteration)
+    if (!iteration) return []
+    const llm = parseExecutionProcessLlm(iteration.llm)
+    const tools = Array.isArray(iteration.tools)
+      ? iteration.tools.flatMap((tool) => parseExecutionProcessTool(tool))
+      : []
+    if (!llm && tools.length === 0) return []
+    return [{
+      id: textValue(iteration.id) ?? `iteration-${index + 1}`,
+      index: numberValue(iteration.index) ?? index + 1,
+      ...(llm ? { llm } : {}),
+      tools,
+    }]
+  })
+}
+
+function parseExecutionProcessLlm(value: unknown): ExecutionProcessLlmView | undefined {
+  const llm = recordValue(value)
+  if (!llm) return undefined
+  const id = textValue(llm.id) ?? textValue(llm.communication_message_id)
+  if (!id) return undefined
+  const status = llm.status === "failed"
+    ? "failed"
+    : llm.status === "completed"
+      ? "completed"
+      : llm.status === "thinking"
+        ? "thinking"
+        : "waiting"
+  return {
+    id,
+    status,
+    label: textValue(llm.label) ?? defaultLlmLabel(status),
+    modelAlias: textValue(llm.model_alias) ?? undefined,
+    durationMs: numberValue(llm.duration_ms),
+    errorMessage: textValue(llm.error_message) ?? undefined,
+  }
+}
+
+function parseExecutionProcessTool(value: unknown): ExecutionProcessToolView[] {
+  const tool = recordValue(value)
+  if (!tool) return []
+  const toolCallId = textValue(tool.tool_call_id)
+  const toolName = textValue(tool.tool_name)
+  if (!toolCallId || !toolName) return []
+  const status = tool.status === "failed" ? "failed" : tool.status === "completed" ? "completed" : "running"
+  return [{
+    toolCallId,
+    toolName,
+    title: textValue(tool.title) ?? toolName,
+    status,
+    durationMs: numberValue(tool.duration_ms),
+    errorMessage: textValue(tool.error_message) ?? undefined,
+  }]
+}

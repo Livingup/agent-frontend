@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { ChevronDown, Cpu, FolderOpen, Loader2, Plus, RefreshCcw, Wifi, WifiOff, X } from "lucide-react"
+import { X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { createPortal } from "react-dom"
 import { useNavigate } from "react-router-dom"
@@ -15,7 +15,6 @@ import {
   readSceneTerminalOutput,
   sceneHeartbeat,
   SCENE_HEARTBEAT_INTERVAL_MS,
-  SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS,
   sendAgentInstanceMessage,
   switchAgentInstanceLlmPolicy,
   type AgentRuntimeInstance,
@@ -42,11 +41,20 @@ import type {
 import type { InteractionSelection, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
 import { loadWorkspaceTree, type WorkspaceTreeResponse } from "@/features/chat/api/workspacesApi"
 import { openOrCreateProject, type Scene } from "@/features/chat/api/sceneApi"
+import { AgentStatusBadge } from "@/features/chat/components/AgentStatusBadge"
+import {
+  ProjectLoadingPlaceholder,
+  SceneAttachPlaceholder,
+  WorkspacePicker,
+} from "@/features/chat/components/ChatPlaceholders"
+import { CommunicationStatusOverlay } from "@/features/chat/components/CommunicationStatusOverlay"
 import { Composer } from "@/features/chat/components/Composer"
 import { MessageList } from "@/features/chat/components/MessageList"
+import { RuntimePolicySwitcher } from "@/features/chat/components/RuntimePolicySwitcher"
 import { SceneSelector, type SceneFallbackLlm } from "@/features/chat/components/SceneSelector"
-import { TerminalPanel } from "@/features/chat/components/TerminalPanel"
-import { TokenMeter } from "@/features/chat/components/TokenMeter"
+import { SceneTabsBar, type SceneTabViewModel } from "@/features/chat/components/SceneTabsBar"
+import { TerminalPanelContainer } from "@/features/chat/components/TerminalPanelContainer"
+import { TokenMeterContainer } from "@/features/chat/components/TokenMeterContainer"
 import { WorkspaceTree, type WorkspaceTreeStatus } from "@/features/chat/components/WorkspaceTree"
 import { useChatStore, type SceneRestoreReason, type SceneSlice } from "@/features/chat/model/chatStore"
 import { useSceneUiStore } from "@/features/chat/model/sceneStore"
@@ -58,6 +66,50 @@ import {
   subscribeOccupiedKeys,
   verifyClaimAlive,
 } from "@/features/chat/sceneClaimRegistry"
+import { useChatBubblePersistence } from "@/features/chat/hooks/useChatBubblePersistence"
+import {
+  getCommunicationView,
+  IDLE_COMMUNICATION_HEALTH_STATE,
+  shouldRecoverStaleHeartbeat,
+  type CommunicationHealthState,
+  type StatusTone,
+  type StatusViewModel,
+} from "@/features/chat/runtime/communicationHealth"
+import {
+  executionProcessStatus,
+  executionProcessText,
+  isExecutionProcessEvent,
+  isExecutionProcessMessage,
+  normalizeExecutionProcessMetadata,
+  reduceExecutionProcessMetadata,
+  type ExecutionProcessMetadata,
+} from "@/features/chat/runtime/executionProcess"
+import {
+  BACKGROUND_EVENT_FLUSH_DELAY_MS,
+  CHAT_DEBUG_STORAGE_KEY,
+  COMMUNICATION_GAP_REPLAY_LIMIT,
+  COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS,
+  COMMUNICATION_RECOVERY_TOTAL_TIMEOUT_MS,
+  DEFAULT_TERMINAL_PANEL_WIDTH_PX,
+  DEFAULT_WORKSPACE_PANEL_WIDTH_PX,
+  FOREGROUND_EVENT_FLUSH_DELAY_MS,
+  HEARTBEAT_ERROR_QUICK_RETRY_DELAY_MS,
+  HEARTBEAT_ERROR_REATTACH_THRESHOLD,
+  HEARTBEAT_MIN_INTERVAL_MS,
+  HEARTBEAT_STALE_TIMEOUT_MS,
+  HEARTBEAT_STALE_WATCHDOG_INTERVAL_MS,
+  LATEST_COMMUNICATION_CURSOR_EVENT_LIMIT,
+  LATEST_TERMINAL_OUTPUT_CHAR_LIMIT,
+  LATEST_TERMINAL_OUTPUT_LINE_LIMIT,
+  MAX_PENDING_EVENTS_PER_SCENE,
+  MAX_TERMINAL_PANEL_WIDTH_PX,
+  MAX_WORKSPACE_PANEL_WIDTH_PX,
+  MIN_CHAT_PANEL_WIDTH_PX,
+  MIN_TERMINAL_PANEL_WIDTH_PX,
+  MIN_WORKSPACE_PANEL_WIDTH_PX,
+  SCENE_CACHE_POLICY_INTERVAL_MS,
+  SPLIT_SEPARATOR_WIDTH_PX,
+} from "@/features/chat/runtime/runtimeConfig"
 import { listLlmExecutionPolicies, type LlmExecutionPolicy } from "@/features/settings/settingsApi"
 import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
 import type { SseClient } from "@/shared/api/sseClient"
@@ -66,43 +118,9 @@ import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
 import { useShallow } from "zustand/react/shallow"
 
 // 稳定引用的空集合：避免每次 selector 返回新数组造成 React re-render。
-const EMPTY_TIMELINE: SceneSlice["timeline"] = []
 const EMPTY_MESSAGES: SceneSlice["messages"] = []
 const EMPTY_QUEUED_USER_MESSAGES: SceneSlice["queuedUserMessages"] = []
-const EMPTY_ACTIVITIES: SceneSlice["activities"] = []
 const EMPTY_TERMINAL_SESSIONS: SceneSlice["terminalSessions"] = []
-const DEFAULT_WORKSPACE_PANEL_WIDTH_PX = 250
-const MIN_WORKSPACE_PANEL_WIDTH_PX = 180
-const MAX_WORKSPACE_PANEL_WIDTH_PX = 520
-const SPLIT_SEPARATOR_WIDTH_PX = 8
-const MIN_CHAT_PANEL_WIDTH_PX = 420
-const DEFAULT_TERMINAL_PANEL_WIDTH_PX = 560
-const MIN_TERMINAL_PANEL_WIDTH_PX = 320
-const MAX_TERMINAL_PANEL_WIDTH_PX = 900
-const FOREGROUND_EVENT_FLUSH_DELAY_MS = 16
-const BACKGROUND_EVENT_FLUSH_DELAY_MS = 250
-const MAX_PENDING_EVENTS_PER_SCENE = 200
-const CHAT_BUBBLE_PERSISTENCE_TIMEOUT_MS = 12000
-const CHAT_BUBBLE_PERSISTENCE_RETRY_LIMIT = 2
-const LATEST_COMMUNICATION_CURSOR_EVENT_LIMIT = 1
-const LATEST_TERMINAL_OUTPUT_LINE_LIMIT = 1000
-const LATEST_TERMINAL_OUTPUT_CHAR_LIMIT = 50000
-const CHAT_BUBBLE_PERSISTENCE_RETRY_DELAY_MS = 500
-const COMMUNICATION_GAP_REPLAY_LIMIT = 5000
-const HEARTBEAT_MIN_INTERVAL_MS = Math.min(10_000, SCENE_HEARTBEAT_INTERVAL_MS)
-const HEARTBEAT_STALE_TIMEOUT_MS = SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS * 1000
-const HEARTBEAT_STALE_WATCHDOG_INTERVAL_MS = 5000
-// re-attach 退避阶梯（毋秒）。多次失败后退避到 30s；超过阶梯取末尾。
-// 策略：后端重启通常 5-30s，退避节奏要能跨过重启窗口但不能太慢让用户等不住。
-const COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS = [2_000, 5_000, 10_000, 20_000, 30_000] as const
-// re-attach 总时长上限 2min；超过后停止自动重试、进入 failed 终态等待用户手动。
-const COMMUNICATION_RECOVERY_TOTAL_TIMEOUT_MS = 2 * 60 * 1000
-// heartbeat 首次 error 后 5s 快重试，不等 setInterval 的 40s 节拍。
-const HEARTBEAT_ERROR_QUICK_RETRY_DELAY_MS = 5_000
-// 连续 N 次 heartbeat error 后升级为 re-attach（类似 expired者2 次 ≈ ~5-50s 累计）。
-const HEARTBEAT_ERROR_REATTACH_THRESHOLD = 2
-const SCENE_CACHE_POLICY_INTERVAL_MS = 30_000
-const CHAT_DEBUG_STORAGE_KEY = "chat.debug"
 
 function isChatDebugEnabled(): boolean {
   if (typeof window === "undefined") return false
@@ -150,19 +168,22 @@ function summarizeAgentEvents(events: AgentEvent[]) {
 
 function summarizeSceneRuntime(scene: SceneSlice | undefined) {
   if (!scene) return null
-  const executionBlocks = scene.timeline.filter((item) => item.kind === "execution_block")
-  const toolCount = executionBlocks.reduce((sum, item) => {
-    if (item.kind !== "execution_block") return sum
-    return sum + item.block.iterations.reduce((iterationSum, iteration) => iterationSum + iteration.tools.length, 0)
-  }, 0)
+  const executionProcessMessages = scene.messages.filter(isExecutionProcessMessage)
+  let toolCount = 0
+  for (const message of executionProcessMessages) {
+    const iterations = (message.content.metadata as { iterations?: Array<{ tools?: unknown[] }> } | undefined)?.iterations
+    if (!Array.isArray(iterations)) continue
+    for (const iteration of iterations) {
+      if (Array.isArray(iteration?.tools)) toolCount += iteration.tools.length
+    }
+  }
   return {
     cacheTier: scene.cacheTier,
     isDirty: scene.isDirty,
     isRestoring: scene.isRestoring,
     lastSeq: scene.lastSeq,
-    timelineItems: scene.timeline.length,
     messages: scene.messages.length,
-    executionBlocks: executionBlocks.length,
+    executionProcessBubbles: executionProcessMessages.length,
     tools: toolCount,
     runStatus: scene.runStatus,
   }
@@ -178,64 +199,6 @@ function numberValue(value: unknown): number | undefined {
 
 function recordValue(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined
-}
-
-type ExecutionProcessToolMetadata = {
-  tool_call_id: string
-  tool_name: string
-  title: string
-  status: "running" | "completed" | "failed"
-  started_at?: string
-  completed_at?: string
-  duration_ms?: number
-  error_message?: string | null
-  arguments_preview?: Record<string, unknown> | null
-  result_preview?: Record<string, unknown> | null
-  terminal_session_id?: string | null
-  source?: string | null
-  communication_message_id?: string
-  communication_seq?: number
-}
-
-type ExecutionProcessLlmMetadata = {
-  id: string
-  status: "waiting" | "thinking" | "completed" | "failed"
-  label: string
-  model_alias?: string
-  started_at?: string
-  completed_at?: string
-  duration_ms?: number
-  tool_use_count?: number
-  error_message?: string
-  token_usage?: unknown
-  context_window_max?: number
-  communication_message_id: string
-  communication_seq: number
-}
-
-type ExecutionProcessIterationMetadata = {
-  id: string
-  index: number
-  llm?: ExecutionProcessLlmMetadata
-  tools: ExecutionProcessToolMetadata[]
-}
-
-type ExecutionProcessMetadata = Record<string, unknown> & {
-  bubble_kind: "execution_process"
-  process_status: "streaming" | "completed" | "failed"
-  iterations: ExecutionProcessIterationMetadata[]
-}
-
-function isExecutionProcessEvent(event: AgentEvent): boolean {
-  return event.type === "llm.request.started" ||
-    event.type === "llm.request.attempt.started" ||
-    event.type === "llm.thinking.received" ||
-    event.type === "llm.request.completed" ||
-    event.type === "llm.request.failed" ||
-    event.type === "tool.call.started" ||
-    event.type === "tool.call.progress" ||
-    event.type === "tool.call.completed" ||
-    event.type === "tool.call.failed"
 }
 
 function buildExecutionProcessBubbleBody(
@@ -279,327 +242,13 @@ function findOpenExecutionProcessMessage(sceneId: string, agentInstanceId: strin
   const messages = useChatStore.getState().scenes[sceneId]?.messages ?? []
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
-    const kind = message.content.metadata?.bubble_kind
-    if (kind === "execution_process") {
+    if (isExecutionProcessMessage(message)) {
       if (!agentInstanceId || !message.agentInstanceId || message.agentInstanceId === agentInstanceId) return message
       continue
     }
     return null
   }
   return null
-}
-
-function normalizeExecutionProcessMetadata(metadata: unknown): ExecutionProcessMetadata {
-  const source = recordValue(metadata) ?? {}
-  const rawIterations = Array.isArray(source.iterations) ? source.iterations : []
-  const iterations = rawIterations.flatMap((item, index) => {
-    const iteration = recordValue(item)
-    if (!iteration) return []
-    const tools = Array.isArray(iteration.tools)
-      ? iteration.tools.flatMap((tool) => normalizeExecutionProcessTool(tool))
-      : []
-    const llm = normalizeExecutionProcessLlm(iteration.llm)
-    return [{
-      id: textValue(iteration.id) ?? `iteration-${index + 1}`,
-      index: numberValue(iteration.index) ?? index + 1,
-      ...(llm ? { llm } : {}),
-      tools,
-    }]
-  })
-  return {
-    ...source,
-    bubble_kind: "execution_process",
-    process_status: source.process_status === "failed" ? "failed" : source.process_status === "completed" ? "completed" : "streaming",
-    iterations,
-  }
-}
-
-function normalizeExecutionProcessLlm(value: unknown): ExecutionProcessLlmMetadata | undefined {
-  const llm = recordValue(value)
-  if (!llm) return undefined
-  const id = textValue(llm.id)
-  const communicationMessageId = textValue(llm.communication_message_id)
-  const communicationSeq = numberValue(llm.communication_seq)
-  const status = llm.status === "failed"
-    ? "failed"
-    : llm.status === "completed"
-      ? "completed"
-      : llm.status === "thinking"
-        ? "thinking"
-        : "waiting"
-  if (!id || !communicationMessageId || communicationSeq === undefined) return undefined
-  return {
-    id,
-    status,
-    label: textValue(llm.label) ?? (
-      status === "failed"
-        ? "LLM 请求失败"
-        : status === "completed"
-          ? "思考完成"
-          : status === "thinking"
-            ? "思考中..."
-            : "等待 LLM 回复..."
-    ),
-    model_alias: textValue(llm.model_alias) ?? undefined,
-    started_at: textValue(llm.started_at) ?? undefined,
-    completed_at: textValue(llm.completed_at) ?? undefined,
-    duration_ms: numberValue(llm.duration_ms),
-    tool_use_count: numberValue(llm.tool_use_count),
-    error_message: textValue(llm.error_message) ?? undefined,
-    token_usage: llm.token_usage,
-    context_window_max: numberValue(llm.context_window_max),
-    communication_message_id: communicationMessageId,
-    communication_seq: communicationSeq,
-  }
-}
-
-function normalizeExecutionProcessTool(value: unknown): ExecutionProcessToolMetadata[] {
-  const tool = recordValue(value)
-  if (!tool) return []
-  const toolCallId = textValue(tool.tool_call_id)
-  const toolName = textValue(tool.tool_name)
-  if (!toolCallId || !toolName) return []
-  return [{
-    tool_call_id: toolCallId,
-    tool_name: toolName,
-    title: textValue(tool.title) ?? toolName,
-    status: tool.status === "failed" ? "failed" : tool.status === "completed" ? "completed" : "running",
-    started_at: textValue(tool.started_at) ?? undefined,
-    completed_at: textValue(tool.completed_at) ?? undefined,
-    duration_ms: numberValue(tool.duration_ms),
-    error_message: textValue(tool.error_message),
-    arguments_preview: recordValue(tool.arguments_preview) ?? null,
-    result_preview: recordValue(tool.result_preview) ?? null,
-    terminal_session_id: textValue(tool.terminal_session_id),
-    source: textValue(tool.source),
-    communication_message_id: textValue(tool.communication_message_id) ?? undefined,
-    communication_seq: numberValue(tool.communication_seq),
-  }]
-}
-
-function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadata, event: AgentEvent): ExecutionProcessMetadata {
-  if (event.type === "llm.request.started") {
-    const payload = event.payload as LlmRequestStartedPayload
-    return upsertExecutionProcessLlm(metadata, {
-      id: `llm-${event.message_id}`,
-      status: "waiting",
-      label: "等待 LLM 回复...",
-      model_alias: payload.model_alias,
-      started_at: event.created_at,
-      communication_message_id: event.message_id,
-      communication_seq: event.seq,
-    })
-  }
-  if (event.type === "llm.request.attempt.started") {
-    const payload = recordValue(event.payload) ?? {}
-    return upsertExecutionProcessLlm(metadata, {
-      id: `llm-${event.message_id}`,
-      status: "thinking",
-      label: "思考中...",
-      model_alias: textValue(payload.model_alias) ?? undefined,
-      communication_message_id: event.message_id,
-      communication_seq: event.seq,
-    })
-  }
-  if (event.type === "llm.thinking.received") {
-    const payload = recordValue(event.payload) ?? {}
-    return upsertExecutionProcessLlm(metadata, {
-      id: `llm-${event.message_id}`,
-      status: "thinking",
-      label: "思考中...",
-      model_alias: textValue(payload.model_alias) ?? undefined,
-      communication_message_id: event.message_id,
-      communication_seq: event.seq,
-    })
-  }
-  if (event.type === "llm.request.completed") {
-    const payload = event.payload as LlmRequestCompletedPayload
-    return upsertExecutionProcessLlm(metadata, {
-      id: `llm-${event.message_id}`,
-      status: "completed",
-      label: "思考完成",
-      model_alias: payload.model_alias,
-      completed_at: event.created_at,
-      duration_ms: payload.duration_ms,
-      tool_use_count: payload.tool_use_part_count,
-      token_usage: payload.token_usage,
-      context_window_max: payload.context_window_max,
-      communication_message_id: event.message_id,
-      communication_seq: event.seq,
-    })
-  }
-  if (event.type === "llm.request.failed") {
-    const payload = event.payload as LlmRequestFailedPayload
-    return upsertExecutionProcessLlm(metadata, {
-      id: `llm-${event.message_id}`,
-      status: "failed",
-      label: "LLM 请求失败",
-      model_alias: payload.model_alias,
-      completed_at: event.created_at,
-      error_message: payload.error_message,
-      communication_message_id: event.message_id,
-      communication_seq: event.seq,
-    })
-  }
-  if (event.type === "tool.call.started") {
-    const payload = event.payload as ToolCallStartedPayload
-    return upsertExecutionProcessTool(metadata, {
-      tool_call_id: payload.tool_call_id,
-      tool_name: payload.tool_name,
-      title: payload.title ?? payload.tool_name,
-      status: "running",
-      started_at: event.created_at,
-      arguments_preview: payload.arguments_preview ?? null,
-      terminal_session_id: payload.terminal_session_id ?? null,
-      source: payload.source ?? payload.tool_source ?? null,
-      communication_message_id: event.message_id,
-      communication_seq: event.seq,
-    })
-  }
-  if (event.type === "tool.call.progress") {
-    const payload = event.payload as ToolCallProgressPayload
-    return upsertExecutionProcessTool(metadata, {
-      tool_call_id: payload.tool_call_id,
-      tool_name: payload.tool_call_id,
-      title: payload.message || payload.tool_call_id,
-      status: "running",
-      communication_message_id: event.message_id,
-      communication_seq: event.seq,
-    })
-  }
-  if (event.type === "tool.call.completed") {
-    const payload = event.payload as ToolCallCompletedPayload
-    return upsertExecutionProcessTool(metadata, {
-      tool_call_id: payload.tool_call_id,
-      tool_name: payload.tool_name,
-      title: payload.tool_name,
-      status: payload.success ? "completed" : "failed",
-      completed_at: event.created_at,
-      duration_ms: payload.duration_ms,
-      result_preview: payload.result_preview ?? null,
-      error_message: payload.error_message ?? null,
-      source: payload.source ?? payload.tool_source ?? null,
-      communication_message_id: event.message_id,
-      communication_seq: event.seq,
-    })
-  }
-  if (event.type === "tool.call.failed") {
-    const payload = event.payload as ToolCallFailedPayload
-    return upsertExecutionProcessTool(metadata, {
-      tool_call_id: payload.tool_call_id,
-      tool_name: payload.tool_name,
-      title: payload.tool_name,
-      status: "failed",
-      completed_at: event.created_at,
-      duration_ms: payload.duration_ms,
-      error_message: payload.error_message,
-      source: payload.source ?? payload.tool_source ?? null,
-      communication_message_id: event.message_id,
-      communication_seq: event.seq,
-    })
-  }
-  return metadata
-}
-
-function upsertExecutionProcessLlm(metadata: ExecutionProcessMetadata, llm: ExecutionProcessLlmMetadata): ExecutionProcessMetadata {
-  let updated = false
-  const iterations = metadata.iterations.map((iteration) => {
-    if (iteration.llm?.communication_message_id !== llm.communication_message_id) return iteration
-    updated = true
-    return { ...iteration, llm: mergeExecutionProcessLlm(iteration.llm, llm) }
-  })
-  if (updated) return { ...metadata, iterations }
-  const openIterationIndex = iterations.findIndex((iteration) => iteration.llm?.status === "waiting" || iteration.llm?.status === "thinking")
-  if (openIterationIndex >= 0) {
-    const target = iterations[openIterationIndex]
-    iterations[openIterationIndex] = {
-      ...target,
-      llm: mergeExecutionProcessLlm(target.llm, llm),
-    }
-    return { ...metadata, iterations }
-  }
-  const lastIteration = iterations[iterations.length - 1]
-  if (lastIteration && !lastIteration.llm) {
-    iterations[iterations.length - 1] = { ...lastIteration, llm }
-    return { ...metadata, iterations }
-  }
-  const iteration: ExecutionProcessIterationMetadata = {
-    id: `iteration-${llm.communication_message_id}`,
-    index: iterations.length + 1,
-    llm,
-    tools: [],
-  }
-  iterations.push(iteration)
-  return { ...metadata, iterations }
-}
-
-function mergeExecutionProcessLlm(
-  current: ExecutionProcessLlmMetadata | undefined,
-  patch: ExecutionProcessLlmMetadata,
-): ExecutionProcessLlmMetadata {
-  if (!current) return patch
-  return {
-    ...current,
-    ...patch,
-    id: current.id,
-    model_alias: patch.model_alias ?? current.model_alias,
-    started_at: current.started_at ?? patch.started_at,
-    completed_at: patch.completed_at ?? current.completed_at,
-    duration_ms: patch.duration_ms ?? current.duration_ms,
-    tool_use_count: patch.tool_use_count ?? current.tool_use_count,
-    token_usage: patch.token_usage ?? current.token_usage,
-    context_window_max: patch.context_window_max ?? current.context_window_max,
-    error_message: patch.error_message ?? current.error_message,
-  }
-}
-
-function upsertExecutionProcessTool(metadata: ExecutionProcessMetadata, patch: ExecutionProcessToolMetadata): ExecutionProcessMetadata {
-  let updated = false
-  const iterations = metadata.iterations.map((iteration) => {
-    const toolIndex = iteration.tools.findIndex((tool) => tool.tool_call_id === patch.tool_call_id)
-    if (toolIndex < 0) return iteration
-    const tools = [...iteration.tools]
-    const current = tools[toolIndex]
-    tools[toolIndex] = {
-      ...current,
-      ...patch,
-      tool_name: patch.tool_name === patch.tool_call_id ? current.tool_name : patch.tool_name,
-      title: patch.title === patch.tool_call_id ? current.title : patch.title,
-      started_at: patch.started_at ?? current.started_at,
-      arguments_preview: patch.arguments_preview ?? current.arguments_preview,
-      terminal_session_id: patch.terminal_session_id ?? current.terminal_session_id,
-      source: patch.source ?? current.source,
-    }
-    updated = true
-    return { ...iteration, tools }
-  })
-  if (updated) return { ...metadata, iterations }
-  const targetIterations = iterations.length > 0
-    ? iterations
-    : [{ id: `iteration-${patch.tool_call_id}`, index: 1, tools: [] }]
-  const lastIndex = targetIterations.length - 1
-  targetIterations[lastIndex] = {
-    ...targetIterations[lastIndex],
-    tools: [...targetIterations[lastIndex].tools, patch],
-  }
-  return { ...metadata, iterations: targetIterations }
-}
-
-function executionProcessStatus(metadata: ExecutionProcessMetadata): "streaming" | "completed" | "failed" {
-  const tools = metadata.iterations.flatMap((iteration) => iteration.tools)
-  if (tools.some((tool) => tool.status === "running")) return "streaming"
-  const llms = metadata.iterations.flatMap((iteration) => iteration.llm ? [iteration.llm] : [])
-  if (llms.some((llm) => llm.status === "waiting" || llm.status === "thinking")) return "streaming"
-  if (llms.length > 0 && llms.every((llm) => llm.status === "failed")) return "failed"
-  return "completed"
-}
-
-function executionProcessText(metadata: ExecutionProcessMetadata): string {
-  const iterationCount = metadata.iterations.length
-  const toolCount = metadata.iterations.reduce((sum, iteration) => sum + iteration.tools.length, 0)
-  if (iterationCount > 0 && toolCount > 0) return `Agent 执行过程：${iterationCount} 轮思考，${toolCount} 个工具调用`
-  if (iterationCount > 0) return `Agent 执行过程：${iterationCount} 轮思考`
-  return "Agent 执行过程"
 }
 
 function localChatBubbleFromRequest(sceneId: string, body: CreateChatBubbleMessageRequest, createdAt: string): ChatBubbleMessageDto {
@@ -637,186 +286,6 @@ function shouldHydratePersistedBubble(sceneId: string, bubble: ChatBubbleMessage
   return chatBubbleCommunicationSeq(bubble) >= localSeq
 }
 
-type SceneTabViewModel = {
-  sceneId: string
-  sceneName: string
-  messageCount: number
-  runStatus: string
-}
-
-const ACTIVE_SCENE_TAB_CLASS = "relative z-10 h-8 rounded-t-lg bg-[#f7f1e8] font-semibold text-stone-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] before:pointer-events-none before:absolute before:-left-[10px] before:bottom-0 before:size-[10px] before:bg-[radial-gradient(circle_at_top_left,transparent_9.5px,#f7f1e8_10.5px)] before:content-[''] after:pointer-events-none after:absolute after:-right-[10px] after:bottom-0 after:size-[10px] after:bg-[radial-gradient(circle_at_top_right,transparent_9.5px,#f7f1e8_10.5px)] after:content-['']"
-const INACTIVE_SCENE_TAB_CLASS = "h-7 rounded-md text-slate-400 hover:bg-white/8 hover:text-white"
-const ACTIVE_SCENE_TAB_CLOSE_CLASS = "text-stone-500 opacity-70 hover:bg-stone-900/10 hover:text-stone-900 group-hover:opacity-100"
-const INACTIVE_SCENE_TAB_CLOSE_CLASS = "text-slate-500 opacity-80 hover:bg-white/8 hover:text-white group-hover:opacity-100"
-
-type ChatBubblePersistenceTask = {
-  id: string
-  sceneId: string
-  label: string
-  run: (signal: AbortSignal) => Promise<void>
-}
-
-type CommunicationHealthState = {
-  sseStatus: "idle" | "connecting" | "connected" | "reconnecting" | "error" | "stale"
-  heartbeatStatus: "idle" | "ok" | "error" | "expired"
-  restoreStatus: "idle" | "reattaching" | "failed"
-  lastEventAt?: string
-  lastHeartbeatAt?: string
-  lastErrorAt?: string
-  errorMessage?: string
-  reconnectAttempt: number
-  // 连续 heartbeat error 计数；ok 时重置。达到阈值升级为 re-attach。
-  consecutiveHeartbeatErrors: number
-  // attach 成功时间戳；供 stale watchdog 在 lastHeartbeatAt 缺失时作 fallback。
-  attachedAt?: string
-}
-
-type StatusTone = "ok" | "pending" | "warning" | "danger" | "neutral"
-
-type StatusViewModel = {
-  label: string
-  detail: string
-  tone: StatusTone
-  bannerText?: string
-  isBusy?: boolean
-  canRetry?: boolean
-}
-
-type AgentInstanceStatusViewModel = {
-  label: string
-  tone: StatusTone
-}
-
-const IDLE_COMMUNICATION_HEALTH_STATE: CommunicationHealthState = {
-  sseStatus: "idle",
-  heartbeatStatus: "idle",
-  restoreStatus: "idle",
-  reconnectAttempt: 0,
-  consecutiveHeartbeatErrors: 0,
-}
-
-/**
- * Scene 级前后端通信健康度统一视图。
- *
- * 底层维护 sseStatus / heartbeatStatus / restoreStatus 三个独立子状态，分别表示
- * SSE 长连接、HTTP heartbeat 保活、re-attach 流程的进度。它们对应的是同一条
- * 前后端通信链路，对前端用户来说就是「与后端的通信是否健康」一件事，因此
- * 这里按事件严重度自上而下的优先级折叠为单个 ViewModel，避免出现多个相互
- * 重叠的状态浮层。
- */
-function getCommunicationView(state: CommunicationHealthState): StatusViewModel {
-  // 1. 自动恢复失败：需要用户介入手动「重新连接」
-  if (state.restoreStatus === "failed") {
-    return {
-      label: "连接失败",
-      detail: state.errorMessage ?? "前后端通信恢复失败，请手动重新连接。",
-      tone: "danger",
-      bannerText: state.errorMessage ?? "前后端通信恢复失败，请手动重新连接。",
-      canRetry: true,
-    }
-  }
-  // 2. 正在恢复：用户手动重连或 heartbeat 过期触发的自动重连
-  if (state.restoreStatus === "reattaching") {
-    return {
-      label: "恢复中",
-      detail: "前后端通信会话恢复中，正在重新连接并同步消息。",
-      tone: "pending",
-      bannerText: "前后端通信会话恢复中，正在重新连接并同步消息。",
-      isBusy: true,
-    }
-  }
-  // 3. heartbeat 已过期但 reattach 尚未启动的短暂窗口期
-  if (state.heartbeatStatus === "expired") {
-    return {
-      label: "会话过期",
-      detail: state.errorMessage ?? "Scene 会话已过期，正在尝试重新连接。",
-      tone: "warning",
-      bannerText: state.errorMessage ?? "Scene 会话已过期，正在尝试重新连接。",
-      isBusy: true,
-    }
-  }
-  // 4. heartbeat 通信失败：后端不可达或返回非 404 错误
-  if (state.heartbeatStatus === "error") {
-    return {
-      label: "通信异常",
-      detail: state.errorMessage ?? "前后端通信保活失败，连接已判定为异常。",
-      tone: "danger",
-      bannerText: state.errorMessage ?? "前后端通信保活失败，请重新连接。",
-      canRetry: true,
-    }
-  }
-  // 5. SSE 连接错误（首次 attach 失败、heartbeat 尚未启动的场景最常见）
-  if (state.sseStatus === "error") {
-    return {
-      label: "连接失败",
-      detail: state.errorMessage ?? "SSE 实时事件流连接失败。",
-      tone: "danger",
-      bannerText: state.errorMessage ?? "SSE 实时事件流连接失败，请重新连接。",
-      canRetry: true,
-    }
-  }
-  // 6. SSE 状态不可信（heartbeat 短暂报错或 SSE gap 回放失败）
-  if (state.sseStatus === "stale") {
-    return {
-      label: "待恢复",
-      detail: state.errorMessage ?? "SSE 实时事件流状态不再可信，请重新连接。",
-      tone: "warning",
-      bannerText: state.errorMessage ?? "SSE 实时事件流状态不再可信，请重新连接。",
-      canRetry: true,
-    }
-  }
-  // 7. SSE 长连接自动重连中
-  if (state.sseStatus === "reconnecting") {
-    return {
-      label: "重连中",
-      detail: `SSE 实时事件流连接异常，正在第 ${state.reconnectAttempt} 次重连。`,
-      tone: "warning",
-      bannerText: "SSE 实时事件流中断，正在重连。Agent 可能仍在后端运行，恢复后会自动同步消息。",
-      isBusy: true,
-    }
-  }
-  // 8. SSE 连接中（attach 成功后首次连接尚未建立完成）
-  if (state.sseStatus === "connecting") {
-    return {
-      label: "连接中",
-      detail: "正在建立前后端通信连接。",
-      tone: "pending",
-      isBusy: true,
-    }
-  }
-  // 9. SSE 尚未连接（scene 已打开但还未 attach）
-  if (state.sseStatus === "idle") {
-    return {
-      label: "未连接",
-      detail: "前后端通信尚未建立。",
-      tone: "neutral",
-    }
-  }
-  // 10. 正常
-  return {
-    label: "正常",
-    detail: state.lastEventAt
-      ? `前后端通信正常，最近事件 ${formatConnectionTime(state.lastEventAt)}。`
-      : "前后端通信正常。",
-    tone: "ok",
-  }
-}
-
-function shouldRecoverStaleHeartbeat(state: CommunicationHealthState, now: number): boolean {
-  if (state.restoreStatus !== "idle") return false
-  if (state.heartbeatStatus !== "ok" && state.heartbeatStatus !== "error") return false
-  // 依次退避取 lastHeartbeatAt → lastErrorAt → attachedAt；任一有值即可作为准。
-  // 修复点：attach 后首次 heartbeat 就失败场景，原实现因 lastHeartbeatAt 为空导致 watchdog 永远不触发。
-  const referenceText = state.lastHeartbeatAt ?? state.lastErrorAt ?? state.attachedAt
-  if (!referenceText) return false
-  const referenceAt = Date.parse(referenceText)
-  return Number.isFinite(referenceAt) && now - referenceAt > HEARTBEAT_STALE_TIMEOUT_MS
-}
-
-function formatConnectionTime(value: string): string {
-  return new Date(value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
-}
-
 export function ChatPage() {
   const navigate = useNavigate()
   const currentWorkspace = useWorkspaceUiStore((state) => state.currentWorkspace)
@@ -840,11 +309,7 @@ export function ChatPage() {
   const eventFlushTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   const pendingEventsBySceneRef = useRef<Map<string, AgentEvent[]>>(new Map())
   const claimedSceneKeysRef = useRef<Set<string>>(new Set())
-  const chatBubblePersistenceQueuesRef = useRef<Map<string, ChatBubblePersistenceTask[]>>(new Map())
-  const chatBubblePersistenceTaskIdsRef = useRef<Map<string, Set<string>>>(new Map())
-  const activeChatBubblePersistenceControllersRef = useRef<Map<string, AbortController>>(new Map())
-  const runningChatBubblePersistenceScenesRef = useRef<Set<string>>(new Set())
-  const chatBubblePersistenceGenerationsRef = useRef<Map<string, number>>(new Map())
+  const chatBubblePersistence = useChatBubblePersistence()
   const lifecycleState = usePageLifecycleState()
   const lifecycleStateRef = useRef(lifecycleState)
   // 记录每个打开 scene 的 workspacePath，用于 re-attach 请求。
@@ -997,7 +462,7 @@ export function ChatPage() {
       closeAllEventClients(eventClientsRef)
       stopAllHeartbeats()
       clearAllPendingEvents()
-      clearAllChatBubblePersistenceTasks()
+      chatBubblePersistence.clearAll()
       clearAllCommunicationRecoveryRetries()
       clearAllHeartbeatErrorQuickRetries()
       sceneWorkspaceRef.current.clear()
@@ -1182,7 +647,7 @@ export function ChatPage() {
       }),
     onSuccess: (data, variables) => {
       if (variables.interactionSelection) {
-        enqueueChatBubblePersistenceTask({
+        chatBubblePersistence.enqueue({
           id: `patch-selection:${variables.interactionSelection.interactionMessageId}:${variables.interactionSelection.optionId}`,
           sceneId: variables.sceneId,
           label: "interaction selection",
@@ -1357,7 +822,7 @@ export function ChatPage() {
     closeEventClient(eventClientsRef, sceneId)
     stopHeartbeat(sceneId)
     clearPendingEvents(sceneId)
-    clearChatBubblePersistenceTasks(sceneId)
+    chatBubblePersistence.clearScene(sceneId)
     clearCommunicationRecoveryRetry(sceneId)
     // 不主动 detach：后端 session 过期后自动清理（can_expire 等待 running agent 完成）。
     sceneWorkspaceRef.current.delete(sceneId)
@@ -1831,104 +1296,9 @@ export function ChatPage() {
     }
   }
 
-  function clearChatBubblePersistenceTasks(sceneId: string) {
-    chatBubblePersistenceQueuesRef.current.delete(sceneId)
-    chatBubblePersistenceTaskIdsRef.current.delete(sceneId)
-    activeChatBubblePersistenceControllersRef.current.get(sceneId)?.abort()
-    activeChatBubblePersistenceControllersRef.current.delete(sceneId)
-    runningChatBubblePersistenceScenesRef.current.delete(sceneId)
-    chatBubblePersistenceGenerationsRef.current.set(
-      sceneId,
-      (chatBubblePersistenceGenerationsRef.current.get(sceneId) ?? 0) + 1,
-    )
-  }
-
-  function clearAllChatBubblePersistenceTasks() {
-    const sceneIds = new Set([
-      ...chatBubblePersistenceQueuesRef.current.keys(),
-      ...activeChatBubblePersistenceControllersRef.current.keys(),
-      ...runningChatBubblePersistenceScenesRef.current,
-    ])
-    for (const sceneId of sceneIds) {
-      clearChatBubblePersistenceTasks(sceneId)
-    }
-    chatBubblePersistenceQueuesRef.current.clear()
-    chatBubblePersistenceTaskIdsRef.current.clear()
-    activeChatBubblePersistenceControllersRef.current.clear()
-    runningChatBubblePersistenceScenesRef.current.clear()
-  }
-
-  function enqueueChatBubblePersistenceTask(task: ChatBubblePersistenceTask) {
-    const queue = chatBubblePersistenceQueuesRef.current.get(task.sceneId) ?? []
-    const taskIds = chatBubblePersistenceTaskIdsRef.current.get(task.sceneId) ?? new Set<string>()
-    if (taskIds.has(task.id)) return
-    taskIds.add(task.id)
-    chatBubblePersistenceTaskIdsRef.current.set(task.sceneId, taskIds)
-    queue.push(task)
-    chatBubblePersistenceQueuesRef.current.set(task.sceneId, queue)
-    drainChatBubblePersistenceQueue(task.sceneId)
-  }
-
-
   function hydratePersistedBubbleAck(sceneId: string, bubble: ChatBubbleMessageDto) {
     if (!shouldHydratePersistedBubble(sceneId, bubble)) return
     hydrateSceneFromBubbles(sceneId, [bubble])
-  }
-
-  async function drainChatBubblePersistenceQueue(sceneId: string) {
-    if (runningChatBubblePersistenceScenesRef.current.has(sceneId)) return
-    runningChatBubblePersistenceScenesRef.current.add(sceneId)
-    const generation = chatBubblePersistenceGenerationsRef.current.get(sceneId) ?? 0
-    try {
-      while (generation === (chatBubblePersistenceGenerationsRef.current.get(sceneId) ?? 0)) {
-        const queue = chatBubblePersistenceQueuesRef.current.get(sceneId)
-        if (!queue || queue.length === 0) {
-          chatBubblePersistenceQueuesRef.current.delete(sceneId)
-          break
-        }
-        const task = queue.shift()!
-        if (queue.length === 0) {
-          chatBubblePersistenceQueuesRef.current.delete(sceneId)
-        }
-        await runChatBubblePersistenceTask(task, generation)
-        if (generation === (chatBubblePersistenceGenerationsRef.current.get(sceneId) ?? 0)) {
-          chatBubblePersistenceTaskIdsRef.current.get(sceneId)?.delete(task.id)
-        }
-      }
-    } finally {
-      const isCurrentGeneration = generation === (chatBubblePersistenceGenerationsRef.current.get(sceneId) ?? 0)
-      if (!isCurrentGeneration) return
-      runningChatBubblePersistenceScenesRef.current.delete(sceneId)
-      const queue = chatBubblePersistenceQueuesRef.current.get(sceneId)
-      if (isCurrentGeneration && queue && queue.length > 0) {
-        drainChatBubblePersistenceQueue(sceneId)
-      }
-    }
-  }
-
-  async function runChatBubblePersistenceTask(task: ChatBubblePersistenceTask, generation: number) {
-    for (let attempt = 0; attempt <= CHAT_BUBBLE_PERSISTENCE_RETRY_LIMIT; attempt += 1) {
-      if (generation !== (chatBubblePersistenceGenerationsRef.current.get(task.sceneId) ?? 0)) return
-      const controller = new AbortController()
-      activeChatBubblePersistenceControllersRef.current.set(task.sceneId, controller)
-      const timeoutId = setTimeout(() => controller.abort(), CHAT_BUBBLE_PERSISTENCE_TIMEOUT_MS)
-      try {
-        await task.run(controller.signal)
-        return
-      } catch (error) {
-        if (generation !== (chatBubblePersistenceGenerationsRef.current.get(task.sceneId) ?? 0)) return
-        if (attempt >= CHAT_BUBBLE_PERSISTENCE_RETRY_LIMIT) {
-          console.warn(`[chat] persist ${task.label} failed:`, error)
-          return
-        }
-        await sleep(CHAT_BUBBLE_PERSISTENCE_RETRY_DELAY_MS * (attempt + 1))
-      } finally {
-        clearTimeout(timeoutId)
-        if (activeChatBubblePersistenceControllersRef.current.get(task.sceneId) === controller) {
-          activeChatBubblePersistenceControllersRef.current.delete(task.sceneId)
-        }
-      }
-    }
   }
 
   const connectEventStream = (sceneId: string, eventStreamUrl: string) => {
@@ -2092,7 +1462,7 @@ export function ChatPage() {
       flushPendingEvents(sceneId)
       hydrateSceneFromBubbles(sceneId, [localChatBubbleFromRequest(sceneId, body, event.created_at)])
     }
-    enqueueChatBubblePersistenceTask({
+    chatBubblePersistence.enqueue({
       id: `upsert:${body.bubble_id ?? event.message_id}:${event.seq}`,
       sceneId,
       label,
@@ -2319,7 +1689,7 @@ export function ChatPage() {
     closeAllEventClients(eventClientsRef)
     stopAllHeartbeats()
     clearAllPendingEvents()
-    clearAllChatBubblePersistenceTasks()
+    chatBubblePersistence.clearAll()
     clearAllCommunicationRecoveryRetries()
     clearAllHeartbeatErrorQuickRetries()
     for (const claimKey of claimedSceneKeysRef.current) releaseScene(claimKey)
@@ -2611,442 +1981,4 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value))
 }
 
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
 
-function AgentStatusBadge({
-  status,
-  hasInstance,
-}: {
-  status: string
-  hasInstance: boolean
-}) {
-  const view = getAgentInstanceStatusView(status, hasInstance)
-  const classes = statusToneClasses(view.tone)
-  return (
-    <span
-      className={`inline-block size-2 shrink-0 rounded-full ${classes.dot}`}
-      title={`Agent 实例状态：${view.label}`}
-      aria-label={`Agent 实例状态：${view.label}`}
-    />
-  )
-}
-
-function getAgentInstanceStatusView(status: string, hasInstance: boolean): AgentInstanceStatusViewModel {
-  if (!hasInstance) return { label: "未创建", tone: "neutral" }
-  if (status === "running") return { label: "执行中", tone: "ok" }
-  if (status === "paused") return { label: "等待用户", tone: "warning" }
-  if (status === "failed" || status === "cancelled") return { label: "已停止", tone: "danger" }
-  if (status === "completed") return { label: "已完成", tone: "neutral" }
-  return { label: "空闲", tone: "neutral" }
-}
-
-/**
- * Scene 级前后端通信状态浮层。把 SSE 长连、heartbeat 保活、自动恢复三个底层
- * 子流程的视觉表现合并为单一浮层组件——scene 内所有 agent 实例共享一个。
- *
- * 渲染策略：
- * - 「正常 / 未连接」等用户无需关注的中性状态：紧凑的 wifi 图标，悬浮在
- *   对话气泡列表面板左上角。
- * - 「连接中 / 重连中 / 待恢复 / 通信异常 / 连接失败」等异常或过渡状态：
- *   展开为带状态描述与「重新连接」按钮的小卡片，仍以浮层形式叠在面板上，
- *   不占用聊天面板的布局空间。
- */
-function CommunicationStatusOverlay({
-  view,
-  onRetry,
-}: {
-  view: StatusViewModel | null
-  onRetry: () => void
-}) {
-  if (!view) return null
-  const Icon = view.tone === "danger" ? WifiOff : Wifi
-  const colorClass = communicationIconColorForTone(view.tone)
-  // 任何 pending/warning/danger 都展开为卡片浮层，避免错误信息只靠图标颜色
-  // 难以察觉；只有 ok / neutral 状态保持紧凑图标。
-  const isCompact = view.tone === "ok" || view.tone === "neutral"
-  if (isCompact) {
-    return (
-      <span
-        className={`pointer-events-auto absolute left-3 top-3 z-10 inline-flex items-center justify-center rounded-full p-1 transition-colors hover:bg-white/70 hover:shadow-sm hover:backdrop-blur-sm ${colorClass}`}
-        title={`前后端通信：${view.detail}`}
-        aria-label={`前后端通信：${view.label}`}
-        role="status"
-      >
-        <Icon className="size-4" aria-hidden="true" />
-      </span>
-    )
-  }
-  const classes = statusToneClasses(view.tone)
-  const headline = view.bannerText ?? view.detail
-  const showDetail = Boolean(view.detail) && view.detail !== headline
-  return (
-    <div
-      className={`pointer-events-auto absolute left-3 top-3 z-10 flex max-w-md items-start gap-2 rounded-md border px-3 py-2 text-xs shadow-md ${classes.banner}`}
-      role={view.tone === "danger" ? "alert" : "status"}
-      aria-label={`前后端通信：${view.label}`}
-    >
-      <Icon
-        className={`mt-0.5 size-4 shrink-0 ${colorClass} ${view.isBusy ? "animate-pulse" : ""}`}
-        aria-hidden="true"
-      />
-      <div className="min-w-0 flex-1">
-        <div className="font-medium">{headline}</div>
-        {showDetail ? (
-          <div className="mt-0.5 text-[11px] opacity-80">{view.detail}</div>
-        ) : null}
-      </div>
-      {view.canRetry ? (
-        <button
-          type="button"
-          onClick={onRetry}
-          className={`shrink-0 rounded-md border px-2 py-1 text-[11px] font-medium ${classes.button}`}
-        >
-          重新连接
-        </button>
-      ) : null}
-    </div>
-  )
-}
-
-function communicationIconColorForTone(tone: StatusTone): string {
-  if (tone === "ok") return "text-emerald-600"
-  if (tone === "pending") return "text-amber-500"
-  if (tone === "warning") return "text-amber-600"
-  if (tone === "danger") return "text-red-600"
-  return "text-stone-400"
-}
-
-function statusToneClasses(tone: StatusTone): {
-  badge: string
-  banner: string
-  button: string
-  dot: string
-} {
-  if (tone === "ok") {
-    return {
-      badge: "bg-emerald-50 text-emerald-700",
-      banner: "border-emerald-200 bg-emerald-50 text-emerald-900",
-      button: "border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-100",
-      dot: "bg-emerald-600",
-    }
-  }
-  if (tone === "pending") {
-    return {
-      badge: "bg-sky-50 text-sky-700",
-      banner: "border-sky-200 bg-sky-50 text-sky-900",
-      button: "border-sky-300 bg-white text-sky-800 hover:bg-sky-100",
-      dot: "bg-sky-600",
-    }
-  }
-  if (tone === "warning") {
-    return {
-      badge: "bg-amber-50 text-amber-800",
-      banner: "border-amber-300 bg-amber-50 text-amber-950",
-      button: "border-amber-300 bg-white text-amber-900 hover:bg-amber-100",
-      dot: "bg-amber-500",
-    }
-  }
-  if (tone === "danger") {
-    return {
-      badge: "bg-red-50 text-red-700",
-      banner: "border-red-200 bg-red-50 text-red-900",
-      button: "border-red-300 bg-white text-red-800 hover:bg-red-100",
-      dot: "bg-red-600",
-    }
-  }
-  return {
-    badge: "bg-stone-100 text-stone-600",
-    banner: "border-stone-300 bg-stone-50 text-stone-800",
-    button: "border-stone-300 bg-white text-stone-700 hover:bg-stone-100",
-    dot: "bg-stone-500",
-  }
-}
-
-function TokenMeterContainer({ sceneId }: { sceneId: string }) {
-  const { lastTokenUsage, contextWindowMax } = useChatStore(useShallow((state) => {
-    const slice = state.scenes[sceneId]
-    return {
-      lastTokenUsage: slice?.lastTokenUsage ?? null,
-      contextWindowMax: slice?.contextWindowMax ?? null,
-    }
-  }))
-  return (
-    <TokenMeter
-      lastTokenUsage={lastTokenUsage}
-      contextWindowMax={contextWindowMax}
-    />
-  )
-}
-
-function TerminalPanelContainer({ sceneId, workspacePath }: { sceneId: string; workspacePath: string | null }) {
-  const terminalSessions = useChatStore((state) => state.scenes[sceneId]?.terminalSessions ?? EMPTY_TERMINAL_SESSIONS)
-  const removeTerminalSessions = useChatStore((state) => state.removeTerminalSessions)
-  const handleCloseTerminal = useCallback(async (terminalId: string) => {
-    if (!workspacePath) throw new Error("缺少 workspacePath，无法关闭终端。")
-    await deleteSceneTerminal(sceneId, terminalId, workspacePath)
-    removeTerminalSessions(sceneId, terminalId)
-  }, [removeTerminalSessions, sceneId, workspacePath])
-  return <TerminalPanel sessions={terminalSessions} onCloseTerminal={workspacePath ? handleCloseTerminal : undefined} />
-}
-
-function SceneTabsBar({
-  openedScenes,
-  activeSceneId,
-  onSelectTab,
-  onCloseTab,
-  onNewScene,
-}: {
-  openedScenes: SceneTabViewModel[]
-  activeSceneId: string | null
-  onSelectTab: (sceneId: string) => void
-  onCloseTab: (sceneId: string) => void
-  onNewScene: () => void
-}) {
-  return (
-    <div className="flex h-full w-full min-w-0 max-w-full items-end justify-start gap-3 overflow-x-auto px-3 text-[11px]">
-      <button
-        type="button"
-        onClick={onNewScene}
-        className="electron-no-drag mb-1 mr-1 inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-slate-400 transition hover:bg-white/8 hover:text-white"
-        title="返回场景选择页面并创建新对话"
-      >
-        <Plus size={12} />
-        新对话
-      </button>
-      {openedScenes.map((slice) => {
-        const isActive = slice.sceneId === activeSceneId
-        return (
-          <div
-            key={slice.sceneId}
-            className={[
-              "electron-no-drag group inline-flex items-center gap-1.5 px-2 transition",
-              isActive ? ACTIVE_SCENE_TAB_CLASS : INACTIVE_SCENE_TAB_CLASS,
-            ].join(" ")}
-          >
-            <button
-              type="button"
-              onClick={() => onSelectTab(slice.sceneId)}
-              className="electron-no-drag flex min-w-0 max-w-48 items-center gap-1.5"
-              title={`${slice.sceneName}\nID ${slice.sceneId}\n${slice.messageCount} 条消息·${slice.runStatus}`}
-            >
-              <span className="truncate">{slice.sceneName}</span>
-            </button>
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation()
-                onCloseTab(slice.sceneId)
-              }}
-              className={[
-                "electron-no-drag inline-flex size-4 items-center justify-center rounded",
-                isActive ? ACTIVE_SCENE_TAB_CLOSE_CLASS : INACTIVE_SCENE_TAB_CLOSE_CLASS,
-              ].join(" ")}
-              title="关闭该对话 Tab"
-            >
-              <X size={12} />
-            </button>
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
-function ProjectLoadingPlaceholder({
-  workspacePath,
-  isLoading,
-  error,
-  onRetry,
-}: {
-  workspacePath: string
-  isLoading: boolean
-  error: string | null
-  onRetry: () => void
-}) {
-  return (
-    <div className="flex min-h-0 flex-1 items-center justify-center">
-      <div className="w-full max-w-md rounded-2xl border border-stone-300 bg-white/70 p-6 shadow-sm text-center">
-        {isLoading ? (
-          <div className="flex items-center justify-center gap-2 text-sm text-stone-600">
-            <Loader2 size={16} className="animate-spin" />
-            正在登记项目 {workspacePath} ...
-          </div>
-        ) : error ? (
-          <>
-            <div className="text-sm text-red-700">登记项目失败：{error}</div>
-            <button
-              type="button"
-              onClick={onRetry}
-              className="mt-3 inline-flex items-center gap-1 rounded-md border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:border-stone-500"
-            >
-              <RefreshCcw size={12} />
-              重试
-            </button>
-          </>
-        ) : (
-          <div className="text-sm text-stone-500">准备中...</div>
-        )}
-      </div>
-    </div>
-  )
-}
-
-function WorkspacePicker({
-  value,
-  onChange,
-  isLoading,
-  error,
-  onOpen,
-}: {
-  value: string
-  onChange: (value: string) => void
-  isLoading: boolean
-  error: string | null
-  onOpen: () => void
-}) {
-  return (
-    <div className="flex min-h-0 flex-1 items-center justify-center">
-      <div className="w-full max-w-xl rounded-2xl border border-stone-300 bg-white/70 p-6 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="flex size-10 items-center justify-center rounded-xl bg-stone-900 text-white">
-            <FolderOpen size={20} />
-          </div>
-          <div>
-            <div className="text-base font-semibold text-stone-950">Open workspace</div>
-            <div className="mt-1 text-sm text-stone-500">Enter a project path accessible by the backend service.</div>
-          </div>
-        </div>
-        <div className="mt-5 flex gap-2">
-          <input
-            value={value}
-            onChange={(event) => onChange(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") onOpen()
-            }}
-            className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm outline-none focus:border-stone-500"
-            placeholder="Example: G:\\project\\AgentRuntime"
-          />
-          <button
-            onClick={onOpen}
-            disabled={isLoading || !value.trim()}
-            className="inline-flex items-center gap-2 rounded-lg bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800 disabled:cursor-not-allowed disabled:bg-stone-300"
-          >
-            {isLoading ? <Loader2 size={16} className="animate-spin" /> : <FolderOpen size={16} />}
-            Open
-          </button>
-        </div>
-        {error ? <div className="mt-3 text-sm text-red-700">{error}</div> : null}
-      </div>
-    </div>
-  )
-}
-
-function SceneAttachPlaceholder({
-  sceneId,
-  isAttaching,
-  error,
-  onRetry,
-}: {
-  sceneId: string
-  isAttaching: boolean
-  error: string | null
-  onRetry: () => void
-}) {
-  return (
-    <div className="flex min-h-0 flex-1 items-center justify-center">
-      <div className="w-full max-w-md rounded-2xl border border-stone-300 bg-white/70 p-6 shadow-sm text-center">
-        {isAttaching ? (
-          <div className="flex items-center justify-center gap-2 text-sm text-stone-600">
-            <Loader2 size={16} className="animate-spin" />
-            正在连接场景 {sceneId} ...
-          </div>
-        ) : error ? (
-          <>
-            <div className="text-sm text-red-700">连接场景失败：{error}</div>
-            <button
-              type="button"
-              onClick={onRetry}
-              className="mt-3 inline-flex items-center gap-1 rounded-md border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:border-stone-500"
-            >
-              <RefreshCcw size={12} />
-              重试
-            </button>
-          </>
-        ) : (
-          <div className="text-sm text-stone-500">等待连接 {sceneId} ...</div>
-        )}
-      </div>
-    </div>
-  )
-}
-
-function RuntimePolicySwitcher({
-  agent,
-  instance,
-  policies,
-  isSwitching,
-  error,
-  onSwitch,
-}: {
-  agent: AgentDefinition | null
-  instance: AgentRuntimeInstance
-  policies: LlmExecutionPolicy[]
-  isSwitching: boolean
-  error: string | null
-  onSwitch: (policyGroupId: string) => void
-}) {
-  const allowedPolicies = useMemo(() => filterPoliciesForAgent(policies, agent), [agent, policies])
-  const currentPolicy = instance.llm_policy_group_id
-    ? allowedPolicies.find((policy) => policy.policy_group_id === instance.llm_policy_group_id) ?? null
-    : null
-  const currentLabel = currentPolicy
-    ? currentPolicy.name ?? currentPolicy.policy_group_id
-    : instance.llm_policy_group_id
-      ? instance.llm_policy_group_id
-      : "直接模型"
-  const isDisabled = isSwitching || allowedPolicies.length === 0
-  return (
-    <div className="flex min-w-0 items-center gap-2">
-      <div
-        className={`relative inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] transition-colors ${
-          isDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-stone-900/[0.04]"
-        }`}
-        title={`LLM 策略：${currentLabel}`}
-      >
-        <Cpu size={12} className="shrink-0 text-stone-500" aria-hidden />
-        <span className="max-w-[180px] truncate font-medium text-stone-800">{currentLabel}</span>
-        {isSwitching ? (
-          <Loader2 size={11} className="shrink-0 animate-spin text-stone-400" aria-hidden />
-        ) : (
-          <ChevronDown size={11} className="shrink-0 text-stone-400" aria-hidden />
-        )}
-        <select
-          value={instance.llm_policy_group_id ?? ""}
-          onChange={(event) => {
-            if (event.target.value && event.target.value !== instance.llm_policy_group_id) onSwitch(event.target.value)
-          }}
-          disabled={isDisabled}
-          aria-label="切换 LLM 策略"
-          className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-not-allowed"
-        >
-          {!instance.llm_policy_group_id ? <option value="">直接模型</option> : null}
-          {allowedPolicies.map((policy) => (
-            <option key={policy.policy_group_id} value={policy.policy_group_id}>
-              {policy.name ?? policy.policy_group_id}
-            </option>
-          ))}
-        </select>
-      </div>
-      {error ? <div className="max-w-48 truncate text-[11px] text-red-700">{error}</div> : null}
-    </div>
-  )
-}
-
-function filterPoliciesForAgent(policies: LlmExecutionPolicy[], agent: AgentDefinition | null) {
-  const allowedPolicyGroupIds = agent?.allowed_llm_policy_group_ids ?? []
-  if (!agent || allowedPolicyGroupIds.length === 0) return policies
-  const allowed = new Set(allowedPolicyGroupIds)
-  return policies.filter((policy) => allowed.has(policy.policy_group_id))
-}

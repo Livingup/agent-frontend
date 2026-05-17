@@ -1,0 +1,107 @@
+/**
+ * Chat 模块的运行时调参常量集中点。
+ *
+ * 设计目的：
+ * - 把所有「行为参数」（间隔、超时、重试退避、缓存大小、布局尺寸等）集中到一处，
+ *   方便：调优、灰度、e2e 测试覆盖、单点 review。
+ * - 该文件不导出业务实体类型，只导出常量。
+ * - 各调用方通过 import 引用，避免在巨型组件文件顶部出现一大坨常量。
+ *
+ * 注：与 xterm 行数相关的 TERMINAL_SCROLLBACK_LINE_LIMIT 仍在
+ * components/terminalXtermPresentation.ts 中维护（属于渲染层语义，不挪到这里）。
+ */
+
+import {
+  SCENE_HEARTBEAT_INTERVAL_MS,
+  SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS,
+} from "@/features/chat/api/agentRuntimeApi"
+
+// ── 布局：拖拽分栏 ───────────────────────────────────────────────────
+
+export const DEFAULT_WORKSPACE_PANEL_WIDTH_PX = 250
+export const MIN_WORKSPACE_PANEL_WIDTH_PX = 180
+export const MAX_WORKSPACE_PANEL_WIDTH_PX = 520
+export const SPLIT_SEPARATOR_WIDTH_PX = 8
+export const MIN_CHAT_PANEL_WIDTH_PX = 420
+export const DEFAULT_TERMINAL_PANEL_WIDTH_PX = 560
+export const MIN_TERMINAL_PANEL_WIDTH_PX = 320
+export const MAX_TERMINAL_PANEL_WIDTH_PX = 900
+
+// ── SSE 事件批处理与缓冲 ────────────────────────────────────────────
+
+/** 前台 Tab：高频 agent 事件批处理 flush 间隔（约一帧）。 */
+export const FOREGROUND_EVENT_FLUSH_DELAY_MS = 16
+/** 后台 Tab：减少节流损耗，拉长 flush 间隔。 */
+export const BACKGROUND_EVENT_FLUSH_DELAY_MS = 250
+/** 单 scene 缓冲事件上限；超过后触发立即 flush，避免内存膨胀。 */
+export const MAX_PENDING_EVENTS_PER_SCENE = 200
+
+// ── Chat Bubble 持久化队列 ─────────────────────────────────────────
+
+export const CHAT_BUBBLE_PERSISTENCE_TIMEOUT_MS = 12_000
+export const CHAT_BUBBLE_PERSISTENCE_RETRY_LIMIT = 2
+export const CHAT_BUBBLE_PERSISTENCE_RETRY_DELAY_MS = 500
+
+// ── SSE 通信 cursor / gap replay ───────────────────────────────────
+
+export const LATEST_COMMUNICATION_CURSOR_EVENT_LIMIT = 1
+export const COMMUNICATION_GAP_REPLAY_LIMIT = 5_000
+
+// ── Scene 终端历史回放（attach 后初始化用） ─────────────────────────
+
+export const LATEST_TERMINAL_OUTPUT_LINE_LIMIT = 1000
+export const LATEST_TERMINAL_OUTPUT_CHAR_LIMIT = 50_000
+
+// ── 心跳调度 ───────────────────────────────────────────────────────
+
+/** 心跳最短间隔，确保最快每 10s 至少发一次。 */
+export const HEARTBEAT_MIN_INTERVAL_MS = Math.min(10_000, SCENE_HEARTBEAT_INTERVAL_MS)
+/** 心跳过期窗口：与后端 SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS 对齐。 */
+export const HEARTBEAT_STALE_TIMEOUT_MS = SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS * 1000
+/** stale watchdog 检测间隔：在 setInterval 节流时也能及早发现过期。 */
+export const HEARTBEAT_STALE_WATCHDOG_INTERVAL_MS = 5_000
+/** heartbeat 首次 error 后的快重试延迟，不等 setInterval 节拍。 */
+export const HEARTBEAT_ERROR_QUICK_RETRY_DELAY_MS = 5_000
+/** 连续 N 次 heartbeat error 后升级为 re-attach。 */
+export const HEARTBEAT_ERROR_REATTACH_THRESHOLD = 2
+
+// ── 通信恢复 / re-attach ──────────────────────────────────────────
+
+/**
+ * re-attach 退避阶梯（毫秒）。多次失败后退避到 30s；超过阶梯取末尾。
+ * 策略：后端重启通常 5-30s，退避节奏要能跨过重启窗口但不能太慢让用户等不住。
+ */
+export const COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS = [2_000, 5_000, 10_000, 20_000, 30_000] as const
+/** re-attach 总时长上限 2min；超过后停止自动重试、进入 failed 终态等待用户手动。 */
+export const COMMUNICATION_RECOVERY_TOTAL_TIMEOUT_MS = 2 * 60 * 1000
+
+// ── Scene 缓存策略 ────────────────────────────────────────────────
+
+/** Scene cache policy 周期性巡检间隔。 */
+export const SCENE_CACHE_POLICY_INTERVAL_MS = 30_000
+/** 同时保持 warm 的 scene 数（除当前 active 外）。 */
+export const WARM_SCENE_COUNT = 3
+/** 长期未访问后降级为 cold 的阈值：2 小时。 */
+export const COLD_AFTER_INACTIVE_MS = 2 * 60 * 60 * 1000
+
+// ── Scene 内存裁剪上限（按 cache tier） ─────────────────────────────
+
+export const MAX_HOT_MESSAGES = 200
+export const MAX_WARM_MESSAGES = 200
+export const MAX_COLD_MESSAGES = 30
+export const MAX_HOT_RAW_EVENTS = 300
+export const MAX_WARM_RAW_EVENTS = 120
+export const MAX_COLD_RAW_EVENTS = 30
+export const MAX_WARM_TIMELINE_ITEMS = 260
+export const MAX_COLD_TIMELINE_ITEMS = 50
+export const MAX_WARM_ACTIVITIES = 80
+export const MAX_COLD_ACTIVITIES = 20
+
+/** 每个 Agent 终端最多保留的输出行数（hot tier 上限），随 cache tier 进一步收紧。 */
+export const MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL = 1000
+export const MAX_WARM_TERMINAL_LINES = 300
+export const MAX_COLD_TERMINAL_LINES = 50
+
+// ── 调试 ───────────────────────────────────────────────────────────
+
+export const CHAT_DEBUG_STORAGE_KEY = "chat.debug"

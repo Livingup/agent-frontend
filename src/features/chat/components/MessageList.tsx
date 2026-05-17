@@ -6,6 +6,11 @@ import { useShallow } from "zustand/react/shallow"
 import { MarkdownContent } from "@/features/chat/components/MarkdownContent"
 import type { ChatMessage, InteractionSelection, PendingInteraction, QueuedUserMessage } from "@/features/chat/model/chatTypes"
 import { useChatStore } from "@/features/chat/model/chatStore"
+import {
+  isExecutionProcessMessage,
+  parseExecutionProcessIterations,
+  type ExecutionProcessToolView,
+} from "@/features/chat/runtime/executionProcess"
 
 const EMPTY_MESSAGES: ChatMessage[] = []
 const EMPTY_QUEUED_USER_MESSAGES: QueuedUserMessage[] = []
@@ -15,16 +20,6 @@ const COPY_FEEDBACK_DURATION_MS = 1200
 type MessageListScrollState = {
   isAtBottom: boolean
   topMessageId: string | null
-}
-
-const messageListScrollStates = new Map<string, MessageListScrollState>()
-
-function patchMessageListScrollState(sceneId: string, patch: Partial<MessageListScrollState>) {
-  const existing = messageListScrollStates.get(sceneId)
-  messageListScrollStates.set(sceneId, {
-    isAtBottom: patch.isAtBottom ?? existing?.isAtBottom ?? true,
-    topMessageId: patch.topMessageId !== undefined ? patch.topMessageId : existing?.topMessageId ?? null,
-  })
 }
 
 export const MessageList = memo(function MessageList({
@@ -46,11 +41,22 @@ export const MessageList = memo(function MessageList({
   }))
   const containerRef = useRef<HTMLDivElement>(null)
   const virtuosoRef = useRef<VirtuosoHandle>(null)
+  // 滚动状态按 sceneId 持有：跨 scene 切换时保留各自阅读位置；MessageList 实例由
+  // ChatPage 持有，组件 unmount 时 ref 随之释放，避免历史模块级全局 Map 在 HMR / 测试 /
+  // 多实例间互相污染并造成隐式内存残留。
+  const scrollStatesRef = useRef<Map<string, MessageListScrollState>>(new Map())
+  const patchScrollState = useCallback((targetSceneId: string, patch: Partial<MessageListScrollState>) => {
+    const existing = scrollStatesRef.current.get(targetSceneId)
+    scrollStatesRef.current.set(targetSceneId, {
+      isAtBottom: patch.isAtBottom ?? existing?.isAtBottom ?? true,
+      topMessageId: patch.topMessageId !== undefined ? patch.topMessageId : existing?.topMessageId ?? null,
+    })
+  }, [])
   const previousRenderRef = useRef({ sceneId, messageCount: messages.length })
   const [isAtBottom, setIsAtBottom] = useState(true)
   const [viewportHeight, setViewportHeight] = useState(0)
   const [totalListHeight, setTotalListHeight] = useState(0)
-  const savedScrollState = messageListScrollStates.get(sceneId)
+  const savedScrollState = scrollStatesRef.current.get(sceneId)
   const shouldRestorePreviousPosition = savedScrollState?.isAtBottom === false
   const savedTopMessageIndex = shouldRestorePreviousPosition && savedScrollState?.topMessageId && messages.length > 0
     ? messages.findIndex((message) => message.id === savedScrollState.topMessageId)
@@ -92,21 +98,21 @@ export const MessageList = memo(function MessageList({
   }, [isInitialHydrationRender, isSceneSwitchRender])
   const handleAtBottomStateChange = useCallback((atBottom: boolean) => {
     setIsAtBottom(atBottom)
-    patchMessageListScrollState(sceneId, {
+    patchScrollState(sceneId, {
       isAtBottom: atBottom,
     })
-  }, [sceneId])
+  }, [patchScrollState, sceneId])
   const handleRangeChanged = useCallback((range: ListRange) => {
     const messagesNow = useChatStore.getState().scenes[sceneId]?.messages ?? EMPTY_MESSAGES
     const startIdx = range.startIndex
     const topMessageId = startIdx >= 0 && startIdx < messagesNow.length
       ? messagesNow[startIdx]?.id ?? null
       : null
-    patchMessageListScrollState(sceneId, {
+    patchScrollState(sceneId, {
       isAtBottom,
       topMessageId,
     })
-  }, [isAtBottom, sceneId])
+  }, [isAtBottom, patchScrollState, sceneId])
 
   useEffect(() => {
     const element = containerRef.current
@@ -119,7 +125,7 @@ export const MessageList = memo(function MessageList({
   }, [])
 
   useLayoutEffect(() => {
-    setIsAtBottom(messageListScrollStates.get(sceneId)?.isAtBottom ?? true)
+    setIsAtBottom(scrollStatesRef.current.get(sceneId)?.isAtBottom ?? true)
   }, [sceneId])
 
   useLayoutEffect(() => {
@@ -128,7 +134,7 @@ export const MessageList = memo(function MessageList({
       if (!handle) return
       const messagesNow = useChatStore.getState().scenes[sceneId]?.messages ?? EMPTY_MESSAGES
       if (messagesNow.length === 0) return
-      const saved = messageListScrollStates.get(sceneId)
+      const saved = scrollStatesRef.current.get(sceneId)
       const shouldBeAtBottom = saved?.isAtBottom !== false
       if (!shouldBeAtBottom && saved?.topMessageId) {
         const idx = messagesNow.findIndex((message) => message.id === saved.topMessageId)
@@ -144,13 +150,13 @@ export const MessageList = memo(function MessageList({
 
   useEffect(() => {
     if (messages.length === 0) {
-      messageListScrollStates.delete(sceneId)
+      scrollStatesRef.current.delete(sceneId)
       return
     }
-    patchMessageListScrollState(sceneId, {
+    patchScrollState(sceneId, {
       isAtBottom,
     })
-  }, [isAtBottom, messages.length, sceneId])
+  }, [isAtBottom, messages.length, patchScrollState, sceneId])
 
   useEffect(() => {
     previousRenderRef.current = { sceneId, messageCount: messages.length }
@@ -282,35 +288,6 @@ function MessageItemView({
       submitDisabled={submitDisabled}
     />
   )
-}
-
-type ExecutionProcessLlmView = {
-  id: string
-  status: "waiting" | "thinking" | "completed" | "failed"
-  label: string
-  modelAlias?: string
-  durationMs?: number
-  errorMessage?: string
-}
-
-type ExecutionProcessToolView = {
-  toolCallId: string
-  toolName: string
-  title: string
-  status: "running" | "completed" | "failed"
-  durationMs?: number
-  errorMessage?: string
-}
-
-type ExecutionProcessIterationView = {
-  id: string
-  index: number
-  llm?: ExecutionProcessLlmView
-  tools: ExecutionProcessToolView[]
-}
-
-function isExecutionProcessMessage(message: ChatMessage): boolean {
-  return message.content.metadata?.bubble_kind === "execution_process"
 }
 
 function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
@@ -543,76 +520,6 @@ function textMetadata(value: unknown): string | null {
 
 function numberMetadata(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined
-}
-
-function recordMetadata(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null
-}
-
-function parseExecutionProcessIterations(metadata: Record<string, unknown>): ExecutionProcessIterationView[] {
-  const rawIterations = Array.isArray(metadata.iterations) ? metadata.iterations : []
-  return rawIterations.flatMap((rawIteration, index) => {
-    const iteration = recordMetadata(rawIteration)
-    if (!iteration) return []
-    const llm = parseExecutionProcessLlm(iteration.llm)
-    const tools = Array.isArray(iteration.tools)
-      ? iteration.tools.flatMap((tool) => parseExecutionProcessTool(tool))
-      : []
-    if (!llm && tools.length === 0) return []
-    return [{
-      id: textMetadata(iteration.id) ?? `iteration-${index + 1}`,
-      index: numberMetadata(iteration.index) ?? index + 1,
-      ...(llm ? { llm } : {}),
-      tools,
-    }]
-  })
-}
-
-function parseExecutionProcessLlm(value: unknown): ExecutionProcessLlmView | undefined {
-  const llm = recordMetadata(value)
-  if (!llm) return undefined
-  const id = textMetadata(llm.id) ?? textMetadata(llm.communication_message_id)
-  if (!id) return undefined
-  const status = llm.status === "failed"
-    ? "failed"
-    : llm.status === "completed"
-      ? "completed"
-      : llm.status === "thinking"
-        ? "thinking"
-        : "waiting"
-  return {
-    id,
-    status,
-    label: textMetadata(llm.label) ?? (
-      status === "failed"
-        ? "LLM 请求失败"
-        : status === "completed"
-          ? "思考完成"
-          : status === "thinking"
-            ? "思考中..."
-            : "等待 LLM 回复..."
-    ),
-    modelAlias: textMetadata(llm.model_alias) ?? undefined,
-    durationMs: numberMetadata(llm.duration_ms),
-    errorMessage: textMetadata(llm.error_message) ?? undefined,
-  }
-}
-
-function parseExecutionProcessTool(value: unknown): ExecutionProcessToolView[] {
-  const tool = recordMetadata(value)
-  if (!tool) return []
-  const toolCallId = textMetadata(tool.tool_call_id)
-  const toolName = textMetadata(tool.tool_name)
-  if (!toolCallId || !toolName) return []
-  const status = tool.status === "failed" ? "failed" : tool.status === "completed" ? "completed" : "running"
-  return [{
-    toolCallId,
-    toolName,
-    title: textMetadata(tool.title) ?? toolName,
-    status,
-    durationMs: numberMetadata(tool.duration_ms),
-    errorMessage: textMetadata(tool.error_message) ?? undefined,
-  }]
 }
 
 function toolDurationLabel(tool: ExecutionProcessToolView): string {

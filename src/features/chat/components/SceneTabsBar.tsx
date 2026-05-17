@@ -1,0 +1,87 @@
+import { Plus, X } from "lucide-react"
+
+export type SceneTabViewModel = {
+  sceneId: string
+  sceneName: string
+  messageCount: number
+  runStatus: string
+}
+
+const ACTIVE_SCENE_TAB_CLASS = "relative z-10 h-8 rounded-t-lg bg-[#f7f1e8] font-semibold text-stone-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] before:pointer-events-none before:absolute before:-left-[10px] before:bottom-0 before:size-[10px] before:bg-[radial-gradient(circle_at_top_left,transparent_9.5px,#f7f1e8_10.5px)] before:content-[''] after:pointer-events-none after:absolute after:-right-[10px] after:bottom-0 after:size-[10px] after:bg-[radial-gradient(circle_at_top_right,transparent_9.5px,#f7f1e8_10.5px)] after:content-['']"
+const INACTIVE_SCENE_TAB_CLASS = "h-7 rounded-md text-slate-400 hover:bg-white/8 hover:text-white"
+const ACTIVE_SCENE_TAB_CLOSE_CLASS = "text-stone-500 opacity-70 hover:bg-stone-900/10 hover:text-stone-900 group-hover:opacity-100"
+const INACTIVE_SCENE_TAB_CLOSE_CLASS = "text-slate-500 opacity-80 hover:bg-white/8 hover:text-white group-hover:opacity-100"
+
+/**
+ * Scene Tabs Bar：通过 createPortal 挂载到 AppShell `#chat-scene-tabs-header-slot`
+ * DOM 节点，跨路由常驻于 header 中央。
+ *
+ * Electron 桌面壳交互边界：外层容器**不加** `electron-no-drag`，让 tabs 间隙、
+ * 两侧 padding、tabs 后空白作为 Electron 拖动窗口的可用像素；4 个可点击元素
+ * （新对话按钮、tab 包装 div、tab 选择按钮、tab 关闭按钮）**必须**加
+ * `electron-no-drag`，否则 Electron 把 hit-region 当作拖拽区会吞掉 click。
+ * 该契约与 AppShell slot 互为镜像，不能在 SceneTabsBar 里去掉、也不能在
+ * AppShell slot 里加 no-drag，否则平衡被打破。
+ */
+export function SceneTabsBar({
+  openedScenes,
+  activeSceneId,
+  onSelectTab,
+  onCloseTab,
+  onNewScene,
+}: {
+  openedScenes: SceneTabViewModel[]
+  activeSceneId: string | null
+  onSelectTab: (sceneId: string) => void
+  onCloseTab: (sceneId: string) => void
+  onNewScene: () => void
+}) {
+  return (
+    <div className="flex h-full w-full min-w-0 max-w-full items-end justify-start gap-3 overflow-x-auto px-3 text-[11px]">
+      <button
+        type="button"
+        onClick={onNewScene}
+        className="electron-no-drag mb-1 mr-1 inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-slate-400 transition hover:bg-white/8 hover:text-white"
+        title="返回场景选择页面并创建新对话"
+      >
+        <Plus size={12} />
+        新对话
+      </button>
+      {openedScenes.map((slice) => {
+        const isActive = slice.sceneId === activeSceneId
+        return (
+          <div
+            key={slice.sceneId}
+            className={[
+              "electron-no-drag group inline-flex items-center gap-1.5 px-2 transition",
+              isActive ? ACTIVE_SCENE_TAB_CLASS : INACTIVE_SCENE_TAB_CLASS,
+            ].join(" ")}
+          >
+            <button
+              type="button"
+              onClick={() => onSelectTab(slice.sceneId)}
+              className="electron-no-drag flex min-w-0 max-w-48 items-center gap-1.5"
+              title={`${slice.sceneName}\nID ${slice.sceneId}\n${slice.messageCount} 条消息·${slice.runStatus}`}
+            >
+              <span className="truncate">{slice.sceneName}</span>
+            </button>
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation()
+                onCloseTab(slice.sceneId)
+              }}
+              className={[
+                "electron-no-drag inline-flex size-4 items-center justify-center rounded",
+                isActive ? ACTIVE_SCENE_TAB_CLOSE_CLASS : INACTIVE_SCENE_TAB_CLOSE_CLASS,
+              ].join(" ")}
+              title="关闭该对话 Tab"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )
+      })}
+    </div>
+  )
+}

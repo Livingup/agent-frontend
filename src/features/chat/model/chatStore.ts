@@ -3,43 +3,31 @@ import { useShallow } from "zustand/react/shallow"
 
 import type { AgentRuntimeInstance, ChatBubbleMessageDto, PendingAgentUserMessage } from "@/features/chat/api/agentRuntimeApi"
 import type {
-  AgentExecutionInterruptedPayload,
   AgentEvent,
   AskUserRequestedPayload,
   FrontendDebugElementSelectedPayload,
   LifecycleFrontendMessagePayload,
-  LlmRequestCompletedPayload,
-  LlmRequestFailedPayload,
-  LlmRequestStartedPayload,
   TerminalDeletedPayload,
   TerminalOutputDeltaPayload,
   TerminalSessionCompletedPayload,
   TerminalSessionStartedPayload,
   TokenUsage,
-  ToolCallCompletedPayload,
-  ToolCallFailedPayload,
-  ToolCallProgressPayload,
-  ToolCallStartedPayload,
   UserMessageAcceptedPayload,
 } from "@/features/chat/model/agentEvents"
-import type { ChatMessage, ExecutionBlock, ExecutionIteration, InteractionSelection, LlmStage, PendingInteraction, QueuedUserMessage, TerminalSession, TimelineItem, ToolActivity } from "@/features/chat/model/chatTypes"
-
-/** 每个 Agent 终端在前端最多保留和显示的输出行数，超出后丢弃最早历史。 */
-const MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL = 1000
-const WARM_SCENE_COUNT = 3
-const COLD_AFTER_INACTIVE_MS = 2 * 60 * 60 * 1000
-const MAX_HOT_MESSAGES = 200
-const MAX_WARM_MESSAGES = 200
-const MAX_COLD_MESSAGES = 30
-const MAX_HOT_RAW_EVENTS = 300
-const MAX_WARM_RAW_EVENTS = 120
-const MAX_COLD_RAW_EVENTS = 30
-const MAX_WARM_TERMINAL_LINES = 300
-const MAX_COLD_TERMINAL_LINES = 50
-const MAX_WARM_TIMELINE_ITEMS = 260
-const MAX_COLD_TIMELINE_ITEMS = 50
-const MAX_WARM_ACTIVITIES = 80
-const MAX_COLD_ACTIVITIES = 20
+import type { ChatMessage, InteractionSelection, PendingInteraction, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
+import {
+  COLD_AFTER_INACTIVE_MS,
+  MAX_COLD_MESSAGES,
+  MAX_COLD_RAW_EVENTS,
+  MAX_COLD_TERMINAL_LINES,
+  MAX_HOT_MESSAGES,
+  MAX_HOT_RAW_EVENTS,
+  MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL,
+  MAX_WARM_MESSAGES,
+  MAX_WARM_RAW_EVENTS,
+  MAX_WARM_TERMINAL_LINES,
+  WARM_SCENE_COUNT,
+} from "@/features/chat/runtime/runtimeConfig"
 
 export type SceneCacheTier = "hot" | "warm" | "cold"
 export type SceneRestoreReason = "cold" | "heartbeat_expired" | "sse_gap" | "manual" | null
@@ -87,10 +75,8 @@ export type SceneSlice = {
   runStatus: string
   agentInstance: AgentRuntimeInstance | null
   rootAgentInstanceId: string | null
-  timeline: TimelineItem[]
   messages: ChatMessage[]
   queuedUserMessages: QueuedUserMessage[]
-  activities: ToolActivity[]
   terminalSessions: TerminalSession[]
   pendingInteraction: PendingInteraction | null
   composerDraft: string
@@ -149,10 +135,8 @@ function createEmptySceneSlice(sceneId: string, sceneName: string): SceneSlice {
     runStatus: "created",
     agentInstance: null,
     rootAgentInstanceId: null,
-    timeline: [],
     messages: [],
     queuedUserMessages: [],
-    activities: [],
     terminalSessions: [],
     pendingInteraction: null,
     composerDraft: "",
@@ -363,7 +347,7 @@ export const useChatStore = create<ChatStore>((set) => ({
       const existing = state.scenes[sceneId]
       if (!existing) return state
       // 仅保留与 attach 结果绑定的「身份字段」：sceneName、agentInstance、streamId 等；
-      // 其它运行态字段（timeline/messages/activities/terminalSessions/lastSeq/totals…）
+      // 其它运行态字段（messages/terminalSessions/lastSeq/totals…）
       // 全部按空切片重置，再逐条 replay 历史事件。
       const reset: SceneSlice = {
         ...createEmptySceneSlice(sceneId, existing.sceneName),
@@ -387,7 +371,6 @@ export const useChatStore = create<ChatStore>((set) => ({
       if (!existing) return state
       const hydratedMessages = bubbles.map(chatBubbleToMessage)
       const messages = mergeHydratedMessages(existing.messages, hydratedMessages)
-      const timeline = mergeHydratedMessagesIntoTimeline(existing.timeline, messages)
       const pendingInteraction = restorePendingInteractionFromMessages(messages)
       const hydrated: SceneSlice = {
         ...existing,
@@ -403,7 +386,6 @@ export const useChatStore = create<ChatStore>((set) => ({
         rootAgentInstanceId: existing.rootAgentInstanceId,
         streamId: existing.streamId,
         messages,
-        timeline,
         queuedUserMessages: existing.queuedUserMessages,
         pendingInteraction,
       }
@@ -485,15 +467,12 @@ function applyCachePolicyToState(state: Pick<ChatStore, "scenes" | "activeSceneI
 
 function normalizeSceneSlice(slice: SceneSlice): SceneSlice {
   const messages = trimMessagesForTier(slice.messages, slice.cacheTier, slice.pendingInteraction)
-  const timeline = trimTimelineForTier(slice.timeline, messages, slice.cacheTier)
   const terminalSessions = compactTerminalSessions(slice.terminalSessions, terminalLineLimitForTier(slice.cacheTier))
   const messageCount = Math.max(slice.messageCount, slice.messages.length, messages.length)
   return {
     ...slice,
     messages,
-    timeline,
     terminalSessions,
-    activities: trimByTier(slice.activities, activityLimitForTier(slice.cacheTier)),
     rawEvents: trimTailByTier(slice.rawEvents, rawEventLimitForTier(slice.cacheTier)),
     messageCount,
     retainedMessageCount: messages.length,
@@ -518,18 +497,6 @@ function terminalLineLimitForTier(tier: SceneCacheTier): number {
   return MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL
 }
 
-function timelineLimitForTier(tier: SceneCacheTier): number | null {
-  if (tier === "cold") return MAX_COLD_TIMELINE_ITEMS
-  if (tier === "warm") return MAX_WARM_TIMELINE_ITEMS
-  return null
-}
-
-function activityLimitForTier(tier: SceneCacheTier): number | null {
-  if (tier === "cold") return MAX_COLD_ACTIVITIES
-  if (tier === "warm") return MAX_WARM_ACTIVITIES
-  return null
-}
-
 function trimMessagesForTier(messages: ChatMessage[], tier: SceneCacheTier, pendingInteraction: PendingInteraction | null): ChatMessage[] {
   const limit = messageLimitForTier(tier)
   if (messages.length <= limit) return messages
@@ -538,39 +505,6 @@ function trimMessagesForTier(messages: ChatMessage[], tier: SceneCacheTier, pend
   if (retained.some((message) => message.id === pendingInteraction.eventId)) return retained
   const pendingMessage = messages.find((message) => message.id === pendingInteraction.eventId)
   return pendingMessage ? [pendingMessage, ...retained] : retained
-}
-
-function trimTimelineForTier(timeline: TimelineItem[], messages: ChatMessage[], tier: SceneCacheTier): TimelineItem[] {
-  const limit = timelineLimitForTier(tier)
-  if (!limit || timeline.length <= limit) return syncTimelineMessages(timeline, messages)
-  return syncTimelineMessages(timeline, messages).slice(-limit)
-}
-
-function syncTimelineMessages(timeline: TimelineItem[], messages: ChatMessage[]): TimelineItem[] {
-  const messageById = new Map(messages.map((message) => [message.id, message]))
-  const consumedMessageIds = new Set<string>()
-  const synced: TimelineItem[] = []
-  for (const item of timeline) {
-    if (item.kind !== "message") {
-      synced.push(item)
-      continue
-    }
-    const message = messageById.get(item.message.id)
-    if (message) {
-      synced.push({ id: message.id, kind: "message", message })
-      consumedMessageIds.add(message.id)
-    }
-  }
-  for (const message of messages) {
-    if (consumedMessageIds.has(message.id)) continue
-    synced.push({ id: message.id, kind: "message", message })
-  }
-  return synced
-}
-
-function trimByTier<T>(items: T[], limit: number | null): T[] {
-  if (!limit || items.length <= limit) return items
-  return items.slice(0, limit)
 }
 
 function trimTailByTier<T>(items: T[], limit: number): T[] {
@@ -609,33 +543,23 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
   }
 
   if (event.type === "agent.task.paused") {
-    return completeAllExecutionBlocks({ ...baseState, runStatus: "paused" }, "completed", event.created_at)
+    return { ...baseState, runStatus: "paused" }
   }
 
   if (event.type === "agent.task.completed") {
-    return completeAllExecutionBlocks({ ...baseState, runStatus: "completed" }, "completed", event.created_at)
+    return { ...baseState, runStatus: "completed" }
   }
 
   if (event.type === "agent.task.failed") {
-    return completeAllExecutionBlocks({ ...baseState, runStatus: "failed" }, "failed", event.created_at)
+    return { ...baseState, runStatus: "failed" }
   }
 
   if (event.type === "agent.task.cancelled") {
-    return completeAllExecutionBlocks({ ...baseState, runStatus: "cancelled" }, "failed", event.created_at)
+    return { ...baseState, runStatus: "cancelled" }
   }
 
   if (event.type === "agent.execution.interrupted") {
-    const payload = event.payload as AgentExecutionInterruptedPayload
-    const interruptedAgentInstanceId = payload.agent_instance_id || eventAgentInstanceId
-    return closeAgentExecutionBlock(
-      {
-        ...baseState,
-        runStatus: "ready",
-      },
-      interruptedAgentInstanceId,
-      event.created_at,
-      "failed",
-    )
+    return { ...baseState, runStatus: "ready" }
   }
 
   if (event.type === "user.message.accepted") {
@@ -653,7 +577,7 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
       content: payload.frontend_message,
       agentInstanceId: eventAgentInstanceId,
     }
-    return appendMessage(closeAgentExecutionBlock(baseState, eventAgentInstanceId, event.created_at), message)
+    return appendMessage(baseState, message)
   }
 
   if (event.type === "agent.interaction.requested") {
@@ -672,132 +596,26 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
       interactionOptions: payload.options,
       agentInstanceId: eventAgentInstanceId,
     }
-    return { ...appendMessage(closeAgentExecutionBlock(baseState, eventAgentInstanceId, event.created_at), message), pendingInteraction, runStatus: "paused" }
+    return { ...appendMessage(baseState, message), pendingInteraction, runStatus: "paused" }
   }
 
-  if (event.type === "llm.request.started") {
-    return updateCurrentIteration(baseState, eventAgentInstanceId, (iteration) => ({
-      ...iteration,
-      llm: {
-        status: "waiting",
-        label: "等待 LLM 回复...",
-        modelAlias: (event.payload as LlmRequestStartedPayload).model_alias,
-        startedAt: event.created_at,
-      },
-    }), "waiting_llm")
-  }
-
-  if (event.type === "llm.request.attempt.started") {
-    return updateCurrentIteration(baseState, eventAgentInstanceId, (iteration) => {
-      if (iteration.llm?.status === "completed" || iteration.llm?.status === "failed") {
-        return iteration
-      }
-      return {
-        ...iteration,
-        llm: iteration.llm
-          ? { ...iteration.llm, status: "thinking", label: "思考中..." }
-          : { status: "thinking", label: "思考中...", startedAt: event.created_at },
-      }
-    }, "thinking")
-  }
-
-  if (event.type === "llm.thinking.received") {
-    return updateCurrentIteration(baseState, eventAgentInstanceId, (iteration) => {
-      if (iteration.llm?.status === "completed" || iteration.llm?.status === "failed") {
-        return iteration
-      }
-      return {
-        ...iteration,
-        llm: iteration.llm
-          ? { ...iteration.llm, status: "thinking", label: "思考中..." }
-          : { status: "thinking", label: "思考中...", startedAt: event.created_at },
-      }
-    }, "thinking")
-  }
-
+  // LLM / tool 事件由 ChatPage 中的 buildExecutionProcessBubbleBody 负责聚合为 chat bubble
+  // metadata（执行过程气泡的唯一权威表达）、并由持久化队列提交后端。
+  // chatStore 不再在内存里单独维护 ExecutionBlock / ToolActivity 体系，避免与气泡成为双重源。
+  // 仅保留 llm.request.completed 上的 token usage 累加（TokenMeter 需要读取 lastTokenUsage）。
   if (event.type === "llm.request.completed") {
-    const payload = event.payload as LlmRequestCompletedPayload
+    const payload = event.payload as { token_usage?: TokenUsage; context_window_max?: number }
     const usage = payload.token_usage ?? null
     const nextTotals = usage ? accumulateTokenUsage(baseState.tokenUsageTotals, usage) : baseState.tokenUsageTotals
     const nextContextWindow = typeof payload.context_window_max === "number" && payload.context_window_max > 0
       ? payload.context_window_max
       : baseState.contextWindowMax
-    const stateWithUsage: SceneSlice = {
+    return {
       ...baseState,
       lastTokenUsage: usage,
       tokenUsageTotals: nextTotals,
       contextWindowMax: nextContextWindow,
     }
-    return updateCurrentIteration(stateWithUsage, eventAgentInstanceId, (iteration) => ({
-      ...iteration,
-      llm: {
-        ...(iteration.llm ?? { label: "思考完成" }),
-        status: "completed",
-        label: "思考完成",
-        completedAt: event.created_at,
-        durationMs: payload.duration_ms,
-        toolUseCount: payload.tool_use_part_count,
-        modelAlias: payload.model_alias,
-        tokenUsage: usage ?? undefined,
-        contextWindowMax: typeof payload.context_window_max === "number" ? payload.context_window_max : undefined,
-      },
-    }), payload.tool_use_part_count > 0 ? "tool_running" : "completed")
-  }
-
-  if (event.type === "llm.request.failed") {
-    const payload = event.payload as LlmRequestFailedPayload
-    return updateCurrentIteration(baseState, eventAgentInstanceId, (iteration) => ({
-      ...iteration,
-      llm: {
-        ...(iteration.llm ?? { label: "LLM 请求失败" }),
-        status: "failed",
-        label: "LLM 请求失败",
-        completedAt: event.created_at,
-        errorMessage: payload.error_message,
-      },
-    }), "failed")
-  }
-
-  if (event.type === "tool.call.started") {
-    const payload = event.payload as ToolCallStartedPayload
-    const activity: ToolActivity = {
-      id: event.message_id,
-      toolCallId: payload.tool_call_id,
-      toolName: payload.tool_name,
-      title: payload.title ?? payload.tool_name,
-      status: "running",
-      startedAt: event.created_at,
-      argumentsPreview: payload.arguments_preview,
-      terminalSessionId: payload.terminal_session_id,
-      agentInstanceId: eventAgentInstanceId,
-    }
-    return appendToolActivity(baseState, activity, eventAgentInstanceId)
-  }
-
-  if (event.type === "tool.call.progress") {
-    const payload = event.payload as ToolCallProgressPayload
-    return updateToolActivity(baseState, payload.tool_call_id, { title: payload.message })
-  }
-
-  if (event.type === "tool.call.completed") {
-    const payload = event.payload as ToolCallCompletedPayload
-    return updateToolActivity(baseState, payload.tool_call_id, {
-      status: payload.success ? "completed" : "failed",
-      completedAt: event.created_at,
-      durationMs: payload.duration_ms,
-      resultPreview: payload.result_preview,
-      errorMessage: payload.error_message ?? undefined,
-    })
-  }
-
-  if (event.type === "tool.call.failed") {
-    const payload = event.payload as ToolCallFailedPayload
-    return updateToolActivity(baseState, payload.tool_call_id, {
-      status: "failed",
-      completedAt: event.created_at,
-      durationMs: payload.duration_ms,
-      errorMessage: payload.error_message,
-    })
   }
 
   if (event.type === "terminal.session.started") {
@@ -1068,7 +886,6 @@ function appendMessage(state: SceneSlice, message: ChatMessage): SceneSlice {
   return {
     ...state,
     messages,
-    timeline: [...state.timeline, { id: message.id, kind: "message", message }],
     messageCount: Math.max(state.messageCount, messages.length),
     retainedMessageCount: messages.length,
   }
@@ -1096,26 +913,6 @@ function mergeHydratedMessages(existingMessages: ChatMessage[], hydratedMessages
   }
 
   return messages
-}
-
-function mergeHydratedMessagesIntoTimeline(existingTimeline: TimelineItem[], messages: ChatMessage[]): TimelineItem[] {
-  const messageByIdentity = indexMessagesByIdentity(messages)
-  const consumedMessageIds = new Set<string>()
-  const timeline = existingTimeline.map((item) => {
-    if (item.kind !== "message") return item
-    const message = findMessageByIdentity(item.message, messageByIdentity, consumedMessageIds)
-    if (!message) return item
-    consumedMessageIds.add(message.id)
-    return { id: message.id, kind: "message" as const, message }
-  })
-
-  for (const message of messages) {
-    if (consumedMessageIds.has(message.id)) continue
-    timeline.push({ id: message.id, kind: "message", message })
-    consumedMessageIds.add(message.id)
-  }
-
-  return timeline
 }
 
 function indexMessagesByIdentity(messages: ChatMessage[]): Map<string, ChatMessage> {
@@ -1209,11 +1006,6 @@ function finalizeUserSubmission(state: SceneSlice, interactionSelection?: Intera
   return {
     ...state,
     messages: state.messages.map(markSelected),
-    timeline: state.timeline.map((item) =>
-      item.kind === "message"
-        ? { ...item, message: markSelected(item.message) }
-        : item,
-    ),
     pendingInteraction: null,
     composerDraft: "",
   }
@@ -1262,14 +1054,9 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
     }
     return message
   })
-  let nextState = {
+  let nextState: SceneSlice = {
     ...state,
     messages,
-    timeline: state.timeline.map((item) =>
-      item.kind === "message" && clientMessageId && item.message.clientMessageId === clientMessageId
-        ? { ...item, message: { ...item.message, status: "accepted" as const, backendMessageId: payload.user_message_id ?? null } }
-        : item,
-    ),
   }
   if (!matched) {
     nextState = appendMessage(nextState, {
@@ -1285,179 +1072,3 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
   return nextState
 }
 
-function closeAgentExecutionBlock(
-  state: SceneSlice,
-  agentInstanceId: string | undefined,
-  completedAt?: string,
-  nextStatus: ExecutionBlock["status"] = "completed",
-): SceneSlice {
-  const index = findLastExecutionBlockIndex(state.timeline, agentInstanceId)
-  if (index < 0) return state
-  const timeline = [...state.timeline]
-  const item = timeline[index]
-  if (item.kind !== "execution_block") return state
-  const status = item.block.status === "failed" ? "failed" : nextStatus
-  timeline[index] = { ...item, block: finalizeExecutionBlock(item.block, status, completedAt) }
-  return { ...state, timeline }
-}
-
-function completeAllExecutionBlocks(state: SceneSlice, status: ExecutionBlock["status"] = "completed", completedAt?: string): SceneSlice {
-  const timeline = state.timeline.map((item) => {
-    if (item.kind !== "execution_block") return item
-    const blockStatus = item.block.status === "completed" || item.block.status === "failed"
-      ? item.block.status
-      : status
-    return { ...item, block: finalizeExecutionBlock(item.block, blockStatus, completedAt) }
-  })
-  return { ...state, timeline }
-}
-
-function finalizeExecutionBlock(block: ExecutionBlock, status: ExecutionBlock["status"], completedAt?: string): ExecutionBlock {
-  return {
-    ...block,
-    status,
-    iterations: block.iterations.map((iteration) => ({
-      ...iteration,
-      llm: finalizeLlmStage(iteration.llm, status, completedAt),
-    })),
-  }
-}
-
-function finalizeLlmStage(llm: LlmStage | undefined, blockStatus: ExecutionBlock["status"], completedAt?: string): LlmStage | undefined {
-  if (!llm || llm.status === "completed" || llm.status === "failed") return llm
-  const status = blockStatus === "failed" ? "failed" : "completed"
-  const nextCompletedAt = completedAt ?? llm.completedAt
-  return {
-    ...llm,
-    status,
-    label: status === "failed" ? "思考失败" : "思考完成",
-    completedAt: nextCompletedAt,
-    durationMs: llm.durationMs ?? inferDurationMs(llm.startedAt, nextCompletedAt),
-  }
-}
-
-function inferDurationMs(startedAt: string | undefined, completedAt: string | undefined): number | undefined {
-  if (!startedAt || !completedAt) return undefined
-  const durationMs = new Date(completedAt).getTime() - new Date(startedAt).getTime()
-  return Number.isFinite(durationMs) && durationMs >= 0 ? durationMs : undefined
-}
-
-function updateCurrentIteration(
-  state: SceneSlice,
-  agentInstanceId: string | undefined,
-  updater: (iteration: ExecutionIteration) => ExecutionIteration,
-  blockStatus: ExecutionBlock["status"],
-): SceneSlice {
-  const { state: ensuredState, blockIndex, iterationIndex } = ensureCurrentIteration(state, agentInstanceId)
-  const timeline = [...ensuredState.timeline]
-  const item = timeline[blockIndex]
-  if (item.kind !== "execution_block") return ensuredState
-  const iterations = [...item.block.iterations]
-  iterations[iterationIndex] = updater(iterations[iterationIndex])
-  timeline[blockIndex] = { ...item, block: { ...item.block, status: blockStatus, iterations } }
-  return { ...ensuredState, timeline }
-}
-
-function appendToolActivity(state: SceneSlice, activity: ToolActivity, agentInstanceId: string | undefined): SceneSlice {
-  const { state: ensuredState, blockIndex, iterationIndex } = ensureCurrentIteration(state, agentInstanceId)
-  const timeline = [...ensuredState.timeline]
-  const item = timeline[blockIndex]
-  if (item.kind !== "execution_block") return ensuredState
-  const iterations = [...item.block.iterations]
-  const iteration = iterations[iterationIndex]
-  if (iteration.tools.some((tool) => tool.toolCallId === activity.toolCallId)) return ensuredState
-  iterations[iterationIndex] = { ...iteration, tools: [...iteration.tools, activity] }
-  timeline[blockIndex] = { ...item, block: { ...item.block, status: "tool_running", iterations } }
-  return { ...ensuredState, activities: [activity, ...ensuredState.activities], timeline }
-}
-
-function updateToolActivity(state: SceneSlice, toolCallId: string, patch: Partial<ToolActivity>): SceneSlice {
-  const timeline = state.timeline.map((item) => {
-    if (item.kind !== "execution_block") return item
-    return {
-      ...item,
-      block: {
-        ...item.block,
-        iterations: item.block.iterations.map((iteration) => ({
-          ...iteration,
-          tools: iteration.tools.map((tool) => (tool.toolCallId === toolCallId ? { ...tool, ...patch } : tool)),
-        })),
-      },
-    }
-  })
-  return {
-    ...state,
-    timeline,
-    activities: state.activities.map((activity) => (activity.toolCallId === toolCallId ? { ...activity, ...patch } : activity)),
-  }
-}
-
-function ensureCurrentIteration(state: SceneSlice, agentInstanceId: string | undefined): { state: SceneSlice; blockIndex: number; iterationIndex: number } {
-  let blockIndex = findLastExecutionBlockIndex(state.timeline, agentInstanceId)
-  let nextState = state
-  const existingItem = blockIndex >= 0 ? state.timeline[blockIndex] : null
-  const blockClosed =
-    existingItem?.kind === "execution_block" &&
-    (existingItem.block.status === "completed" || existingItem.block.status === "failed")
-  if (
-    blockIndex < 0 ||
-    blockClosed ||
-    hasLastTimelineMessageAfterBlock(state.timeline, blockIndex, agentInstanceId)
-  ) {
-    const block: ExecutionBlock = {
-      id: `execution-${crypto.randomUUID()}`,
-      createdAt: new Date().toISOString(),
-      status: "waiting_llm",
-      iterations: [],
-      agentInstanceId,
-    }
-    nextState = { ...state, timeline: [...state.timeline, { id: block.id, kind: "execution_block", block }] }
-    blockIndex = nextState.timeline.length - 1
-  }
-  const item = nextState.timeline[blockIndex]
-  if (item.kind !== "execution_block") return { state: nextState, blockIndex, iterationIndex: 0 }
-  const lastIteration = item.block.iterations[item.block.iterations.length - 1]
-  const needsNextIteration = lastIteration?.llm?.status === "completed" && lastIteration.tools.length > 0 && lastIteration.tools.every((tool) => tool.status !== "running")
-  if (!lastIteration || needsNextIteration) {
-    const iteration: ExecutionIteration = {
-      id: `iteration-${crypto.randomUUID()}`,
-      index: item.block.iterations.length + 1,
-      tools: [],
-      agentInstanceId,
-    }
-    const timeline = [...nextState.timeline]
-    timeline[blockIndex] = {
-      ...item,
-      block: { ...item.block, iterations: [...item.block.iterations, iteration] },
-    }
-    nextState = { ...nextState, timeline }
-  }
-  const updatedItem = nextState.timeline[blockIndex]
-  return {
-    state: nextState,
-    blockIndex,
-    iterationIndex: updatedItem.kind === "execution_block" ? updatedItem.block.iterations.length - 1 : 0,
-  }
-}
-
-function findLastExecutionBlockIndex(timeline: TimelineItem[], agentInstanceId?: string): number {
-  for (let index = timeline.length - 1; index >= 0; index -= 1) {
-    const item = timeline[index]
-    if (item.kind !== "execution_block") continue
-    if (agentInstanceId && item.block.agentInstanceId !== agentInstanceId) continue
-    return index
-  }
-  return -1
-}
-
-function hasLastTimelineMessageAfterBlock(timeline: TimelineItem[], blockIndex: number, agentInstanceId?: string): boolean {
-  return timeline.slice(blockIndex + 1).some(
-    (item) => item.kind === "message" && isExecutionBlockSeparatorMessage(item.message, agentInstanceId),
-  )
-}
-
-function isExecutionBlockSeparatorMessage(message: ChatMessage, agentInstanceId?: string): boolean {
-  if (agentInstanceId && message.agentInstanceId !== agentInstanceId) return false
-  const bubbleKind = message.content.metadata?.bubble_kind
-  return bubbleKind !== "execution_process" && bubbleKind !== "tool_call"
-}
