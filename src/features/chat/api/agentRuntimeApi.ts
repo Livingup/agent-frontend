@@ -235,6 +235,7 @@ export const SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS = 120
 
 /** 前端心跳发送间隔：stale_timeout / 3。 */
 export const SCENE_HEARTBEAT_INTERVAL_MS = (SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS / 3) * 1000
+const SCENE_HEARTBEAT_REQUEST_TIMEOUT_MS = 10000
 
 export type HeartbeatResult = "ok" | "expired" | "error"
 
@@ -245,15 +246,20 @@ export type HeartbeatResult = "ok" | "expired" | "error"
  * - "error"：网络异常或其他 HTTP 错误，不触发 re-attach。
  */
 export async function sceneHeartbeat(sceneId: string): Promise<HeartbeatResult> {
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), SCENE_HEARTBEAT_REQUEST_TIMEOUT_MS)
   try {
     const response = await fetch(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/heartbeat`, {
       method: "POST",
+      signal: controller.signal,
     })
     if (response.ok) return "ok"
     if (response.status === 404) return "expired"
     return "error"
   } catch {
     return "error"
+  } finally {
+    clearTimeout(timeoutId)
   }
 }
 

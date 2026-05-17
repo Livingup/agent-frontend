@@ -1115,11 +1115,14 @@ export function ChatPage() {
       setAgentInstance(sceneId, response.root_agent_instance)
       setStreamId(sceneId, response.communication_stream_id)
       hydrateSceneFromBubbles(sceneId, chatBubbles)
-      communicationSeqCursorRef.current.set(sceneId, latestSeq)
+      const previousSeq = communicationSeqCursorRef.current.get(sceneId) ?? 0
+      const hydratedSeq = Math.max(previousSeq, latestSeq)
+      communicationSeqCursorRef.current.set(sceneId, hydratedSeq)
       chatDebug("attach hydrated chat bubbles", {
         sceneId,
         streamId: response.communication_stream_id,
         latestSeq,
+        hydratedSeq,
         chatBubbles: chatBubbles.length,
         scene: summarizeSceneRuntime(useChatStore.getState().scenes[sceneId]),
       })
