@@ -5,10 +5,6 @@ import {
   Brain,
   Cpu,
   FileText,
-  PanelLeft,
-  PanelLeftClose,
-  PanelRight,
-  PanelRightClose,
   Plug,
   Server,
   Settings,
@@ -19,6 +15,54 @@ import { NavLink, Outlet, useLocation } from "react-router-dom"
 
 import { ChatPage } from "@/features/chat/components/ChatPage"
 import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
+
+/**
+ * Header 折叠按钮使用的「面板」图标。设计意图：用一个图标同时表达「面板可见」与「面板隐藏」两种状态，
+ * 视觉上左侧的小列在展开（filled=true）时被填充高亮；折叠（filled=false）时只剩轮廓。
+ * 与 VS Code 侧栏切换按钮的视觉语言一致，避免在两个 lucide 图标（PanelLeft / PanelLeftClose）之间切换造成的形状跳变。
+ */
+function PanelLeftIcon({ filled = false, size = 14 }: { filled?: boolean; size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M9 3v18" />
+      {filled && <rect x="3" y="3" width="6" height="18" rx="2" fill="currentColor" stroke="none" />}
+    </svg>
+  )
+}
+
+/**
+ * PanelLeftIcon 的右侧镜像版本。filled=true 时右侧小列填充高亮，用于「右侧终端面板」开关。
+ */
+function PanelRightIcon({ filled = false, size = 14 }: { filled?: boolean; size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M15 3v18" />
+      {filled && <rect x="15" y="3" width="6" height="18" rx="2" fill="currentColor" stroke="none" />}
+    </svg>
+  )
+}
 
 type SpreadDesktopBridge = {
   isElectron?: boolean
@@ -140,13 +184,11 @@ export function AppShell() {
                 aria-label={workspacePanelVisible ? "隐藏左侧工作目录树" : "显示左侧工作目录树"}
                 aria-pressed={workspacePanelVisible}
                 className={[
-                  "inline-flex h-7 w-7 items-center justify-center rounded-md transition",
-                  workspacePanelVisible
-                    ? "bg-white/12 text-white"
-                    : "text-slate-400 hover:bg-white/8 hover:text-white",
+                  "inline-flex h-7 w-7 items-center justify-center rounded-md transition hover:bg-white/8",
+                  workspacePanelVisible ? "text-white" : "text-slate-400 hover:text-white",
                 ].join(" ")}
               >
-                {workspacePanelVisible ? <PanelLeftClose size={14} /> : <PanelLeft size={14} />}
+                <PanelLeftIcon size={14} filled={workspacePanelVisible} />
               </button>
             )}
             {isChatRoute && (
@@ -157,13 +199,11 @@ export function AppShell() {
                 aria-label={terminalPanelVisible ? "隐藏右侧终端" : "显示右侧终端"}
                 aria-pressed={terminalPanelVisible}
                 className={[
-                  "inline-flex h-7 w-7 items-center justify-center rounded-md transition",
-                  terminalPanelVisible
-                    ? "bg-white/12 text-white"
-                    : "text-slate-400 hover:bg-white/8 hover:text-white",
+                  "inline-flex h-7 w-7 items-center justify-center rounded-md transition hover:bg-white/8",
+                  terminalPanelVisible ? "text-white" : "text-slate-400 hover:text-white",
                 ].join(" ")}
               >
-                {terminalPanelVisible ? <PanelRightClose size={14} /> : <PanelRight size={14} />}
+                <PanelRightIcon size={14} filled={terminalPanelVisible} />
               </button>
             )}
             {/* 新建窗口：Electron 打开独立 BrowserWindow；浏览器以同源方式打开新 Tab。两种环境都始终渲染该按钮。 */}
