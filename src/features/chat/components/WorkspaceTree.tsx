@@ -44,45 +44,47 @@ export function WorkspaceTree({
 
   return (
     <aside className="flex min-h-0 flex-col border-r border-stone-300/80 bg-[#eee8dd] text-stone-900">
-      <div className="min-h-0 flex-1 overflow-auto px-2 py-3 text-sm">
-        <button
-          type="button"
-          disabled={!workspaceName || !workspacePath}
-          onClick={() => {
-            if (workspaceName && workspacePath) onSelectNode?.({ name: workspaceName, path: workspacePath, type: "folder", children: nodes })
-          }}
-          className={[
-            "mb-2 flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-xs font-semibold text-stone-600",
-            workspacePath && selectedPath === workspacePath ? "bg-stone-300/70 text-stone-950" : "hover:bg-stone-200/70",
-          ].join(" ")}
-        >
-          {status === "loading" ? <Loader2 size={14} className="animate-spin" /> : <FolderOpen size={14} />}
-          <span className="truncate">{workspaceName ?? "No workspace selected"}</span>
-        </button>
-        {status === "empty" ? (
-          <div className="px-2 py-8 text-xs leading-5 text-stone-500">Open a workspace to initialize the file tree.</div>
-        ) : null}
-        {status === "loading" ? (
-          <div className="px-2 py-8 text-xs leading-5 text-stone-500">Loading workspace tree...</div>
-        ) : null}
-        {status === "error" ? (
-          <div className="px-2 py-8 text-xs leading-5 text-red-700">{error ?? "Failed to initialize workspace tree."}</div>
-        ) : null}
-        {status === "ready" ? (
-          <div className="space-y-0.5">
-            {nodes.map((node) => (
-              <TreeNode
-                key={node.path}
-                node={node}
-                depth={0}
-                selectedPath={selectedPath ?? null}
-                expandedPaths={expandedPaths}
-                onSelectNode={onSelectNode}
-                onToggle={togglePath}
-              />
-            ))}
-          </div>
-        ) : null}
+      <div className="min-h-0 flex-1 overflow-auto">
+        <div className="min-w-max px-2 py-3 text-sm">
+          <button
+            type="button"
+            disabled={!workspaceName || !workspacePath}
+            onClick={() => {
+              if (workspaceName && workspacePath) onSelectNode?.({ name: workspaceName, path: workspacePath, type: "folder", children: nodes })
+            }}
+            className={[
+              "mb-2 flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-xs font-semibold text-stone-600",
+              workspacePath && selectedPath === workspacePath ? "bg-stone-300/70 text-stone-950" : "hover:bg-stone-200/70",
+            ].join(" ")}
+          >
+            {status === "loading" ? <Loader2 size={14} className="shrink-0 animate-spin" /> : <FolderOpen size={14} className="shrink-0" />}
+            <span className="whitespace-nowrap">{workspaceName ?? "No workspace selected"}</span>
+          </button>
+          {status === "empty" ? (
+            <div className="px-2 py-8 text-xs leading-5 text-stone-500">Open a workspace to initialize the file tree.</div>
+          ) : null}
+          {status === "loading" ? (
+            <div className="px-2 py-8 text-xs leading-5 text-stone-500">Loading workspace tree...</div>
+          ) : null}
+          {status === "error" ? (
+            <div className="px-2 py-8 text-xs leading-5 text-red-700">{error ?? "Failed to initialize workspace tree."}</div>
+          ) : null}
+          {status === "ready" ? (
+            <div className="space-y-0.5">
+              {nodes.map((node) => (
+                <TreeNode
+                  key={node.path}
+                  node={node}
+                  depth={0}
+                  selectedPath={selectedPath ?? null}
+                  expandedPaths={expandedPaths}
+                  onSelectNode={onSelectNode}
+                  onToggle={togglePath}
+                />
+              ))}
+            </div>
+          ) : null}
+        </div>
       </div>
     </aside>
   )
@@ -122,9 +124,9 @@ function TreeNode({
         ].join(" ")}
         style={{ paddingLeft: `${depth * 14 + 8}px` }}
       >
-        {isFolder ? isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} /> : <span className="w-3.5" />}
-        {isFolder ? <Folder size={14} className="text-amber-600" /> : <FileText size={14} className="text-stone-500" />}
-        <span className="truncate">{node.name}</span>
+        {isFolder ? isOpen ? <ChevronDown size={14} className="shrink-0" /> : <ChevronRight size={14} className="shrink-0" /> : <span className="w-3.5 shrink-0" />}
+        {isFolder ? <Folder size={14} className="shrink-0 text-amber-600" /> : <FileText size={14} className="shrink-0 text-stone-500" />}
+        <span className="whitespace-nowrap">{node.name}</span>
       </button>
       {isOpen ? (
         <div>
