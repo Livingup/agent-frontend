@@ -703,7 +703,7 @@ export function ChatPage() {
     sceneCommunication.clearHeartbeatQuickRetry(activeSceneId)
     sceneCommunication.unmarkReattaching(activeSceneId)
     sceneCommunication.clearCursor(activeSceneId)
-    updateCommunicationHealthState(activeSceneId, (current) => ({ ...current, sseStatus: "idle" }))
+    updateCommunicationHealthState(activeSceneId, () => ({ ...IDLE_COMMUNICATION_HEALTH_STATE }))
     setAgentInstance(activeSceneId, null)
     useChatStore.getState().resetScene(activeSceneId)
   }
