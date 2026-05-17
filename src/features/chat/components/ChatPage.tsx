@@ -91,7 +91,15 @@ const COMMUNICATION_GAP_REPLAY_LIMIT = 5000
 const HEARTBEAT_MIN_INTERVAL_MS = Math.min(10_000, SCENE_HEARTBEAT_INTERVAL_MS)
 const HEARTBEAT_STALE_TIMEOUT_MS = SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS * 1000
 const HEARTBEAT_STALE_WATCHDOG_INTERVAL_MS = 5000
-const COMMUNICATION_RECOVERY_RETRY_DELAY_MS = 10_000
+// re-attach 退避阶梯（毋秒）。多次失败后退避到 30s；超过阶梯取末尾。
+// 策略：后端重启通常 5-30s，退避节奏要能跨过重启窗口但不能太慢让用户等不住。
+const COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS = [2_000, 5_000, 10_000, 20_000, 30_000] as const
+// re-attach 总时长上限 2min；超过后停止自动重试、进入 failed 终态等待用户手动。
+const COMMUNICATION_RECOVERY_TOTAL_TIMEOUT_MS = 2 * 60 * 1000
+// heartbeat 首次 error 后 5s 快重试，不等 setInterval 的 40s 节拍。
+const HEARTBEAT_ERROR_QUICK_RETRY_DELAY_MS = 5_000
+// 连续 N 次 heartbeat error 后升级为 re-attach（类似 expired者2 次 ≈ ~5-50s 累计）。
+const HEARTBEAT_ERROR_REATTACH_THRESHOLD = 2
 const SCENE_CACHE_POLICY_INTERVAL_MS = 30_000
 const CHAT_DEBUG_STORAGE_KEY = "chat.debug"
 
@@ -656,6 +664,10 @@ type CommunicationHealthState = {
   lastErrorAt?: string
   errorMessage?: string
   reconnectAttempt: number
+  // 连续 heartbeat error 计数；ok 时重置。达到阈值升级为 re-attach。
+  consecutiveHeartbeatErrors: number
+  // attach 成功时间戳；供 stale watchdog 在 lastHeartbeatAt 缺失时作 fallback。
+  attachedAt?: string
 }
 
 type StatusTone = "ok" | "pending" | "warning" | "danger" | "neutral"
@@ -679,6 +691,7 @@ const IDLE_COMMUNICATION_HEALTH_STATE: CommunicationHealthState = {
   heartbeatStatus: "idle",
   restoreStatus: "idle",
   reconnectAttempt: 0,
+  consecutiveHeartbeatErrors: 0,
 }
 
 /**
@@ -791,9 +804,12 @@ function getCommunicationView(state: CommunicationHealthState): StatusViewModel 
 function shouldRecoverStaleHeartbeat(state: CommunicationHealthState, now: number): boolean {
   if (state.restoreStatus !== "idle") return false
   if (state.heartbeatStatus !== "ok" && state.heartbeatStatus !== "error") return false
-  if (!state.lastHeartbeatAt) return false
-  const lastHeartbeatAt = Date.parse(state.lastHeartbeatAt)
-  return Number.isFinite(lastHeartbeatAt) && now - lastHeartbeatAt > HEARTBEAT_STALE_TIMEOUT_MS
+  // 依次退避取 lastHeartbeatAt → lastErrorAt → attachedAt；任一有值即可作为准。
+  // 修复点：attach 后首次 heartbeat 就失败场景，原实现因 lastHeartbeatAt 为空导致 watchdog 永远不触发。
+  const referenceText = state.lastHeartbeatAt ?? state.lastErrorAt ?? state.attachedAt
+  if (!referenceText) return false
+  const referenceAt = Date.parse(referenceText)
+  return Number.isFinite(referenceAt) && now - referenceAt > HEARTBEAT_STALE_TIMEOUT_MS
 }
 
 function formatConnectionTime(value: string): string {
@@ -835,6 +851,12 @@ export function ChatPage() {
   // 防止同一 scene 并发 re-attach（heartbeat 404 可能连续触发多次）。
   const isReattachingRef = useRef<Set<string>>(new Set())
   const communicationRecoveryRetryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+  // re-attach 退避计数 + 首次启动时间。退避使用阶梯 COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS；累计超过
+  // COMMUNICATION_RECOVERY_TOTAL_TIMEOUT_MS 后停止重试、进入 failed 终态等待用户手动。
+  const reattachAttemptRef = useRef<Map<string, { attempt: number; startedAt: number }>>(new Map())
+  // heartbeat error 首次快重试定时器：scene 级隔离，5s 后触发一次 force heartbeat
+  // 探测后端是否恢复，不用等 40s setInterval 节拍。
+  const heartbeatErrorQuickRetryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   // communication 事件日志只作为 SSE 续传游标使用，不再作为历史气泡列表数据源。
   const communicationSeqCursorRef = useRef<Map<string, number>>(new Map())
   const replayingCommunicationScenesRef = useRef<Set<string>>(new Set())
@@ -972,6 +994,7 @@ export function ChatPage() {
       clearAllPendingEvents()
       clearAllChatBubblePersistenceTasks()
       clearAllCommunicationRecoveryRetries()
+      clearAllHeartbeatErrorQuickRetries()
       sceneWorkspaceRef.current.clear()
       isReattachingRef.current.clear()
       communicationSeqCursorRef.current.clear()
@@ -1054,15 +1077,27 @@ export function ChatPage() {
       if (args.restoreReason || isReattach) {
         markSceneRestoring(args.sceneId, true, args.restoreReason ?? "heartbeat_expired")
       }
+      // 重连开始：清理 heartbeat error 快重试定时器（如果还有）。
+      clearHeartbeatErrorQuickRetry(args.sceneId)
+      // 用户手动 retry / sse_gap / 初始 attach 都是新一轮尝试，重置 re-attach 退避预算；
+      // 只有 heartbeat_expired 自动重试链需要保留累计 attempt 让退避能逐步增大、总时长能正确判定。
+      if (args.restoreReason !== "heartbeat_expired") {
+        reattachAttemptRef.current.delete(args.sceneId)
+      }
       updateCommunicationHealthState(args.sceneId, (current) => ({
         ...current,
         sseStatus: "connecting",
         restoreStatus: isRestoring ? "reattaching" : "idle",
+        // 重连开始则重置连续错误计数，避免累计旧值干扰后续判定。
+        consecutiveHeartbeatErrors: 0,
         errorMessage: undefined,
       }))
     },
     onSuccess: ({ sceneId, response, chatBubbles, latestSeq, terminalSessions }) => {
       clearCommunicationRecoveryRetry(sceneId)
+      clearHeartbeatErrorQuickRetry(sceneId)
+      // 重连成功：清空退避计数，后续如果又遇到 expired 从第 1 阶重新调度。
+      reattachAttemptRef.current.delete(sceneId)
       markSceneDirty(sceneId, false)
       markSceneRestoring(sceneId, false)
       const now = new Date().toISOString()
@@ -1071,7 +1106,10 @@ export function ChatPage() {
         sseStatus: "connecting",
         heartbeatStatus: current.heartbeatStatus === "expired" || current.heartbeatStatus === "error" ? "idle" : current.heartbeatStatus,
         restoreStatus: "idle",
-        lastHeartbeatAt: now,
+        // attach 成功不等于 heartbeat 成功；setting attachedAt 给 stale watchdog 做 fallback，
+        // 首次 heartbeat 成功后才写 lastHeartbeatAt（recordHeartbeatResult 管）。
+        attachedAt: now,
+        consecutiveHeartbeatErrors: 0,
         errorMessage: undefined,
       }))
       setAgentInstance(sceneId, response.root_agent_instance)
@@ -1098,19 +1136,27 @@ export function ChatPage() {
     onError: (error, variables) => {
       const errorMessage = error instanceof Error ? error.message : "前后端通信连接失败"
       markSceneRestoring(variables.sceneId, false)
+      // 仅 heartbeat_expired 路径才自动重试：handleHeartbeatExpired 调起的 re-attach 采用 scheduleCommunicationRecoveryRetry
+      // 取退避。初始 attach 和用户手动 retry 都走 failed 终态，由用户下一次点击决定。
+      const shouldAutoRetry = variables.restoreReason === "heartbeat_expired"
       updateCommunicationHealthState(variables.sceneId, (current) => ({
         ...current,
         sseStatus: "error",
-        // attach 失败 = 本轮会话恢复彻底结束。把 heartbeat 的过渡态（expired）
-        // 与上一轮成功保活的「ok」一并折叠为明确的 error 终态，避免派生视图
-        // 同时命中 expired/error/failed 多个错误分支造成多浮层。
+        // attach 失败时把 heartbeat 的过渡态（expired/ok）折叠为明确的 error，
+        // 避免同时命中 expired/error/failed 多个分支造成多浮层。
         heartbeatStatus: current.heartbeatStatus === "expired" || current.heartbeatStatus === "ok"
           ? "error"
           : current.heartbeatStatus,
-        restoreStatus: current.restoreStatus === "reattaching" ? "failed" : current.restoreStatus,
+        // 自动重试路径保持 "reattaching"，让 scheduleCommunicationRecoveryRetry 决定下一步（重试 / failed）。
+        restoreStatus: shouldAutoRetry
+          ? "reattaching"
+          : current.restoreStatus === "reattaching" ? "failed" : current.restoreStatus,
         lastErrorAt: new Date().toISOString(),
         errorMessage,
       }))
+      if (shouldAutoRetry) {
+        scheduleCommunicationRecoveryRetry(variables.sceneId)
+      }
     },
   })
 
@@ -1338,9 +1384,19 @@ export function ChatPage() {
     workspaceMutation.mutate(path)
   }
 
+  /**
+   * 处理 heartbeat 探测结果。三分支：
+   * - ok：重置连续错误计数 + 清除快重试定时器，sseStatus 从 stale/error 提升回 connected。
+   * - expired (404)：后端认为 session 已过期，走 re-attach（由 sendSceneHeartbeat 调用 heartbeatExpiredHandlerRef）。
+   * - error：递增连续错误计数。
+   *   * 首次 (counter=1)：不升级 sseStatus 为 error，仅记录 heartbeatStatus=error，5s 后快重试（A1）。
+   *   * 达到阈值 (counter>=HEARTBEAT_ERROR_REATTACH_THRESHOLD)：升级为 sseStatus=error，触发 re-attach（A2）。
+   * 索引思路：ok ok ok error(轻微抓包失败) ok ok → 性能拖抽不报火签。只有多次连续失败才是真的后端不可达。
+   */
   const recordHeartbeatResult = useCallback((sceneId: string, result: HeartbeatResult) => {
     const now = new Date().toISOString()
     if (result === "ok") {
+      clearHeartbeatErrorQuickRetry(sceneId)
       updateCommunicationHealthState(sceneId, (current) => ({
         ...current,
         sseStatus: current.sseStatus === "stale" || (current.sseStatus === "error" && current.heartbeatStatus === "error")
@@ -1348,27 +1404,46 @@ export function ChatPage() {
           : current.sseStatus,
         heartbeatStatus: "ok",
         lastHeartbeatAt: now,
+        consecutiveHeartbeatErrors: 0,
         errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
       }))
       return
     }
     if (result === "expired") {
+      clearHeartbeatErrorQuickRetry(sceneId)
       updateCommunicationHealthState(sceneId, (current) => ({
         ...current,
         sseStatus: "stale",
         heartbeatStatus: "expired",
         lastErrorAt: now,
+        consecutiveHeartbeatErrors: 0,
         errorMessage: "前后端通信会话已过期，正在重新连接。",
       }))
       return
     }
+    // result === "error"：计算新的连续错误计数，决定是快重试还是升级 re-attach。
+    const previousErrors = communicationHealthStatesRef.current[sceneId]?.consecutiveHeartbeatErrors ?? 0
+    const consecutive = previousErrors + 1
+    const shouldEscalate = consecutive >= HEARTBEAT_ERROR_REATTACH_THRESHOLD
     updateCommunicationHealthState(sceneId, (current) => ({
       ...current,
-      sseStatus: "error",
+      // 首次 error 不马上报 sseStatus=error，避免一个偶发超时就点亮财产错误浮层。
+      sseStatus: shouldEscalate ? "error" : current.sseStatus,
       heartbeatStatus: "error",
       lastErrorAt: now,
-      errorMessage: "前后端 heartbeat 保活失败，连接已判定为异常。",
+      consecutiveHeartbeatErrors: consecutive,
+      errorMessage: shouldEscalate
+        ? "前后端 heartbeat 连续失败，正在尝试重新连接会话。"
+        : "前后端 heartbeat 保活异常，正在自动重试。",
     }))
+    if (shouldEscalate) {
+      // 达阈值后调用 heartbeatExpiredHandlerRef 走 re-attach 流程。
+      // 使用 ref 避免 useCallback 循环依赖。
+      clearHeartbeatErrorQuickRetry(sceneId)
+      heartbeatExpiredHandlerRef.current(sceneId)
+    } else {
+      scheduleHeartbeatErrorQuickRetry(sceneId)
+    }
   }, [updateCommunicationHealthState])
 
   const sendSceneHeartbeat = useCallback(async (
@@ -1419,32 +1494,22 @@ export function ChatPage() {
     }
     isReattachingRef.current.add(sceneId)
     stopHeartbeat(sceneId)
+    clearHeartbeatErrorQuickRetry(sceneId)
     updateCommunicationHealthState(sceneId, (current) => ({
       ...current,
       sseStatus: "stale",
       heartbeatStatus: "expired",
       restoreStatus: "reattaching",
+      consecutiveHeartbeatErrors: 0,
       lastErrorAt: new Date().toISOString(),
       errorMessage: "前后端通信会话已过期，正在重新连接并同步消息。",
     }))
     console.info("[chat] heartbeat 404 → re-attach scene:", sceneId)
+    // attachSceneMutation 全局 onError 会根据 variables.restoreReason === "heartbeat_expired"
+    // 调用 scheduleCommunicationRecoveryRetry，这里仅负责启动 mutate 与释放 isReattachingRef。
     attachSceneMutation.mutate(
       { sceneId, workspacePath: wsPath, fallbackLlm: null, restoreReason: "heartbeat_expired" },
       {
-        onError: (error) => {
-          const errorMessage = error instanceof Error ? error.message : "前后端通信会话恢复失败"
-          updateCommunicationHealthState(sceneId, (current) => ({
-            ...current,
-            sseStatus: "error",
-            // 恢复失败时把 heartbeat 从短暂的 expired 折叠为明确的 error 终态，
-            // 让派生视图只命中「连接失败」一个分支。
-            heartbeatStatus: "error",
-            restoreStatus: "failed",
-            lastErrorAt: new Date().toISOString(),
-            errorMessage,
-          }))
-          scheduleCommunicationRecoveryRetry(sceneId)
-        },
         onSettled: () => isReattachingRef.current.delete(sceneId),
       },
     )
@@ -1480,6 +1545,8 @@ export function ChatPage() {
       clearInterval(existing)
       heartbeatIntervalsRef.current.delete(sceneId)
     }
+    // 心跳停止同时需清除快重试 timer，避免它在 scene 关闭后反复打 force heartbeat。
+    clearHeartbeatErrorQuickRetry(sceneId)
     heartbeatGenerationRef.current.set(sceneId, (heartbeatGenerationRef.current.get(sceneId) ?? 0) + 1)
     lastHeartbeatAttemptAtRef.current.delete(sceneId)
     if (!heartbeatInFlightRef.current.has(sceneId)) {
@@ -1494,6 +1561,8 @@ export function ChatPage() {
     }
     heartbeatIntervalsRef.current.clear()
     lastHeartbeatAttemptAtRef.current.clear()
+    // 一并清除所有 heartbeat error 快重试定时器，避免 unmount / workspace 切换后还打请求。
+    clearAllHeartbeatErrorQuickRetries()
     for (const sceneId of Array.from(heartbeatGenerationRef.current.keys())) {
       if (!heartbeatInFlightRef.current.has(sceneId)) {
         heartbeatGenerationRef.current.delete(sceneId)
@@ -1514,17 +1583,77 @@ export function ChatPage() {
       clearTimeout(timer)
     }
     communicationRecoveryRetryTimersRef.current.clear()
+    reattachAttemptRef.current.clear()
   }
 
+  /**
+   * 调度 re-attach 退避重试。阶梯 COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS（后端重启通常 5-30s），
+   * 总时长超过 COMMUNICATION_RECOVERY_TOTAL_TIMEOUT_MS 进入 failed 终态等待用户手动。
+   * 每次调用递增 attempt 计数；使用阶梯上限 30s 包容后端启动较慢场景。
+   * 成功重连（attachSceneMutation.onSuccess）会重置 reattachAttemptRef。
+   */
   function scheduleCommunicationRecoveryRetry(sceneId: string) {
     if (communicationRecoveryRetryTimersRef.current.has(sceneId)) return
     if (!useChatStore.getState().scenes[sceneId]) return
+    const previous = reattachAttemptRef.current.get(sceneId)
+    const nowMs = Date.now()
+    const startedAt = previous?.startedAt ?? nowMs
+    // 总时长超限 → 不再重试，将状态定在 failed 等待用户手动点击重连。
+    if (nowMs - startedAt > COMMUNICATION_RECOVERY_TOTAL_TIMEOUT_MS) {
+      reattachAttemptRef.current.delete(sceneId)
+      updateCommunicationHealthState(sceneId, (current) => ({
+        ...current,
+        sseStatus: "error",
+        restoreStatus: "failed",
+        lastErrorAt: new Date().toISOString(),
+        errorMessage: "前后端通信多次重连失败，请手动重新连接。",
+      }))
+      console.warn("[chat] re-attach 总时长超限，进入 failed 终态：", sceneId)
+      return
+    }
+    const nextAttempt = (previous?.attempt ?? 0) + 1
+    const stepIndex = Math.min(nextAttempt - 1, COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS.length - 1)
+    const delay = COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS[stepIndex]
+    reattachAttemptRef.current.set(sceneId, { attempt: nextAttempt, startedAt })
+    console.info(`[chat] schedule re-attach retry #${nextAttempt} in ${delay}ms for scene:`, sceneId)
     const timer = setTimeout(() => {
       communicationRecoveryRetryTimersRef.current.delete(sceneId)
       if (!useChatStore.getState().scenes[sceneId]) return
       heartbeatExpiredHandlerRef.current(sceneId)
-    }, COMMUNICATION_RECOVERY_RETRY_DELAY_MS)
+    }, delay)
     communicationRecoveryRetryTimersRef.current.set(sceneId, timer)
+  }
+
+  function clearHeartbeatErrorQuickRetry(sceneId: string) {
+    const timer = heartbeatErrorQuickRetryTimersRef.current.get(sceneId)
+    if (!timer) return
+    clearTimeout(timer)
+    heartbeatErrorQuickRetryTimersRef.current.delete(sceneId)
+  }
+
+  function clearAllHeartbeatErrorQuickRetries() {
+    for (const timer of heartbeatErrorQuickRetryTimersRef.current.values()) {
+      clearTimeout(timer)
+    }
+    heartbeatErrorQuickRetryTimersRef.current.clear()
+  }
+
+  /**
+   * heartbeat 首次 error 后 5s 快重试，不等 setInterval 节拍（SCENE_HEARTBEAT_INTERVAL_MS 通常 40s）。
+   * 幂等：同一 sceneId 已有 timer 则跳过；ok / expired / 升级 re-attach 都会清除。
+   * 通过闭包访问 sendSceneHeartbeat（useCallback 引用稳定），timer 触发时函数已就绪。
+   */
+  function scheduleHeartbeatErrorQuickRetry(sceneId: string) {
+    if (heartbeatErrorQuickRetryTimersRef.current.has(sceneId)) return
+    if (!useChatStore.getState().scenes[sceneId]) return
+    const timer = setTimeout(() => {
+      heartbeatErrorQuickRetryTimersRef.current.delete(sceneId)
+      if (!useChatStore.getState().scenes[sceneId]) return
+      // 心跳已被 stopHeartbeat 清除（如 scene 关闭 / workspace 切换）则不重试。
+      if (!heartbeatIntervalsRef.current.has(sceneId)) return
+      void sendSceneHeartbeat(sceneId, { force: true })
+    }, HEARTBEAT_ERROR_QUICK_RETRY_DELAY_MS)
+    heartbeatErrorQuickRetryTimersRef.current.set(sceneId, timer)
   }
 
   function clearPendingEvents(sceneId: string) {
@@ -1839,6 +1968,12 @@ export function ChatPage() {
             reconnectAttempt: 0,
             errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
           }))
+          // C: SSE 重连成功后立即发一次 force heartbeat 验证后端 session 是否有效。
+          // 场景：SSE 重接连成功不等于 session 仍在（后端可能重启、连接是新进程上的，session 在新进程
+          // 里从未创建）。不等 SCENE_HEARTBEAT_INTERVAL_MS 节拍，立刻跟一次 heartbeat 探测。
+          if (heartbeatIntervalsRef.current.has(sceneId)) {
+            void sendSceneHeartbeat(sceneId, { force: true })
+          }
         },
         onError: () => {
           updateCommunicationHealthState(sceneId, (current) => ({
@@ -2124,7 +2259,22 @@ export function ChatPage() {
     for (const sceneId of heartbeatIntervalsRef.current.keys()) {
       void sendSceneHeartbeat(sceneId)
     }
-  }, [lifecycleState.foregroundVersion, lifecycleState.isVisible])
+  }, [lifecycleState.foregroundVersion, lifecycleState.isVisible, sendSceneHeartbeat])
+
+  // D: 网络从离线恢复的瞬间立即 force heartbeat。
+  // 场景：用户笔记本休眠唤醒、Wi-Fi 切换、路由器重启之后，SSE 可能已被加进 retry 退避队列，
+  // setInterval 也会被节流。online 事件让恢复路径颈上主动探测，不等下一个 setInterval 节拍。
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    const handleOnline = () => {
+      console.info("[chat] navigator online → force heartbeat for all scenes")
+      for (const sceneId of heartbeatIntervalsRef.current.keys()) {
+        void sendSceneHeartbeat(sceneId, { force: true })
+      }
+    }
+    window.addEventListener("online", handleOnline)
+    return () => window.removeEventListener("online", handleOnline)
+  }, [sendSceneHeartbeat])
 
   useEffect(() => {
     const detectStaleHeartbeats = () => {
@@ -2146,6 +2296,7 @@ export function ChatPage() {
     clearAllPendingEvents()
     clearAllChatBubblePersistenceTasks()
     clearAllCommunicationRecoveryRetries()
+    clearAllHeartbeatErrorQuickRetries()
     for (const claimKey of claimedSceneKeysRef.current) releaseScene(claimKey)
     claimedSceneKeysRef.current.clear()
     splitDragCleanupRef.current?.()
