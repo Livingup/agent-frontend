@@ -11,6 +11,7 @@ import {
   Sparkles,
   Wrench,
 } from "lucide-react"
+import { useEffect, useState } from "react"
 import { NavLink, Outlet, useLocation } from "react-router-dom"
 
 import { ChatPage } from "@/features/chat/components/ChatPage"
@@ -103,12 +104,66 @@ export function AppShell() {
     : null
   const workspacePanelVisible = usePanelVisibilityStore((state) => state.workspacePanelVisible)
   const terminalPanelVisible = usePanelVisibilityStore((state) => state.terminalPanelVisible)
+  const electronDragEnabled = usePanelVisibilityStore((state) => state.electronDragEnabled)
   const toggleWorkspacePanel = usePanelVisibilityStore((state) => state.toggleWorkspacePanel)
   const toggleTerminalPanel = usePanelVisibilityStore((state) => state.toggleTerminalPanel)
+  const toggleElectronDrag = usePanelVisibilityStore((state) => state.toggleElectronDrag)
+  // inspectorOverlayActive：自动检测 IDE 注入的「选择元素」浮层是否处于选择模式。
+  // 多数选择器浮层（Windsurf / Cascade / React DevTools 等）进入选择模式时会把 <html>
+  // 或 <body> 的 cursor 切到 'crosshair'。我们用 MutationObserver 监听 style/class 变化，
+  // 命中时把 header drag-region 临时关闭，让浮层的 capture-phase click 能在 header
+  // 区域接收到事件——drag-region 在 mousedown 阶段就被 Chromium 直接消费给原生拖拽，
+  // 事件不会冒泡到 JS，必须在 CSS 层让位。
+  const [inspectorOverlayActive, setInspectorOverlayActive] = useState(false)
   const activeMain = mainNavItems.find((item) => {
     if (item.children?.some((child) => location.pathname === child.to || location.pathname.startsWith(`${child.to}/`))) return true
     return location.pathname === item.to || location.pathname.startsWith(`${item.to}/`)
   })
+
+  // 键盘快捷键 Ctrl/Cmd+Alt+D：手动切换 header drag-region。
+  // 用作自动检测的兜底：如果某个 IDE 浮层选择模式没有改 cursor:crosshair，
+  // 用户也能主动按一下让 header 让位、选完元素再按一下恢复拖拽。
+  useEffect(() => {
+    if (!isDesktopShell) return
+    const handler = (event: KeyboardEvent) => {
+      if (!event.altKey) return
+      if (!(event.ctrlKey || event.metaKey)) return
+      if (event.key.toLowerCase() !== "d") return
+      event.preventDefault()
+      toggleElectronDrag()
+    }
+    window.addEventListener("keydown", handler)
+    return () => window.removeEventListener("keydown", handler)
+  }, [isDesktopShell, toggleElectronDrag])
+
+  // 自动检测 <html>/<body> 上 cursor:crosshair：IDE 选择浮层进入选择模式时
+  // 通常会临时改 cursor，监听 style/class 变化命中后置 inspectorOverlayActive=true，
+  // 在 CSS 层临时关闭 header drag-region 让出 click 优先级。
+  useEffect(() => {
+    if (!isDesktopShell) return
+    if (typeof window === "undefined" || typeof document === "undefined") return
+    const detect = () => {
+      const bodyCursor = document.body?.style.cursor
+      const rootCursor = document.documentElement?.style.cursor
+      const computedBodyCursor = document.body ? getComputedStyle(document.body).cursor : ""
+      const isCrosshair = (
+        bodyCursor === "crosshair"
+        || rootCursor === "crosshair"
+        || computedBodyCursor === "crosshair"
+      )
+      setInspectorOverlayActive((prev) => (prev === isCrosshair ? prev : isCrosshair))
+    }
+    detect()
+    const observer = new MutationObserver(detect)
+    if (document.body) {
+      observer.observe(document.body, { attributes: true, attributeFilter: ["style", "class"] })
+    }
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] })
+    return () => observer.disconnect()
+  }, [isDesktopShell])
+
+  // 复合状态：只有「桌面壳 + 用户开关启用 + 当前不在选择元素模式」三者同时成立时才施加 drag-region。
+  const applyDragRegion = isDesktopShell && electronDragEnabled && !inspectorOverlayActive
 
   const handleOpenNewWindow = () => {
     // Electron 桌面壳：优先通过 preload IPC 让主进程独立创建新的 BrowserWindow，
@@ -129,11 +184,20 @@ export function AppShell() {
 
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-[#101112] text-slate-100">
+      {/*
+        header 的 drag/no-drag 与 padding 是分离的两件事：
+        - `pl-2 pr-[140px]` 仅取决于是否运行在 Electron 桌面壳，用来给 Windows minimize/maximize/close
+          原生 overlay 留空间；浏览器使用 `px-3` 即可。
+        - `electron-drag-region` 取决于复合开关 `applyDragRegion`：用户主动关闭、
+          或 IDE 选择浮层进入选择模式时都会让位，避免 Chromium 在 mousedown 阶段
+          抢走鼠标事件、导致选择浮层无法在 header 区域接收 click。
+      */}
       <header className={[
         "flex h-9 shrink-0 items-center bg-[#1a1c1e] text-xs",
         isChatRoute ? "" : "border-b border-white/10",
-        isDesktopShell ? "electron-drag-region pl-2 pr-[140px]" : "px-3",
-      ].join(" ")}>
+        isDesktopShell ? "pl-2 pr-[140px]" : "px-3",
+        applyDragRegion ? "electron-drag-region" : "",
+      ].filter(Boolean).join(" ")}>
         {isDesktopShell && (
           <div className="electron-no-drag mr-2 flex shrink-0 items-center gap-1 border-r border-white/10 pr-2">
             {mainNavItems.map((item) => (
