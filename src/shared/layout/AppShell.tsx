@@ -57,7 +57,6 @@ export function AppShell() {
   const desktopBridge = isDesktopShell
     ? ((window as Window & { spreadDesktop?: SpreadDesktopBridge }).spreadDesktop ?? null)
     : null
-  const canOpenNewWindow = Boolean(desktopBridge && typeof desktopBridge.openNewWindow === "function")
   const workspacePanelVisible = usePanelVisibilityStore((state) => state.workspacePanelVisible)
   const terminalPanelVisible = usePanelVisibilityStore((state) => state.terminalPanelVisible)
   const toggleWorkspacePanel = usePanelVisibilityStore((state) => state.toggleWorkspacePanel)
@@ -68,10 +67,20 @@ export function AppShell() {
   })
 
   const handleOpenNewWindow = () => {
-    if (!desktopBridge?.openNewWindow) return
-    void desktopBridge.openNewWindow().catch((error) => {
-      console.error("[shell] open new window failed", error)
-    })
+    // Electron 桌面壳：优先通过 preload IPC 让主进程独立创建新的 BrowserWindow，
+    // 拿到回执便于失败时打日志；同时新窗口共享 preload、安全隔离与 backgroundThrottling 配置。
+    if (desktopBridge?.openNewWindow) {
+      void desktopBridge.openNewWindow().catch((error) => {
+        console.error("[shell] open new window failed", error)
+      })
+      return
+    }
+    // 浏览器 / 旧版 Electron preload：用 window.open 打开同源新 Tab。
+    // noopener 让新 Tab 与当前 Tab 完全独立，sessionStorage 不会从当前 Tab 复制，
+    // 保证"一个 Tab 绑定一个工作目录"的产品语义；Electron 主进程对同源 URL 的 setWindowOpenHandler
+    // 也会把这个调用拦截到 createMainWindow()，等价于桌面壳新建独立窗口。
+    if (typeof window === "undefined") return
+    window.open(window.location.href, "_blank", "noopener")
   }
 
   return (
@@ -116,8 +125,7 @@ export function AppShell() {
           id="chat-scene-tabs-header-slot"
           className="electron-no-drag flex h-full min-w-0 flex-1 items-end justify-center overflow-hidden"
         />
-        {(isChatRoute || canOpenNewWindow) && (
-          <div className="electron-no-drag ml-2 flex shrink-0 items-center gap-1 border-l border-white/10 pl-2">
+        <div className="electron-no-drag ml-2 flex shrink-0 items-center gap-1 border-l border-white/10 pl-2">
             {isChatRoute && (
               <button
                 type="button"
@@ -152,19 +160,17 @@ export function AppShell() {
                 {terminalPanelVisible ? <PanelRightClose size={14} /> : <PanelRight size={14} />}
               </button>
             )}
-            {canOpenNewWindow && (
-              <button
-                type="button"
-                onClick={handleOpenNewWindow}
-                title="新建窗口"
-                aria-label="新建窗口"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-white/8 hover:text-white"
-              >
-                <AppWindow size={14} />
-              </button>
-            )}
+            {/* 新建窗口：Electron 打开独立 BrowserWindow；浏览器以同源方式打开新 Tab。两种环境都始终渲染该按钮。 */}
+            <button
+              type="button"
+              onClick={handleOpenNewWindow}
+              title={isDesktopShell ? "新建窗口" : "在新标签页打开"}
+              aria-label={isDesktopShell ? "新建窗口" : "在新标签页打开"}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-white/8 hover:text-white"
+            >
+              <AppWindow size={14} />
+            </button>
           </div>
-        )}
       </header>
 
       <div className="flex min-h-0 flex-1">

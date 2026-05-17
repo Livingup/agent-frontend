@@ -89,6 +89,21 @@ function createMainWindow() {
   })
 
   window.webContents.setWindowOpenHandler(({ url }) => {
+    // renderer 通过 window.open(同源 url) 或 <a target="_blank"> 触发新窗口时也会落到这里。
+    // 把"同源链接"解释为"打开新的工作台窗口"，统一走 createMainWindow() 复用完整安全配置，
+    // 让浏览器代码 `window.open(...)` 在 Electron 桌面壳下等价于 IPC openNewWindow。
+    // 外部链接（http/https 跨域）仍交给系统浏览器，避免 Electron 退化成通用浏览器。
+    try {
+      const currentBase = devServerUrl ?? "app://renderer/"
+      const targetUrl = new URL(url)
+      const currentUrl = new URL(currentBase)
+      if (targetUrl.origin === currentUrl.origin) {
+        createMainWindow()
+        return { action: "deny" }
+      }
+    } catch {
+      // URL 解析失败时落入下方系统浏览器分支。
+    }
     shell.openExternal(url)
     return { action: "deny" }
   })
