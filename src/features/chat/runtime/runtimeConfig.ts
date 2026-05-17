@@ -92,10 +92,6 @@ export const MAX_COLD_MESSAGES = 30
 export const MAX_HOT_RAW_EVENTS = 300
 export const MAX_WARM_RAW_EVENTS = 120
 export const MAX_COLD_RAW_EVENTS = 30
-export const MAX_WARM_TIMELINE_ITEMS = 260
-export const MAX_COLD_TIMELINE_ITEMS = 50
-export const MAX_WARM_ACTIVITIES = 80
-export const MAX_COLD_ACTIVITIES = 20
 
 /** 每个 Agent 终端最多保留的输出行数（hot tier 上限），随 cache tier 进一步收紧。 */
 export const MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL = 1000

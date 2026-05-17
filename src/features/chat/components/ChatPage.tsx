@@ -14,10 +14,8 @@ import {
   readSceneTerminalOutput,
   sendAgentInstanceMessage,
   switchAgentInstanceLlmPolicy,
-  type AgentRuntimeInstance,
   type ChatBubbleMessageDto,
   type CreateChatBubbleMessageRequest,
-  type PatchChatBubbleMessageRequest,
   type SceneTerminal,
 } from "@/features/chat/api/agentRuntimeApi"
 import { listCommunicationMessages } from "@/features/chat/api/communicationApi"
@@ -69,8 +67,6 @@ import {
   IDLE_COMMUNICATION_HEALTH_STATE,
   shouldRecoverStaleHeartbeat,
   type CommunicationHealthState,
-  type StatusTone,
-  type StatusViewModel,
 } from "@/features/chat/runtime/communicationHealth"
 import {
   executionProcessStatus,
@@ -102,11 +98,6 @@ import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
 import { usePageLifecycleState } from "@/shared/hooks/usePageLifecycleState"
 import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
 import { useShallow } from "zustand/react/shallow"
-
-// 稳定引用的空集合：避免每次 selector 返回新数组造成 React re-render。
-const EMPTY_MESSAGES: SceneSlice["messages"] = []
-const EMPTY_QUEUED_USER_MESSAGES: SceneSlice["queuedUserMessages"] = []
-const EMPTY_TERMINAL_SESSIONS: SceneSlice["terminalSessions"] = []
 
 function isChatDebugEnabled(): boolean {
   if (typeof window === "undefined") return false
@@ -701,7 +692,17 @@ export function ChatPage() {
   /** 当前活动场景：重置它的在线运行作业、SSE、Agent 实例；Tab 本身保留。 */
   const resetChat = () => {
     if (!activeSceneId) return
+    // scene-local 资源全清，避免重置后旧 heartbeat / quick-retry / recovery-retry timer
+    // 通过 setInterval/setTimeout 节拍下来继续向已 reset 的 scene 写状态。
+    // 保留 sceneWorkspace 映射，用户随后 retry 仍可复用。
     sceneCommunication.closeEventClient(activeSceneId)
+    sceneCommunication.stopHeartbeat(activeSceneId)
+    sceneCommunication.clearPendingEvents(activeSceneId)
+    chatBubblePersistence.clearScene(activeSceneId)
+    sceneCommunication.clearRecoveryRetry(activeSceneId)
+    sceneCommunication.clearHeartbeatQuickRetry(activeSceneId)
+    sceneCommunication.unmarkReattaching(activeSceneId)
+    sceneCommunication.clearCursor(activeSceneId)
     updateCommunicationHealthState(activeSceneId, (current) => ({ ...current, sseStatus: "idle" }))
     setAgentInstance(activeSceneId, null)
     useChatStore.getState().resetScene(activeSceneId)
@@ -736,6 +737,11 @@ export function ChatPage() {
     sceneCommunication.clearRecoveryRetry(sceneId)
     sceneCommunication.closeEventClient(sceneId)
     sceneCommunication.stopHeartbeat(sceneId)
+    // 通信链路不可信（心跳过期/SSE gap）→ 标脏 scene，避免 re-attach 中途失败时
+    // UI 仍认为它是 clean。manual（用户主动 retry）和 cold（首次唤起）不标脏。
+    if (reason === "heartbeat_expired" || reason === "sse_gap") {
+      markSceneDirty(sceneId, true)
+    }
     markSceneRestoring(sceneId, true, reason)
     updateCommunicationHealthState(sceneId, (current) => ({
       ...current,
@@ -1156,7 +1162,9 @@ export function ChatPage() {
 
   useEffect(() => {
     if (!lifecycleState.isVisible) return
-    sceneCommunication.forceAllHeartbeats()
+    // 强制立即补发心跳：跳过 HEARTBEAT_MIN_INTERVAL_MS 节流。Tab 切回前台后浏览器才让
+    // setInterval 节拍恢复正常，但 setInterval 不会立即触发；不强制就要等下一个节拍。
+    sceneCommunication.forceAllHeartbeats({ force: true })
   }, [lifecycleState.foregroundVersion, lifecycleState.isVisible, sceneCommunication])
 
   // D: 网络从离线恢复的瞬间立即 force heartbeat。
