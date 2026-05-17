@@ -6,21 +6,17 @@ import { useNavigate } from "react-router-dom"
 
 import {
   attachScene,
-  createAgentCommunicationClient,
   createSceneChatBubble,
   deleteSceneTerminal,
   listSceneChatBubbles,
   listSceneTerminals,
   patchSceneChatBubble,
   readSceneTerminalOutput,
-  sceneHeartbeat,
-  SCENE_HEARTBEAT_INTERVAL_MS,
   sendAgentInstanceMessage,
   switchAgentInstanceLlmPolicy,
   type AgentRuntimeInstance,
   type ChatBubbleMessageDto,
   type CreateChatBubbleMessageRequest,
-  type HeartbeatResult,
   type PatchChatBubbleMessageRequest,
   type SceneTerminal,
 } from "@/features/chat/api/agentRuntimeApi"
@@ -67,6 +63,7 @@ import {
   verifyClaimAlive,
 } from "@/features/chat/sceneClaimRegistry"
 import { useChatBubblePersistence } from "@/features/chat/hooks/useChatBubblePersistence"
+import { useSceneCommunication } from "@/features/chat/hooks/useSceneCommunication"
 import {
   getCommunicationView,
   IDLE_COMMUNICATION_HEALTH_STATE,
@@ -85,23 +82,13 @@ import {
   type ExecutionProcessMetadata,
 } from "@/features/chat/runtime/executionProcess"
 import {
-  BACKGROUND_EVENT_FLUSH_DELAY_MS,
   CHAT_DEBUG_STORAGE_KEY,
-  COMMUNICATION_GAP_REPLAY_LIMIT,
-  COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS,
-  COMMUNICATION_RECOVERY_TOTAL_TIMEOUT_MS,
   DEFAULT_TERMINAL_PANEL_WIDTH_PX,
   DEFAULT_WORKSPACE_PANEL_WIDTH_PX,
-  FOREGROUND_EVENT_FLUSH_DELAY_MS,
-  HEARTBEAT_ERROR_QUICK_RETRY_DELAY_MS,
-  HEARTBEAT_ERROR_REATTACH_THRESHOLD,
-  HEARTBEAT_MIN_INTERVAL_MS,
-  HEARTBEAT_STALE_TIMEOUT_MS,
   HEARTBEAT_STALE_WATCHDOG_INTERVAL_MS,
   LATEST_COMMUNICATION_CURSOR_EVENT_LIMIT,
   LATEST_TERMINAL_OUTPUT_CHAR_LIMIT,
   LATEST_TERMINAL_OUTPUT_LINE_LIMIT,
-  MAX_PENDING_EVENTS_PER_SCENE,
   MAX_TERMINAL_PANEL_WIDTH_PX,
   MAX_WORKSPACE_PANEL_WIDTH_PX,
   MIN_CHAT_PANEL_WIDTH_PX,
@@ -112,7 +99,6 @@ import {
 } from "@/features/chat/runtime/runtimeConfig"
 import { listLlmExecutionPolicies, type LlmExecutionPolicy } from "@/features/settings/settingsApi"
 import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
-import type { SseClient } from "@/shared/api/sseClient"
 import { usePageLifecycleState } from "@/shared/hooks/usePageLifecycleState"
 import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
 import { useShallow } from "zustand/react/shallow"
@@ -298,35 +284,16 @@ export function ChatPage() {
   const resetProject = useSceneUiStore((state) => state.resetProject)
   const [workspacePathInput, setWorkspacePathInput] = useState(currentWorkspace?.path ?? "")
   const [workspace, setWorkspace] = useState<WorkspaceTreeResponse | null>(null)
-  const eventClientsRef = useRef<Map<string, SseClient<AgentEvent>>>(new Map())
   const autoLoadedWorkspacePathRef = useRef<string | null>(null)
-  // 心跳定时器：sceneId → intervalId。attach 成功后启动，close tab / workspace 切换时清除。
-  const heartbeatIntervalsRef = useRef<Map<string, ReturnType<typeof setInterval>>>(new Map())
-  const heartbeatInFlightRef = useRef<Set<string>>(new Set())
-  const heartbeatGenerationRef = useRef<Map<string, number>>(new Map())
-  const lastHeartbeatAttemptAtRef = useRef<Map<string, number>>(new Map())
-  const heartbeatExpiredHandlerRef = useRef<(sceneId: string) => void>(() => undefined)
-  const eventFlushTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
-  const pendingEventsBySceneRef = useRef<Map<string, AgentEvent[]>>(new Map())
   const claimedSceneKeysRef = useRef<Set<string>>(new Set())
   const chatBubblePersistence = useChatBubblePersistence()
   const lifecycleState = usePageLifecycleState()
   const lifecycleStateRef = useRef(lifecycleState)
-  // 记录每个打开 scene 的 workspacePath，用于 re-attach 请求。
-  const sceneWorkspaceRef = useRef<Map<string, string>>(new Map())
-  // 防止同一 scene 并发 re-attach（heartbeat 404 可能连续触发多次）。
-  const isReattachingRef = useRef<Set<string>>(new Set())
-  const communicationRecoveryRetryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
-  // re-attach 退避计数 + 首次启动时间。退避使用阶梯 COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS；累计超过
-  // COMMUNICATION_RECOVERY_TOTAL_TIMEOUT_MS 后停止重试、进入 failed 终态等待用户手动。
-  const reattachAttemptRef = useRef<Map<string, { attempt: number; startedAt: number }>>(new Map())
-  // heartbeat error 首次快重试定时器：scene 级隔离，5s 后触发一次 force heartbeat
-  // 探测后端是否恢复，不用等 40s setInterval 节拍。
-  const heartbeatErrorQuickRetryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
-  // communication 事件日志只作为 SSE 续传游标使用，不再作为历史气泡列表数据源。
-  const communicationSeqCursorRef = useRef<Map<string, number>>(new Map())
-  const replayingCommunicationScenesRef = useRef<Set<string>>(new Set())
-  const bufferedCommunicationEventsRef = useRef<Map<string, Map<number, AgentEvent>>>(new Map())
+  // 延迟绑定的回调 ref：persistChatBubbleFromEvent / restoreSceneCommunication 函数在文件下方才声明，
+  // 但 useSceneCommunication 创建 manager 时需要它们作为回调。用 ref 解耦：hook 内部捕获的是 ref.current 的最新闭包，
+  // 真正被调用时已经指向定义后的函数。
+  const persistChatBubbleFromEventRef = useRef<(sceneId: string, event: AgentEvent) => void>(() => undefined)
+  const restoreSceneCommunicationRef = useRef<(sceneId: string, reason: Exclude<SceneRestoreReason, null>) => void>(() => undefined)
   // chatStore actions (per-scene)
   const openSceneInChatStore = useChatStore((state) => state.openScene)
   const closeSceneInChatStore = useChatStore((state) => state.closeScene)
@@ -423,6 +390,25 @@ export function ChatPage() {
     })
   }, [])
 
+  // 通信运行时（SSE + heartbeat + gap replay + re-attach）由 useSceneCommunication 抽取的 manager 统一管理。
+  // 该 hook 提供稳定的 manager 引用；unmount 时自动释放所有 SseClient / setInterval / setTimeout / buffer / cursor / workspace 映射。
+  // 注意：persistEvent / requestReattach 通过 *Ref.current 延迟绑定，因为对应函数定义在文件下方。
+  const sceneCommunication = useSceneCommunication({
+    appendEvents: (sceneId, events) => appendEvents(sceneId, events),
+    persistEvent: (sceneId, event) => persistChatBubbleFromEventRef.current(sceneId, event),
+    requestReattach: (sceneId, reason) => restoreSceneCommunicationRef.current(sceneId, reason),
+    updateCommunicationHealth: (sceneId, updater) => updateCommunicationHealthState(sceneId, updater),
+    getCommunicationHealth: (sceneId) =>
+      communicationHealthStatesRef.current[sceneId] ?? IDLE_COMMUNICATION_HEALTH_STATE,
+    markSceneDirty: (sceneId, dirty) => markSceneDirty(sceneId, dirty),
+    getSceneStreamId: (sceneId) => useChatStore.getState().scenes[sceneId]?.streamId ?? null,
+    isSceneAlive: (sceneId) => Boolean(useChatStore.getState().scenes[sceneId]),
+    isLifecycleBackground: () => lifecycleStateRef.current.isBackground,
+    fetchCommunicationGap: (streamId, options) => listCommunicationMessages(streamId, options),
+    detectStaleScene: (state, nowMs) => shouldRecoverStaleHeartbeat(state, nowMs),
+    chatDebug: (label, payload) => chatDebug(label, payload),
+  })
+
   // 同浏览器多 Tab 重复打开同 scene 的拦截信息。仅在 SceneSelector 上点击被占用 scene 时设置。
   const [sceneOccupiedError, setSceneOccupiedError] = useState<string | null>(null)
   // 当前被其他 Tab 占用的 claim key 集合（全部 workspace）。由 sceneClaimRegistry 订阅推送。
@@ -459,15 +445,15 @@ export function ChatPage() {
     onSuccess: (data) => {
       // workspace 切换 → 关闭所有场景 SSE + 停止心跳，清空 chat 各 Tab。
       // 不主动 detach：后端 session 过期后会自动清理（can_expire 等待 running agent 完成）。
-      closeAllEventClients(eventClientsRef)
-      stopAllHeartbeats()
-      clearAllPendingEvents()
+      sceneCommunication.closeAllEventClients()
+      sceneCommunication.stopAllHeartbeats()
+      sceneCommunication.clearAllPendingEvents()
       chatBubblePersistence.clearAll()
-      clearAllCommunicationRecoveryRetries()
-      clearAllHeartbeatErrorQuickRetries()
-      sceneWorkspaceRef.current.clear()
-      isReattachingRef.current.clear()
-      communicationSeqCursorRef.current.clear()
+      sceneCommunication.clearAllRecoveryRetries()
+      sceneCommunication.clearAllHeartbeatQuickRetries()
+      sceneCommunication.clearAllSceneWorkspaces()
+      sceneCommunication.unmarkAllReattaching()
+      sceneCommunication.clearAllCursors()
       setCommunicationHealthStates({})
       clearAllScenes()
       setWorkspace(data)
@@ -542,17 +528,17 @@ export function ChatPage() {
       }
     },
     onMutate: (args) => {
-      const isReattach = isReattachingRef.current.has(args.sceneId)
+      const isReattach = sceneCommunication.isReattaching(args.sceneId)
       const isRestoring = isReattach || Boolean(args.restoreReason)
       if (args.restoreReason || isReattach) {
         markSceneRestoring(args.sceneId, true, args.restoreReason ?? "heartbeat_expired")
       }
       // 重连开始：清理 heartbeat error 快重试定时器（如果还有）。
-      clearHeartbeatErrorQuickRetry(args.sceneId)
+      sceneCommunication.clearHeartbeatQuickRetry(args.sceneId)
       // 用户手动 retry / sse_gap / 初始 attach 都是新一轮尝试，重置 re-attach 退避预算；
       // 只有 heartbeat_expired 自动重试链需要保留累计 attempt 让退避能逐步增大、总时长能正确判定。
       if (args.restoreReason !== "heartbeat_expired") {
-        reattachAttemptRef.current.delete(args.sceneId)
+        sceneCommunication.resetReattachAttempt(args.sceneId)
       }
       updateCommunicationHealthState(args.sceneId, (current) => ({
         ...current,
@@ -564,10 +550,10 @@ export function ChatPage() {
       }))
     },
     onSuccess: ({ sceneId, response, chatBubbles, latestSeq, terminalSessions }) => {
-      clearCommunicationRecoveryRetry(sceneId)
-      clearHeartbeatErrorQuickRetry(sceneId)
+      sceneCommunication.clearRecoveryRetry(sceneId)
+      sceneCommunication.clearHeartbeatQuickRetry(sceneId)
       // 重连成功：清空退避计数，后续如果又遇到 expired 从第 1 阶重新调度。
-      reattachAttemptRef.current.delete(sceneId)
+      sceneCommunication.resetReattachAttempt(sceneId)
       markSceneDirty(sceneId, false)
       markSceneRestoring(sceneId, false)
       const now = new Date().toISOString()
@@ -585,9 +571,8 @@ export function ChatPage() {
       setAgentInstance(sceneId, response.root_agent_instance)
       setStreamId(sceneId, response.communication_stream_id)
       hydrateSceneFromBubbles(sceneId, chatBubbles)
-      const previousSeq = communicationSeqCursorRef.current.get(sceneId) ?? 0
-      const hydratedSeq = Math.max(previousSeq, latestSeq)
-      communicationSeqCursorRef.current.set(sceneId, hydratedSeq)
+      sceneCommunication.mergeCursor(sceneId, latestSeq)
+      const hydratedSeq = sceneCommunication.getCursor(sceneId)
       chatDebug("attach hydrated chat bubbles", {
         sceneId,
         streamId: response.communication_stream_id,
@@ -602,9 +587,9 @@ export function ChatPage() {
         response.root_agent_instance.pending_user_messages ?? [],
         response.root_agent_instance.instance_id,
       )
-      connectEventStream(sceneId, response.event_stream_url)
+      sceneCommunication.connectEventStream(sceneId, response.event_stream_url)
       // 启动心跳定时器，维持后端 scene session 活跃。
-      startHeartbeat(sceneId)
+      sceneCommunication.startHeartbeat(sceneId, currentWorkspacePath ?? null)
     },
     onError: (error, variables) => {
       const errorMessage = error instanceof Error ? error.message : "前后端通信连接失败"
@@ -628,7 +613,7 @@ export function ChatPage() {
         errorMessage,
       }))
       if (shouldAutoRetry) {
-        scheduleCommunicationRecoveryRetry(variables.sceneId)
+        sceneCommunication.scheduleRecoveryRetry(variables.sceneId)
       }
     },
   })
@@ -716,7 +701,7 @@ export function ChatPage() {
   /** 当前活动场景：重置它的在线运行作业、SSE、Agent 实例；Tab 本身保留。 */
   const resetChat = () => {
     if (!activeSceneId) return
-    closeEventClient(eventClientsRef, activeSceneId)
+    sceneCommunication.closeEventClient(activeSceneId)
     updateCommunicationHealthState(activeSceneId, (current) => ({ ...current, sseStatus: "idle" }))
     setAgentInstance(activeSceneId, null)
     useChatStore.getState().resetScene(activeSceneId)
@@ -724,9 +709,9 @@ export function ChatPage() {
 
   const retryActiveCommunication = () => {
     if (!activeSceneId) return
-    const wsPath = sceneWorkspaceRef.current.get(activeSceneId) ?? currentWorkspacePath
+    const wsPath = sceneCommunication.getSceneWorkspace(activeSceneId) ?? currentWorkspacePath
     if (!wsPath) return
-    closeEventClient(eventClientsRef, activeSceneId)
+    sceneCommunication.closeEventClient(activeSceneId)
     updateCommunicationHealthState(activeSceneId, (current) => ({
       ...current,
       sseStatus: "connecting",
@@ -737,15 +722,20 @@ export function ChatPage() {
   }
 
   const restoreSceneCommunication = (sceneId: string, reason: Exclude<SceneRestoreReason, null>) => {
-    if (isReattachingRef.current.has(sceneId)) return
+    if (!sceneCommunication.markReattaching(sceneId)) return
     const scene = useChatStore.getState().scenes[sceneId]
-    if (!scene?.agentInstance) return
-    const wsPath = sceneWorkspaceRef.current.get(sceneId) ?? currentWorkspacePath
-    if (!wsPath) return
-    isReattachingRef.current.add(sceneId)
-    clearCommunicationRecoveryRetry(sceneId)
-    closeEventClient(eventClientsRef, sceneId)
-    stopHeartbeat(sceneId)
+    if (!scene?.agentInstance) {
+      sceneCommunication.unmarkReattaching(sceneId)
+      return
+    }
+    const wsPath = sceneCommunication.getSceneWorkspace(sceneId) ?? currentWorkspacePath
+    if (!wsPath) {
+      sceneCommunication.unmarkReattaching(sceneId)
+      return
+    }
+    sceneCommunication.clearRecoveryRetry(sceneId)
+    sceneCommunication.closeEventClient(sceneId)
+    sceneCommunication.stopHeartbeat(sceneId)
     markSceneRestoring(sceneId, true, reason)
     updateCommunicationHealthState(sceneId, (current) => ({
       ...current,
@@ -755,7 +745,7 @@ export function ChatPage() {
     }))
     attachSceneMutation.mutate(
       { sceneId, workspacePath: wsPath, fallbackLlm: null, restoreReason: reason },
-      { onSettled: () => isReattachingRef.current.delete(sceneId) },
+      { onSettled: () => sceneCommunication.unmarkReattaching(sceneId) },
     )
   }
 
@@ -770,8 +760,8 @@ export function ChatPage() {
     const shouldRestore = Boolean(
       scene?.agentInstance &&
       (
-        !eventClientsRef.current.has(sceneId) ||
-        !heartbeatIntervalsRef.current.has(sceneId)
+        !sceneCommunication.hasEventClient(sceneId) ||
+        !sceneCommunication.hasHeartbeat(sceneId)
       ),
     )
     setActiveScene(sceneId)
@@ -813,24 +803,22 @@ export function ChatPage() {
   }
 
   const handleCloseTab = (sceneId: string) => {
-    const claimWorkspacePath = sceneWorkspaceRef.current.get(sceneId) ?? currentWorkspacePath
+    const claimWorkspacePath = sceneCommunication.getSceneWorkspace(sceneId) ?? currentWorkspacePath
     if (claimWorkspacePath) {
       const claimKey = `${claimWorkspacePath}::${sceneId}`
       releaseScene(claimKey)
       claimedSceneKeysRef.current.delete(claimKey)
     }
-    closeEventClient(eventClientsRef, sceneId)
-    stopHeartbeat(sceneId)
-    clearPendingEvents(sceneId)
+    sceneCommunication.closeEventClient(sceneId)
+    sceneCommunication.stopHeartbeat(sceneId)
+    sceneCommunication.clearPendingEvents(sceneId)
     chatBubblePersistence.clearScene(sceneId)
-    clearCommunicationRecoveryRetry(sceneId)
+    sceneCommunication.clearRecoveryRetry(sceneId)
+    sceneCommunication.clearHeartbeatQuickRetry(sceneId)
     // 不主动 detach：后端 session 过期后自动清理（can_expire 等待 running agent 完成）。
-    sceneWorkspaceRef.current.delete(sceneId)
-    isReattachingRef.current.delete(sceneId)
-    communicationSeqCursorRef.current.delete(sceneId)
-    heartbeatInFlightRef.current.delete(sceneId)
-    heartbeatGenerationRef.current.delete(sceneId)
-    lastHeartbeatAttemptAtRef.current.delete(sceneId)
+    sceneCommunication.deleteSceneWorkspace(sceneId)
+    sceneCommunication.unmarkReattaching(sceneId)
+    sceneCommunication.clearCursor(sceneId)
     removeCommunicationHealthState(sceneId)
     closeSceneInChatStore(sceneId)
   }
@@ -857,517 +845,26 @@ export function ChatPage() {
     workspaceMutation.mutate(path)
   }
 
-  /**
-   * 处理 heartbeat 探测结果。三分支：
-   * - ok：重置连续错误计数 + 清除快重试定时器，sseStatus 从 stale/error 提升回 connected。
-   * - expired (404)：后端认为 session 已过期，走 re-attach（由 sendSceneHeartbeat 调用 heartbeatExpiredHandlerRef）。
-   * - error：递增连续错误计数。
-   *   * 首次 (counter=1)：不升级 sseStatus 为 error，仅记录 heartbeatStatus=error，5s 后快重试（A1）。
-   *   * 达到阈值 (counter>=HEARTBEAT_ERROR_REATTACH_THRESHOLD)：升级为 sseStatus=error，触发 re-attach（A2）。
-   * 索引思路：ok ok ok error(轻微抓包失败) ok ok → 性能拖抽不报火签。只有多次连续失败才是真的后端不可达。
-   */
-  const recordHeartbeatResult = useCallback((sceneId: string, result: HeartbeatResult) => {
-    const now = new Date().toISOString()
-    if (result === "ok") {
-      clearHeartbeatErrorQuickRetry(sceneId)
-      updateCommunicationHealthState(sceneId, (current) => ({
-        ...current,
-        sseStatus: current.sseStatus === "stale" || (current.sseStatus === "error" && current.heartbeatStatus === "error")
-          ? "connected"
-          : current.sseStatus,
-        heartbeatStatus: "ok",
-        lastHeartbeatAt: now,
-        consecutiveHeartbeatErrors: 0,
-        errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
-      }))
-      return
-    }
-    if (result === "expired") {
-      clearHeartbeatErrorQuickRetry(sceneId)
-      updateCommunicationHealthState(sceneId, (current) => ({
-        ...current,
-        sseStatus: "stale",
-        heartbeatStatus: "expired",
-        lastErrorAt: now,
-        consecutiveHeartbeatErrors: 0,
-        errorMessage: "前后端通信会话已过期，正在重新连接。",
-      }))
-      return
-    }
-    // result === "error"：计算新的连续错误计数，决定是快重试还是升级 re-attach。
-    const previousErrors = communicationHealthStatesRef.current[sceneId]?.consecutiveHeartbeatErrors ?? 0
-    const consecutive = previousErrors + 1
-    const shouldEscalate = consecutive >= HEARTBEAT_ERROR_REATTACH_THRESHOLD
-    updateCommunicationHealthState(sceneId, (current) => ({
-      ...current,
-      // 首次 error 不马上报 sseStatus=error，避免一个偶发超时就点亮财产错误浮层。
-      sseStatus: shouldEscalate ? "error" : current.sseStatus,
-      heartbeatStatus: "error",
-      lastErrorAt: now,
-      consecutiveHeartbeatErrors: consecutive,
-      errorMessage: shouldEscalate
-        ? "前后端 heartbeat 连续失败，正在尝试重新连接会话。"
-        : "前后端 heartbeat 保活异常，正在自动重试。",
-    }))
-    if (shouldEscalate) {
-      // 达阈值后调用 heartbeatExpiredHandlerRef 走 re-attach 流程。
-      // 使用 ref 避免 useCallback 循环依赖。
-      clearHeartbeatErrorQuickRetry(sceneId)
-      heartbeatExpiredHandlerRef.current(sceneId)
-    } else {
-      scheduleHeartbeatErrorQuickRetry(sceneId)
-    }
-  }, [updateCommunicationHealthState])
-
-  const sendSceneHeartbeat = useCallback(async (
-    sceneId: string,
-    options: { force?: boolean; generation?: number } = {},
-  ) => {
-    const currentGeneration = heartbeatGenerationRef.current.get(sceneId) ?? 0
-    const generation = options.generation ?? currentGeneration
-    if (generation !== currentGeneration) return
-    const now = Date.now()
-    const lastAttemptAt = lastHeartbeatAttemptAtRef.current.get(sceneId) ?? 0
-    if (!options.force && now - lastAttemptAt < HEARTBEAT_MIN_INTERVAL_MS) return
-    if (heartbeatInFlightRef.current.has(sceneId)) return
-    heartbeatInFlightRef.current.add(sceneId)
-    lastHeartbeatAttemptAtRef.current.set(sceneId, now)
-    try {
-      const result: HeartbeatResult = await sceneHeartbeat(sceneId)
-      if ((heartbeatGenerationRef.current.get(sceneId) ?? 0) !== generation) return
-      recordHeartbeatResult(sceneId, result)
-      if (result === "expired") {
-        heartbeatExpiredHandlerRef.current(sceneId)
-      }
-    } finally {
-      heartbeatInFlightRef.current.delete(sceneId)
-      if (!heartbeatIntervalsRef.current.has(sceneId)) {
-        lastHeartbeatAttemptAtRef.current.delete(sceneId)
-        heartbeatGenerationRef.current.delete(sceneId)
-      }
-    }
-  }, [recordHeartbeatResult])
-
-  const handleHeartbeatExpired = useCallback((sceneId: string) => {
-    if (isReattachingRef.current.has(sceneId)) return
-    const wsPath = sceneWorkspaceRef.current.get(sceneId) ?? currentWorkspacePath
-    clearCommunicationRecoveryRetry(sceneId)
-    closeEventClient(eventClientsRef, sceneId)
-    markSceneDirty(sceneId, true)
-    if (!wsPath) {
-      stopHeartbeat(sceneId)
-      updateCommunicationHealthState(sceneId, (current) => ({
-        ...current,
-        sseStatus: "stale",
-        heartbeatStatus: "expired",
-        lastErrorAt: new Date().toISOString(),
-        errorMessage: "前后端通信会话已过期，但缺少 workspacePath，无法自动重新连接。",
-      }))
-      return
-    }
-    isReattachingRef.current.add(sceneId)
-    stopHeartbeat(sceneId)
-    clearHeartbeatErrorQuickRetry(sceneId)
-    updateCommunicationHealthState(sceneId, (current) => ({
-      ...current,
-      sseStatus: "stale",
-      heartbeatStatus: "expired",
-      restoreStatus: "reattaching",
-      consecutiveHeartbeatErrors: 0,
-      lastErrorAt: new Date().toISOString(),
-      errorMessage: "前后端通信会话已过期，正在重新连接并同步消息。",
-    }))
-    console.info("[chat] heartbeat 404 → re-attach scene:", sceneId)
-    // attachSceneMutation 全局 onError 会根据 variables.restoreReason === "heartbeat_expired"
-    // 调用 scheduleCommunicationRecoveryRetry，这里仅负责启动 mutate 与释放 isReattachingRef。
-    attachSceneMutation.mutate(
-      { sceneId, workspacePath: wsPath, fallbackLlm: null, restoreReason: "heartbeat_expired" },
-      {
-        onSettled: () => isReattachingRef.current.delete(sceneId),
-      },
-    )
-  }, [attachSceneMutation, currentWorkspacePath, updateCommunicationHealthState])
-
-  useEffect(() => {
-    heartbeatExpiredHandlerRef.current = handleHeartbeatExpired
-  }, [handleHeartbeatExpired])
+  // P1-6 抽取：recordHeartbeatResult / sendSceneHeartbeat / handleHeartbeatExpired / useEffect heartbeatExpiredHandlerRef
+  // 已全部下沉至 sceneCommunication manager（详见 hooks/useSceneCommunication.ts 与 runtime/sceneCommunication.ts）。
+  // requestReattach 回调走 restoreSceneCommunicationRef.current，同 heartbeat_expired 路径语义一致。
 
   useEffect(() => {
     communicationHealthStatesRef.current = communicationHealthStates
   }, [communicationHealthStates])
 
-  const startHeartbeat = useCallback((sceneId: string) => {
-    stopHeartbeat(sceneId)
-    isReattachingRef.current.delete(sceneId)
-    clearCommunicationRecoveryRetry(sceneId)
-    const generation = (heartbeatGenerationRef.current.get(sceneId) ?? 0) + 1
-    heartbeatGenerationRef.current.set(sceneId, generation)
-    lastHeartbeatAttemptAtRef.current.delete(sceneId)
-    const tick = () => void sendSceneHeartbeat(sceneId, { generation })
-    void sendSceneHeartbeat(sceneId, { force: true, generation })
-    const intervalId = setInterval(tick, SCENE_HEARTBEAT_INTERVAL_MS)
-    heartbeatIntervalsRef.current.set(sceneId, intervalId)
-    if (currentWorkspacePath) {
-      sceneWorkspaceRef.current.set(sceneId, currentWorkspacePath)
-    }
-  }, [currentWorkspacePath, sendSceneHeartbeat])
-
-  const stopHeartbeat = (sceneId: string) => {
-    const existing = heartbeatIntervalsRef.current.get(sceneId)
-    if (existing) {
-      clearInterval(existing)
-      heartbeatIntervalsRef.current.delete(sceneId)
-    }
-    // 心跳停止同时需清除快重试 timer，避免它在 scene 关闭后反复打 force heartbeat。
-    clearHeartbeatErrorQuickRetry(sceneId)
-    heartbeatGenerationRef.current.set(sceneId, (heartbeatGenerationRef.current.get(sceneId) ?? 0) + 1)
-    lastHeartbeatAttemptAtRef.current.delete(sceneId)
-    if (!heartbeatInFlightRef.current.has(sceneId)) {
-      heartbeatGenerationRef.current.delete(sceneId)
-    }
-  }
-
-  const stopAllHeartbeats = () => {
-    for (const [sceneId, intervalId] of heartbeatIntervalsRef.current.entries()) {
-      clearInterval(intervalId)
-      heartbeatGenerationRef.current.set(sceneId, (heartbeatGenerationRef.current.get(sceneId) ?? 0) + 1)
-    }
-    heartbeatIntervalsRef.current.clear()
-    lastHeartbeatAttemptAtRef.current.clear()
-    // 一并清除所有 heartbeat error 快重试定时器，避免 unmount / workspace 切换后还打请求。
-    clearAllHeartbeatErrorQuickRetries()
-    for (const sceneId of Array.from(heartbeatGenerationRef.current.keys())) {
-      if (!heartbeatInFlightRef.current.has(sceneId)) {
-        heartbeatGenerationRef.current.delete(sceneId)
-      }
-    }
-    heartbeatInFlightRef.current.clear()
-  }
-
-  function clearCommunicationRecoveryRetry(sceneId: string) {
-    const timer = communicationRecoveryRetryTimersRef.current.get(sceneId)
-    if (!timer) return
-    clearTimeout(timer)
-    communicationRecoveryRetryTimersRef.current.delete(sceneId)
-  }
-
-  function clearAllCommunicationRecoveryRetries() {
-    for (const timer of communicationRecoveryRetryTimersRef.current.values()) {
-      clearTimeout(timer)
-    }
-    communicationRecoveryRetryTimersRef.current.clear()
-    reattachAttemptRef.current.clear()
-  }
-
-  /**
-   * 调度 re-attach 退避重试。阶梯 COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS（后端重启通常 5-30s），
-   * 总时长超过 COMMUNICATION_RECOVERY_TOTAL_TIMEOUT_MS 进入 failed 终态等待用户手动。
-   * 每次调用递增 attempt 计数；使用阶梯上限 30s 包容后端启动较慢场景。
-   * 成功重连（attachSceneMutation.onSuccess）会重置 reattachAttemptRef。
-   */
-  function scheduleCommunicationRecoveryRetry(sceneId: string) {
-    if (communicationRecoveryRetryTimersRef.current.has(sceneId)) return
-    if (!useChatStore.getState().scenes[sceneId]) return
-    const previous = reattachAttemptRef.current.get(sceneId)
-    const nowMs = Date.now()
-    const startedAt = previous?.startedAt ?? nowMs
-    // 总时长超限 → 不再重试，将状态定在 failed 等待用户手动点击重连。
-    if (nowMs - startedAt > COMMUNICATION_RECOVERY_TOTAL_TIMEOUT_MS) {
-      reattachAttemptRef.current.delete(sceneId)
-      updateCommunicationHealthState(sceneId, (current) => ({
-        ...current,
-        sseStatus: "error",
-        restoreStatus: "failed",
-        lastErrorAt: new Date().toISOString(),
-        errorMessage: "前后端通信多次重连失败，请手动重新连接。",
-      }))
-      console.warn("[chat] re-attach 总时长超限，进入 failed 终态：", sceneId)
-      return
-    }
-    const nextAttempt = (previous?.attempt ?? 0) + 1
-    const stepIndex = Math.min(nextAttempt - 1, COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS.length - 1)
-    const delay = COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS[stepIndex]
-    reattachAttemptRef.current.set(sceneId, { attempt: nextAttempt, startedAt })
-    console.info(`[chat] schedule re-attach retry #${nextAttempt} in ${delay}ms for scene:`, sceneId)
-    const timer = setTimeout(() => {
-      communicationRecoveryRetryTimersRef.current.delete(sceneId)
-      if (!useChatStore.getState().scenes[sceneId]) return
-      heartbeatExpiredHandlerRef.current(sceneId)
-    }, delay)
-    communicationRecoveryRetryTimersRef.current.set(sceneId, timer)
-  }
-
-  function clearHeartbeatErrorQuickRetry(sceneId: string) {
-    const timer = heartbeatErrorQuickRetryTimersRef.current.get(sceneId)
-    if (!timer) return
-    clearTimeout(timer)
-    heartbeatErrorQuickRetryTimersRef.current.delete(sceneId)
-  }
-
-  function clearAllHeartbeatErrorQuickRetries() {
-    for (const timer of heartbeatErrorQuickRetryTimersRef.current.values()) {
-      clearTimeout(timer)
-    }
-    heartbeatErrorQuickRetryTimersRef.current.clear()
-  }
-
-  /**
-   * heartbeat 首次 error 后 5s 快重试，不等 setInterval 节拍（SCENE_HEARTBEAT_INTERVAL_MS 通常 40s）。
-   * 幂等：同一 sceneId 已有 timer 则跳过；ok / expired / 升级 re-attach 都会清除。
-   * 通过闭包访问 sendSceneHeartbeat（useCallback 引用稳定），timer 触发时函数已就绪。
-   */
-  function scheduleHeartbeatErrorQuickRetry(sceneId: string) {
-    if (heartbeatErrorQuickRetryTimersRef.current.has(sceneId)) return
-    if (!useChatStore.getState().scenes[sceneId]) return
-    const timer = setTimeout(() => {
-      heartbeatErrorQuickRetryTimersRef.current.delete(sceneId)
-      if (!useChatStore.getState().scenes[sceneId]) return
-      // 心跳已被 stopHeartbeat 清除（如 scene 关闭 / workspace 切换）则不重试。
-      if (!heartbeatIntervalsRef.current.has(sceneId)) return
-      void sendSceneHeartbeat(sceneId, { force: true })
-    }, HEARTBEAT_ERROR_QUICK_RETRY_DELAY_MS)
-    heartbeatErrorQuickRetryTimersRef.current.set(sceneId, timer)
-  }
-
-  function clearPendingEvents(sceneId: string) {
-    const timer = eventFlushTimersRef.current.get(sceneId)
-    if (timer) clearTimeout(timer)
-    eventFlushTimersRef.current.delete(sceneId)
-    pendingEventsBySceneRef.current.delete(sceneId)
-    bufferedCommunicationEventsRef.current.delete(sceneId)
-    replayingCommunicationScenesRef.current.delete(sceneId)
-  }
-
-  function clearAllPendingEvents() {
-    for (const timer of eventFlushTimersRef.current.values()) {
-      clearTimeout(timer)
-    }
-    eventFlushTimersRef.current.clear()
-    pendingEventsBySceneRef.current.clear()
-    bufferedCommunicationEventsRef.current.clear()
-    replayingCommunicationScenesRef.current.clear()
-  }
-
-  function flushPendingEvents(sceneId: string) {
-    const timer = eventFlushTimersRef.current.get(sceneId)
-    if (timer) clearTimeout(timer)
-    eventFlushTimersRef.current.delete(sceneId)
-
-    const events = pendingEventsBySceneRef.current.get(sceneId)
-    if (!events || events.length === 0) return
-    pendingEventsBySceneRef.current.delete(sceneId)
-    chatDebug("flush pending events", { sceneId, ...summarizeAgentEvents(events) })
-    appendEvents(sceneId, events)
-    chatDebug("after pending event flush", {
-      sceneId,
-      scene: summarizeSceneRuntime(useChatStore.getState().scenes[sceneId]),
-    })
-  }
-
-  function schedulePendingEventFlush(sceneId: string) {
-    if (eventFlushTimersRef.current.has(sceneId)) return
-    const delay = lifecycleStateRef.current.isBackground
-      ? BACKGROUND_EVENT_FLUSH_DELAY_MS
-      : FOREGROUND_EVENT_FLUSH_DELAY_MS
-    const timer = setTimeout(() => flushPendingEvents(sceneId), delay)
-    eventFlushTimersRef.current.set(sceneId, timer)
-  }
-
-  function enqueueAgentEvent(sceneId: string, event: AgentEvent) {
-    const existingEvents = pendingEventsBySceneRef.current.get(sceneId) ?? []
-    existingEvents.push(event)
-    pendingEventsBySceneRef.current.set(sceneId, existingEvents)
-    if (existingEvents.length >= MAX_PENDING_EVENTS_PER_SCENE) {
-      flushPendingEvents(sceneId)
-      return
-    }
-    schedulePendingEventFlush(sceneId)
-  }
-
-  function applyCommunicationEvent(sceneId: string, event: AgentEvent) {
-    const lastAppliedSeq = communicationSeqCursorRef.current.get(sceneId) ?? 0
-    if (event.seq <= lastAppliedSeq) return
-    enqueueAgentEvent(sceneId, event)
-    persistChatBubbleFromEvent(sceneId, event)
-    communicationSeqCursorRef.current.set(sceneId, event.seq)
-  }
-
-  function bufferCommunicationEvent(sceneId: string, event: AgentEvent) {
-    const lastAppliedSeq = communicationSeqCursorRef.current.get(sceneId) ?? 0
-    if (event.seq <= lastAppliedSeq) return
-    const buffered = bufferedCommunicationEventsRef.current.get(sceneId) ?? new Map<number, AgentEvent>()
-    buffered.set(event.seq, event)
-    bufferedCommunicationEventsRef.current.set(sceneId, buffered)
-  }
-
-  function drainBufferedCommunicationEvents(sceneId: string) {
-    const buffered = bufferedCommunicationEventsRef.current.get(sceneId)
-    if (!buffered || buffered.size === 0) return
-    let lastAppliedSeq = communicationSeqCursorRef.current.get(sceneId) ?? 0
-    for (const seq of Array.from(buffered.keys())) {
-      if (seq <= lastAppliedSeq) buffered.delete(seq)
-    }
-    while (buffered.has(lastAppliedSeq + 1)) {
-      const next = buffered.get(lastAppliedSeq + 1)!
-      buffered.delete(lastAppliedSeq + 1)
-      applyCommunicationEvent(sceneId, next)
-      lastAppliedSeq = communicationSeqCursorRef.current.get(sceneId) ?? lastAppliedSeq
-    }
-    if (buffered.size === 0) {
-      bufferedCommunicationEventsRef.current.delete(sceneId)
-    }
-  }
-
-  function handleCommunicationEvent(sceneId: string, event: AgentEvent) {
-    const lastAppliedSeq = communicationSeqCursorRef.current.get(sceneId) ?? 0
-    if (event.seq <= lastAppliedSeq) return
-    if (replayingCommunicationScenesRef.current.has(sceneId)) {
-      bufferCommunicationEvent(sceneId, event)
-      return
-    }
-    if (lastAppliedSeq > 0 && event.seq > lastAppliedSeq + 1) {
-      bufferCommunicationEvent(sceneId, event)
-      void replayCommunicationGap(sceneId, lastAppliedSeq)
-      return
-    }
-    applyCommunicationEvent(sceneId, event)
-    drainBufferedCommunicationEvents(sceneId)
-  }
-
-  async function replayCommunicationGap(sceneId: string, afterSeq: number) {
-    if (replayingCommunicationScenesRef.current.has(sceneId)) return
-    const streamId = useChatStore.getState().scenes[sceneId]?.streamId
-    if (!streamId) {
-      markSceneDirty(sceneId, true)
-      restoreSceneCommunication(sceneId, "sse_gap")
-      return
-    }
-    replayingCommunicationScenesRef.current.add(sceneId)
-    updateCommunicationHealthState(sceneId, (current) => ({
-      ...current,
-      sseStatus: "reconnecting",
-      reconnectAttempt: current.reconnectAttempt + 1,
-      lastErrorAt: new Date().toISOString(),
-      errorMessage: "SSE 实时事件流检测到缺失消息，正在从 communication 日志补齐。",
-    }))
-    try {
-      const replayEvents = await listCommunicationMessages(streamId, {
-        after_seq: afterSeq,
-        limit: COMMUNICATION_GAP_REPLAY_LIMIT,
-      })
-      const orderedEvents = replayEvents
-        .filter((event) => event.seq > (communicationSeqCursorRef.current.get(sceneId) ?? afterSeq))
-        .sort((left, right) => left.seq - right.seq)
-      for (const replayEvent of orderedEvents) {
-        const lastAppliedSeq = communicationSeqCursorRef.current.get(sceneId) ?? afterSeq
-        if (replayEvent.seq <= lastAppliedSeq) continue
-        if (replayEvent.seq !== lastAppliedSeq + 1) {
-          throw new Error(`communication replay gap remains: expected ${lastAppliedSeq + 1}, got ${replayEvent.seq}`)
-        }
-        applyCommunicationEvent(sceneId, replayEvent)
-      }
-      drainBufferedCommunicationEvents(sceneId)
-      const buffered = bufferedCommunicationEventsRef.current.get(sceneId)
-      if (buffered && buffered.size > 0) {
-        const lastAppliedSeq = communicationSeqCursorRef.current.get(sceneId) ?? afterSeq
-        const nextBufferedSeq = Math.min(...buffered.keys())
-        if (nextBufferedSeq > lastAppliedSeq + 1) {
-          throw new Error(`communication replay incomplete: expected ${lastAppliedSeq + 1}, buffered ${nextBufferedSeq}`)
-        }
-      }
-      markSceneDirty(sceneId, false)
-      updateCommunicationHealthState(sceneId, (current) => ({
-        ...current,
-        sseStatus: "connected",
-        errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
-      }))
-    } catch (error) {
-      console.warn("[chat] communication gap replay failed:", error)
-      markSceneDirty(sceneId, true)
-      updateCommunicationHealthState(sceneId, (current) => ({
-        ...current,
-        sseStatus: "stale",
-        lastErrorAt: new Date().toISOString(),
-        errorMessage: "SSE 实时事件流缺失消息无法自动补齐，正在重新连接 Scene。",
-      }))
-      restoreSceneCommunication(sceneId, "sse_gap")
-    } finally {
-      replayingCommunicationScenesRef.current.delete(sceneId)
-    }
-  }
+  // P1-6 抽取：startHeartbeat / stopHeartbeat / stopAllHeartbeats / retry 函数 / quick retry 函数
+  // / pending events 三件套 / buffer / drain / handleCommunicationEvent / replayCommunicationGap
+  // 已全部下沉至 sceneCommunication manager（详见 runtime/sceneCommunication.ts）。
+  // 调用方转为 sceneCommunication.startHeartbeat / scheduleRecoveryRetry / clearAllPendingEvents 等对应接口。
 
   function hydratePersistedBubbleAck(sceneId: string, bubble: ChatBubbleMessageDto) {
     if (!shouldHydratePersistedBubble(sceneId, bubble)) return
     hydrateSceneFromBubbles(sceneId, [bubble])
   }
 
-  const connectEventStream = (sceneId: string, eventStreamUrl: string) => {
-    const existing = eventClientsRef.current.get(sceneId)
-    if (existing) existing.close()
-    updateCommunicationHealthState(sceneId, (current) => ({
-      ...current,
-      sseStatus: "connecting",
-      errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
-    }))
-    const client = createAgentCommunicationClient(
-      eventStreamUrl,
-      (event) => {
-        const previousSeq = communicationSeqCursorRef.current.get(sceneId) ?? 0
-        const hasSeqGap = previousSeq > 0 && event.seq > previousSeq + 1
-        updateCommunicationHealthState(sceneId, (current) => ({
-          ...current,
-          sseStatus: hasSeqGap ? "reconnecting" : "connected",
-          lastEventAt: event.created_at,
-          reconnectAttempt: hasSeqGap ? current.reconnectAttempt + 1 : 0,
-          errorMessage: hasSeqGap
-            ? "SSE 实时事件流检测到缺失消息，正在从 communication 日志补齐。"
-            : current.restoreStatus === "failed"
-              ? current.errorMessage
-              : undefined,
-        }))
-        chatDebug("sse event", {
-          sceneId,
-          seq: event.seq,
-          type: event.type,
-          previousSeq,
-          hasSeqGap,
-          cacheTier: useChatStore.getState().scenes[sceneId]?.cacheTier,
-          toolCallId: payloadValue(event.payload, "tool_call_id"),
-          toolName: payloadValue(event.payload, "tool_name"),
-        })
-        handleCommunicationEvent(sceneId, event)
-      },
-      {
-        getAfterSeq: () => communicationSeqCursorRef.current.get(sceneId) ?? 0,
-        onOpen: () => {
-          updateCommunicationHealthState(sceneId, (current) => ({
-            ...current,
-            sseStatus: "connected",
-            reconnectAttempt: 0,
-            errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
-          }))
-          // C: SSE 重连成功后立即发一次 force heartbeat 验证后端 session 是否有效。
-          // 场景：SSE 重接连成功不等于 session 仍在（后端可能重启、连接是新进程上的，session 在新进程
-          // 里从未创建）。不等 SCENE_HEARTBEAT_INTERVAL_MS 节拍，立刻跟一次 heartbeat 探测。
-          if (heartbeatIntervalsRef.current.has(sceneId)) {
-            void sendSceneHeartbeat(sceneId, { force: true })
-          }
-        },
-        onError: () => {
-          updateCommunicationHealthState(sceneId, (current) => ({
-            ...current,
-            sseStatus: "reconnecting",
-            reconnectAttempt: current.reconnectAttempt + 1,
-            lastErrorAt: new Date().toISOString(),
-            errorMessage: "前后端实时事件流连接异常，正在重连。",
-          }))
-        },
-      },
-    )
-    client.connect()
-    eventClientsRef.current.set(sceneId, client)
-  }
-
+  // P1-6 抽取：connectEventStream 已下沉至 sceneCommunication.connectEventStream。
+  // SSE 事件 sequence cursor / gap detection / pending events / heartbeat force 跟踪均由 manager 统一维护。
 
   const persistChatBubbleFromEvent = (sceneId: string, event: AgentEvent) => {
     const metadata = event.metadata ?? {}
@@ -1459,7 +956,7 @@ export function ChatPage() {
 
     if (!label || !body) return
     if (hydrateLocalBubble) {
-      flushPendingEvents(sceneId)
+      sceneCommunication.flushPendingEvents(sceneId)
       hydrateSceneFromBubbles(sceneId, [localChatBubbleFromRequest(sceneId, body, event.created_at)])
     }
     chatBubblePersistence.enqueue({
@@ -1634,13 +1131,21 @@ export function ChatPage() {
     return () => clearInterval(intervalId)
   }, [applySceneCachePolicy])
 
+  // P1-6 延迟绑定的 ref：把 persistChatBubbleFromEvent / restoreSceneCommunication 最新闭包同步到 ref，
+  // sceneCommunication manager 创建时捕获的是 *Ref.current 访问，每次都能取到这一帧的最新闭包，
+  // 避免随 ChatPage re-render 反复重建 manager。
+  useEffect(() => {
+    persistChatBubbleFromEventRef.current = persistChatBubbleFromEvent
+    restoreSceneCommunicationRef.current = restoreSceneCommunication
+  })
+
   useEffect(() => {
     if (!activeSceneId) return
     const scene = useChatStore.getState().scenes[activeSceneId]
     if (!scene?.agentInstance || scene.isRestoring) return
     const healthState = communicationHealthStatesRef.current[activeSceneId]
     if (healthState?.restoreStatus === "failed") return
-    const missingCommunication = !eventClientsRef.current.has(activeSceneId) || !heartbeatIntervalsRef.current.has(activeSceneId)
+    const missingCommunication = !sceneCommunication.hasEventClient(activeSceneId) || !sceneCommunication.hasHeartbeat(activeSceneId)
     if (scene.isDirty && !missingCommunication) {
       restoreSceneCommunication(activeSceneId, "sse_gap")
       return
@@ -1651,10 +1156,8 @@ export function ChatPage() {
 
   useEffect(() => {
     if (!lifecycleState.isVisible) return
-    for (const sceneId of heartbeatIntervalsRef.current.keys()) {
-      void sendSceneHeartbeat(sceneId)
-    }
-  }, [lifecycleState.foregroundVersion, lifecycleState.isVisible, sendSceneHeartbeat])
+    sceneCommunication.forceAllHeartbeats()
+  }, [lifecycleState.foregroundVersion, lifecycleState.isVisible, sceneCommunication])
 
   // D: 网络从离线恢复的瞬间立即 force heartbeat。
   // 场景：用户笔记本休眠唤醒、Wi-Fi 切换、路由器重启之后，SSE 可能已被加进 retry 退避队列，
@@ -1663,35 +1166,24 @@ export function ChatPage() {
     if (typeof window === "undefined") return
     const handleOnline = () => {
       console.info("[chat] navigator online → force heartbeat for all scenes")
-      for (const sceneId of heartbeatIntervalsRef.current.keys()) {
-        void sendSceneHeartbeat(sceneId, { force: true })
-      }
+      sceneCommunication.forceAllHeartbeats({ force: true })
     }
     window.addEventListener("online", handleOnline)
     return () => window.removeEventListener("online", handleOnline)
-  }, [sendSceneHeartbeat])
+  }, [sceneCommunication])
 
   useEffect(() => {
-    const detectStaleHeartbeats = () => {
-      const now = Date.now()
-      for (const [sceneId, state] of Object.entries(communicationHealthStatesRef.current)) {
-        if (!heartbeatIntervalsRef.current.has(sceneId)) continue
-        if (!shouldRecoverStaleHeartbeat(state, now)) continue
-        heartbeatExpiredHandlerRef.current(sceneId)
-      }
-    }
+    const detectStaleHeartbeats = () => sceneCommunication.detectStaleAndRecover()
     detectStaleHeartbeats()
     const intervalId = setInterval(detectStaleHeartbeats, HEARTBEAT_STALE_WATCHDOG_INTERVAL_MS)
     return () => clearInterval(intervalId)
-  }, [])
+  }, [sceneCommunication])
 
+  // ChatPage unmount cleanup：sceneCommunication manager 自身在 useSceneCommunication 内部 unmount 时
+  // 已清理 SseClient / setInterval / setTimeout / buffer / cursor / workspace / reattaching set，
+  // 这里只清 ChatPage 自己持有的资源：chat bubble 持久化队列、claim registry、split drag 监听器。
   useEffect(() => () => {
-    closeAllEventClients(eventClientsRef)
-    stopAllHeartbeats()
-    clearAllPendingEvents()
     chatBubblePersistence.clearAll()
-    clearAllCommunicationRecoveryRetries()
-    clearAllHeartbeatErrorQuickRetries()
     for (const claimKey of claimedSceneKeysRef.current) releaseScene(claimKey)
     claimedSceneKeysRef.current.clear()
     splitDragCleanupRef.current?.()
@@ -1895,16 +1387,6 @@ export function ChatPage() {
   )
 }
 
-function closeEventClient(
-  eventClientsRef: { current: Map<string, SseClient<AgentEvent>> },
-  sceneId: string,
-) {
-  const client = eventClientsRef.current.get(sceneId)
-  if (!client) return
-  client.close()
-  eventClientsRef.current.delete(sceneId)
-}
-
 async function loadSceneTerminalSessions(
   sceneId: string,
   workspacePath: string,
@@ -1968,13 +1450,6 @@ function terminalSessionStatus(commandStatus: string, exitCode?: number | null):
   if (commandStatus === "running" || commandStatus === "accepted") return "running"
   if (commandStatus === "completed" && exitCode === 0) return "completed"
   return "failed"
-}
-
-function closeAllEventClients(eventClientsRef: { current: Map<string, SseClient<AgentEvent>> }) {
-  for (const client of eventClientsRef.current.values()) {
-    client.close()
-  }
-  eventClientsRef.current.clear()
 }
 
 function clamp(value: number, min: number, max: number) {

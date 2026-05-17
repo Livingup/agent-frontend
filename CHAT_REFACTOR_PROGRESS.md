@@ -104,15 +104,13 @@
 | P0 | P0-3 chatStore 删除 timeline / activities / ExecutionBlock 体系 | ✅ |
 | P1 | P1-4 ChatBubble 持久化队列抽取 | ✅ |
 | P1 | P1-5 通信健康状态机抽取 | ✅ |
-| P1 | **P1-6 SSE + heartbeat + gap replay 抽取** | ❌ **未做** |
+| P1 | P1-6 SSE + heartbeat + gap replay 抽取 | ✅ |
 | P2 | P2-7 reduceAgentEvent 拆 domain | 🚫 已取消（被 P0-3 吸收） |
 | P3 | P3-8 9 个 UI 子组件拆分 + statusTone 共享 | ✅ |
 | P3 | P3-9 messageListScrollStates 改 useRef-driven Map | ✅ |
 | P3 | P3-10 ChatPage 主体自然瘦身 | ✅ |
 
-**统计**：10 项中 ✅ 完成 8 项，❌ 未完成 1 项，🚫 取消 1 项。
-
-**当前 commit**：`add13a2`（已 push 到 `origin/master`）。
+**统计**：10 项中 ✅ 完成 9 项，🚫 取消 1 项。
 
 ---
 
@@ -174,104 +172,42 @@
 - ChatPage.tsx：3053 → 1984 行（−1069 行 / −35%）。
 - 不强行抽取，只通过 P0-1/P0-2/P0-3/P1-4/P1-5/P3-8/P3-9 的副作用自然下沉。
 
+### P1-6 SSE + heartbeat + gap replay 抽取
+
+把 `ChatPage.tsx` 内集中的 ≈600 行、**16 个 ref + 17 个函数**结构下沉到两个新文件：
+
+- `runtime/sceneCommunication.ts`（770 行）：纯逻辑工厂 `createSceneCommunicationManager`，靠依赖注入与 ChatPage 双向交互。完整封装：
+  - SSE 生命周期：`connectEventStream` / `closeEventClient` / `closeAllEventClients` / `hasEventClient`
+  - Heartbeat：`startHeartbeat` / `stopHeartbeat` / `stopAllHeartbeats` / `forceHeartbeat` / `forceAllHeartbeats` / `hasHeartbeat`
+  - Stale watchdog：`detectStaleAndRecover`
+  - Pending events 三件套：`flushPendingEvents` / `clearPendingEvents` / `clearAllPendingEvents`
+  - Recovery retry：`scheduleRecoveryRetry` / `clearRecoveryRetry` / `clearAllRecoveryRetries` / `resetReattachAttempt`
+  - Reattaching 锁：`markReattaching` / `unmarkReattaching` / `unmarkAllReattaching` / `isReattaching`
+  - Quick retry：`clearHeartbeatQuickRetry` / `clearAllHeartbeatQuickRetries`
+  - Scene workspace 映射：`setSceneWorkspace` / `getSceneWorkspace` / `deleteSceneWorkspace` / `clearAllSceneWorkspaces`
+  - Cursor：`getCursor` / `setCursor` / `mergeCursor` / `clearCursor` / `clearAllCursors`
+
+- `hooks/useSceneCommunication.ts`（57 行）：React 生命周期桥接层
+  - `useMemo` 保证 manager 全生命周期引用稳定
+  - `useRef`（callbacksRef）让 manager 内部 callback wrapper 总读 latest 闭包，避免逐帧重建
+  - `useEffect` cleanup：unmount 时顺序调 `closeAllEventClients` / `stopAllHeartbeats` / `clearAllPendingEvents` / `clearAllRecoveryRetries` / `clearAllHeartbeatQuickRetries` / `clearAllSceneWorkspaces` / `clearAllCursors` / `unmarkAllReattaching` 零泄露。
+
+- `ChatPage.tsx`：1984 → 1408 行（−576 行 / −29%）。保留业务函数名语义不变（`restoreSceneCommunication` / `retryActiveCommunication` / `resetChat`），只将内部实现改为 manager 调用。采用「延迟回调 ref」解耦循环依赖：`persistChatBubbleFromEventRef` / `restoreSceneCommunicationRef` 提前声明，后面 useEffect 同步 latest 函数闭包，避免 hook 设立顺序问题。
+
+**设计要点**：
+
+- per-scene 隔离：所有资源（SseClient 实例、setInterval、setTimeout、buffer、cursor、workspace 映射、reattaching 锁）都按 sceneId 分桶。
+- generation 失效：`heartbeatGeneration` Map 计数，`stopHeartbeat` / `startHeartbeat` 各 +1；pending heartbeat 响应检查 generation 处静默退出，不向已销毁 scene 写状态。
+- gap replay：SSE 收到 seq 跳跃 → buffer 事件 → 调用 `listCommunicationMessages` 拉缺件 → 按 seq 合并 apply。拉取失败 → `requestReattach("sse_gap")`。
+- Re-attach 退避阶梯：`COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS`（后端重启通常 5-30s），总时长超 `COMMUNICATION_RECOVERY_TOTAL_TIMEOUT_MS` 进入 failed 终态等待用户手动。
+- Quick retry：heartbeat 首次 error 后 5s 快重试（`HEARTBEAT_ERROR_QUICK_RETRY_DELAY_MS`），不等 40s setInterval 节拍，探测后端是否恢复。
+- workspace / online / visibility 事件联动：workspace 切换 → `unmarkAllReattaching` + 全量清理；navigator online 事件 → `forceAllHeartbeats({ force: true })`；page visible → `forceAllHeartbeats()`。
+
+**业务行为等价**：TS 编译 0 错误；所有原有函数名 / 业务参数 / 状态位均保留。mutation（workspaceMutation / attachSceneMutation）生命周期回调跳转逻辑不变。
+
 ### 知识库
 
-17 个源代码文件已全部按 `5 层结构化模板`（项目结构域 / 业务域 / 功能描述 / 目的描述 / 业务逻辑细节）提交到 codebase-rag，commit `add13a2` 触发自动落地。
-
----
-
-## ❌ 未完成项
-
-### P1-6 — SSE + heartbeat + gap replay 抽取为独立 runtime 模块
-
-**为什么留着**：本次 commit 体量已经达到 18 文件 / +1694 / −1796，再叠加 P1-6 单独 +600 行抽取会让 review 与回滚成本过高。
-
-**当前状况**：SSE 连接管理 + heartbeat scheduler + gap replay buffer 三段逻辑仍**集中在 `ChatPage.tsx`** 中，约占用 600 行，分布大致：
-
-- `connectEventStream(sceneId)`：创建 `createAgentCommunicationClient` SseClient、`getAfterSeq` cursor 注入、`onOpen` / `onEvent` / `onError` 回调
-- `enqueueAgentEvent` / `flushPendingEvents`：FOREGROUND/BACKGROUND 两档 flush 节拍批处理
-- `bufferCommunicationEvent` / `drainBufferedCommunicationEvents`：SSE 与 replay 事件的 seq 严格排序合并
-- `replayCommunicationGap`：调 `listCommunicationMessages` 拉取缺失事件
-- `startHeartbeat` / `stopHeartbeat` / `sendSceneHeartbeat`：per-scene `setInterval` + in-flight 锁 + force flag 限流绕过
-- `detectStaleHeartbeats`：watchdog `setInterval` 调用 `shouldRecoverStaleHeartbeat`
-- `scheduleHeartbeatErrorQuickRetry` / `clearHeartbeatErrorQuickRetry`：连续 error 快速重试
-- `restoreSceneCommunication(reason)`：close SSE → stopHeartbeat → markRestoring → re-attach 退避阶梯
-- 16 个相关 ref（见下方行号定位表）：`eventClientsRef` / `heartbeatIntervalsRef` / `heartbeatInFlightRef` / `heartbeatGenerationRef` / `lastHeartbeatAttemptAtRef` / `heartbeatExpiredHandlerRef` / `eventFlushTimersRef` / `pendingEventsBySceneRef` / `sceneWorkspaceRef` / `isReattachingRef` / `communicationRecoveryRetryTimersRef` / `reattachAttemptRef` / `heartbeatErrorQuickRetryTimersRef` / `communicationSeqCursorRef` / `replayingCommunicationScenesRef` / `bufferedCommunicationEventsRef`
-
-**ChatPage.tsx 行号定位（基于 commit `add13a2`，文件总长 1985 行）**：
-
-_Refs 集中区（行 301-329）_：
-
-| Ref | 行 | 职责 |
-| --- | --- | --- |
-| `eventClientsRef` | 301 | sceneId → SseClient 实例 Map |
-| `heartbeatIntervalsRef` | 304 | sceneId → setInterval id Map |
-| `heartbeatInFlightRef` | 305 | 防 heartbeat 并发的 in-flight 锁 |
-| `heartbeatGenerationRef` | 306 | heartbeat 调度代次（stop/start 各 +1）|
-| `lastHeartbeatAttemptAtRef` | 307 | min-interval 节流时间戳 |
-| `heartbeatExpiredHandlerRef` | 308 | heartbeat 401/expired 触发的 re-attach 回调 |
-| `eventFlushTimersRef` | 309 | SSE 批处理 flush 定时器 |
-| `pendingEventsBySceneRef` | 310 | 待 flush 事件队列 |
-| `sceneWorkspaceRef` | 316 | sceneId → workspacePath，re-attach 时复用 |
-| `isReattachingRef` | 318 | 防 re-attach 并发锁 |
-| `communicationRecoveryRetryTimersRef` | 319 | re-attach 退避定时器 |
-| `reattachAttemptRef` | 322 | re-attach 退避计数 + 起始时间 |
-| `heartbeatErrorQuickRetryTimersRef` | 325 | heartbeat 首次 error 5s 快重试 |
-| `communicationSeqCursorRef` | 327 | SSE 续传游标（最高已 apply seq）|
-| `replayingCommunicationScenesRef` | 328 | 防 gap replay 并发锁 |
-| `bufferedCommunicationEventsRef` | 329 | 待排序合并的 SSE/replay 事件 |
-
-_函数实现_：
-
-| 函数 | 起始行 | 职责 |
-| --- | --- | --- |
-| `restoreSceneCommunication` | 739 | 用户/系统触发的 re-attach 入口（manual / heartbeat_expired / sse_gap）|
-| `recordHeartbeatResult` | 869 | heartbeat 结果三分支 FSM（`ok` / `expired` / `error`）|
-| `sendSceneHeartbeat` | 922 | 单次 heartbeat 调用，含 generation 检查 + min-interval 节流 |
-| `startHeartbeat` | 999 | 启动 setInterval + 立刻发首次 force heartbeat |
-| `stopHeartbeat` | 1015 | 清 interval + 累加 generation |
-| `stopAllHeartbeats` | 1030 | workspace 切换批量停止 |
-| `clearHeartbeatErrorQuickRetry` | 1100 | 清快重试定时器 |
-| `clearAllHeartbeatErrorQuickRetries` | 1107 | 批量清快重试定时器 |
-| `scheduleHeartbeatErrorQuickRetry` | 1119 | 5s 快重试调度（不等 40s 节拍）|
-| `clearPendingEvents` | 1132 | 清单 scene flush 队列 + buffer + cursor |
-| `clearAllPendingEvents` | 1141 | 批量清 |
-| `flushPendingEvents` | 1151 | 把 pending 事件批量喂给 chatStore |
-| `enqueueAgentEvent` | 1176 | 入队 + 节拍调度（FOREGROUND/BACKGROUND）|
-| `bufferCommunicationEvent` | 1195 | 缓存 seq 大于 cursor 的事件 |
-| `drainBufferedCommunicationEvents` | 1203 | 排序合并 buffer，按 seq 单调递增 apply |
-| `replayCommunicationGap` | 1237 | 调 `listCommunicationMessages` 拉缺失事件 |
-| `connectEventStream` | 1304-1369 | 建立 SSE client，注入 onOpen / onEvent / onError 回调 |
-
-**累计约 600 行集中在这 16 个 ref + 17 个函数**，是当前 ChatPage 内最大的、也是唯一未抽取的 runtime 团块。
-
-**抽取目标设计**：
-
-```text
-runtime/
-  sceneCommunication.ts        # 单 scene 的 SSE+heartbeat+recovery 状态机
-  sceneCommunicationManager.ts # 多 scene 工厂，类似 chatBubblePersistenceQueue 模式
-hooks/
-  useSceneCommunication.ts     # React 生命周期桥接层
-```
-
-接口面：
-
-- `attach(sceneId, options)` → 启动 SSE + heartbeat
-- `detach(sceneId)` → 关闭一切定时器与 client
-- `forceHeartbeat(sceneId)` → visibility / online 事件触发
-- `requestReattach(sceneId, reason)` → 用户点击「重新连接」
-- `getHealthState(sceneId)` → 暴露给 ChatPage 渲染 CommunicationStatusOverlay
-- 事件回调：`onAgentEvent`（往 chatStore appendEvents + 触发 ChatBubble 持久化）
-
-**为什么不容易**：
-
-1. heartbeat 调度与 lifecycleState（visible/hidden/blur）紧密绑定，要保留 force heartbeat on visibility return 行为
-2. recovery 退避阶梯使用 ChatPage 中的 `recoveryRetriesRef` Map，需要 manager 自己持有
-3. SSE 事件回调里调用了 `persistChatBubbleFromEvent`，这是 ChatPage 持有的本地函数（依赖 `chatBubblePersistence` queue + buildExecutionProcessBubbleBody），manager 抽出来后必须把回调外部注入
-4. cursor 单调递增的语义跨 attach 周期保留，manager 内部要正确暴露 `getAfterSeq` 给 SSE client
-
-**建议在独立 PR 推进**，不要塞进当前 PR。
+17 个源代码文件已全部按 `5 层结构化模板`（项目结构域 / 业务域 / 功能描述 / 目的描述 / 业务逻辑细节）提交到 codebase-rag，commit `add13a2` 触发自动落地。P1-6 新增的两个文件 + ChatPage.tsx 在本次 commit 同步提交知识点。
 
 ---
 
@@ -389,13 +325,15 @@ git tag refactor-chat-pre-prod 1364e18
 
 ```
 src/features/chat/
-├── runtime/                              ← 新增：纯逻辑层
+├── runtime/                              ← 纯逻辑层
 │   ├── runtimeConfig.ts                  P0-1
 │   ├── executionProcess.ts               P0-2
 │   ├── chatBubblePersistenceQueue.ts     P1-4
-│   └── communicationHealth.ts            P1-5
-├── hooks/                                ← 新增：React 桥接层
-│   └── useChatBubblePersistence.ts       P1-4
+│   ├── communicationHealth.ts            P1-5
+│   └── sceneCommunication.ts             P1-6（770 行）
+├── hooks/                                ← React 桥接层
+│   ├── useChatBubblePersistence.ts       P1-4
+│   └── useSceneCommunication.ts          P1-6（57 行）
 ├── components/
 │   ├── AgentStatusBadge.tsx              P3-8
 │   ├── ChatPlaceholders.tsx              P3-8
@@ -406,7 +344,7 @@ src/features/chat/
 │   ├── TokenMeterContainer.tsx           P3-8
 │   ├── statusTone.ts                     P3-8
 │   ├── MessageList.tsx                   P3-9 + 引用 runtime/executionProcess
-│   └── ChatPage.tsx                      P3-10（瘦身后 1984 行）
+│   └── ChatPage.tsx                      P3-10 + P1-6（瘦身后 1408 行）
 └── model/
     ├── chatStore.ts                      P0-3（瘦身后 1074 行）
     └── chatTypes.ts                      P0-3（瘦身后 68 行）
@@ -414,4 +352,4 @@ src/features/chat/
 
 ---
 
-_重构主体代码 commit：`add13a2`（push 至 `origin/master`）。文档最近增强：补充「重构核心目标」「架构原则」「P1-6 行号定位表」「smoke test 三段式预期表现」四节，便于后续 PR 直接拾起 P1-6。_
+_重构主体代码 commit：`add13a2`（push 至 `origin/master`）。P1-6 后续 commit：抽取 SSE + heartbeat + gap replay 为独立 runtime + hook 模块，ChatPage.tsx 从 1984 行瘦身到 1408 行（−576 行），至此 10 项 ✅ 完成 9 项、🚫 取消 1 项，重构主体完成。_
