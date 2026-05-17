@@ -4,7 +4,7 @@ import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 const require = createRequire(import.meta.url)
-const { app, BrowserWindow, net, protocol, shell } = require("electron")
+const { app, BrowserWindow, ipcMain, net, protocol, shell } = require("electron")
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const projectRoot = path.resolve(__dirname, "..")
 const distRoot = path.resolve(projectRoot, "dist")
@@ -12,7 +12,7 @@ const distRootWithSeparator = `${distRoot}${path.sep}`
 const devServerUrl = process.env.ELECTRON_RENDERER_URL
 const isDebugMode = process.env.ELECTRON_DEBUG_MODE === "1" || Boolean(devServerUrl)
 
-let mainWindow = null
+const windows = new Set()
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -48,7 +48,7 @@ function registerRendererProtocol() {
 }
 
 function createMainWindow() {
-  mainWindow = new BrowserWindow({
+  const window = new BrowserWindow({
     width: 1440,
     height: 920,
     minWidth: 1180,
@@ -72,33 +72,52 @@ function createMainWindow() {
     },
   })
 
-  mainWindow.once("ready-to-show", () => {
-    mainWindow?.setMenuBarVisibility(false)
-    mainWindow?.show()
+  // 多窗口模式下每个 BrowserWindow 必须独立在打开位置上偏移，避免完全重叠导致用户以为没开新窗口。
+  if (windows.size > 0) {
+    const baseWindow = [...windows][windows.size - 1]
+    if (baseWindow && !baseWindow.isDestroyed()) {
+      const [x, y] = baseWindow.getPosition()
+      window.setPosition(x + 36, y + 36)
+    }
+  }
+
+  windows.add(window)
+
+  window.once("ready-to-show", () => {
+    window.setMenuBarVisibility(false)
+    window.show()
   })
 
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+  window.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url)
     return { action: "deny" }
   })
 
   if (devServerUrl) {
-    mainWindow.loadURL(devServerUrl)
+    window.loadURL(devServerUrl)
   } else {
-    mainWindow.loadURL("app://renderer/")
+    window.loadURL("app://renderer/")
   }
 
   if (isDebugMode) {
-    mainWindow.webContents.openDevTools({ mode: "detach" })
+    window.webContents.openDevTools({ mode: "detach" })
   }
 
-  mainWindow.on("closed", () => {
-    mainWindow = null
+  window.on("closed", () => {
+    windows.delete(window)
   })
+
+  return window
 }
 
 app.whenReady().then(() => {
   registerRendererProtocol()
+  // IPC：renderer 通过 preload 暴露的 spreadDesktop.openNewWindow() 触发多窗口创建。
+  // 用 invoke/handle 而不是 send/on，便于 renderer 拿到回执并在失败时给用户提示。
+  ipcMain.handle("spread:open-new-window", () => {
+    createMainWindow()
+    return { ok: true }
+  })
   createMainWindow()
 
   app.on("activate", () => {

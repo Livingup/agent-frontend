@@ -1,7 +1,29 @@
-import { Bot, BookOpen, Brain, Cpu, FileText, Plug, Server, Settings, Sparkles, Wrench } from "lucide-react"
+import {
+  AppWindow,
+  Bot,
+  BookOpen,
+  Brain,
+  Cpu,
+  FileText,
+  PanelLeft,
+  PanelLeftClose,
+  PanelRight,
+  PanelRightClose,
+  Plug,
+  Server,
+  Settings,
+  Sparkles,
+  Wrench,
+} from "lucide-react"
 import { NavLink, Outlet, useLocation } from "react-router-dom"
 
 import { ChatPage } from "@/features/chat/components/ChatPage"
+import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
+
+type SpreadDesktopBridge = {
+  isElectron?: boolean
+  openNewWindow?: () => Promise<unknown>
+}
 
 const mainNavItems = [
   {
@@ -32,10 +54,25 @@ export function AppShell() {
   const location = useLocation()
   const isChatRoute = location.pathname === "/chat" || location.pathname.startsWith("/chat/")
   const isDesktopShell = typeof window !== "undefined" && "spreadDesktop" in window
+  const desktopBridge = isDesktopShell
+    ? ((window as Window & { spreadDesktop?: SpreadDesktopBridge }).spreadDesktop ?? null)
+    : null
+  const canOpenNewWindow = Boolean(desktopBridge && typeof desktopBridge.openNewWindow === "function")
+  const workspacePanelVisible = usePanelVisibilityStore((state) => state.workspacePanelVisible)
+  const terminalPanelVisible = usePanelVisibilityStore((state) => state.terminalPanelVisible)
+  const toggleWorkspacePanel = usePanelVisibilityStore((state) => state.toggleWorkspacePanel)
+  const toggleTerminalPanel = usePanelVisibilityStore((state) => state.toggleTerminalPanel)
   const activeMain = mainNavItems.find((item) => {
     if (item.children?.some((child) => location.pathname === child.to || location.pathname.startsWith(`${child.to}/`))) return true
     return location.pathname === item.to || location.pathname.startsWith(`${item.to}/`)
   })
+
+  const handleOpenNewWindow = () => {
+    if (!desktopBridge?.openNewWindow) return
+    void desktopBridge.openNewWindow().catch((error) => {
+      console.error("[shell] open new window failed", error)
+    })
+  }
 
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-[#101112] text-slate-100">
@@ -79,6 +116,55 @@ export function AppShell() {
           id="chat-scene-tabs-header-slot"
           className="electron-no-drag flex h-full min-w-0 flex-1 items-end justify-center overflow-hidden"
         />
+        {(isChatRoute || canOpenNewWindow) && (
+          <div className="electron-no-drag ml-2 flex shrink-0 items-center gap-1 border-l border-white/10 pl-2">
+            {isChatRoute && (
+              <button
+                type="button"
+                onClick={toggleWorkspacePanel}
+                title={workspacePanelVisible ? "隐藏左侧工作目录树" : "显示左侧工作目录树"}
+                aria-label={workspacePanelVisible ? "隐藏左侧工作目录树" : "显示左侧工作目录树"}
+                aria-pressed={workspacePanelVisible}
+                className={[
+                  "inline-flex h-7 w-7 items-center justify-center rounded-md transition",
+                  workspacePanelVisible
+                    ? "bg-white/12 text-white"
+                    : "text-slate-400 hover:bg-white/8 hover:text-white",
+                ].join(" ")}
+              >
+                {workspacePanelVisible ? <PanelLeftClose size={14} /> : <PanelLeft size={14} />}
+              </button>
+            )}
+            {isChatRoute && (
+              <button
+                type="button"
+                onClick={toggleTerminalPanel}
+                title={terminalPanelVisible ? "隐藏右侧终端" : "显示右侧终端"}
+                aria-label={terminalPanelVisible ? "隐藏右侧终端" : "显示右侧终端"}
+                aria-pressed={terminalPanelVisible}
+                className={[
+                  "inline-flex h-7 w-7 items-center justify-center rounded-md transition",
+                  terminalPanelVisible
+                    ? "bg-white/12 text-white"
+                    : "text-slate-400 hover:bg-white/8 hover:text-white",
+                ].join(" ")}
+              >
+                {terminalPanelVisible ? <PanelRightClose size={14} /> : <PanelRight size={14} />}
+              </button>
+            )}
+            {canOpenNewWindow && (
+              <button
+                type="button"
+                onClick={handleOpenNewWindow}
+                title="新建窗口"
+                aria-label="新建窗口"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-white/8 hover:text-white"
+              >
+                <AppWindow size={14} />
+              </button>
+            )}
+          </div>
+        )}
       </header>
 
       <div className="flex min-h-0 flex-1">

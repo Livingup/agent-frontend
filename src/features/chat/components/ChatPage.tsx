@@ -62,6 +62,7 @@ import { listLlmExecutionPolicies, type LlmExecutionPolicy } from "@/features/se
 import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
 import type { SseClient } from "@/shared/api/sseClient"
 import { usePageLifecycleState } from "@/shared/hooks/usePageLifecycleState"
+import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
 import { useShallow } from "zustand/react/shallow"
 
 // 稳定引用的空集合：避免每次 selector 返回新数组造成 React re-render。
@@ -924,7 +925,11 @@ export function ChatPage() {
   const [communicationHealthStates, setCommunicationHealthStates] = useState<Record<string, CommunicationHealthState>>({})
   const [sceneTabsPortalElement, setSceneTabsPortalElement] = useState<HTMLElement | null>(null)
   const communicationHealthStatesRef = useRef(communicationHealthStates)
-  const showTerminalPanel = activeSceneSummary.terminalCount > 0
+  // header 上的 toggle 控制用户偏好；终端面板还要求至少有一个终端会话才会真的渲染。
+  const workspacePanelVisible = usePanelVisibilityStore((state) => state.workspacePanelVisible)
+  const terminalPanelVisible = usePanelVisibilityStore((state) => state.terminalPanelVisible)
+  const showWorkspacePanel = workspacePanelVisible
+  const showTerminalPanel = activeSceneSummary.terminalCount > 0 && terminalPanelVisible
   const activeCommunicationHealthState = activeSceneId
     ? communicationHealthStates[activeSceneId] ?? IDLE_COMMUNICATION_HEALTH_STATE
     : null
@@ -2098,16 +2103,20 @@ export function ChatPage() {
 
   const clampTerminalPanelWidth = useCallback((value: number) => {
     const container = workspaceSplitContainerRef.current
+    // 左侧 workspace 面板被用户隐藏时，原本属于它的列宽 + separator 不再占用容器空间，
+    // 终端面板的可用最大宽度需要相应放宽，避免 clamp 把终端宽度压到不必要的小值。
+    const workspaceReservedWidth = showWorkspacePanel
+      ? workspacePanelWidth + SPLIT_SEPARATOR_WIDTH_PX
+      : 0
     const maxByContainer = container
       ? container.getBoundingClientRect().width
-        - workspacePanelWidth
-        - SPLIT_SEPARATOR_WIDTH_PX
+        - workspaceReservedWidth
         - SPLIT_SEPARATOR_WIDTH_PX
         - MIN_CHAT_PANEL_WIDTH_PX
       : MAX_TERMINAL_PANEL_WIDTH_PX
     const maxWidth = Math.max(MIN_TERMINAL_PANEL_WIDTH_PX, Math.min(MAX_TERMINAL_PANEL_WIDTH_PX, maxByContainer))
     return clamp(value, MIN_TERMINAL_PANEL_WIDTH_PX, maxWidth)
-  }, [workspacePanelWidth])
+  }, [showWorkspacePanel, workspacePanelWidth])
 
   const handleTerminalSplitDragStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const container = workspaceSplitContainerRef.current
@@ -2154,6 +2163,19 @@ export function ChatPage() {
     const maxWidth = Math.max(MIN_WORKSPACE_PANEL_WIDTH_PX, Math.min(MAX_WORKSPACE_PANEL_WIDTH_PX, maxByContainer))
     return clamp(value, MIN_WORKSPACE_PANEL_WIDTH_PX, maxWidth)
   }, [showTerminalPanel, terminalPanelWidth])
+
+  // 拼装当前栅格列模板：左侧目录树和右侧终端各自的可见性独立控制，避免出现空列或 separator 错位。
+  const gridTemplateColumns = useMemo(() => {
+    const segments: string[] = []
+    if (showWorkspacePanel) {
+      segments.push(`${workspacePanelWidth}px`, `${SPLIT_SEPARATOR_WIDTH_PX}px`)
+    }
+    segments.push(`minmax(${MIN_CHAT_PANEL_WIDTH_PX}px,1fr)`)
+    if (showTerminalPanel) {
+      segments.push(`${SPLIT_SEPARATOR_WIDTH_PX}px`, `${terminalPanelWidth}px`)
+    }
+    return segments.join(" ")
+  }, [showWorkspacePanel, showTerminalPanel, workspacePanelWidth, terminalPanelWidth])
 
   const handleWorkspaceSplitDragStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const container = workspaceSplitContainerRef.current
@@ -2320,46 +2342,46 @@ export function ChatPage() {
     <div
       ref={workspaceSplitContainerRef}
       className="grid h-full min-h-0 bg-[#f5efe5]"
-      style={{
-        gridTemplateColumns: showTerminalPanel
-          ? `${workspacePanelWidth}px ${SPLIT_SEPARATOR_WIDTH_PX}px minmax(${MIN_CHAT_PANEL_WIDTH_PX}px,1fr) ${SPLIT_SEPARATOR_WIDTH_PX}px ${terminalPanelWidth}px`
-          : `${workspacePanelWidth}px ${SPLIT_SEPARATOR_WIDTH_PX}px minmax(${MIN_CHAT_PANEL_WIDTH_PX}px,1fr)`,
-      }}
+      style={{ gridTemplateColumns }}
     >
-      <WorkspaceTree
-        workspaceName={workspace?.name ?? currentWorkspace?.name ?? null}
-        workspacePath={workspace?.path ?? currentWorkspace?.path ?? null}
-        nodes={workspace?.children ?? []}
-        status={workspaceTreeStatus}
-        selectedPath={selectedPath}
-        error={workspaceMutation.error instanceof Error ? workspaceMutation.error.message : null}
-        onSelectNode={(node) => setSelectedPath(node.path)}
-      />
+      {showWorkspacePanel ? (
+        <>
+          <WorkspaceTree
+            workspaceName={workspace?.name ?? currentWorkspace?.name ?? null}
+            workspacePath={workspace?.path ?? currentWorkspace?.path ?? null}
+            nodes={workspace?.children ?? []}
+            status={workspaceTreeStatus}
+            selectedPath={selectedPath}
+            error={workspaceMutation.error instanceof Error ? workspaceMutation.error.message : null}
+            onSelectNode={(node) => setSelectedPath(node.path)}
+          />
 
-      <div
-        role="separator"
-        aria-label="调整文件树和主工作区宽度"
-        aria-orientation="vertical"
-        aria-valuemin={MIN_WORKSPACE_PANEL_WIDTH_PX}
-        aria-valuemax={MAX_WORKSPACE_PANEL_WIDTH_PX}
-        aria-valuenow={Math.round(workspacePanelWidth)}
-        tabIndex={0}
-        title="拖动调整文件树和主工作区宽度，双击恢复默认宽度"
-        onDoubleClick={() => setWorkspacePanelWidth(DEFAULT_WORKSPACE_PANEL_WIDTH_PX)}
-        onKeyDown={(event) => {
-          if (!["ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(event.key)) return
-          event.preventDefault()
-          if (event.key === "ArrowLeft") setWorkspacePanelWidth((value) => clampWorkspacePanelWidth(value - 16))
-          if (event.key === "ArrowRight") setWorkspacePanelWidth((value) => clampWorkspacePanelWidth(value + 16))
-          if (event.key === "Home") setWorkspacePanelWidth(clampWorkspacePanelWidth(MIN_WORKSPACE_PANEL_WIDTH_PX))
-          if (event.key === "End") setWorkspacePanelWidth(clampWorkspacePanelWidth(MAX_WORKSPACE_PANEL_WIDTH_PX))
-          if (event.key === "Enter") setWorkspacePanelWidth(clampWorkspacePanelWidth(DEFAULT_WORKSPACE_PANEL_WIDTH_PX))
-        }}
-        onPointerDown={handleWorkspaceSplitDragStart}
-        className="group relative z-20 flex w-2 cursor-col-resize items-stretch justify-center bg-stone-300/70 transition-colors hover:bg-stone-400/80 focus:outline-none focus:ring-2 focus:ring-stone-500"
-      >
-        <div className="my-2 w-px rounded-full bg-stone-500/40 transition-colors group-hover:bg-stone-700/70" />
-      </div>
+          <div
+            role="separator"
+            aria-label="调整文件树和主工作区宽度"
+            aria-orientation="vertical"
+            aria-valuemin={MIN_WORKSPACE_PANEL_WIDTH_PX}
+            aria-valuemax={MAX_WORKSPACE_PANEL_WIDTH_PX}
+            aria-valuenow={Math.round(workspacePanelWidth)}
+            tabIndex={0}
+            title="拖动调整文件树和主工作区宽度，双击恢复默认宽度"
+            onDoubleClick={() => setWorkspacePanelWidth(DEFAULT_WORKSPACE_PANEL_WIDTH_PX)}
+            onKeyDown={(event) => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(event.key)) return
+              event.preventDefault()
+              if (event.key === "ArrowLeft") setWorkspacePanelWidth((value) => clampWorkspacePanelWidth(value - 16))
+              if (event.key === "ArrowRight") setWorkspacePanelWidth((value) => clampWorkspacePanelWidth(value + 16))
+              if (event.key === "Home") setWorkspacePanelWidth(clampWorkspacePanelWidth(MIN_WORKSPACE_PANEL_WIDTH_PX))
+              if (event.key === "End") setWorkspacePanelWidth(clampWorkspacePanelWidth(MAX_WORKSPACE_PANEL_WIDTH_PX))
+              if (event.key === "Enter") setWorkspacePanelWidth(clampWorkspacePanelWidth(DEFAULT_WORKSPACE_PANEL_WIDTH_PX))
+            }}
+            onPointerDown={handleWorkspaceSplitDragStart}
+            className="group relative z-20 flex w-2 cursor-col-resize items-stretch justify-center bg-stone-300/70 transition-colors hover:bg-stone-400/80 focus:outline-none focus:ring-2 focus:ring-stone-500"
+          >
+            <div className="my-2 w-px rounded-full bg-stone-500/40 transition-colors group-hover:bg-stone-700/70" />
+          </div>
+        </>
+      ) : null}
 
       <section
         className="flex min-h-0 min-w-0 flex-col border-r border-stone-300/80 bg-[#f7f1e8] text-stone-950"
