@@ -223,13 +223,15 @@ export function createSceneCommunicationManager(
               ? current.errorMessage
               : undefined,
         }))
-        callbacks.chatDebug("sse event", {
-          sceneId,
-          seq: event.seq,
-          type: event.type,
-          previousSeq,
-          hasSeqGap,
-        })
+        if (!event.type.startsWith("llm.")) {
+          callbacks.chatDebug("sse event", {
+            sceneId,
+            seq: event.seq,
+            type: event.type,
+            previousSeq,
+            hasSeqGap,
+          })
+        }
         handleCommunicationEvent(sceneId, event)
       },
       {
