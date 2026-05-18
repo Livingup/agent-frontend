@@ -190,6 +190,7 @@ export function createSceneCommunicationManager(
   const recoveryRetryTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const reattachAttempts = new Map<string, { attempt: number; startedAt: number }>()
   const heartbeatErrorQuickRetryTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  const llmStreamEventCounts = new Map<string, number>()
 
   // === Scene metadata 资源 ===
   const sceneWorkspace = new Map<string, string>()
@@ -289,6 +290,7 @@ export function createSceneCommunicationManager(
     pendingEventsByScene.delete(sceneId)
     bufferedCommunicationEvents.delete(sceneId)
     replayingScenes.delete(sceneId)
+    clearLlmStreamEventCounts(sceneId)
   }
 
   function clearAllPendingEvents(): void {
@@ -331,6 +333,47 @@ export function createSceneCommunicationManager(
     schedulePendingEventFlush(sceneId)
   }
 
+  function logLlmStreamEvent(sceneId: string, event: AgentEvent): void {
+    if (!event.type.startsWith("llm.")) return
+    const requestKey = `${sceneId}:${event.message_id}`
+    const eventIndex = (llmStreamEventCounts.get(requestKey) ?? 0) + 1
+    llmStreamEventCounts.set(requestKey, eventIndex)
+    const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload)
+      ? event.payload as Record<string, unknown>
+      : undefined
+    console.debug(`[chat][llm-stream][${event.message_id} #${eventIndex}] ${event.type}`, {
+      sceneId,
+      seq: event.seq,
+      streamId: event.stream_id,
+      messageId: event.message_id,
+      correlationId: event.correlation_id ?? null,
+      providerEventType: payload?.provider_event_type,
+      modelAlias: payload?.model_alias,
+      apiFormat: payload?.api_format,
+      partId: payload?.part_id,
+      toolCallId: payload?.tool_call_id,
+      toolName: payload?.tool_name,
+      delta: payload?.delta,
+      payload: event.payload,
+      event,
+    })
+    if (
+      event.type === "llm.request.completed" ||
+      event.type === "llm.request.failed" ||
+      event.type === "llm.response.completed" ||
+      event.type === "llm.response.failed"
+    ) {
+      llmStreamEventCounts.delete(requestKey)
+    }
+  }
+
+  function clearLlmStreamEventCounts(sceneId: string): void {
+    const sceneKeyPrefix = `${sceneId}:`
+    for (const key of Array.from(llmStreamEventCounts.keys())) {
+      if (key.startsWith(sceneKeyPrefix)) llmStreamEventCounts.delete(key)
+    }
+  }
+
   // -------------------------------------------------------------------
   // SSE / replay event 融合
   // -------------------------------------------------------------------
@@ -338,6 +381,7 @@ export function createSceneCommunicationManager(
   function applyCommunicationEvent(sceneId: string, event: AgentEvent): void {
     const lastAppliedSeq = communicationSeqCursor.get(sceneId) ?? 0
     if (event.seq <= lastAppliedSeq) return
+    logLlmStreamEvent(sceneId, event)
     enqueueAgentEvent(sceneId, event)
     callbacks.persistEvent(sceneId, event)
     communicationSeqCursor.set(sceneId, event.seq)
