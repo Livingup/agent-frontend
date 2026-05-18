@@ -30,7 +30,7 @@ function clampPercent(ratio: number): number {
  * - 上下文窗口上限；
  * - 鼠标悬停时展示精确占用量与百分比。
  *
- * 数据来源于 LlmRequestService 在 `llm.request.completed` 事件中归一化后的 token_usage 与 context_window_max；
+ * 数据来源于 LlmRequestService 在 `llm.response.completed` 事件中归一化后的 token_usage 与 context_window_max；
  * 缺失字段全部按 0 处理，缺失上下文窗口时进度条隐藏。
  */
 export function TokenMeter({

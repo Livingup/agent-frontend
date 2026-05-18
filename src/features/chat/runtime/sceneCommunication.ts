@@ -49,6 +49,23 @@ type SpreadDesktopBridge = {
   appendLlmStreamLog?: (line: string) => Promise<unknown>
 }
 
+const FRONTEND_LLM_STREAM_LOG_EVENT_TYPES = new Set([
+  "llm.request.started",
+  "llm.request.failed",
+  "llm.call.failed",
+  "llm.response.started",
+  "llm.response.completed",
+  "llm.thinking.started",
+  "llm.thinking.delta",
+  "llm.thinking.completed",
+  "llm.content.started",
+  "llm.content.delta",
+  "llm.content.completed",
+  "llm.tool_call.started",
+  "llm.tool_call.arguments.delta",
+  "llm.tool_call.completed",
+])
+
 /**
  * Manager 与外界交互的依赖注入回调集合。
  * 所有 chatStore / mutation / React state / 持久化队列 的访问都通过回调发起，
@@ -341,13 +358,14 @@ export function createSceneCommunicationManager(
   }
 
   function logLlmStreamEvent(sceneId: string, event: AgentEvent): void {
-    if (!event.type.startsWith("llm.")) return
-    const requestKey = `${sceneId}:${event.message_id}`
-    const eventIndex = (llmStreamEventCounts.get(requestKey) ?? 0) + 1
-    llmStreamEventCounts.set(requestKey, eventIndex)
+    if (!FRONTEND_LLM_STREAM_LOG_EVENT_TYPES.has(event.type)) return
     const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload)
       ? event.payload as Record<string, unknown>
       : undefined
+    const llmLogId = payload?.llm_call_id ?? payload?.llm_request_id ?? event.stream_id
+    const streamKey = `${sceneId}:${String(llmLogId)}`
+    const eventIndex = (llmStreamEventCounts.get(streamKey) ?? 0) + 1
+    llmStreamEventCounts.set(streamKey, eventIndex)
     const line = [
       "[chat][llm-stream]",
       `index=${String(eventIndex).padStart(3, "0")}`,
@@ -357,9 +375,15 @@ export function createSceneCommunicationManager(
       `streamId=${event.stream_id}`,
       `messageId=${event.message_id}`,
       `correlationId=${event.correlation_id ?? ""}`,
+      `llmCallId=${stringifyLogValue(payload?.llm_call_id)}`,
+      `llmRequestId=${stringifyLogValue(payload?.llm_request_id)}`,
       `providerEventType=${stringifyLogValue(payload?.provider_event_type)}`,
       `modelAlias=${stringifyLogValue(payload?.model_alias)}`,
       `apiFormat=${stringifyLogValue(payload?.api_format)}`,
+      `candidateIndex=${stringifyLogValue(payload?.candidate_index)}`,
+      `apiKeyIndex=${stringifyLogValue(payload?.api_key_index)}`,
+      `retryIndex=${stringifyLogValue(payload?.retry_index)}`,
+      `willRetry=${stringifyLogValue(payload?.will_retry)}`,
       `partId=${stringifyLogValue(payload?.part_id)}`,
       `toolCallId=${stringifyLogValue(payload?.tool_call_id)}`,
       `toolName=${stringifyLogValue(payload?.tool_name)}`,
@@ -369,10 +393,10 @@ export function createSceneCommunicationManager(
     console.debug(line)
     appendLlmStreamLogToTempFile(line)
     if (
-      event.type === "llm.request.completed" ||
-      event.type === "llm.request.failed"
+      event.type === "llm.response.completed" ||
+      event.type === "llm.call.failed"
     ) {
-      llmStreamEventCounts.delete(requestKey)
+      llmStreamEventCounts.delete(streamKey)
     }
   }
 

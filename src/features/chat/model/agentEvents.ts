@@ -18,10 +18,8 @@ export const KNOWN_AGENT_EVENT_TYPES = [
   "agent.lifecycle.message",
   "agent.interaction.requested",
   "llm.request.started",
-  "llm.request.attempt.started",
-  "llm.request.completed",
   "llm.request.failed",
-  "llm.thinking.received",
+  "llm.call.failed",
   "llm.thinking.started",
   "llm.thinking.delta",
   "llm.thinking.completed",
@@ -30,10 +28,9 @@ export const KNOWN_AGENT_EVENT_TYPES = [
   "llm.content.completed",
   "llm.tool_call.started",
   "llm.tool_call.arguments.delta",
-  "llm.tool_call.arguments.completed",
   "llm.tool_call.completed",
+  "llm.response.started",
   "llm.response.completed",
-  "llm.response.failed",
   "tool.call.started",
   "tool.call.progress",
   "tool.call.completed",
@@ -90,11 +87,17 @@ export type UserMessageAcceptedPayload = {
 }
 
 export type LlmRequestStartedPayload = {
+  llm_call_id?: string
+  llm_request_id?: string
+  candidate_index?: number
   provider_id: string
   binding_id: string
   model_id?: string
   model_alias: string
   api_format: string
+  api_key_index?: number | null
+  retry_index?: number | null
+  attempt_count?: number
   tool_count: number
   api_key_count: number
 }
@@ -108,30 +111,74 @@ export type TokenUsage = {
   cache_creation_tokens?: number
 }
 
-export type LlmRequestCompletedPayload = {
+export type LlmResponseCompletedPayload = {
+  llm_call_id?: string
+  llm_request_id?: string
+  candidate_index?: number
   provider_id: string
   binding_id: string
+  model_id?: string
   model_alias: string
+  api_format?: string
   api_key_index?: number | null
+  retry_index?: number | null
   attempt_count: number
   assistant_part_count: number
   thinking_part_count: number
   tool_use_part_count: number
   duration_ms?: number
+  call_duration_ms?: number
   token_usage?: TokenUsage
   context_window_max?: number
 }
 
 export type LlmRequestFailedPayload = {
+  llm_call_id?: string
+  llm_request_id?: string
+  candidate_index?: number
   provider_id?: string
   binding_id?: string
+  model_id?: string
   model_alias?: string
+  api_format?: string
+  api_key_index?: number | null
+  retry_index?: number | null
   attempt_count?: number
+  failed_stage?: string
+  partial_response?: boolean
+  retryable?: boolean
+  will_retry?: boolean
+  final?: boolean
+  next_candidate_index?: number
+  next_provider_id?: string
+  next_binding_id?: string
+  next_model_id?: string
+  next_model_alias?: string
+  next_api_format?: string
+  next_api_key_index?: number | null
+  next_retry_index?: number | null
+  duration_ms?: number
   error_type: string
   error_message: string
 }
 
+export type LlmCallFailedPayload = {
+  llm_call_id?: string
+  candidate_index?: number
+  attempt_count?: number
+  duration_ms?: number
+  error_type: string
+  error_message: string
+}
+
+export type LlmResponseStartedPayload = LlmRequestStartedPayload & {
+  content_type?: string | null
+}
+
 export type LlmSemanticStreamPayload = {
+  llm_call_id?: string
+  llm_request_id?: string
+  candidate_index?: number
   provider_id: string
   binding_id: string
   model_id?: string

@@ -602,8 +602,8 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
   // LLM / tool 事件由 ChatPage 中的 buildExecutionProcessBubbleBody 负责聚合为 chat bubble
   // metadata（执行过程气泡的唯一权威表达）、并由持久化队列提交后端。
   // chatStore 不再在内存里单独维护 ExecutionBlock / ToolActivity 体系，避免与气泡成为双重源。
-  // 仅保留 llm.request.completed 上的 token usage 累加（TokenMeter 需要读取 lastTokenUsage）。
-  if (event.type === "llm.request.completed") {
+  // 仅保留 LLM response 结束事件上的 token usage 累加（TokenMeter 需要读取 lastTokenUsage）。
+  if (event.type === "llm.response.completed") {
     const payload = event.payload as { token_usage?: TokenUsage; context_window_max?: number }
     const usage = payload.token_usage ?? null
     const nextTotals = usage ? accumulateTokenUsage(baseState.tokenUsageTotals, usage) : baseState.tokenUsageTotals
