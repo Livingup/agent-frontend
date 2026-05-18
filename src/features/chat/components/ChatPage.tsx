@@ -21,6 +21,7 @@ import {
 import { listCommunicationMessages } from "@/features/chat/api/communicationApi"
 import type {
   AgentEvent,
+  AgentExecutionInterruptedPayload,
   AskUserRequestedPayload,
   LifecycleFrontendMessagePayload,
   LlmRequestCompletedPayload,
@@ -950,6 +951,31 @@ export function ChatPage() {
           communication_seq: event.seq,
           interaction_id: payload.interaction_id,
           allow_free_text: payload.allow_free_text,
+        },
+      }
+    }
+
+    if (event.type === "agent.execution.interrupted") {
+      const payload = event.payload as AgentExecutionInterruptedPayload
+      label = "execution interrupted bubble"
+      hydrateLocalBubble = true
+      body = {
+        bubble_id: event.message_id,
+        agent_instance_id: agentInstanceId,
+        task_id: taskId,
+        conversation_id: conversationId,
+        role: "assistant",
+        status: "failed",
+        text: `Agent 执行中断：${payload.error_message || "未知错误"}`,
+        text_format: "markdown",
+        channel: "web",
+        backend_message_id: event.message_id,
+        metadata: {
+          communication_message_id: event.message_id,
+          communication_seq: event.seq,
+          error_type: payload.error_type,
+          resumable: payload.resumable,
+          retryable: payload.retryable,
         },
       }
     }

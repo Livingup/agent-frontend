@@ -1,6 +1,6 @@
 import { requestJson } from "@/shared/api/httpClient"
 import { SseClient } from "@/shared/api/sseClient"
-import { AGENT_COMMUNICATION_EVENT_TYPES, type AgentEvent } from "@/features/chat/model/agentEvents"
+import { COMMUNICATION_SSE_EVENT_TYPE, type AgentEvent } from "@/features/chat/model/agentEvents"
 import type { TokenUsage } from "@/features/chat/model/agentEvents"
 
 export type AgentRuntimeTask = {
@@ -403,7 +403,7 @@ export function createAgentCommunicationClient(
 ) {
   return new SseClient<AgentEvent>({
     buildUrl: () => buildEventStreamUrl(eventStreamUrl, options.getAfterSeq?.() ?? 0),
-    eventTypes: [...AGENT_COMMUNICATION_EVENT_TYPES],
+    eventTypes: [COMMUNICATION_SSE_EVENT_TYPE],
     onEvent,
     onOpen: options.onOpen,
     onError: options.onError,

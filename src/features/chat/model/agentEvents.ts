@@ -4,7 +4,9 @@ export type AgentRuntimeStatus = "created" | "ready" | "running" | "paused" | "c
 
 export type LoopDecision = "continue" | "pause" | "complete" | "terminate" | "fail"
 
-export const AGENT_COMMUNICATION_EVENT_TYPES = [
+export const COMMUNICATION_SSE_EVENT_TYPE = "communication.message"
+
+export const KNOWN_AGENT_EVENT_TYPES = [
   "user.message.accepted",
   "agent.task.started",
   "agent.task.paused",
@@ -31,13 +33,13 @@ export const AGENT_COMMUNICATION_EVENT_TYPES = [
   "frontend.debug.element.selected",
 ] as const
 
-export type AgentEventType = (typeof AGENT_COMMUNICATION_EVENT_TYPES)[number]
+export type KnownAgentEventType = (typeof KNOWN_AGENT_EVENT_TYPES)[number]
 
 export type AgentEvent<TPayload = unknown> = {
   message_id: string
   stream_id: string
   seq: number
-  type: AgentEventType
+  type: string
   topic: string
   source?: string | null
   actor_id?: string | null
@@ -272,6 +274,10 @@ export type FrontendDebugElementSelectedPayload = {
   element: FrontendDebugElementInfo
 }
 
-export function isEvent<TPayload>(event: AgentEvent, type: AgentEventType): event is AgentEvent<TPayload> {
+export function isKnownAgentEventType(type: string): type is KnownAgentEventType {
+  return (KNOWN_AGENT_EVENT_TYPES as readonly string[]).includes(type)
+}
+
+export function isEvent<TPayload>(event: AgentEvent, type: KnownAgentEventType): event is AgentEvent<TPayload> {
   return event.type === type
 }
