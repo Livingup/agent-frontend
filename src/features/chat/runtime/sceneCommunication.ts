@@ -362,38 +362,18 @@ export function createSceneCommunicationManager(
     const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload)
       ? event.payload as Record<string, unknown>
       : undefined
-    const llmLogId = payload?.llm_call_id ?? payload?.llm_request_id ?? event.stream_id
+    const llmRequestId = textLogValue(payload?.llm_request_id)
+    const llmCallId = textLogValue(payload?.llm_call_id)
+    const llmLogId = llmRequestId ?? (llmCallId ? `call:${llmCallId}` : event.stream_id)
     const streamKey = `${sceneId}:${String(llmLogId)}`
     const eventIndex = (llmStreamEventCounts.get(streamKey) ?? 0) + 1
     llmStreamEventCounts.set(streamKey, eventIndex)
-    const line = [
-      "[chat][llm-stream]",
-      `index=${String(eventIndex).padStart(3, "0")}`,
-      `seq=${event.seq}`,
-      `type=${event.type}`,
-      `sceneId=${sceneId}`,
-      `streamId=${event.stream_id}`,
-      `messageId=${event.message_id}`,
-      `correlationId=${event.correlation_id ?? ""}`,
-      `llmCallId=${stringifyLogValue(payload?.llm_call_id)}`,
-      `llmRequestId=${stringifyLogValue(payload?.llm_request_id)}`,
-      `providerEventType=${stringifyLogValue(payload?.provider_event_type)}`,
-      `modelAlias=${stringifyLogValue(payload?.model_alias)}`,
-      `apiFormat=${stringifyLogValue(payload?.api_format)}`,
-      `candidateIndex=${stringifyLogValue(payload?.candidate_index)}`,
-      `apiKeyIndex=${stringifyLogValue(payload?.api_key_index)}`,
-      `retryIndex=${stringifyLogValue(payload?.retry_index)}`,
-      `willRetry=${stringifyLogValue(payload?.will_retry)}`,
-      `partId=${stringifyLogValue(payload?.part_id)}`,
-      `toolCallId=${stringifyLogValue(payload?.tool_call_id)}`,
-      `toolName=${stringifyLogValue(payload?.tool_name)}`,
-      `delta=${stringifyLogValue(payload?.delta)}`,
-      `payload=${stringifyLogValue(event.payload)}`,
-    ].join(" ")
+    const line = `[chat][llm-stream] llm_request_id=${llmRequestId ?? llmLogId} ${String(eventIndex).padStart(3, "0")} ${event.type} - ${llmStreamEventDescription(event.type, payload)}`
     console.debug(line)
     appendLlmStreamLogToTempFile(line)
     if (
       event.type === "llm.response.completed" ||
+      event.type === "llm.request.failed" ||
       event.type === "llm.call.failed"
     ) {
       llmStreamEventCounts.delete(streamKey)
@@ -407,13 +387,44 @@ export function createSceneCommunicationManager(
     }
   }
 
-  function stringifyLogValue(value: unknown): string {
-    if (value === undefined) return ""
-    if (typeof value === "string") return JSON.stringify(value)
-    try {
-      return JSON.stringify(value)
-    } catch {
-      return String(value)
+  function textLogValue(value: unknown): string | null {
+    if (typeof value !== "string") return null
+    const trimmed = value.trim()
+    return trimmed ? trimmed : null
+  }
+
+  function llmStreamEventDescription(eventType: string, payload?: Record<string, unknown>): string {
+    switch (eventType) {
+      case "llm.request.started":
+        return "LLM 请求尝试开始"
+      case "llm.request.failed":
+        return payload?.will_retry === true ? "LLM 请求尝试失败，准备重试" : "LLM 请求尝试失败"
+      case "llm.call.failed":
+        return "LLM 调用最终失败"
+      case "llm.response.started":
+        return "LLM 响应开始"
+      case "llm.response.completed":
+        return "LLM 响应完成"
+      case "llm.thinking.started":
+        return "模型思考开始"
+      case "llm.thinking.delta":
+        return "模型思考增量"
+      case "llm.thinking.completed":
+        return "模型思考完成"
+      case "llm.content.started":
+        return "模型正文输出开始"
+      case "llm.content.delta":
+        return "模型正文增量"
+      case "llm.content.completed":
+        return "模型正文输出完成"
+      case "llm.tool_call.started":
+        return "模型工具调用生成开始"
+      case "llm.tool_call.arguments.delta":
+        return "模型工具参数增量"
+      case "llm.tool_call.completed":
+        return "模型工具调用生成完成"
+      default:
+        return "LLM 事件"
     }
   }
 
