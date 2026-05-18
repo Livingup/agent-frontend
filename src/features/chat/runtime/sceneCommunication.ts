@@ -191,6 +191,7 @@ export function createSceneCommunicationManager(
   const reattachAttempts = new Map<string, { attempt: number; startedAt: number }>()
   const heartbeatErrorQuickRetryTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const llmStreamEventCounts = new Map<string, number>()
+  const llmStreamEventsByRequest = new Map<string, AgentEvent[]>()
 
   // === Scene metadata 资源 ===
   const sceneWorkspace = new Map<string, string>()
@@ -299,6 +300,8 @@ export function createSceneCommunicationManager(
     pendingEventsByScene.clear()
     bufferedCommunicationEvents.clear()
     replayingScenes.clear()
+    llmStreamEventCounts.clear()
+    llmStreamEventsByRequest.clear()
   }
 
   function flushPendingEvents(sceneId: string): void {
@@ -338,10 +341,13 @@ export function createSceneCommunicationManager(
     const requestKey = `${sceneId}:${event.message_id}`
     const eventIndex = (llmStreamEventCounts.get(requestKey) ?? 0) + 1
     llmStreamEventCounts.set(requestKey, eventIndex)
+    const requestEvents = llmStreamEventsByRequest.get(requestKey) ?? []
+    requestEvents.push(event)
+    llmStreamEventsByRequest.set(requestKey, requestEvents)
     const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload)
       ? event.payload as Record<string, unknown>
       : undefined
-    console.debug(`[chat][llm-stream][${event.message_id} #${eventIndex}] ${event.type}`, {
+    console.debug(`[chat][llm-stream][${event.message_id} #${String(eventIndex).padStart(3, "0")} seq:${event.seq}] ${event.type}`, {
       sceneId,
       seq: event.seq,
       streamId: event.stream_id,
@@ -359,11 +365,11 @@ export function createSceneCommunicationManager(
     })
     if (
       event.type === "llm.request.completed" ||
-      event.type === "llm.request.failed" ||
-      event.type === "llm.response.completed" ||
-      event.type === "llm.response.failed"
+      event.type === "llm.request.failed"
     ) {
+      printOrderedLlmStreamEvents(requestKey, sceneId, event.message_id)
       llmStreamEventCounts.delete(requestKey)
+      llmStreamEventsByRequest.delete(requestKey)
     }
   }
 
@@ -372,6 +378,38 @@ export function createSceneCommunicationManager(
     for (const key of Array.from(llmStreamEventCounts.keys())) {
       if (key.startsWith(sceneKeyPrefix)) llmStreamEventCounts.delete(key)
     }
+    for (const key of Array.from(llmStreamEventsByRequest.keys())) {
+      if (key.startsWith(sceneKeyPrefix)) llmStreamEventsByRequest.delete(key)
+    }
+  }
+
+  function printOrderedLlmStreamEvents(requestKey: string, sceneId: string, messageId: string): void {
+    const orderedEvents = [...(llmStreamEventsByRequest.get(requestKey) ?? [])]
+      .sort((left, right) => left.seq - right.seq)
+    if (orderedEvents.length === 0) return
+    console.groupCollapsed(`[chat][llm-stream][${messageId}] ordered events (${orderedEvents.length})`)
+    console.table(orderedEvents.map((orderedEvent, index) => {
+      const payload = orderedEvent.payload && typeof orderedEvent.payload === "object" && !Array.isArray(orderedEvent.payload)
+        ? orderedEvent.payload as Record<string, unknown>
+        : undefined
+      return {
+        order: index + 1,
+        seq: orderedEvent.seq,
+        type: orderedEvent.type,
+        sceneId,
+        streamId: orderedEvent.stream_id,
+        messageId: orderedEvent.message_id,
+        providerEventType: payload?.provider_event_type,
+        modelAlias: payload?.model_alias,
+        apiFormat: payload?.api_format,
+        partId: payload?.part_id,
+        toolCallId: payload?.tool_call_id,
+        toolName: payload?.tool_name,
+        delta: payload?.delta,
+      }
+    }))
+    console.debug(`[chat][llm-stream][${messageId}] ordered raw events`, orderedEvents)
+    console.groupEnd()
   }
 
   // -------------------------------------------------------------------
