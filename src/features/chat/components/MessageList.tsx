@@ -27,6 +27,7 @@ type ToolCallDisplay = {
   errorMessage?: string
   argumentsPreview?: Record<string, unknown> | null
   resultPreview?: Record<string, unknown> | null
+  source?: string | null
 }
 
 type MessageListScrollState = {
@@ -331,6 +332,11 @@ function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
                   </div>
                 ) : null}
                 {iteration.llm?.errorMessage ? <div className="text-xs text-red-600">{iteration.llm.errorMessage}</div> : null}
+                {iteration.llm?.contentText ? (
+                  <div className="whitespace-pre-wrap break-words pl-6 text-sm leading-relaxed text-stone-800">
+                    {iteration.llm.contentText}
+                  </div>
+                ) : null}
                 {iteration.tools.length > 0 ? (
                   <div className="space-y-1 pl-6">
                     {iteration.tools.map((tool) => (
@@ -488,6 +494,7 @@ function ToolCallBubble({ message }: { message: ChatMessage }) {
     errorMessage: errorMessage ?? undefined,
     argumentsPreview: recordMetadata(metadata.arguments_preview) ?? null,
     resultPreview: recordMetadata(metadata.result_preview) ?? null,
+    source: textMetadata(metadata.source),
   }
   return (
     <div className="flex justify-start px-6 py-3">
@@ -615,8 +622,8 @@ function recordMetadata(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
-function toolDurationLabel(tool: Pick<ToolCallDisplay, "status" | "durationMs">): string {
-  if (tool.status === "running") return "运行中"
+function toolDurationLabel(tool: Pick<ToolCallDisplay, "status" | "durationMs" | "source">): string {
+  if (tool.status === "running") return tool.source === "llm_generated" ? "生成中..." : "执行中..."
   if (tool.status === "failed") return "失败"
   return tool.durationMs !== undefined ? formatDuration(tool.durationMs) : "完成"
 }

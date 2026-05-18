@@ -22,6 +22,7 @@ import type {
   LlmRequestCompletedPayload,
   LlmRequestFailedPayload,
   LlmRequestStartedPayload,
+  LlmStreamDeltaPayload,
   LlmToolCallArgumentsPayload,
   LlmToolCallStartedPayload,
   ToolCallCompletedPayload,
@@ -59,6 +60,47 @@ function defaultLlmLabel(status: "waiting" | "thinking" | "completed" | "failed"
   return "等待 LLM 响应..."
 }
 
+function reasoningTokenCount(tokenUsage: unknown): number | undefined {
+  const usage = recordValue(tokenUsage)
+  return usage ? numberValue(usage.reasoning_tokens) : undefined
+}
+
+function llmLabelFromState({
+  status,
+  thinkingStarted,
+  thinkingCompleted,
+  contentStarted,
+  contentCompleted,
+  tokenUsage,
+}: {
+  status: "waiting" | "thinking" | "completed" | "failed"
+  thinkingStarted: boolean
+  thinkingCompleted: boolean
+  contentStarted: boolean
+  contentCompleted: boolean
+  tokenUsage: unknown
+}): string {
+  if (status === "failed") return "LLM 请求失败"
+  const tokens = reasoningTokenCount(tokenUsage)
+  const thinkingLabel = thinkingStarted
+    ? tokens !== undefined
+      ? `思考 ${tokens} tokens`
+      : thinkingCompleted
+        ? "思考完成"
+        : "思考中..."
+    : null
+  if (status === "waiting") return thinkingLabel ?? "等待 LLM 响应..."
+  if (status === "completed") {
+    const responseLabel = contentStarted ? "LLM 回复用时" : "LLM 响应用时"
+    return thinkingLabel ? `${thinkingLabel} · ${responseLabel}` : responseLabel
+  }
+  if (contentStarted) {
+    const responseLabel = contentCompleted ? "LLM 回复完成" : "LLM 回复中..."
+    return thinkingLabel ? `${thinkingLabel} · ${responseLabel}` : responseLabel
+  }
+  return thinkingLabel ?? "LLM 响应中..."
+}
+
 // ── 持久化 metadata 类型（snake_case，对齐 chat bubble metadata 语义） ─
 
 export type ExecutionProcessLlmMetadata = {
@@ -74,7 +116,10 @@ export type ExecutionProcessLlmMetadata = {
   token_usage?: unknown
   context_window_max?: number
   thinking_started?: boolean
+  thinking_completed?: boolean
   content_started?: boolean
+  content_completed?: boolean
+  content_text?: string
   generated_tool_call_count?: number
   communication_message_id: string
   communication_seq: number
@@ -119,6 +164,11 @@ export type ExecutionProcessLlmView = {
   modelAlias?: string
   durationMs?: number
   errorMessage?: string
+  contentText?: string
+  thinkingStarted: boolean
+  thinkingCompleted: boolean
+  contentStarted: boolean
+  contentCompleted: boolean
 }
 
 export type ExecutionProcessToolView = {
@@ -130,6 +180,7 @@ export type ExecutionProcessToolView = {
   errorMessage?: string
   argumentsPreview?: Record<string, unknown> | null
   resultPreview?: Record<string, unknown> | null
+  source?: string | null
 }
 
 export type ExecutionProcessIterationView = {
@@ -149,6 +200,7 @@ export function isExecutionProcessEvent(event: AgentEvent): boolean {
     event.type === "llm.thinking.started" ||
     event.type === "llm.thinking.completed" ||
     event.type === "llm.content.started" ||
+    event.type === "llm.content.delta" ||
     event.type === "llm.content.completed" ||
     event.type === "llm.tool_call.started" ||
     event.type === "llm.tool_call.arguments.delta" ||
@@ -229,7 +281,10 @@ function normalizeExecutionProcessLlm(value: unknown): ExecutionProcessLlmMetada
     token_usage: llm.token_usage,
     context_window_max: numberValue(llm.context_window_max),
     thinking_started: llm.thinking_started === true,
+    thinking_completed: llm.thinking_completed === true,
     content_started: llm.content_started === true,
+    content_completed: llm.content_completed === true,
+    content_text: textValue(llm.content_text) ?? undefined,
     generated_tool_call_count: numberValue(llm.generated_tool_call_count),
     communication_message_id: communicationMessageId,
     communication_seq: communicationSeq,
@@ -322,6 +377,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       label: "思考完成，等待输出...",
       model_alias: payload.model_alias,
       thinking_started: true,
+      thinking_completed: true,
       communication_message_id: event.message_id,
       communication_seq: event.seq,
     })
@@ -338,6 +394,19 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       communication_seq: event.seq,
     })
   }
+  if (event.type === "llm.content.delta") {
+    const payload = event.payload as LlmStreamDeltaPayload
+    return upsertExecutionProcessLlm(metadata, {
+      id: `llm-${event.message_id}`,
+      status: "thinking",
+      label: "LLM 回复中...",
+      model_alias: payload.model_alias,
+      content_started: true,
+      content_text: `${currentLlmContentText(metadata, event.message_id)}${payload.delta}`,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
   if (event.type === "llm.content.completed") {
     const payload = event.payload as LlmSemanticStreamPayload
     return upsertExecutionProcessLlm(metadata, {
@@ -346,6 +415,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       label: "回复生成完成",
       model_alias: payload.model_alias,
       content_started: true,
+      content_completed: true,
       communication_message_id: event.message_id,
       communication_seq: event.seq,
     })
@@ -353,15 +423,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
   if (event.type === "llm.tool_call.started") {
     const payload = event.payload as LlmToolCallStartedPayload
     const toolName = payload.tool_name || payload.tool_call_id
-    const withLlm = upsertExecutionProcessLlm(metadata, {
-      id: `llm-${event.message_id}`,
-      status: "thinking",
-      label: "生成工具调用...",
-      model_alias: payload.model_alias,
-      communication_message_id: event.message_id,
-      communication_seq: event.seq,
-    })
-    return upsertExecutionProcessTool(withLlm, {
+    return upsertExecutionProcessTool(metadata, {
       tool_call_id: payload.tool_call_id,
       tool_name: toolName,
       title: toolName,
@@ -403,16 +465,20 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
   }
   if (event.type === "llm.request.completed") {
     const payload = event.payload as LlmRequestCompletedPayload
+    const currentLlm = findExecutionProcessLlm(metadata, event.message_id)
     return upsertExecutionProcessLlm(metadata, {
       id: `llm-${event.message_id}`,
       status: "completed",
-      label: "LLM 响应完成",
+      label: currentLlm?.content_started ? "LLM 回复用时" : "LLM 响应用时",
       model_alias: payload.model_alias,
       completed_at: event.created_at,
       duration_ms: payload.duration_ms,
       tool_use_count: payload.tool_use_part_count,
       token_usage: payload.token_usage,
       context_window_max: payload.context_window_max,
+      thinking_started: currentLlm?.thinking_started || payload.thinking_part_count > 0,
+      thinking_completed: currentLlm?.thinking_started || payload.thinking_part_count > 0,
+      content_completed: currentLlm?.content_started,
       communication_message_id: event.message_id,
       communication_seq: event.seq,
     })
@@ -508,6 +574,19 @@ function argumentsPreviewFromPayload(payload: LlmToolCallArgumentsPayload): Reco
   }
 }
 
+function findExecutionProcessLlm(
+  metadata: ExecutionProcessMetadata,
+  communicationMessageId: string,
+): ExecutionProcessLlmMetadata | undefined {
+  return metadata.iterations.find((iteration) => (
+    iteration.llm?.communication_message_id === communicationMessageId
+  ))?.llm
+}
+
+function currentLlmContentText(metadata: ExecutionProcessMetadata, communicationMessageId: string): string {
+  return findExecutionProcessLlm(metadata, communicationMessageId)?.content_text ?? ""
+}
+
 function upsertExecutionProcessLlm(
   metadata: ExecutionProcessMetadata,
   llm: ExecutionProcessLlmMetadata,
@@ -562,7 +641,10 @@ function mergeExecutionProcessLlm(
     token_usage: patch.token_usage ?? current.token_usage,
     context_window_max: patch.context_window_max ?? current.context_window_max,
     thinking_started: current.thinking_started || patch.thinking_started,
+    thinking_completed: current.thinking_completed || patch.thinking_completed,
     content_started: current.content_started || patch.content_started,
+    content_completed: current.content_completed || patch.content_completed,
+    content_text: patch.content_text ?? current.content_text,
     generated_tool_call_count: patch.generated_tool_call_count ?? current.generated_tool_call_count,
     error_message: patch.error_message ?? current.error_message,
   }
@@ -659,13 +741,30 @@ function parseExecutionProcessLlm(value: unknown): ExecutionProcessLlmView | und
       : llm.status === "thinking"
         ? "thinking"
         : "waiting"
+  const thinkingStarted = llm.thinking_started === true
+  const thinkingCompleted = llm.thinking_completed === true
+  const contentStarted = llm.content_started === true
+  const contentCompleted = llm.content_completed === true
+  const tokenUsage = llm.token_usage
   return {
     id,
     status,
-    label: textValue(llm.label) ?? defaultLlmLabel(status),
+    label: llmLabelFromState({
+      status,
+      thinkingStarted,
+      thinkingCompleted,
+      contentStarted,
+      contentCompleted,
+      tokenUsage,
+    }),
     modelAlias: textValue(llm.model_alias) ?? undefined,
     durationMs: numberValue(llm.duration_ms),
     errorMessage: textValue(llm.error_message) ?? undefined,
+    contentText: textValue(llm.content_text) ?? undefined,
+    thinkingStarted,
+    thinkingCompleted,
+    contentStarted,
+    contentCompleted,
   }
 }
 
@@ -685,5 +784,6 @@ function parseExecutionProcessTool(value: unknown): ExecutionProcessToolView[] {
     errorMessage: textValue(tool.error_message) ?? undefined,
     argumentsPreview: recordValue(tool.arguments_preview) ?? null,
     resultPreview: recordValue(tool.result_preview) ?? null,
+    source: textValue(tool.source),
   }]
 }
