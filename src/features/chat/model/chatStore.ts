@@ -744,9 +744,19 @@ function removeTerminalSessionsById(state: SceneSlice, terminalId: string): Scen
 }
 
 function compactRawEvent(event: AgentEvent): AgentEvent {
-  if (event.type !== "terminal.output.delta") return event
-  const payload = event.payload as TerminalOutputDeltaPayload
-  return { ...event, payload: { ...payload, chunk: "" } }
+  if (event.type === "terminal.output.delta") {
+    const payload = event.payload as TerminalOutputDeltaPayload
+    return { ...event, payload: { ...payload, chunk: "" } }
+  }
+  if (event.type === "llm.thinking.delta" || event.type === "llm.content.delta") {
+    const payload = event.payload as Record<string, unknown>
+    return { ...event, payload: { ...payload, delta: "" } }
+  }
+  if (event.type === "llm.tool_call.arguments.delta") {
+    const payload = event.payload as Record<string, unknown>
+    return { ...event, payload: { ...payload, delta: "", arguments_partial: "" } }
+  }
+  return event
 }
 
 function formatFrontendDebugElementDraft(payload: FrontendDebugElementSelectedPayload): string {

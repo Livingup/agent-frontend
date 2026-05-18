@@ -22,6 +22,18 @@ export const KNOWN_AGENT_EVENT_TYPES = [
   "llm.request.completed",
   "llm.request.failed",
   "llm.thinking.received",
+  "llm.thinking.started",
+  "llm.thinking.delta",
+  "llm.thinking.completed",
+  "llm.content.started",
+  "llm.content.delta",
+  "llm.content.completed",
+  "llm.tool_call.started",
+  "llm.tool_call.arguments.delta",
+  "llm.tool_call.arguments.completed",
+  "llm.tool_call.completed",
+  "llm.response.completed",
+  "llm.response.failed",
   "tool.call.started",
   "tool.call.progress",
   "tool.call.completed",
@@ -117,6 +129,39 @@ export type LlmRequestFailedPayload = {
   attempt_count?: number
   error_type: string
   error_message: string
+}
+
+export type LlmSemanticStreamPayload = {
+  provider_id: string
+  binding_id: string
+  model_id?: string
+  model_alias: string
+  api_format: string
+  api_key_index?: number | null
+  retry_index?: number | null
+  attempt_count?: number
+  provider_event_type?: string
+  part_id?: string | null
+}
+
+export type LlmStreamDeltaPayload = LlmSemanticStreamPayload & {
+  delta: string
+}
+
+export type LlmToolCallStartedPayload = LlmSemanticStreamPayload & {
+  tool_call_id: string
+  tool_name: string
+  provider_tool_call_id?: string | null
+  tool_call_index?: number | null
+  output_index?: number | null
+  item_id?: string | null
+}
+
+export type LlmToolCallArgumentsPayload = LlmToolCallStartedPayload & {
+  delta?: string
+  arguments_partial?: string
+  arguments?: string
+  arguments_preview?: Record<string, unknown> | null
 }
 
 export type AgentExecutionInterruptedPayload = {
