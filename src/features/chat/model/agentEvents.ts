@@ -172,6 +172,7 @@ export type ToolCallFailedPayload = {
   error_type: string
   error_message: string
   duration_ms?: number
+  result_preview?: Record<string, unknown> | null
 }
 
 export type LifecycleFrontendMessagePayload = {

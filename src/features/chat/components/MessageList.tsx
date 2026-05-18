@@ -9,13 +9,25 @@ import { useChatStore } from "@/features/chat/model/chatStore"
 import {
   isExecutionProcessMessage,
   parseExecutionProcessIterations,
-  type ExecutionProcessToolView,
 } from "@/features/chat/runtime/executionProcess"
 
 const EMPTY_MESSAGES: ChatMessage[] = []
 const EMPTY_QUEUED_USER_MESSAGES: QueuedUserMessage[] = []
 const BOTTOM_VISIBILITY_THRESHOLD_PX = 96
 const COPY_FEEDBACK_DURATION_MS = 1200
+
+type ToolParameterTab = "request" | "response"
+
+type ToolCallDisplay = {
+  toolCallId: string
+  toolName: string
+  title: string
+  status: "running" | "completed" | "failed"
+  durationMs?: number
+  errorMessage?: string
+  argumentsPreview?: Record<string, unknown> | null
+  resultPreview?: Record<string, unknown> | null
+}
 
 type MessageListScrollState = {
   isAtBottom: boolean
@@ -322,19 +334,7 @@ function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
                 {iteration.tools.length > 0 ? (
                   <div className="space-y-1 pl-6">
                     {iteration.tools.map((tool) => (
-                      <div key={tool.toolCallId} className="flex min-w-0 items-center justify-between gap-3 rounded-lg bg-stone-50/80 px-3 py-2 text-sm">
-                        <div className="flex min-w-0 items-center gap-2">
-                          {tool.status === "running" ? <Circle size={10} className="shrink-0 text-amber-500" /> : null}
-                          {tool.status === "completed" ? <Check size={12} className="shrink-0 text-stone-400" /> : null}
-                          {tool.status === "failed" ? <X size={12} className="shrink-0 text-red-500" /> : null}
-                          <div className="min-w-0">
-                            <div className="truncate font-mono text-[13px] text-stone-900">{tool.toolName}</div>
-                            {tool.title !== tool.toolName ? <div className="truncate text-xs text-stone-500">{tool.title}</div> : null}
-                            {tool.errorMessage ? <div className="truncate text-xs text-red-600">{tool.errorMessage}</div> : null}
-                          </div>
-                        </div>
-                        <div className="shrink-0 text-xs text-stone-500">{toolDurationLabel(tool)}</div>
-                      </div>
+                      <ToolCallRow key={tool.toolCallId} tool={tool} />
                     ))}
                   </div>
                 ) : null}
@@ -475,18 +475,20 @@ function ToolCallBubble({ message }: { message: ChatMessage }) {
   const metadata = message.content.metadata ?? {}
   const toolName = textMetadata(metadata.tool_name) ?? textMetadata(metadata.title) ?? message.content.text
   const title = textMetadata(metadata.title) ?? toolName
-  const status = textMetadata(metadata.tool_status) ?? message.status
+  const rawStatus = textMetadata(metadata.tool_status) ?? message.status
+  const status = rawStatus === "failed" ? "failed" : rawStatus === "running" || rawStatus === "streaming" ? "running" : "completed"
   const durationMs = numberMetadata(metadata.duration_ms)
   const errorMessage = textMetadata(metadata.error_message)
-  const statusLabel = status === "running"
-    ? "运行中"
-    : status === "completed"
-      ? durationMs !== undefined
-        ? formatDuration(durationMs)
-        : "完成"
-      : status === "failed"
-        ? "失败"
-        : status
+  const tool: ToolCallDisplay = {
+    toolCallId: textMetadata(metadata.tool_call_id) ?? message.id,
+    toolName,
+    title,
+    status,
+    durationMs,
+    errorMessage: errorMessage ?? undefined,
+    argumentsPreview: recordMetadata(metadata.arguments_preview) ?? null,
+    resultPreview: recordMetadata(metadata.result_preview) ?? null,
+  }
   return (
     <div className="flex justify-start px-6 py-3">
       <div className="flex w-full min-w-0 flex-col items-stretch">
@@ -495,22 +497,109 @@ function ToolCallBubble({ message }: { message: ChatMessage }) {
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
         </div>
         <article className="min-w-0 rounded-2xl border border-stone-300/80 bg-white/70 p-4 text-stone-950 shadow-sm">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-2">
-              {status === "running" ? <Circle size={10} className="shrink-0 text-amber-500" /> : null}
-              {status === "completed" ? <Check size={12} className="shrink-0 text-stone-400" /> : null}
-              {status === "failed" ? <X size={12} className="shrink-0 text-red-500" /> : null}
-              <div className="min-w-0">
-                <div className="truncate font-mono text-[13px] text-stone-900">{toolName}</div>
-                {title !== toolName ? <div className="truncate text-xs text-stone-500">{title}</div> : null}
-                {errorMessage ? <div className="truncate text-xs text-red-600">{errorMessage}</div> : null}
-              </div>
-            </div>
-            <div className="shrink-0 text-xs text-stone-500">{statusLabel}</div>
-          </div>
+          <ToolCallRow tool={tool} />
         </article>
       </div>
     </div>
+  )
+}
+
+function ToolCallRow({ tool }: { tool: ToolCallDisplay }) {
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const [activeTab, setActiveTab] = useState<ToolParameterTab>("request")
+  return (
+    <div className="relative flex min-w-0 items-center justify-between gap-3 rounded-lg bg-stone-50/80 px-3 py-2 text-sm">
+      <div className="flex min-w-0 items-center gap-2">
+        {tool.status === "running" ? <Circle size={10} className="shrink-0 text-amber-500" /> : null}
+        {tool.status === "completed" ? <Check size={12} className="shrink-0 text-stone-400" /> : null}
+        {tool.status === "failed" ? <X size={12} className="shrink-0 text-red-500" /> : null}
+        <div className="min-w-0">
+          <button
+            type="button"
+            onClick={() => setDetailsOpen((open) => !open)}
+            className="block max-w-full truncate rounded font-mono text-[13px] text-stone-900 underline-offset-2 transition hover:text-indigo-700 hover:underline focus:outline-none focus:ring-2 focus:ring-indigo-400"
+            title="查看工具请求和响应参数"
+            aria-expanded={detailsOpen}
+          >
+            {tool.toolName}
+          </button>
+          {tool.title !== tool.toolName ? <div className="truncate text-xs text-stone-500">{tool.title}</div> : null}
+          {tool.errorMessage ? <div className="truncate text-xs text-red-600">{tool.errorMessage}</div> : null}
+        </div>
+      </div>
+      <div className="shrink-0 text-xs text-stone-500">{toolDurationLabel(tool)}</div>
+      {detailsOpen ? (
+        <ToolParametersPopover
+          tool={tool}
+          activeTab={activeTab}
+          onActiveTabChange={setActiveTab}
+          onClose={() => setDetailsOpen(false)}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+function ToolParametersPopover({
+  tool,
+  activeTab,
+  onActiveTabChange,
+  onClose,
+}: {
+  tool: ToolCallDisplay
+  activeTab: ToolParameterTab
+  onActiveTabChange: (tab: ToolParameterTab) => void
+  onClose: () => void
+}) {
+  const value = activeTab === "request" ? tool.argumentsPreview : tool.resultPreview
+  return (
+    <div className="absolute left-8 right-3 top-full z-30 mt-1 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-xl shadow-stone-900/10">
+      <div className="flex items-center justify-between gap-3 border-b border-stone-200 bg-stone-50 px-3 py-2">
+        <div className="min-w-0 truncate font-mono text-xs text-stone-700">{tool.toolName}</div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="shrink-0 rounded px-2 py-1 text-xs text-stone-500 transition hover:bg-stone-200 hover:text-stone-900 focus:outline-none focus:ring-2 focus:ring-stone-400"
+        >
+          关闭
+        </button>
+      </div>
+      <div className="flex border-b border-stone-200 px-2 pt-2">
+        <ToolParameterTabButton active={activeTab === "request"} onClick={() => onActiveTabChange("request")}>
+          请求
+        </ToolParameterTabButton>
+        <ToolParameterTabButton active={activeTab === "response"} onClick={() => onActiveTabChange("response")}>
+          响应
+        </ToolParameterTabButton>
+      </div>
+      <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words bg-white p-3 font-mono text-xs leading-relaxed text-stone-800">
+        {formatToolParameters(value, activeTab)}
+      </pre>
+    </div>
+  )
+}
+
+function ToolParameterTabButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean
+  onClick: () => void
+  children: string
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-t-lg px-3 py-1.5 text-xs font-medium transition focus:outline-none focus:ring-2 focus:ring-indigo-400 ${
+        active
+          ? "border border-b-white border-stone-200 bg-white text-stone-900"
+          : "border border-transparent text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+      }`}
+    >
+      {children}
+    </button>
   )
 }
 
@@ -522,10 +611,25 @@ function numberMetadata(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined
 }
 
-function toolDurationLabel(tool: ExecutionProcessToolView): string {
+function recordMetadata(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+}
+
+function toolDurationLabel(tool: Pick<ToolCallDisplay, "status" | "durationMs">): string {
   if (tool.status === "running") return "运行中"
   if (tool.status === "failed") return "失败"
   return tool.durationMs !== undefined ? formatDuration(tool.durationMs) : "完成"
+}
+
+function formatToolParameters(value: Record<string, unknown> | null | undefined, tab: ToolParameterTab) {
+  if (!value || Object.keys(value).length === 0) {
+    return tab === "request" ? "暂无请求参数" : "暂无响应参数"
+  }
+  try {
+    return JSON.stringify(value, null, 2)
+  } catch {
+    return String(value)
+  }
 }
 
 function formatThinkingDuration(durationMs: number) {

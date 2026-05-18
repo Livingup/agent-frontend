@@ -42,6 +42,13 @@ function recordValue(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
 }
 
+function previewRecord(value: unknown): Record<string, unknown> | null {
+  const record = recordValue(value)
+  if (record) return record
+  if (value === undefined || value === null) return {}
+  return { input: value }
+}
+
 function defaultLlmLabel(status: "waiting" | "thinking" | "completed" | "failed"): string {
   if (status === "failed") return "LLM 请求失败"
   if (status === "completed") return "思考完成"
@@ -115,6 +122,8 @@ export type ExecutionProcessToolView = {
   status: "running" | "completed" | "failed"
   durationMs?: number
   errorMessage?: string
+  argumentsPreview?: Record<string, unknown> | null
+  resultPreview?: Record<string, unknown> | null
 }
 
 export type ExecutionProcessIterationView = {
@@ -312,7 +321,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       title: payload.title ?? payload.tool_name,
       status: "running",
       started_at: event.created_at,
-      arguments_preview: payload.arguments_preview ?? null,
+      arguments_preview: payload.arguments_preview ?? previewRecord(payload.input),
       terminal_session_id: payload.terminal_session_id ?? null,
       source: payload.source ?? payload.tool_source ?? null,
       communication_message_id: event.message_id,
@@ -356,6 +365,12 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       completed_at: event.created_at,
       duration_ms: payload.duration_ms,
       error_message: payload.error_message,
+      result_preview: payload.result_preview ?? {
+        success: false,
+        execution_status: "failed",
+        error_type: payload.error_type,
+        error_message: payload.error_message,
+      },
       source: payload.source ?? payload.tool_source ?? null,
       communication_message_id: event.message_id,
       communication_seq: event.seq,
@@ -438,6 +453,7 @@ function upsertExecutionProcessTool(
       title: patch.title === patch.tool_call_id ? current.title : patch.title,
       started_at: patch.started_at ?? current.started_at,
       arguments_preview: patch.arguments_preview ?? current.arguments_preview,
+      result_preview: patch.result_preview ?? current.result_preview,
       terminal_session_id: patch.terminal_session_id ?? current.terminal_session_id,
       source: patch.source ?? current.source,
     }
@@ -535,5 +551,7 @@ function parseExecutionProcessTool(value: unknown): ExecutionProcessToolView[] {
     status,
     durationMs: numberValue(tool.duration_ms),
     errorMessage: textValue(tool.error_message) ?? undefined,
+    argumentsPreview: recordValue(tool.arguments_preview) ?? null,
+    resultPreview: recordValue(tool.result_preview) ?? null,
   }]
 }
