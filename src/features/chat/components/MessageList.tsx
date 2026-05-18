@@ -321,6 +321,7 @@ function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
                     {iteration.llm.status === "waiting" || iteration.llm.status === "thinking" ? <Loader2 size={14} className="shrink-0 animate-spin text-stone-500" /> : null}
                     {iteration.llm.status === "completed" ? <CheckCircle2 size={14} className="shrink-0 text-emerald-600" /> : null}
                     {iteration.llm.status === "failed" ? <XCircle size={14} className="shrink-0 text-red-600" /> : null}
+                    {iteration.llm.attemptLabel ? <span className="shrink-0 text-stone-700">{iteration.llm.attemptLabel}</span> : null}
                     {iteration.llm.modelAlias ? (
                       <>
                         <span className="shrink-0 truncate text-[11px] font-normal text-stone-400">{iteration.llm.modelAlias}</span>

@@ -67,6 +67,27 @@ function reasoningTokenCount(tokenUsage: unknown): number | undefined {
   return usage ? numberValue(usage.reasoning_tokens) : undefined
 }
 
+function retryOrdinalLabel(retryIndex: number): string {
+  const labels = ["", "第一次", "第二次", "第三次", "第四次", "第五次", "第六次", "第七次", "第八次", "第九次", "第十次"]
+  return labels[retryIndex] ?? `第${retryIndex}次`
+}
+
+function llmAttemptLabel(
+  apiKeyIndex: number | undefined,
+  apiKeyLabel: string | null,
+  retryIndex: number | undefined,
+): string | undefined {
+  const apiKeyText = apiKeyLabel ?? (apiKeyIndex !== undefined ? `#${apiKeyIndex + 1}` : null)
+  if (apiKeyIndex !== undefined && apiKeyIndex > 0 && (!retryIndex || retryIndex === 0)) {
+    return apiKeyText ? `切换apikey：${apiKeyText} 重试` : "切换apikey重试"
+  }
+  if (retryIndex !== undefined && retryIndex > 0) {
+    const retryLabel = `${retryOrdinalLabel(retryIndex)}重试`
+    return apiKeyText ? `服务商 apikey：${apiKeyText} ${retryLabel}` : retryLabel
+  }
+  return undefined
+}
+
 function llmLabelFromState({
   status,
   thinkingStarted,
@@ -127,6 +148,7 @@ export type ExecutionProcessLlmMetadata = {
   llm_request_id?: string
   candidate_index?: number
   api_key_index?: number | null
+  api_key_label?: string | null
   retry_index?: number | null
   attempt_count?: number
   communication_message_id: string
@@ -177,6 +199,7 @@ export type ExecutionProcessLlmView = {
   thinkingCompleted: boolean
   contentStarted: boolean
   contentCompleted: boolean
+  attemptLabel?: string
 }
 
 export type ExecutionProcessToolView = {
@@ -294,6 +317,13 @@ function normalizeExecutionProcessLlm(value: unknown): ExecutionProcessLlmMetada
     content_completed: llm.content_completed === true,
     content_text: textValue(llm.content_text) ?? undefined,
     generated_tool_call_count: numberValue(llm.generated_tool_call_count),
+    llm_call_id: textValue(llm.llm_call_id) ?? undefined,
+    llm_request_id: textValue(llm.llm_request_id) ?? undefined,
+    candidate_index: numberValue(llm.candidate_index),
+    api_key_index: numberValue(llm.api_key_index) ?? null,
+    api_key_label: textValue(llm.api_key_label),
+    retry_index: numberValue(llm.retry_index) ?? null,
+    attempt_count: numberValue(llm.attempt_count),
     communication_message_id: communicationMessageId,
     communication_seq: communicationSeq,
   }
@@ -343,6 +373,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       llm_request_id: payload.llm_request_id,
       candidate_index: payload.candidate_index,
       api_key_index: payload.api_key_index ?? null,
+      api_key_label: payload.api_key_label ?? null,
       retry_index: payload.retry_index ?? null,
       attempt_count: payload.attempt_count,
       communication_message_id: event.message_id,
@@ -361,6 +392,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       llm_request_id: payload.llm_request_id,
       candidate_index: payload.candidate_index,
       api_key_index: payload.api_key_index ?? null,
+      api_key_label: payload.api_key_label ?? null,
       retry_index: payload.retry_index ?? null,
       attempt_count: payload.attempt_count,
       communication_message_id: event.message_id,
@@ -380,6 +412,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       llm_request_id: payload.llm_request_id,
       candidate_index: payload.candidate_index,
       api_key_index: payload.api_key_index ?? null,
+      api_key_label: payload.api_key_label ?? null,
       retry_index: payload.retry_index ?? null,
       attempt_count: payload.attempt_count,
       communication_message_id: event.message_id,
@@ -399,6 +432,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       llm_request_id: payload.llm_request_id,
       candidate_index: payload.candidate_index,
       api_key_index: payload.api_key_index ?? null,
+      api_key_label: payload.api_key_label ?? null,
       retry_index: payload.retry_index ?? null,
       attempt_count: payload.attempt_count,
       communication_message_id: event.message_id,
@@ -419,6 +453,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       llm_request_id: payload.llm_request_id,
       candidate_index: payload.candidate_index,
       api_key_index: payload.api_key_index ?? null,
+      api_key_label: payload.api_key_label ?? null,
       retry_index: payload.retry_index ?? null,
       attempt_count: payload.attempt_count,
       communication_message_id: event.message_id,
@@ -438,6 +473,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       llm_request_id: payload.llm_request_id,
       candidate_index: payload.candidate_index,
       api_key_index: payload.api_key_index ?? null,
+      api_key_label: payload.api_key_label ?? null,
       retry_index: payload.retry_index ?? null,
       attempt_count: payload.attempt_count,
       communication_message_id: event.message_id,
@@ -458,6 +494,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       llm_request_id: payload.llm_request_id,
       candidate_index: payload.candidate_index,
       api_key_index: payload.api_key_index ?? null,
+      api_key_label: payload.api_key_label ?? null,
       retry_index: payload.retry_index ?? null,
       attempt_count: payload.attempt_count,
       communication_message_id: event.message_id,
@@ -478,6 +515,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       llm_request_id: payload.llm_request_id,
       candidate_index: payload.candidate_index,
       api_key_index: payload.api_key_index ?? null,
+      api_key_label: payload.api_key_label ?? null,
       retry_index: payload.retry_index ?? null,
       attempt_count: payload.attempt_count,
       communication_message_id: event.message_id,
@@ -548,6 +586,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       llm_request_id: payload.llm_request_id,
       candidate_index: payload.candidate_index,
       api_key_index: payload.api_key_index ?? null,
+      api_key_label: payload.api_key_label ?? null,
       retry_index: payload.retry_index ?? null,
       attempt_count: payload.attempt_count,
       communication_message_id: event.message_id,
@@ -568,6 +607,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       llm_request_id: payload.llm_request_id,
       candidate_index: payload.candidate_index,
       api_key_index: payload.api_key_index ?? null,
+      api_key_label: payload.api_key_label ?? null,
       retry_index: payload.retry_index ?? null,
       attempt_count: payload.attempt_count,
       communication_message_id: event.message_id,
@@ -753,6 +793,7 @@ function mergeExecutionProcessLlm(
     llm_request_id: patch.llm_request_id ?? current.llm_request_id,
     candidate_index: patch.candidate_index ?? current.candidate_index,
     api_key_index: patch.api_key_index ?? current.api_key_index,
+    api_key_label: patch.api_key_label ?? current.api_key_label,
     retry_index: patch.retry_index ?? current.retry_index,
     attempt_count: patch.attempt_count ?? current.attempt_count,
     communication_message_id: patch.communication_message_id,
@@ -856,6 +897,9 @@ function parseExecutionProcessLlm(value: unknown): ExecutionProcessLlmView | und
   const contentStarted = llm.content_started === true
   const contentCompleted = llm.content_completed === true
   const tokenUsage = llm.token_usage
+  const apiKeyIndex = numberValue(llm.api_key_index)
+  const apiKeyLabel = textValue(llm.api_key_label)
+  const retryIndex = numberValue(llm.retry_index)
   return {
     id,
     status,
@@ -875,6 +919,7 @@ function parseExecutionProcessLlm(value: unknown): ExecutionProcessLlmView | und
     thinkingCompleted,
     contentStarted,
     contentCompleted,
+    attemptLabel: llmAttemptLabel(apiKeyIndex, apiKeyLabel, retryIndex),
   }
 }
 

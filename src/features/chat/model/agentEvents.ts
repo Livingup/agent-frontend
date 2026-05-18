@@ -96,6 +96,7 @@ export type LlmRequestStartedPayload = {
   model_alias: string
   api_format: string
   api_key_index?: number | null
+  api_key_label?: string | null
   retry_index?: number | null
   attempt_count?: number
   tool_count: number
@@ -121,6 +122,7 @@ export type LlmResponseCompletedPayload = {
   model_alias: string
   api_format?: string
   api_key_index?: number | null
+  api_key_label?: string | null
   retry_index?: number | null
   attempt_count: number
   assistant_part_count: number
@@ -142,6 +144,7 @@ export type LlmRequestFailedPayload = {
   model_alias?: string
   api_format?: string
   api_key_index?: number | null
+  api_key_label?: string | null
   retry_index?: number | null
   attempt_count?: number
   failed_stage?: string
@@ -185,6 +188,7 @@ export type LlmSemanticStreamPayload = {
   model_alias: string
   api_format: string
   api_key_index?: number | null
+  api_key_label?: string | null
   retry_index?: number | null
   attempt_count?: number
   provider_event_type?: string
