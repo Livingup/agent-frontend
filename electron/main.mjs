@@ -17,6 +17,7 @@ const distRoot = path.resolve(projectRoot, "dist")
 const distRootWithSeparator = `${distRoot}${path.sep}`
 const devServerUrl = process.env.ELECTRON_RENDERER_URL
 const isDebugMode = process.env.ELECTRON_DEBUG_MODE === "1" || Boolean(devServerUrl)
+const llmStreamLogFilePath = () => path.join(app.getPath("temp"), "spread-ai", "llm-stream.log")
 
 const windows = new Set()
 
@@ -138,6 +139,13 @@ app.whenReady().then(() => {
   ipcMain.handle("spread:open-new-window", () => {
     createMainWindow()
     return { ok: true }
+  })
+  ipcMain.handle("spread:append-llm-stream-log", async (_event, line) => {
+    if (typeof line !== "string") return { ok: false, error: "line must be string" }
+    const filePath = llmStreamLogFilePath()
+    await fs.mkdir(path.dirname(filePath), { recursive: true })
+    await fs.appendFile(filePath, `${line}\n`, "utf8")
+    return { ok: true, filePath }
   })
   createMainWindow()
 

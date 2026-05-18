@@ -45,6 +45,10 @@ import {
 } from "@/features/chat/runtime/runtimeConfig"
 import type { SseClient } from "@/shared/api/sseClient"
 
+type SpreadDesktopBridge = {
+  appendLlmStreamLog?: (line: string) => Promise<unknown>
+}
+
 /**
  * Manager 与外界交互的依赖注入回调集合。
  * 所有 chatStore / mutation / React state / 持久化队列 的访问都通过回调发起，
@@ -344,7 +348,7 @@ export function createSceneCommunicationManager(
     const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload)
       ? event.payload as Record<string, unknown>
       : undefined
-    console.debug([
+    const line = [
       "[chat][llm-stream]",
       `index=${String(eventIndex).padStart(3, "0")}`,
       `seq=${event.seq}`,
@@ -361,7 +365,9 @@ export function createSceneCommunicationManager(
       `toolName=${stringifyLogValue(payload?.tool_name)}`,
       `delta=${stringifyLogValue(payload?.delta)}`,
       `payload=${stringifyLogValue(event.payload)}`,
-    ].join(" "))
+    ].join(" ")
+    console.debug(line)
+    appendLlmStreamLogToTempFile(line)
     if (
       event.type === "llm.request.completed" ||
       event.type === "llm.request.failed"
@@ -385,6 +391,15 @@ export function createSceneCommunicationManager(
     } catch {
       return String(value)
     }
+  }
+
+  function appendLlmStreamLogToTempFile(line: string): void {
+    if (typeof window === "undefined") return
+    const bridge = (window as Window & { spreadDesktop?: SpreadDesktopBridge }).spreadDesktop
+    if (!bridge?.appendLlmStreamLog) return
+    void bridge.appendLlmStreamLog(line).catch((error) => {
+      console.warn("[chat][llm-stream] write temp log failed:", error)
+    })
   }
 
   // -------------------------------------------------------------------
