@@ -3,6 +3,12 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
+// 这是开发者本地自用的 Agent 工作台，渲染端只加载我们自己仓库里的前端源码，
+// 不会执行任何第三方网页脚本；CSP / eval 等限制对该使用场景没有实际收益，
+// 反而会在 Vite HMR 等开发流程中制造噪音。这里显式关闭 Electron 内置的
+// 安全提示开关，避免控制台被反复打印的 CSP / unsafe-eval 警告淹没。
+process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = "true"
+
 const require = createRequire(import.meta.url)
 const { app, BrowserWindow, ipcMain, net, protocol, shell } = require("electron")
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
