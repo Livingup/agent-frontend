@@ -1,7 +1,7 @@
 import { AtSign, FileText, ImageIcon, Loader2, Paperclip, RotateCcw, Send, X, XCircle } from "lucide-react"
 import { memo, useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react"
 
-import { createFileResources, fileResourceToAttachment, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
+import { createFileResources, fileResourceContentUrl, fileResourceToAttachment, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 import { useChatStore } from "@/features/chat/model/chatStore"
 
 const SUPPORTED_ATTACHMENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"])
@@ -32,6 +32,7 @@ export const Composer = memo(function Composer({
   const noticeTimerRef = useRef<number | null>(null)
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([])
   const [notice, setNotice] = useState<string | null>(null)
+  const [imagePreview, setImagePreview] = useState<{ title: string; url: string } | null>(null)
   const isUploading = attachments.some((attachment) => attachment.status === "uploading")
   const readyAttachments = attachments.filter((attachment) => attachment.status === "ready")
 
@@ -133,6 +134,19 @@ export const Composer = memo(function Composer({
     })
   }
 
+  const openAttachment = (attachment: ComposerAttachment) => {
+    if (attachment.status === "failed") return
+    const title = attachment.name ?? (attachment.kind === "pdf" ? "PDF 文件" : "图片")
+    if (attachment.kind === "pdf") {
+      if (attachment.status !== "ready" || !attachment.resourceId) return
+      openPdfResource(attachment.resourceId, title)
+      return
+    }
+    const url = attachment.previewUrl ?? (attachment.resourceId ? fileResourceContentUrl(attachment.resourceId) : null)
+    if (!url) return
+    setImagePreview({ title, url })
+  }
+
   const clearAttachments = () => {
     setAttachments((current) => {
       for (const attachment of current) {
@@ -162,7 +176,8 @@ export const Composer = memo(function Composer({
   const sendDisabled = disabled || isUploading || (!value.trim() && readyAttachments.length === 0)
 
   return (
-    <div className="shrink-0 border-t border-stone-300/70 pt-4">
+    <>
+      <div className="shrink-0 border-t border-stone-300/70 pt-4">
       <div
         onDragOver={(event) => event.preventDefault()}
         onDrop={handleDrop}
@@ -179,6 +194,7 @@ export const Composer = memo(function Composer({
               <AttachmentPreviewCard
                 key={attachment.localId}
                 attachment={attachment}
+                onOpen={() => openAttachment(attachment)}
                 onRemove={() => removeAttachment(attachment.localId)}
               />
             ))}
@@ -229,22 +245,51 @@ export const Composer = memo(function Composer({
           </div>
         </div>
       </div>
-    </div>
+      </div>
+      {imagePreview ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/80 p-6" onClick={() => setImagePreview(null)}>
+          <div className="relative max-h-full max-w-5xl overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
+            <div className="flex items-center justify-between gap-3 border-b border-stone-200 px-4 py-3">
+              <div className="min-w-0 truncate text-sm font-medium text-stone-900">{imagePreview.title}</div>
+              <button type="button" onClick={() => setImagePreview(null)} className="inline-flex size-8 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100 hover:text-stone-900">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="max-h-[calc(100vh-8rem)] overflow-auto bg-stone-100 p-4">
+              <img src={imagePreview.url} alt={imagePreview.title} className="mx-auto max-h-[calc(100vh-10rem)] max-w-full rounded-lg object-contain" />
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
   )
 })
 
 function AttachmentPreviewCard({
   attachment,
+  onOpen,
   onRemove,
 }: {
   attachment: ComposerAttachment
+  onOpen: () => void
   onRemove: () => void
 }) {
   const failed = attachment.status === "failed"
+  const canOpen = !failed && (attachment.kind === "image" ? Boolean(attachment.previewUrl || attachment.resourceId) : attachment.status === "ready" && Boolean(attachment.resourceId))
   return (
-    <div className={`relative flex max-w-[220px] items-center gap-2 rounded-xl border px-2.5 py-2 text-xs ${
+    <div
+      role={canOpen ? "button" : undefined}
+      tabIndex={canOpen ? 0 : undefined}
+      onClick={canOpen ? onOpen : undefined}
+      onKeyDown={(event) => {
+        if (!canOpen || (event.key !== "Enter" && event.key !== " ")) return
+        event.preventDefault()
+        onOpen()
+      }}
+      className={`relative flex max-w-[220px] items-center gap-2 rounded-xl border px-2.5 py-2 text-xs ${
       failed ? "border-red-200 bg-red-50 text-red-900" : "border-stone-200 bg-stone-50 text-stone-800"
-    }`}>
+    } ${canOpen ? "cursor-pointer transition hover:border-stone-300 hover:bg-stone-100" : ""}`}
+    >
       {attachment.kind === "image" && attachment.previewUrl ? (
         <img src={attachment.previewUrl} alt={attachment.name ?? "图片"} className="size-10 rounded-lg object-cover" />
       ) : (
@@ -262,7 +307,10 @@ function AttachmentPreviewCard({
       {failed ? <XCircle size={14} className="shrink-0 text-red-600" /> : null}
       <button
         type="button"
-        onClick={onRemove}
+        onClick={(event) => {
+          event.stopPropagation()
+          onRemove()
+        }}
         className="ml-1 inline-flex size-6 shrink-0 items-center justify-center rounded-md text-stone-500 hover:bg-stone-200 hover:text-stone-900"
       >
         <X size={13} />
@@ -295,4 +343,14 @@ function fileToBase64Content(file: File): Promise<string> {
     reader.onerror = () => reject(reader.error ?? new Error("读取文件失败"))
     reader.readAsDataURL(file)
   })
+}
+
+function openPdfResource(resourceId: string, title: string) {
+  const url = `/pdf-viewer?resourceId=${encodeURIComponent(resourceId)}&name=${encodeURIComponent(title)}`
+  const bridge = (window as Window & { spreadDesktop?: { openPdfWindow?: (targetUrl: string) => Promise<unknown> } }).spreadDesktop
+  if (bridge?.openPdfWindow) {
+    void bridge.openPdfWindow(url)
+    return
+  }
+  window.open(url, "_blank", "noopener,noreferrer")
 }
