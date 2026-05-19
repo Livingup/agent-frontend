@@ -12,6 +12,17 @@ type PrettyPayload = {
   value: unknown
   text: string
 }
+type PrettyPayloadOptions = {
+  parseSse?: boolean
+}
+type PrettySseEvent = {
+  index: number
+  event?: string
+  id?: string
+  retry?: number | string
+  data?: unknown
+  comments?: string[]
+}
 type JsonExpansionOverrides = Record<string, boolean>
 
 const JSON_STRING_PREVIEW_LENGTH = 160
@@ -41,7 +52,9 @@ export function LogsPage() {
   const prettyPayload = useMemo(() => {
     if (!trace || viewMode !== "pretty") return null
     if (selectedKind === "request") return resolvePrettyPayload(trace.request_body_json, trace.request_body_text)
-    return resolvePrettyPayload(trace.response_body_json, trace.response_body_text ?? "")
+    return resolvePrettyPayload(trace.response_body_json, trace.response_body_text ?? "", {
+      parseSse: trace.is_stream || trace.response_content_type?.includes("text/event-stream") === true,
+    })
   }, [selectedKind, trace, viewMode])
 
   const displayedText = useMemo(() => {
@@ -567,7 +580,11 @@ function EmptyState() {
   )
 }
 
-function resolvePrettyPayload(parsed: unknown | null, fallback: string): PrettyPayload {
+function resolvePrettyPayload(parsed: unknown | null, fallback: string, options: PrettyPayloadOptions = {}): PrettyPayload {
+  if (options.parseSse) {
+    const sseValue = parseSsePayload(fallback) ?? (typeof parsed === "string" ? parseSsePayload(parsed) : null)
+    if (sseValue) return { value: sseValue, text: JSON.stringify(sseValue, null, 2) }
+  }
   if (parsed !== null && parsed !== undefined) {
     return { value: parsed, text: JSON.stringify(parsed, null, 2) }
   }
@@ -576,6 +593,88 @@ function resolvePrettyPayload(parsed: unknown | null, fallback: string): PrettyP
     return { value, text: JSON.stringify(value, null, 2) }
   } catch {
     return { value: fallback, text: fallback }
+  }
+}
+
+function parseSsePayload(text: string): unknown | null {
+  const trimmed = text.trim()
+  if (trimmed.startsWith("\"")) {
+    try {
+      const decoded = JSON.parse(trimmed)
+      if (typeof decoded === "string") {
+        const decodedPayload = parseSsePayloadText(decoded)
+        if (decodedPayload) return decodedPayload
+      }
+    } catch {
+      return null
+    }
+  }
+  const directPayload = parseSsePayloadText(text)
+  if (directPayload) return directPayload
+  try {
+    const decoded = JSON.parse(trimmed)
+    if (typeof decoded === "string") return parseSsePayloadText(decoded)
+  } catch {
+    return null
+  }
+  return null
+}
+
+function parseSsePayloadText(text: string): unknown | null {
+  if (!looksLikeSseText(text)) return null
+  const normalized = normalizeSseText(text)
+  const blocks = normalized.split(/\n{2,}/).map((block) => block.trim()).filter(Boolean)
+  const events = blocks.map(parseSseEventBlock).filter((event): event is PrettySseEvent => event !== null)
+  if (events.length === 0) return null
+  return {
+    format: "text/event-stream",
+    event_count: events.length,
+    events,
+  }
+}
+
+function normalizeSseText(text: string): string {
+  const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n")
+  if (normalized.includes("\n")) return normalized
+  return normalized.replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n")
+}
+
+function looksLikeSseText(text: string): boolean {
+  const trimmed = normalizeSseText(text).trimStart()
+  return trimmed.startsWith("event:") || trimmed.startsWith("data:") || trimmed.includes("\nevent:") || trimmed.includes("\ndata:")
+}
+
+function parseSseEventBlock(block: string, index: number): PrettySseEvent | null {
+  const event: PrettySseEvent = { index }
+  const dataLines: string[] = []
+  const comments: string[] = []
+  for (const line of block.split("\n")) {
+    if (line.startsWith(":")) {
+      comments.push(line.slice(1).trimStart())
+      continue
+    }
+    const separatorIndex = line.indexOf(":")
+    const field = separatorIndex >= 0 ? line.slice(0, separatorIndex) : line
+    const rawValue = separatorIndex >= 0 ? line.slice(separatorIndex + 1) : ""
+    const value = rawValue.startsWith(" ") ? rawValue.slice(1) : rawValue
+    if (field === "event") event.event = value
+    if (field === "id") event.id = value
+    if (field === "retry") event.retry = Number.isFinite(Number(value)) && value.trim() !== "" ? Number(value) : value
+    if (field === "data") dataLines.push(value)
+  }
+  if (comments.length > 0) event.comments = comments
+  if (dataLines.length > 0) event.data = parseSseData(dataLines.join("\n"))
+  if (!event.event && event.data === undefined && !event.id && event.retry === undefined && !event.comments) return null
+  return event
+}
+
+function parseSseData(data: string): unknown {
+  const trimmed = data.trim()
+  if (!trimmed || trimmed === "[DONE]") return data
+  try {
+    return JSON.parse(trimmed)
+  } catch {
+    return data
   }
 }
 
