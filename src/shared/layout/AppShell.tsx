@@ -4,6 +4,7 @@ import {
   BookOpen,
   Brain,
   Cpu,
+  FileSearch,
   FileText,
   Plug,
   Server,
@@ -93,6 +94,10 @@ const mainNavItems = [
     ],
   },
   { to: "/tools", label: "Tools", icon: Wrench },
+]
+
+const sideNavItems = [
+  { to: "/logs/llm-http", label: "日志查询", icon: FileSearch },
 ]
 
 export function AppShell() {
@@ -315,6 +320,27 @@ export function AppShell() {
             <span className="text-[9px] leading-none">Settings</span>
           </NavLink>
         </aside>}
+
+        <aside className="flex w-44 shrink-0 flex-col border-r border-white/10 bg-[#111416] py-3">
+          <nav className="flex flex-col gap-1 px-2">
+            {sideNavItems.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                className={({ isActive }) =>
+                  [
+                    "flex items-center gap-2 rounded-lg px-3 py-2 text-xs transition",
+                    isActive ? "bg-white/12 text-white" : "text-slate-500 hover:bg-white/8 hover:text-white",
+                  ].join(" ")
+                }
+                title={item.label}
+              >
+                <item.icon size={15} />
+                <span>{item.label}</span>
+              </NavLink>
+            ))}
+          </nav>
+        </aside>
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
           {activeMain?.children && (

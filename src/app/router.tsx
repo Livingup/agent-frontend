@@ -2,6 +2,7 @@ import { Navigate, createBrowserRouter } from "react-router-dom"
 
 import { AgentsPage } from "@/features/agents/AgentsPage"
 import { LlmPage } from "@/features/llm/LlmPage"
+import { LogsPage } from "@/features/logs/LogsPage"
 import { McpPage } from "@/features/mcp/McpPage"
 import { PromptsPage } from "@/features/prompts/PromptsPage"
 import { PdfViewerPage } from "@/features/chat/components/PdfViewerPage"
@@ -31,6 +32,8 @@ export const router = createBrowserRouter([
       { path: "llm/providers", element: <LlmPage resource="providers" /> },
       { path: "llm/models", element: <LlmPage resource="models" /> },
       { path: "llm/policies", element: <LlmPage resource="policies" /> },
+      { path: "logs", element: <Navigate to="/logs/llm-http" replace /> },
+      { path: "logs/llm-http", element: <LogsPage /> },
 
       { path: "tools", element: <ToolsPage /> },
       { path: "settings", element: <SettingsPage /> },
