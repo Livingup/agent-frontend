@@ -321,22 +321,22 @@ export function AppShell() {
           </NavLink>
         </aside>}
 
-        <aside className="flex w-44 shrink-0 flex-col border-r border-white/10 bg-[#111416] py-3">
-          <nav className="flex flex-col gap-1 px-2">
+        <aside className="flex w-12 shrink-0 flex-col items-center border-r border-white/10 bg-[#111416] py-2">
+          <nav className="flex flex-col items-center gap-1">
             {sideNavItems.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
                 className={({ isActive }) =>
                   [
-                    "flex items-center gap-2 rounded-lg px-3 py-2 text-xs transition",
+                    "flex h-9 w-9 items-center justify-center rounded-lg text-xs transition",
                     isActive ? "bg-white/12 text-white" : "text-slate-500 hover:bg-white/8 hover:text-white",
                   ].join(" ")
                 }
                 title={item.label}
+                aria-label={item.label}
               >
-                <item.icon size={15} />
-                <span>{item.label}</span>
+                <item.icon size={16} />
               </NavLink>
             ))}
           </nav>
