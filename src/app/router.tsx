@@ -4,6 +4,7 @@ import { AgentsPage } from "@/features/agents/AgentsPage"
 import { LlmPage } from "@/features/llm/LlmPage"
 import { McpPage } from "@/features/mcp/McpPage"
 import { PromptsPage } from "@/features/prompts/PromptsPage"
+import { PdfViewerPage } from "@/features/chat/components/PdfViewerPage"
 
 import { SettingsPage } from "@/features/settings/SettingsPage"
 import { SkillsPage } from "@/features/skills/SkillsPage"
@@ -11,6 +12,10 @@ import { ToolsPage } from "@/features/tools/ToolsPage"
 import { AppShell } from "@/shared/layout/AppShell"
 
 export const router = createBrowserRouter([
+  {
+    path: "/pdf-viewer",
+    element: <PdfViewerPage />,
+  },
   {
     path: "/",
     element: <AppShell />,

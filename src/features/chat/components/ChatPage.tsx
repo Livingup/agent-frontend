@@ -18,6 +18,7 @@ import {
   type CreateChatBubbleMessageRequest,
   type SceneTerminal,
 } from "@/features/chat/api/agentRuntimeApi"
+import { attachmentToRequest, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 import { listCommunicationMessages } from "@/features/chat/api/communicationApi"
 import type {
   AgentEvent,
@@ -608,9 +609,10 @@ export function ChatPage() {
   })
 
   const sendMessageMutation = useMutation({
-    mutationFn: (args: { sceneId: string; instanceId: string; streamId: string | null; message: string; clientMessageId: string; interactionSelection?: InteractionSelection }) =>
+    mutationFn: (args: { sceneId: string; instanceId: string; streamId: string | null; message: string; attachments: UserMessageAttachment[]; clientMessageId: string; interactionSelection?: InteractionSelection }) =>
       sendAgentInstanceMessage(args.instanceId, {
         user_message: args.message,
+        attachments: args.attachments.map(attachmentToRequest),
         client_message_id: args.clientMessageId,
         communication_stream_id: args.streamId,
         render_options: {
@@ -643,6 +645,7 @@ export function ChatPage() {
           pendingMessageId: data.pending_message_id,
           clientMessageId: data.client_message_id ?? variables.clientMessageId,
           text: variables.message,
+          attachments: variables.attachments,
           createdAt: new Date().toISOString(),
           status: "queued",
           agentInstanceId: data.agent_instance_id,
@@ -655,6 +658,7 @@ export function ChatPage() {
         variables.message,
         data.client_message_id ?? variables.clientMessageId,
         variables.interactionSelection,
+        variables.attachments,
       )
     },
     onError: (error, variables) => {
@@ -827,9 +831,11 @@ export function ChatPage() {
     closeSceneInChatStore(sceneId)
   }
 
-  const submitUserMessage = (message: string, interactionSelection?: InteractionSelection) => {
+  const submitUserMessage = (message: string, attachmentsOrSelection?: UserMessageAttachment[] | InteractionSelection, maybeSelection?: InteractionSelection) => {
     const trimmed = message.trim()
-    if (!trimmed) return
+    const attachments = Array.isArray(attachmentsOrSelection) ? attachmentsOrSelection : []
+    const interactionSelection = Array.isArray(attachmentsOrSelection) ? maybeSelection : attachmentsOrSelection
+    if (!trimmed && attachments.length === 0) return
     if (!activeSceneId || !agentInstance) return
     const clientMessageId = `client-msg-${crypto.randomUUID()}`
     sendMessageMutation.mutate({
@@ -837,6 +843,7 @@ export function ChatPage() {
       instanceId: agentInstance.instance_id,
       streamId,
       message: trimmed,
+      attachments,
       clientMessageId,
       interactionSelection,
     })
@@ -898,7 +905,11 @@ export function ChatPage() {
         client_message_id: payload.client_message_id ?? null,
         backend_message_id: payload.user_message_id ?? null,
         pending_message_id: payload.pending_message_id ?? null,
-        metadata: { communication_message_id: event.message_id, communication_seq: event.seq },
+        metadata: {
+          communication_message_id: event.message_id,
+          communication_seq: event.seq,
+          attachments: payload.attachments ?? [],
+        },
       }
     }
 

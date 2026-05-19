@@ -16,7 +16,19 @@ export type PendingAgentUserMessage = {
   message_id: string
   user_text: string
   client_message_id?: string | null
+  attachments?: UserMessageAttachmentRequest[]
   received_at: string
+}
+
+export type UserMessageAttachmentRequest = {
+  kind: "image" | "pdf"
+  resource_id: string
+  name?: string | null
+  mime_type?: string | null
+  size_in_bytes?: number | null
+  width?: number | null
+  height?: number | null
+  page_count?: number | null
 }
 
 export type AgentContextUsage = {
@@ -121,6 +133,7 @@ export type CreateRootAgentInstanceResponse = {
 
 export type SendAgentInstanceMessageRequest = {
   user_message: string
+  attachments?: UserMessageAttachmentRequest[]
   client_message_id?: string | null
   render_options?: Record<string, unknown>
   request_overrides?: Record<string, unknown>

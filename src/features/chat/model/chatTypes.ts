@@ -1,4 +1,5 @@
 import type { AskUserRequestedPayload, FrontendMessage, TerminalOutputDeltaPayload, TextFormat } from "@/features/chat/model/agentEvents"
+import type { UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 
 export type InteractionOption = {
   id: string
@@ -17,6 +18,7 @@ export type ChatMessage = {
   createdAt: string
   status: "sending" | "accepted" | "completed" | "streaming" | "failed"
   content: FrontendMessage
+  attachments?: UserMessageAttachment[]
   clientMessageId?: string
   backendMessageId?: string | null
   interactionOptions?: InteractionOption[]
@@ -29,6 +31,7 @@ export type QueuedUserMessage = {
   clientMessageId: string
   pendingMessageId: string
   text: string
+  attachments?: UserMessageAttachment[]
   createdAt: string
   status: "queued" | "failed"
   errorMessage?: string

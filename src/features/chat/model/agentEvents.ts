@@ -82,6 +82,16 @@ export type UserMessageAcceptedPayload = {
   client_message_id?: string | null
   user_message_id?: string | null
   text: string
+  attachments?: Array<{
+    kind: "image" | "pdf"
+    resource_id: string
+    name?: string | null
+    mime_type?: string | null
+    size_in_bytes?: number | null
+    width?: number | null
+    height?: number | null
+    page_count?: number | null
+  }>
   part_count?: number
   queued_received_at?: string | null
 }

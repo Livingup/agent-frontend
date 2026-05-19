@@ -2,6 +2,8 @@ import { create } from "zustand"
 import { useShallow } from "zustand/react/shallow"
 
 import type { AgentRuntimeInstance, ChatBubbleMessageDto, PendingAgentUserMessage } from "@/features/chat/api/agentRuntimeApi"
+import type { UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
+import { normalizeAttachmentList, requestAttachmentToUiAttachment } from "@/features/chat/model/attachments"
 import type {
   AgentEvent,
   AskUserRequestedPayload,
@@ -103,7 +105,7 @@ export type ChatStore = {
   setStreamId: (sceneId: string, streamId: string | null) => void
   setRootAgentInstanceId: (sceneId: string, rootAgentInstanceId: string | null) => void
   setComposerDraft: (sceneId: string, draft: string) => void
-  appendUserMessage: (sceneId: string, text: string, clientMessageId: string, interactionSelection?: InteractionSelection) => void
+  appendUserMessage: (sceneId: string, text: string, clientMessageId: string, interactionSelection?: InteractionSelection, attachments?: UserMessageAttachment[]) => void
   enqueueUserMessage: (sceneId: string, message: QueuedUserMessage, interactionSelection?: InteractionSelection) => void
   markQueuedUserMessageFailed: (sceneId: string, clientMessageId: string, errorMessage: string) => void
   appendAssistantMessage: (sceneId: string, text: string) => void
@@ -277,7 +279,7 @@ export const useChatStore = create<ChatStore>((set) => ({
     set((state) => patchSlice(state, sceneId, (slice) => ({ ...slice, rootAgentInstanceId }))),
   setComposerDraft: (sceneId, draft) =>
     set((state) => patchSlice(state, sceneId, (slice) => ({ ...slice, composerDraft: draft }))),
-  appendUserMessage: (sceneId, text, clientMessageId, interactionSelection) =>
+  appendUserMessage: (sceneId, text, clientMessageId, interactionSelection, attachments = []) =>
     set((state) =>
       patchSlice(state, sceneId, (slice) => {
         if (slice.messages.some((message) => message.clientMessageId === clientMessageId)) {
@@ -289,6 +291,7 @@ export const useChatStore = create<ChatStore>((set) => ({
           createdAt: new Date().toISOString(),
           status: "sending",
           content: { text, text_format: "markdown", channel: "web" },
+          attachments,
           clientMessageId,
           agentInstanceId: slice.rootAgentInstanceId ?? undefined,
         })
@@ -410,6 +413,7 @@ export const useChatStore = create<ChatStore>((set) => ({
             pendingMessageId: message.message_id,
             clientMessageId: message.client_message_id ?? message.message_id,
             text: message.user_text,
+            attachments: (message.attachments ?? []).map(requestAttachmentToUiAttachment),
             createdAt: message.received_at,
             status: "queued",
             agentInstanceId: agentInstanceId ?? slice.rootAgentInstanceId ?? undefined,
@@ -966,6 +970,7 @@ function chatBubbleToMessage(bubble: ChatBubbleMessageDto): ChatMessage {
       channel: bubble.channel ?? "web",
       metadata: bubble.metadata,
     },
+    attachments: normalizeAttachmentList(bubble.metadata?.attachments),
     clientMessageId: bubble.client_message_id ?? undefined,
     backendMessageId: bubble.backend_message_id ?? null,
     interactionOptions: bubble.interaction_options.length > 0
@@ -1041,6 +1046,7 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
     (clientMessageId && message.clientMessageId === clientMessageId),
   )
   if (queuedMessage) {
+    const acceptedAttachments = payload.attachments?.map(requestAttachmentToUiAttachment) ?? queuedMessage.attachments ?? []
     const withoutQueuedMessages = {
       ...state,
       queuedUserMessages: state.queuedUserMessages.filter((message) => message.id !== queuedMessage.id),
@@ -1051,6 +1057,7 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
       createdAt: event.created_at,
       status: "accepted",
       content: { text: payload.text || queuedMessage.text, text_format: "markdown", channel: "web" },
+      attachments: acceptedAttachments,
       clientMessageId: queuedMessage.clientMessageId,
       backendMessageId: payload.user_message_id ?? null,
       agentInstanceId: queuedMessage.agentInstanceId,
@@ -1060,7 +1067,13 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
   const messages = state.messages.map((message) => {
     if (clientMessageId && message.clientMessageId === clientMessageId) {
       matched = true
-      return { ...message, status: "accepted" as const, backendMessageId: payload.user_message_id ?? null }
+      const acceptedAttachments = payload.attachments?.map(requestAttachmentToUiAttachment)
+      return {
+        ...message,
+        status: "accepted" as const,
+        backendMessageId: payload.user_message_id ?? null,
+        attachments: acceptedAttachments ?? message.attachments,
+      }
     }
     return message
   })
@@ -1075,6 +1088,7 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
       createdAt: event.created_at,
       status: "accepted",
       content: { text: payload.text, text_format: "markdown", channel: "web" },
+      attachments: payload.attachments?.map(requestAttachmentToUiAttachment) ?? [],
       clientMessageId,
       backendMessageId: payload.user_message_id ?? null,
     })

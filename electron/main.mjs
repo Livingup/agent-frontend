@@ -54,7 +54,7 @@ function registerRendererProtocol() {
   })
 }
 
-function createMainWindow() {
+function createMainWindow(loadPath = "/") {
   const window = new BrowserWindow({
     width: 1440,
     height: 920,
@@ -115,10 +115,11 @@ function createMainWindow() {
     return { action: "deny" }
   })
 
+  const normalizedLoadPath = loadPath.startsWith("/") ? loadPath : `/${loadPath}`
   if (devServerUrl) {
-    window.loadURL(devServerUrl)
+    window.loadURL(new URL(normalizedLoadPath, devServerUrl).toString())
   } else {
-    window.loadURL("app://renderer/")
+    window.loadURL(`app://renderer${normalizedLoadPath}`)
   }
 
   if (isDebugMode) {
@@ -138,6 +139,13 @@ app.whenReady().then(() => {
   // 用 invoke/handle 而不是 send/on，便于 renderer 拿到回执并在失败时给用户提示。
   ipcMain.handle("spread:open-new-window", () => {
     createMainWindow()
+    return { ok: true }
+  })
+  ipcMain.handle("spread:open-pdf-window", (_event, targetUrl) => {
+    if (typeof targetUrl !== "string" || !targetUrl.startsWith("/pdf-viewer")) {
+      return { ok: false, error: "invalid targetUrl" }
+    }
+    createMainWindow(targetUrl)
     return { ok: true }
   })
   ipcMain.handle("spread:append-llm-stream-log", async (_event, line) => {

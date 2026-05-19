@@ -1,9 +1,10 @@
 import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso"
-import { ArrowDown, Check, CheckCircle2, Circle, Clock3, Copy, Loader2, X, XCircle } from "lucide-react"
+import { ArrowDown, Check, CheckCircle2, Circle, Clock3, Copy, FileText, ImageIcon, Loader2, X, XCircle } from "lucide-react"
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useShallow } from "zustand/react/shallow"
 
 import { MarkdownContent } from "@/features/chat/components/MarkdownContent"
+import { fileResourceContentUrl, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 import type { ChatMessage, InteractionSelection, PendingInteraction, QueuedUserMessage } from "@/features/chat/model/chatTypes"
 import { useChatStore } from "@/features/chat/model/chatStore"
 import {
@@ -265,6 +266,9 @@ function QueuedUserMessagePanel({ messages }: { messages: QueuedUserMessage[] })
               <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
             </div>
             <div className="line-clamp-2 text-sm text-stone-900">{message.text}</div>
+            {message.attachments && message.attachments.length > 0 ? (
+              <AttachmentGrid attachments={message.attachments} compact />
+            ) : null}
             {message.errorMessage ? <div className="mt-1 line-clamp-2 text-xs text-red-700">{message.errorMessage}</div> : null}
           </div>
         ))}
@@ -430,6 +434,9 @@ function ChatBubble({
         </div>
         <article className={bubbleClassName}>
           <MarkdownContent text={message.content.text} format={message.content.text_format} inverted={isUser} />
+          {message.attachments && message.attachments.length > 0 ? (
+            <AttachmentGrid attachments={message.attachments} inverted={isUser} />
+          ) : null}
           {options.length > 0 ? (
             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-stone-200/80 pt-3">
               {options.map((option) => {
@@ -476,6 +483,106 @@ function ChatBubble({
       </div>
     </div>
   )
+}
+
+function AttachmentGrid({
+  attachments,
+  inverted = false,
+  compact = false,
+}: {
+  attachments: UserMessageAttachment[]
+  inverted?: boolean
+  compact?: boolean
+}) {
+  return (
+    <div className={`mt-3 grid gap-2 ${compact ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"}`}>
+      {attachments.map((attachment) => (
+        <AttachmentCard
+          key={attachment.resourceId}
+          attachment={attachment}
+          inverted={inverted}
+          compact={compact}
+        />
+      ))}
+    </div>
+  )
+}
+
+function AttachmentCard({
+  attachment,
+  inverted,
+  compact,
+}: {
+  attachment: UserMessageAttachment
+  inverted: boolean
+  compact: boolean
+}) {
+  const title = attachment.name ?? (attachment.kind === "pdf" ? "PDF 文件" : "图片")
+  const meta = attachmentMeta(attachment)
+  const openPdf = () => {
+    if (attachment.kind !== "pdf") return
+    const url = `/pdf-viewer?resourceId=${encodeURIComponent(attachment.resourceId)}&name=${encodeURIComponent(title)}`
+    const bridge = (window as Window & { spreadDesktop?: { openPdfWindow?: (targetUrl: string) => Promise<unknown>; openNewWindow?: () => Promise<unknown> } }).spreadDesktop
+    if (bridge?.openPdfWindow) {
+      void bridge.openPdfWindow(url)
+      return
+    }
+    window.open(url, "_blank", "noopener,noreferrer")
+  }
+  if (attachment.kind === "image") {
+    return (
+      <a
+        href={fileResourceContentUrl(attachment.resourceId)}
+        target="_blank"
+        rel="noreferrer"
+        className={`block overflow-hidden rounded-xl border ${inverted ? "border-indigo-400/50 bg-indigo-950/20" : "border-stone-200 bg-white/80"} ${compact ? "" : "max-w-sm"}`}
+      >
+        <img
+          src={fileResourceContentUrl(attachment.resourceId)}
+          alt={title}
+          className={compact ? "h-24 w-full object-cover" : "max-h-72 w-full object-cover"}
+        />
+        <div className={`flex items-center gap-2 px-3 py-2 text-xs ${inverted ? "text-indigo-50/90" : "text-stone-700"}`}>
+          <ImageIcon size={14} />
+          <span className="min-w-0 flex-1 truncate">{title}</span>
+          <span className="shrink-0 opacity-75">{meta}</span>
+        </div>
+      </a>
+    )
+  }
+  return (
+    <button
+      type="button"
+      onClick={openPdf}
+      className={`flex min-w-0 items-center gap-3 rounded-xl border p-3 text-left transition ${
+        inverted
+          ? "border-indigo-400/50 bg-indigo-950/20 text-indigo-50 hover:bg-indigo-950/30"
+          : "border-stone-200 bg-white/80 text-stone-900 hover:border-stone-300 hover:bg-stone-50"
+      }`}
+    >
+      <span className={`flex size-10 shrink-0 items-center justify-center rounded-lg ${inverted ? "bg-indigo-500/25" : "bg-red-50 text-red-700"}`}>
+        <FileText size={20} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium">{title}</span>
+        <span className={`block truncate text-xs ${inverted ? "text-indigo-100/75" : "text-stone-500"}`}>{meta} · 点击阅读</span>
+      </span>
+    </button>
+  )
+}
+
+function attachmentMeta(attachment: UserMessageAttachment): string {
+  const size = formatBytes(attachment.sizeInBytes)
+  if (attachment.kind === "pdf" && attachment.pageCount) return `${attachment.pageCount} 页 · ${size}`
+  if (attachment.kind === "image" && attachment.width && attachment.height) return `${attachment.width}×${attachment.height} · ${size}`
+  return size
+}
+
+function formatBytes(value?: number | null): string {
+  if (!value || value <= 0) return "附件"
+  if (value < 1024) return `${value} B`
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
+  return `${(value / 1024 / 1024).toFixed(1)} MB`
 }
 
 function ToolCallBubble({ message }: { message: ChatMessage }) {
