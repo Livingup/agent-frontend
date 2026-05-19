@@ -66,13 +66,13 @@ export function LogsPage() {
             <label className="block text-xs font-medium text-slate-400" htmlFor="llm-request-id">
               LLM Request ID
             </label>
-            <textarea
+            <input
               id="llm-request-id"
+              type="text"
               value={requestId}
               onChange={(event) => setRequestId(event.target.value)}
               placeholder="llm-call-...:candidate-0:key-0:retry-0"
-              rows={5}
-              className="block w-full resize-none rounded-md border border-white/10 bg-white/[0.04] px-3 py-2 font-mono text-xs leading-5 text-slate-100 outline-none placeholder:text-slate-600 focus:border-white/20"
+              className="block h-9 w-full rounded-md border border-white/10 bg-white/[0.04] px-3 font-mono text-xs text-slate-100 outline-none placeholder:text-slate-600 focus:border-white/20"
             />
           </div>
           <button
