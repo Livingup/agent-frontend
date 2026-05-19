@@ -331,7 +331,10 @@ export function AppShell() {
           </NavLink>
         </aside>}
 
-        {hasOpenedProject && <aside className="flex w-8 shrink-0 flex-col items-center border-r border-white/10 bg-[#111416] py-1.5">
+        {hasOpenedProject && <aside className={[
+          "flex w-8 shrink-0 flex-col items-center border-r py-1.5",
+          isChatRoute ? "border-stone-300/80 bg-[#f5efe5]" : "border-white/10 bg-[#111416]",
+        ].join(" ")}>
           <nav className="flex flex-col items-center gap-1">
             {sideNavItems.map((item) => (
               <NavLink
@@ -340,7 +343,9 @@ export function AppShell() {
                 className={({ isActive }) =>
                   [
                     "flex h-7 w-7 items-center justify-center rounded-md text-xs transition",
-                    isActive ? "bg-white/12 text-white" : "text-slate-500 hover:bg-white/8 hover:text-white",
+                    isChatRoute
+                      ? (isActive ? "bg-stone-900 text-white" : "text-stone-500 hover:bg-stone-200/70 hover:text-stone-900")
+                      : (isActive ? "bg-white/12 text-white" : "text-slate-500 hover:bg-white/8 hover:text-white"),
                   ].join(" ")
                 }
                 title={item.label}

@@ -391,7 +391,7 @@ function LlmRequestIdChip({ requestId }: { requestId: string }) {
     <span className="inline-flex min-w-0 items-center gap-1 text-[11px] font-normal">
       <Link
         to={`/logs/llm-http?id=${encodeURIComponent(requestId)}`}
-        className="max-w-[20rem] truncate rounded bg-stone-200/70 px-1.5 py-0.5 font-mono text-stone-600 transition hover:bg-stone-300/80 hover:text-stone-900"
+        className="max-w-[20rem] truncate font-mono text-stone-500 transition hover:text-stone-900 hover:underline"
         title={requestId}
       >
         id:{shortRequestId(requestId)}
