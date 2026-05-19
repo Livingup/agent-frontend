@@ -335,6 +335,12 @@ function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
                     ) : null}
                     <span>{iteration.llm.label}</span>
                     {iteration.llm.durationMs !== undefined ? <span className="text-xs font-normal text-stone-500">{formatThinkingDuration(iteration.llm.durationMs)}</span> : null}
+                    {iteration.llm.llmRequestId ? (
+                      <>
+                        <span className="text-xs font-normal text-stone-400">·</span>
+                        <LlmRequestIdChip requestId={iteration.llm.llmRequestId} />
+                      </>
+                    ) : null}
                   </div>
                 ) : null}
                 {iteration.llm?.errorMessage ? <div className="text-xs text-red-600">{iteration.llm.errorMessage}</div> : null}
@@ -358,6 +364,47 @@ function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
         </article>
       </div>
     </div>
+  )
+}
+
+function LlmRequestIdChip({ requestId }: { requestId: string }) {
+  const [copied, setCopied] = useState(false)
+  const copyFeedbackTimeoutRef = useRef<number | null>(null)
+  useEffect(() => {
+    return () => {
+      if (copyFeedbackTimeoutRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimeoutRef.current)
+      }
+    }
+  }, [])
+  const handleCopy = () => {
+    void writeClipboardText(requestId).then(() => {
+      setCopied(true)
+      if (copyFeedbackTimeoutRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimeoutRef.current)
+      }
+      copyFeedbackTimeoutRef.current = window.setTimeout(() => setCopied(false), COPY_FEEDBACK_DURATION_MS)
+    })
+  }
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1 text-[11px] font-normal">
+      <a
+        href={`/logs/llm-http?id=${encodeURIComponent(requestId)}`}
+        className="max-w-[20rem] truncate rounded bg-stone-200/70 px-1.5 py-0.5 font-mono text-stone-600 transition hover:bg-stone-300/80 hover:text-stone-900"
+        title={requestId}
+      >
+        id:{shortRequestId(requestId)}
+      </a>
+      <button
+        type="button"
+        onClick={handleCopy}
+        className="inline-flex h-5 w-5 items-center justify-center rounded text-stone-400 transition hover:bg-stone-200 hover:text-stone-800"
+        title="复制 LLM Request ID"
+        aria-label="复制 LLM Request ID"
+      >
+        {copied ? <Check size={12} /> : <Copy size={12} />}
+      </button>
+    </span>
   )
 }
 
