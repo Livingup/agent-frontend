@@ -31,8 +31,27 @@ export async function requestJson<TResponse>(
   const body = text ? JSON.parse(text) : null
 
   if (!response.ok) {
-    throw new HttpError(response.statusText || "HTTP request failed", response.status, body)
+    throw new HttpError(errorMessageFromBody(body) ?? (response.statusText || "HTTP request failed"), response.status, body)
   }
 
   return body as TResponse
+}
+
+function errorMessageFromBody(body: unknown): string | null {
+  if (!body || typeof body !== "object") return null
+  const record = body as Record<string, unknown>
+  const detail = record.detail
+  if (typeof detail === "string" && detail.trim()) return detail
+  if (Array.isArray(detail) && detail.length > 0) {
+    return detail.map((item) => {
+      if (!item || typeof item !== "object") return String(item)
+      const detailRecord = item as Record<string, unknown>
+      const message = typeof detailRecord.msg === "string" ? detailRecord.msg : JSON.stringify(detailRecord)
+      const location = Array.isArray(detailRecord.loc) ? detailRecord.loc.join(".") : null
+      return location ? `${location}: ${message}` : message
+    }).join("; ")
+  }
+  const message = record.message
+  if (typeof message === "string" && message.trim()) return message
+  return null
 }
