@@ -1,6 +1,6 @@
-﻿import { useEffect, useMemo, useState, type FormEvent } from "react"
+﻿import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react"
 import { useMutation } from "@tanstack/react-query"
-import { Check, Clipboard, FileSearch, Search } from "lucide-react"
+import { Check, ChevronDown, ChevronRight, Clipboard, FileSearch, Search } from "lucide-react"
 import { useSearchParams } from "react-router-dom"
 
 import { getLlmHttpTrace, type LlmHttpTrace } from "@/features/logs/logsApi"
@@ -8,6 +8,14 @@ import { HttpError } from "@/shared/api/httpClient"
 
 type MessageKind = "request" | "response"
 type ViewMode = "raw" | "pretty"
+type PrettyPayload = {
+  value: unknown
+  text: string
+}
+type JsonExpansionOverrides = Record<string, boolean>
+
+const JSON_STRING_PREVIEW_LENGTH = 160
+const JSON_INDENT_PX = 18
 
 export function LogsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -16,6 +24,7 @@ export function LogsPage() {
   const [selectedKind, setSelectedKind] = useState<MessageKind>("request")
   const [viewMode, setViewMode] = useState<ViewMode>("raw")
   const [copied, setCopied] = useState(false)
+  const [jsonExpansionOverrides, setJsonExpansionOverrides] = useState<JsonExpansionOverrides>({})
   const traceMutation = useMutation({ mutationFn: getLlmHttpTrace })
   const trace = traceMutation.data
 
@@ -25,15 +34,25 @@ export function LogsPage() {
     }
   }, [])
 
+  useEffect(() => {
+    setJsonExpansionOverrides({})
+  }, [selectedKind, trace?.llm_request_id, viewMode])
+
+  const prettyPayload = useMemo(() => {
+    if (!trace || viewMode !== "pretty") return null
+    if (selectedKind === "request") return resolvePrettyPayload(trace.request_body_json, trace.request_body_text)
+    return resolvePrettyPayload(trace.response_body_json, trace.response_body_text ?? "")
+  }, [selectedKind, trace, viewMode])
+
   const displayedText = useMemo(() => {
     if (!trace) return ""
     if (selectedKind === "request") {
       if (viewMode === "raw") return trace.raw_request_text ?? buildRawRequest(trace)
-      return prettyJson(trace.request_body_json, trace.request_body_text)
+      return prettyPayload?.text ?? ""
     }
     if (viewMode === "raw") return trace.raw_response_text ?? buildRawResponse(trace)
-    return prettyJson(trace.response_body_json, trace.response_body_text ?? "")
-  }, [selectedKind, trace, viewMode])
+    return prettyPayload?.text ?? ""
+  }, [prettyPayload, selectedKind, trace, viewMode])
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -49,6 +68,13 @@ export function LogsPage() {
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1200)
     })
+  }
+
+  const handleToggleJsonNode = (path: string, value: unknown) => {
+    setJsonExpansionOverrides((current) => ({
+      ...current,
+      [path]: !jsonNodeExpanded(path, value, current),
+    }))
   }
 
   return (
@@ -116,12 +142,20 @@ export function LogsPage() {
                   {copied ? "已复制" : "复制"}
                 </button>
               </div>
-              <div className="border-y border-white/10 bg-[#101112] px-4 py-2 font-mono text-[11px] text-slate-500">
+              <div className="break-all border-y border-white/10 bg-[#101112] px-4 py-2 font-mono text-[11px] text-slate-500">
                 {selectedKind === "request" ? trace.method : `HTTP ${trace.status_code ?? "pending"}`} · {viewMode.toUpperCase()} · {trace.llm_request_id}
               </div>
-              <pre className="max-h-[calc(100vh-21rem)] min-h-[24rem] overflow-auto whitespace-pre-wrap break-words bg-black/30 p-4 font-mono text-xs leading-5 text-slate-300">
-                {displayedText || "无内容"}
-              </pre>
+              {viewMode === "pretty" && prettyPayload ? (
+                <JsonTree
+                  value={prettyPayload.value}
+                  expansionOverrides={jsonExpansionOverrides}
+                  onToggle={handleToggleJsonNode}
+                />
+              ) : (
+                <pre className="min-h-[24rem] whitespace-pre-wrap break-words bg-black/30 p-4 font-mono text-xs leading-5 text-slate-300">
+                  {displayedText || "无内容"}
+                </pre>
+              )}
             </section>
           </div>
         ) : (
@@ -139,8 +173,6 @@ function TraceStatus({ trace }: { trace: LlmHttpTrace }) {
 
 function TraceSummary({ trace }: { trace: LlmHttpTrace }) {
   const items = [
-    ["Request ID", trace.llm_request_id],
-    ["Call ID", trace.llm_call_id],
     ["Provider", trace.provider_id],
     ["Model", trace.model_alias ?? trace.model_id],
     ["API", trace.api_format],
@@ -152,7 +184,20 @@ function TraceSummary({ trace }: { trace: LlmHttpTrace }) {
   ]
   return (
     <section className="rounded-lg border border-white/10 bg-white/[0.03] p-4">
-      <div className="grid gap-x-5 gap-y-3 md:grid-cols-2 xl:grid-cols-5">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <SummaryField
+          label="Request ID"
+          value={trace.llm_request_id}
+          helper="单次 HTTP 请求尝试；用于精确查询日志。"
+        />
+        <SummaryField
+          label="Call ID"
+          value={trace.llm_call_id}
+          helper="一次逻辑 LLM 调用；同一 call 下可包含多次 candidate/key/retry 请求。"
+          muted
+        />
+      </div>
+      <div className="mt-4 grid gap-x-5 gap-y-3 md:grid-cols-2 xl:grid-cols-5">
         {items.map(([label, value]) => (
           <div key={label} className="min-w-0">
             <div className="text-[11px] uppercase tracking-wide text-slate-500">{label}</div>
@@ -168,6 +213,309 @@ function TraceSummary({ trace }: { trace: LlmHttpTrace }) {
       ) : null}
     </section>
   )
+}
+
+function SummaryField({
+  label,
+  value,
+  helper,
+  muted = false,
+}: {
+  label: string
+  value: string
+  helper: string
+  muted?: boolean
+}) {
+  return (
+    <div className="min-w-0">
+      <div className="text-[11px] uppercase tracking-wide text-slate-500">{label}</div>
+      <div className={["mt-1 break-all font-mono text-xs", muted ? "text-slate-400" : "text-slate-100"].join(" ")} title={value}>
+        {value}
+      </div>
+      <div className="mt-1 text-[11px] leading-4 text-slate-600">{helper}</div>
+    </div>
+  )
+}
+
+function JsonTree({
+  value,
+  expansionOverrides,
+  onToggle,
+}: {
+  value: unknown
+  expansionOverrides: JsonExpansionOverrides
+  onToggle: (path: string, value: unknown) => void
+}) {
+  return (
+    <div className="min-h-[24rem] bg-black/30 p-4 font-mono text-xs leading-5 text-slate-300">
+      <JsonNode
+        value={value}
+        path="$"
+        depth={0}
+        expansionOverrides={expansionOverrides}
+        onToggle={onToggle}
+      />
+    </div>
+  )
+}
+
+function JsonNode({
+  value,
+  path,
+  depth,
+  name,
+  trailingComma = false,
+  expansionOverrides,
+  onToggle,
+}: {
+  value: unknown
+  path: string
+  depth: number
+  name?: string
+  trailingComma?: boolean
+  expansionOverrides: JsonExpansionOverrides
+  onToggle: (path: string, value: unknown) => void
+}) {
+  if (Array.isArray(value)) {
+    return (
+      <JsonArrayNode
+        value={value}
+        path={path}
+        depth={depth}
+        name={name}
+        trailingComma={trailingComma}
+        expansionOverrides={expansionOverrides}
+        onToggle={onToggle}
+      />
+    )
+  }
+  if (isJsonObject(value)) {
+    return (
+      <JsonObjectNode
+        value={value}
+        path={path}
+        depth={depth}
+        name={name}
+        trailingComma={trailingComma}
+        expansionOverrides={expansionOverrides}
+        onToggle={onToggle}
+      />
+    )
+  }
+  if (typeof value === "string") {
+    return (
+      <JsonStringNode
+        value={value}
+        path={path}
+        depth={depth}
+        name={name}
+        trailingComma={trailingComma}
+        expansionOverrides={expansionOverrides}
+        onToggle={onToggle}
+      />
+    )
+  }
+  return <JsonPrimitiveLine value={value} depth={depth} name={name} trailingComma={trailingComma} />
+}
+
+function JsonObjectNode({
+  value,
+  path,
+  depth,
+  name,
+  trailingComma,
+  expansionOverrides,
+  onToggle,
+}: {
+  value: Record<string, unknown>
+  path: string
+  depth: number
+  name?: string
+  trailingComma: boolean
+  expansionOverrides: JsonExpansionOverrides
+  onToggle: (path: string, value: unknown) => void
+}) {
+  const entries = Object.entries(value)
+  const expanded = jsonNodeExpanded(path, value, expansionOverrides)
+  if (!expanded) {
+    return (
+      <JsonToggleLine
+        depth={depth}
+        name={name}
+        expanded={false}
+        onToggle={() => onToggle(path, value)}
+      >
+        <span className="text-slate-400">{`{ … }`}</span>
+        <span className="ml-2 text-slate-600">{entries.length} fields</span>
+        {trailingComma ? <span className="text-slate-500">,</span> : null}
+      </JsonToggleLine>
+    )
+  }
+  return (
+    <>
+      <JsonToggleLine depth={depth} name={name} expanded onToggle={() => onToggle(path, value)}>
+        <span className="text-slate-400">{"{"}</span>
+      </JsonToggleLine>
+      {entries.map(([key, child], index) => (
+        <JsonNode
+          key={jsonChildPath(path, key)}
+          value={child}
+          path={jsonChildPath(path, key)}
+          depth={depth + 1}
+          name={key}
+          trailingComma={index < entries.length - 1}
+          expansionOverrides={expansionOverrides}
+          onToggle={onToggle}
+        />
+      ))}
+      <JsonClosingLine depth={depth} token="}" trailingComma={trailingComma} />
+    </>
+  )
+}
+
+function JsonArrayNode({
+  value,
+  path,
+  depth,
+  name,
+  trailingComma,
+  expansionOverrides,
+  onToggle,
+}: {
+  value: unknown[]
+  path: string
+  depth: number
+  name?: string
+  trailingComma: boolean
+  expansionOverrides: JsonExpansionOverrides
+  onToggle: (path: string, value: unknown) => void
+}) {
+  const expanded = jsonNodeExpanded(path, value, expansionOverrides)
+  if (!expanded) {
+    return (
+      <JsonToggleLine
+        depth={depth}
+        name={name}
+        expanded={false}
+        onToggle={() => onToggle(path, value)}
+      >
+        <span className="text-slate-400">[ … ]</span>
+        <span className="ml-2 text-slate-600">{value.length} items</span>
+        {trailingComma ? <span className="text-slate-500">,</span> : null}
+      </JsonToggleLine>
+    )
+  }
+  return (
+    <>
+      <JsonToggleLine depth={depth} name={name} expanded onToggle={() => onToggle(path, value)}>
+        <span className="text-slate-400">[</span>
+      </JsonToggleLine>
+      {value.map((child, index) => (
+        <JsonNode
+          key={jsonChildPath(path, index)}
+          value={child}
+          path={jsonChildPath(path, index)}
+          depth={depth + 1}
+          trailingComma={index < value.length - 1}
+          expansionOverrides={expansionOverrides}
+          onToggle={onToggle}
+        />
+      ))}
+      <JsonClosingLine depth={depth} token="]" trailingComma={trailingComma} />
+    </>
+  )
+}
+
+function JsonStringNode({
+  value,
+  path,
+  depth,
+  name,
+  trailingComma,
+  expansionOverrides,
+  onToggle,
+}: {
+  value: string
+  path: string
+  depth: number
+  name?: string
+  trailingComma: boolean
+  expansionOverrides: JsonExpansionOverrides
+  onToggle: (path: string, value: unknown) => void
+}) {
+  const expanded = jsonNodeExpanded(path, value, expansionOverrides)
+  const displayedValue = expanded ? value : shortJsonString(value)
+  return (
+    <JsonToggleLine depth={depth} name={name} expanded={expanded} onToggle={() => onToggle(path, value)}>
+      <span className="break-all text-emerald-400">{JSON.stringify(displayedValue)}</span>
+      {!expanded && value.length > displayedValue.length ? <span className="ml-2 text-slate-600">{value.length} chars</span> : null}
+      {trailingComma ? <span className="text-slate-500">,</span> : null}
+    </JsonToggleLine>
+  )
+}
+
+function JsonPrimitiveLine({
+  value,
+  depth,
+  name,
+  trailingComma,
+}: {
+  value: unknown
+  depth: number
+  name?: string
+  trailingComma: boolean
+}) {
+  return (
+    <div className="flex min-w-0 items-start gap-1" style={{ paddingLeft: depth * JSON_INDENT_PX }}>
+      <span className="inline-block w-4 shrink-0" />
+      {name !== undefined ? <JsonKey name={name} /> : null}
+      <span className={jsonPrimitiveClassName(value)}>{String(value)}</span>
+      {trailingComma ? <span className="text-slate-500">,</span> : null}
+    </div>
+  )
+}
+
+function JsonToggleLine({
+  depth,
+  name,
+  expanded,
+  onToggle,
+  children,
+}: {
+  depth: number
+  name?: string
+  expanded: boolean
+  onToggle: () => void
+  children: ReactNode
+}) {
+  return (
+    <div className="flex min-w-0 items-start gap-1" style={{ paddingLeft: depth * JSON_INDENT_PX }}>
+      <button
+        type="button"
+        onClick={onToggle}
+        className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-slate-500 transition hover:bg-white/10 hover:text-slate-200"
+        aria-label={expanded ? "折叠字段" : "展开字段"}
+      >
+        {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+      </button>
+      {name !== undefined ? <JsonKey name={name} /> : null}
+      <span className="min-w-0">{children}</span>
+    </div>
+  )
+}
+
+function JsonClosingLine({ depth, token, trailingComma }: { depth: number; token: string; trailingComma: boolean }) {
+  return (
+    <div className="flex items-start gap-1" style={{ paddingLeft: depth * JSON_INDENT_PX }}>
+      <span className="inline-block w-4 shrink-0" />
+      <span className="text-slate-400">{token}</span>
+      {trailingComma ? <span className="text-slate-500">,</span> : null}
+    </div>
+  )
+}
+
+function JsonKey({ name }: { name: string }) {
+  return <span className="shrink-0 text-purple-300">{JSON.stringify(name)}:<span className="text-slate-500"> </span></span>
 }
 
 function SegmentedButton<T extends string>({
@@ -219,13 +567,44 @@ function EmptyState() {
   )
 }
 
-function prettyJson(parsed: unknown | null, fallback: string): string {
-  if (parsed !== null && parsed !== undefined) return JSON.stringify(parsed, null, 2)
-  try {
-    return JSON.stringify(JSON.parse(fallback), null, 2)
-  } catch {
-    return fallback
+function resolvePrettyPayload(parsed: unknown | null, fallback: string): PrettyPayload {
+  if (parsed !== null && parsed !== undefined) {
+    return { value: parsed, text: JSON.stringify(parsed, null, 2) }
   }
+  try {
+    const value = JSON.parse(fallback)
+    return { value, text: JSON.stringify(value, null, 2) }
+  } catch {
+    return { value: fallback, text: fallback }
+  }
+}
+
+function jsonNodeExpanded(path: string, value: unknown, expansionOverrides: JsonExpansionOverrides): boolean {
+  if (Object.prototype.hasOwnProperty.call(expansionOverrides, path)) {
+    return expansionOverrides[path]
+  }
+  if (typeof value === "string") return value.length <= JSON_STRING_PREVIEW_LENGTH
+  return true
+}
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+function jsonChildPath(path: string, key: string | number): string {
+  return typeof key === "number" ? `${path}[${key}]` : `${path}[${JSON.stringify(key)}]`
+}
+
+function shortJsonString(value: string): string {
+  if (value.length <= JSON_STRING_PREVIEW_LENGTH) return value
+  return `${value.slice(0, JSON_STRING_PREVIEW_LENGTH)}…`
+}
+
+function jsonPrimitiveClassName(value: unknown): string {
+  if (value === null) return "text-slate-500"
+  if (typeof value === "number") return "text-amber-300"
+  if (typeof value === "boolean") return "text-blue-300"
+  return "text-slate-300"
 }
 
 function buildRawRequest(trace: LlmHttpTrace): string {

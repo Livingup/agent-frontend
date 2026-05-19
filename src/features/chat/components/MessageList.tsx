@@ -2,6 +2,7 @@ import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso"
 import { ArrowDown, Check, CheckCircle2, Circle, Clock3, Copy, FileText, ImageIcon, Loader2, X, XCircle } from "lucide-react"
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
+import { Link } from "react-router-dom"
 import { useShallow } from "zustand/react/shallow"
 
 import { MarkdownContent } from "@/features/chat/components/MarkdownContent"
@@ -388,13 +389,13 @@ function LlmRequestIdChip({ requestId }: { requestId: string }) {
   }
   return (
     <span className="inline-flex min-w-0 items-center gap-1 text-[11px] font-normal">
-      <a
-        href={`/logs/llm-http?id=${encodeURIComponent(requestId)}`}
+      <Link
+        to={`/logs/llm-http?id=${encodeURIComponent(requestId)}`}
         className="max-w-[20rem] truncate rounded bg-stone-200/70 px-1.5 py-0.5 font-mono text-stone-600 transition hover:bg-stone-300/80 hover:text-stone-900"
         title={requestId}
       >
         id:{shortRequestId(requestId)}
-      </a>
+      </Link>
       <button
         type="button"
         onClick={handleCopy}
