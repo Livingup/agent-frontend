@@ -200,6 +200,7 @@ export type ExecutionProcessLlmView = {
   contentStarted: boolean
   contentCompleted: boolean
   attemptLabel?: string
+  llmRequestId?: string
 }
 
 export type ExecutionProcessToolView = {
@@ -920,6 +921,7 @@ function parseExecutionProcessLlm(value: unknown): ExecutionProcessLlmView | und
     contentStarted,
     contentCompleted,
     attemptLabel: llmAttemptLabel(apiKeyIndex, apiKeyLabel, retryIndex),
+    llmRequestId: textValue(llm.llm_request_id) ?? undefined,
   }
 }
 

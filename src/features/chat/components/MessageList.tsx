@@ -803,6 +803,11 @@ function formatThinkingDuration(durationMs: number) {
   return `${Math.max(0, Math.round(durationMs / 1000))}s`
 }
 
+function shortRequestId(requestId: string) {
+  if (requestId.length <= 32) return requestId
+  return `${requestId.slice(0, 18)}…${requestId.slice(-10)}`
+}
+
 function formatDuration(durationMs: number) {
   if (durationMs >= 1000) {
     const seconds = durationMs / 1000
