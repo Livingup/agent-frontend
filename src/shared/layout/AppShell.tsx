@@ -13,9 +13,10 @@ import {
   Wrench,
 } from "lucide-react"
 import { useEffect, useState } from "react"
-import { NavLink, Outlet, useLocation } from "react-router-dom"
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom"
 
 import { ChatPage } from "@/features/chat/components/ChatPage"
+import { useSceneUiStore } from "@/features/chat/model/sceneStore"
 import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
 
 /**
@@ -102,6 +103,7 @@ const sideNavItems = [
 
 export function AppShell() {
   const location = useLocation()
+  const navigate = useNavigate()
   const isChatRoute = location.pathname === "/chat" || location.pathname.startsWith("/chat/")
   const isDesktopShell = typeof window !== "undefined" && "spreadDesktop" in window
   const desktopBridge = isDesktopShell
@@ -113,6 +115,9 @@ export function AppShell() {
   const toggleWorkspacePanel = usePanelVisibilityStore((state) => state.toggleWorkspacePanel)
   const toggleTerminalPanel = usePanelVisibilityStore((state) => state.toggleTerminalPanel)
   const toggleElectronDrag = usePanelVisibilityStore((state) => state.toggleElectronDrag)
+  const currentProject = useSceneUiStore((state) => state.currentProject)
+  const currentWorkspacePath = useSceneUiStore((state) => state.currentWorkspacePath)
+  const hasOpenedProject = Boolean(currentProject && currentWorkspacePath)
   // inspectorOverlayActive：自动检测 IDE 注入的「选择元素」浮层是否处于选择模式。
   // 多数选择器浮层（Windsurf / Cascade / React DevTools 等）进入选择模式时会把 <html>
   // 或 <body> 的 cursor 切到 'crosshair'。我们用 MutationObserver 监听 style/class 变化，
@@ -170,6 +175,11 @@ export function AppShell() {
   // 复合状态：只有「桌面壳 + 用户开关启用 + 当前不在选择元素模式」三者同时成立时才施加 drag-region。
   const applyDragRegion = isDesktopShell && electronDragEnabled && !inspectorOverlayActive
 
+  useEffect(() => {
+    if (hasOpenedProject || isChatRoute) return
+    navigate("/chat", { replace: true })
+  }, [hasOpenedProject, isChatRoute, navigate])
+
   const handleOpenNewWindow = () => {
     // Electron 桌面壳：优先通过 preload IPC 让主进程独立创建新的 BrowserWindow，
     // 拿到回执便于失败时打日志；同时新窗口共享 preload、安全隔离与 backgroundThrottling 配置。
@@ -203,7 +213,7 @@ export function AppShell() {
         isDesktopShell ? "pl-2 pr-[140px]" : "px-3",
         applyDragRegion ? "electron-drag-region" : "",
       ].filter(Boolean).join(" ")}>
-        {isDesktopShell && (
+        {isDesktopShell && hasOpenedProject && (
           <div className="electron-no-drag mr-2 flex shrink-0 items-center gap-1 border-r border-white/10 pr-2">
             {mainNavItems.map((item) => (
               <NavLink
@@ -244,7 +254,7 @@ export function AppShell() {
           id="chat-scene-tabs-header-slot"
           className="flex h-full min-w-0 flex-1 items-end justify-center overflow-hidden"
         />
-        <div className="electron-no-drag ml-2 flex shrink-0 items-center gap-1 border-l border-white/10 pl-2">
+        {hasOpenedProject && <div className="electron-no-drag ml-2 flex shrink-0 items-center gap-1 border-l border-white/10 pl-2">
             {isChatRoute && (
               <button
                 type="button"
@@ -285,11 +295,11 @@ export function AppShell() {
             >
               <AppWindow size={14} />
             </button>
-          </div>
+          </div>}
       </header>
 
       <div className="flex min-h-0 flex-1">
-        {!isDesktopShell && <aside className="flex w-12 shrink-0 flex-col items-center border-r border-white/10 bg-[#141719] py-2">
+        {!isDesktopShell && hasOpenedProject && <aside className="flex w-12 shrink-0 flex-col items-center border-r border-white/10 bg-[#141719] py-2">
           <nav className="flex flex-1 flex-col gap-1">
             {mainNavItems.map((item) => (
               <NavLink
@@ -321,7 +331,7 @@ export function AppShell() {
           </NavLink>
         </aside>}
 
-        <aside className="flex w-8 shrink-0 flex-col items-center border-r border-white/10 bg-[#111416] py-1.5">
+        {hasOpenedProject && <aside className="flex w-8 shrink-0 flex-col items-center border-r border-white/10 bg-[#111416] py-1.5">
           <nav className="flex flex-col items-center gap-1">
             {sideNavItems.map((item) => (
               <NavLink
@@ -340,10 +350,10 @@ export function AppShell() {
               </NavLink>
             ))}
           </nav>
-        </aside>
+        </aside>}
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {activeMain?.children && (
+          {hasOpenedProject && activeMain?.children && (
             <div className="flex h-10 shrink-0 items-center gap-1 border-b border-white/10 bg-[#101112] px-4">
               {activeMain.children.map((item) => (
                 <NavLink
