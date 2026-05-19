@@ -1,6 +1,7 @@
 import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso"
 import { ArrowDown, Check, CheckCircle2, Circle, Clock3, Copy, FileText, ImageIcon, Loader2, X, XCircle } from "lucide-react"
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { useShallow } from "zustand/react/shallow"
 
 import { MarkdownContent } from "@/features/chat/components/MarkdownContent"
@@ -405,7 +406,7 @@ function ChatBubble({
   const bubbleContainerClassName = isUser
     ? "flex max-w-[72%] min-w-0 flex-col items-end"
     : "flex w-full min-w-0 flex-col items-stretch"
-  const bubbleClassName = `min-w-0 rounded-2xl border p-4 shadow-sm ${!isUser ? "w-full " : ""}${
+  const bubbleClassName = `min-w-0 rounded-2xl border p-4 shadow-sm ${isUser ? "w-fit max-w-full " : "w-full "}${
     isUser
       ? "border-indigo-900 bg-gradient-to-br from-indigo-700 to-indigo-800 text-indigo-50"
       : "border-stone-300/80 bg-white/70 text-stone-950"
@@ -495,7 +496,7 @@ function AttachmentGrid({
   compact?: boolean
 }) {
   return (
-    <div className={`mt-3 grid gap-2 ${compact ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"}`}>
+    <div className={`mt-3 flex max-w-full flex-wrap gap-2 ${compact ? "flex-col" : inverted ? "justify-end" : "justify-start"}`}>
       {attachments.map((attachment) => (
         <AttachmentCard
           key={attachment.resourceId}
@@ -519,6 +520,7 @@ function AttachmentCard({
 }) {
   const title = attachment.name ?? (attachment.kind === "pdf" ? "PDF 文件" : "图片")
   const meta = attachmentMeta(attachment)
+  const [previewOpen, setPreviewOpen] = useState(false)
   const openPdf = () => {
     if (attachment.kind !== "pdf") return
     const url = `/pdf-viewer?resourceId=${encodeURIComponent(attachment.resourceId)}&name=${encodeURIComponent(title)}`
@@ -531,30 +533,39 @@ function AttachmentCard({
   }
   if (attachment.kind === "image") {
     return (
-      <a
-        href={fileResourceContentUrl(attachment.resourceId)}
-        target="_blank"
-        rel="noreferrer"
-        className={`block overflow-hidden rounded-xl border ${inverted ? "border-indigo-400/50 bg-indigo-950/20" : "border-stone-200 bg-white/80"} ${compact ? "" : "max-w-sm"}`}
-      >
-        <img
-          src={fileResourceContentUrl(attachment.resourceId)}
-          alt={title}
-          className={compact ? "h-24 w-full object-cover" : "max-h-72 w-full object-cover"}
-        />
-        <div className={`flex items-center gap-2 px-3 py-2 text-xs ${inverted ? "text-indigo-50/90" : "text-stone-700"}`}>
-          <ImageIcon size={14} />
-          <span className="min-w-0 flex-1 truncate">{title}</span>
-          <span className="shrink-0 opacity-75">{meta}</span>
-        </div>
-      </a>
+      <>
+        <button
+          type="button"
+          onClick={() => setPreviewOpen(true)}
+          className={`block overflow-hidden rounded-xl border text-left transition ${inverted ? "border-indigo-400/50 bg-indigo-950/20 hover:bg-indigo-950/30" : "border-stone-200 bg-white/80 hover:border-stone-300 hover:bg-stone-50"} ${compact ? "w-full" : "w-[23rem] max-w-full"}`}
+        >
+          <img
+            src={fileResourceContentUrl(attachment.resourceId)}
+            alt={title}
+            className={compact ? "h-24 w-full object-cover" : "max-h-72 w-full object-cover"}
+          />
+          <div className={`flex items-center gap-2 px-3 py-2 text-xs ${inverted ? "text-indigo-50/90" : "text-stone-700"}`}>
+            <ImageIcon size={14} />
+            <span className="min-w-0 flex-1 truncate">{title}</span>
+            <span className="shrink-0 opacity-75">{meta}</span>
+          </div>
+        </button>
+        {previewOpen ? (
+          <ImagePreviewDialog
+            title={title}
+            meta={meta}
+            resourceId={attachment.resourceId}
+            onClose={() => setPreviewOpen(false)}
+          />
+        ) : null}
+      </>
     )
   }
   return (
     <button
       type="button"
       onClick={openPdf}
-      className={`flex min-w-0 items-center gap-3 rounded-xl border p-3 text-left transition ${
+      className={`flex min-w-0 items-center gap-3 rounded-xl border p-3 text-left transition ${compact ? "w-full" : "w-[23rem] max-w-full"} ${
         inverted
           ? "border-indigo-400/50 bg-indigo-950/20 text-indigo-50 hover:bg-indigo-950/30"
           : "border-stone-200 bg-white/80 text-stone-900 hover:border-stone-300 hover:bg-stone-50"
@@ -583,6 +594,47 @@ function formatBytes(value?: number | null): string {
   if (value < 1024) return `${value} B`
   if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
   return `${(value / 1024 / 1024).toFixed(1)} MB`
+}
+
+function ImagePreviewDialog({
+  title,
+  meta,
+  resourceId,
+  onClose,
+}: {
+  title: string
+  meta: string
+  resourceId: string
+  onClose: () => void
+}) {
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose()
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [onClose])
+
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6" role="dialog" aria-modal="true" aria-label={`预览图片 ${title}`}>
+      <button type="button" aria-label="关闭图片预览" className="absolute inset-0 cursor-default" onClick={onClose} />
+      <div className="relative z-10 flex max-h-full w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-stone-950 text-stone-100 shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
+          <div className="min-w-0">
+            <div className="truncate text-sm font-semibold">{title}</div>
+            <div className="text-xs text-stone-400">{meta}</div>
+          </div>
+          <button type="button" onClick={onClose} className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-stone-300 hover:bg-white/10 hover:text-white" aria-label="关闭图片预览">
+            <X size={16} />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto bg-black p-4">
+          <img src={fileResourceContentUrl(resourceId)} alt={title} className="mx-auto max-h-[calc(100vh-10rem)] max-w-full object-contain" />
+        </div>
+      </div>
+    </div>,
+    document.body,
+  )
 }
 
 function ToolCallBubble({ message }: { message: ChatMessage }) {

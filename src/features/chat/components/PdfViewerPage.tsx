@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, FileText, Loader2, Minus, Plus, RotateCcw } from "lucide-react"
+import { FileText, Loader2, RotateCcw, ZoomIn, ZoomOut } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist"
@@ -19,6 +19,7 @@ export function PdfViewerPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map())
   const pages = useMemo(() => Array.from({ length: pageCount }, (_, index) => index + 1), [pageCount])
+  const isDesktopShell = typeof window !== "undefined" && "spreadDesktop" in window
 
   useEffect(() => {
     if (!resourceId) {
@@ -60,7 +61,7 @@ export function PdfViewerPage() {
 
   return (
     <div className="flex h-screen min-h-0 flex-col bg-stone-950 text-stone-100">
-      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-stone-900 px-4">
+      <header className={`flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-stone-900 pl-4 ${isDesktopShell ? "electron-drag-region pr-[148px]" : "pr-4"}`}>
         <div className="flex min-w-0 items-center gap-2">
           <FileText size={18} className="shrink-0 text-red-300" />
           <div className="min-w-0">
@@ -68,15 +69,15 @@ export function PdfViewerPage() {
             <div className="text-[11px] text-stone-400">{resourceId}</div>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <button type="button" onClick={() => setScale((value) => Math.max(0.5, value - 0.1))} className="inline-flex size-8 items-center justify-center rounded-md text-stone-300 hover:bg-white/10 hover:text-white">
-            <Minus size={16} />
+        <div className="electron-no-drag flex shrink-0 items-center gap-2">
+          <button type="button" onClick={() => setScale((value) => Math.max(0.5, value - 0.1))} className="inline-flex size-8 items-center justify-center rounded-md text-stone-300 hover:bg-white/10 hover:text-white" title="缩小 PDF" aria-label="缩小 PDF">
+            <ZoomOut size={16} />
           </button>
           <span className="w-14 text-center text-xs text-stone-300">{Math.round(scale * 100)}%</span>
-          <button type="button" onClick={() => setScale((value) => Math.min(2.5, value + 0.1))} className="inline-flex size-8 items-center justify-center rounded-md text-stone-300 hover:bg-white/10 hover:text-white">
-            <Plus size={16} />
+          <button type="button" onClick={() => setScale((value) => Math.min(2.5, value + 0.1))} className="inline-flex size-8 items-center justify-center rounded-md text-stone-300 hover:bg-white/10 hover:text-white" title="放大 PDF" aria-label="放大 PDF">
+            <ZoomIn size={16} />
           </button>
-          <button type="button" onClick={() => setScale(1.2)} className="inline-flex size-8 items-center justify-center rounded-md text-stone-300 hover:bg-white/10 hover:text-white">
+          <button type="button" onClick={() => setScale(1.2)} className="inline-flex size-8 items-center justify-center rounded-md text-stone-300 hover:bg-white/10 hover:text-white" title="重置缩放" aria-label="重置缩放">
             <RotateCcw size={16} />
           </button>
         </div>
