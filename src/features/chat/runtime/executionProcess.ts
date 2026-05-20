@@ -18,6 +18,7 @@
 
 import type {
   AgentEvent,
+  ContextCompressionPayload,
   LlmCallFailedPayload,
   LlmRequestCancelledPayload,
   LlmSemanticStreamPayload,
@@ -73,6 +74,31 @@ function reasoningTokenCount(tokenUsage: unknown): number | undefined {
 function retryOrdinalLabel(retryIndex: number): string {
   const labels = ["", "第一次", "第二次", "第三次", "第四次", "第五次", "第六次", "第七次", "第八次", "第九次", "第十次"]
   return labels[retryIndex] ?? `第${retryIndex}次`
+}
+
+function contextCompressionLabel(status: ExecutionProcessContextCompressionMetadata["status"]): string {
+  if (status === "completed") return "上下文压缩完成"
+  if (status === "failed") return "上下文压缩失败"
+  if (status === "cancelled") return "上下文压缩已取消"
+  if (status === "skipped") return "上下文压缩已跳过"
+  return "上下文压缩中..."
+}
+
+function contextCompressionStageLabel(stage: string): string {
+  if (stage === "range_planned") return "规划压缩范围"
+  if (stage === "workers") return "Worker 并发压缩"
+  if (stage === "assembly") return "组装压缩摘要"
+  if (stage === "verification") return "校验压缩结果"
+  if (stage === "conversation_rebind") return "切换压缩后会话"
+  return "准备上下文压缩"
+}
+
+function contextCompressionWorkerId(event: AgentEvent, payload: ContextCompressionPayload): string {
+  const worker = recordValue(payload.worker)
+  return textValue(worker?.worker_id) ??
+    textValue(worker?.id) ??
+    textValue(worker?.name) ??
+    `worker-${event.message_id}`
 }
 
 function llmAttemptLabel(
@@ -176,6 +202,60 @@ export type ExecutionProcessToolMetadata = {
   communication_seq?: number
 }
 
+export type ExecutionProcessContextCompressionWorkerMetadata = {
+  id: string
+  name: string
+  status: "queued" | "running" | "completed" | "failed"
+  role?: string | null
+  output_section?: string | null
+  input_mode?: string | null
+  round_index?: number | null
+  max_rounds?: number | null
+  provider_id?: string | null
+  model_binding_id?: string | null
+  waited_ms?: number
+  duration_ms?: number
+  progress_label?: string
+  error_message?: string | null
+  communication_message_id: string
+  communication_seq: number
+}
+
+export type ExecutionProcessContextCompressionMetadata = {
+  id: string
+  job_id: string
+  status: "running" | "completed" | "failed" | "cancelled" | "skipped"
+  stage: string
+  label: string
+  started_at?: string
+  completed_at?: string
+  duration_ms?: number
+  reason?: string | null
+  source_conversation_id?: string | null
+  target_conversation_id?: string | null
+  compression_index?: number | null
+  source_message_count?: number | null
+  compressed_range_start?: number | null
+  compressed_range_end?: number | null
+  retained_tail_range_start?: number | null
+  retained_tail_range_end?: number | null
+  retained_tail_message_count?: number | null
+  assembly_status?: "running" | "completed"
+  verification_status?: "running" | "completed"
+  rebind_completed?: boolean
+  workers: ExecutionProcessContextCompressionWorkerMetadata[]
+  summary_message_id?: string | null
+  summary_message_index?: number | null
+  archive_job_id?: string | null
+  final_markdown?: string | null
+  final_markdown_status?: "idle" | "loading" | "loaded" | "failed"
+  final_markdown_error?: string | null
+  error_type?: string | null
+  error_message?: string | null
+  communication_message_id: string
+  communication_seq: number
+}
+
 export type ExecutionProcessIterationMetadata = {
   id: string
   index: number
@@ -187,6 +267,7 @@ export type ExecutionProcessMetadata = Record<string, unknown> & {
   bubble_kind: "execution_process"
   process_status: "streaming" | "completed" | "failed"
   iterations: ExecutionProcessIterationMetadata[]
+  context_compressions: ExecutionProcessContextCompressionMetadata[]
 }
 
 // ── 渲染视图类型（camelCase，metadata 的渲染投影） ────────────────────
@@ -226,6 +307,54 @@ export type ExecutionProcessIterationView = {
   tools: ExecutionProcessToolView[]
 }
 
+export type ExecutionProcessContextCompressionWorkerView = {
+  id: string
+  name: string
+  status: "queued" | "running" | "completed" | "failed"
+  role?: string | null
+  outputSection?: string | null
+  inputMode?: string | null
+  roundIndex?: number | null
+  maxRounds?: number | null
+  providerId?: string | null
+  modelBindingId?: string | null
+  waitedMs?: number
+  durationMs?: number
+  progressLabel?: string
+  errorMessage?: string | null
+}
+
+export type ExecutionProcessContextCompressionView = {
+  id: string
+  jobId: string
+  status: "running" | "completed" | "failed" | "cancelled" | "skipped"
+  stage: string
+  label: string
+  stageLabel: string
+  durationMs?: number
+  reason?: string | null
+  sourceConversationId?: string | null
+  targetConversationId?: string | null
+  compressionIndex?: number | null
+  sourceMessageCount?: number | null
+  compressedRangeStart?: number | null
+  compressedRangeEnd?: number | null
+  retainedTailRangeStart?: number | null
+  retainedTailRangeEnd?: number | null
+  retainedTailMessageCount?: number | null
+  assemblyStatus?: "running" | "completed"
+  verificationStatus?: "running" | "completed"
+  rebindCompleted: boolean
+  workers: ExecutionProcessContextCompressionWorkerView[]
+  summaryMessageId?: string | null
+  summaryMessageIndex?: number | null
+  archiveJobId?: string | null
+  finalMarkdown?: string | null
+  finalMarkdownStatus: "idle" | "loading" | "loaded" | "failed"
+  finalMarkdownError?: string | null
+  errorMessage?: string | null
+}
+
 // ── 事件归属判断 ──────────────────────────────────────────────────────
 
 /** 判断 AgentEvent 是否属于「执行过程」类（LLM/工具调用），属于则进入 metadata reducer。 */
@@ -249,7 +378,8 @@ export function isExecutionProcessEvent(event: AgentEvent): boolean {
     event.type === "tool.call.progress" ||
     event.type === "tool.call.completed" ||
     event.type === "tool.call.cancelled" ||
-    event.type === "tool.call.failed"
+    event.type === "tool.call.failed" ||
+    event.type.startsWith("context_compression.")
 }
 
 /** 判断 ChatMessage 的 metadata.bubble_kind 是否为执行过程聚合气泡。 */
@@ -280,6 +410,8 @@ export function normalizeExecutionProcessMetadata(metadata: unknown): ExecutionP
       tools,
     }]
   })
+  const rawContextCompressions = Array.isArray(source.context_compressions) ? source.context_compressions : []
+  const contextCompressions = rawContextCompressions.flatMap((item) => normalizeExecutionProcessContextCompression(item))
   return {
     ...source,
     bubble_kind: "execution_process",
@@ -289,6 +421,7 @@ export function normalizeExecutionProcessMetadata(metadata: unknown): ExecutionP
         ? "completed"
         : "streaming",
     iterations,
+    context_compressions: contextCompressions,
   }
 }
 
@@ -359,6 +492,100 @@ function normalizeExecutionProcessTool(value: unknown): ExecutionProcessToolMeta
     source: textValue(tool.source),
     communication_message_id: textValue(tool.communication_message_id) ?? undefined,
     communication_seq: numberValue(tool.communication_seq),
+  }]
+}
+
+function normalizeExecutionProcessContextCompression(value: unknown): ExecutionProcessContextCompressionMetadata[] {
+  const compression = recordValue(value)
+  if (!compression) return []
+  const id = textValue(compression.id)
+  const jobId = textValue(compression.job_id) ?? id
+  const communicationMessageId = textValue(compression.communication_message_id)
+  const communicationSeq = numberValue(compression.communication_seq)
+  if (!id || !jobId || !communicationMessageId || communicationSeq === undefined) return []
+  const status = compression.status === "completed"
+    ? "completed"
+    : compression.status === "failed"
+      ? "failed"
+      : compression.status === "cancelled"
+        ? "cancelled"
+        : compression.status === "skipped"
+          ? "skipped"
+          : "running"
+  const rawWorkers = Array.isArray(compression.workers) ? compression.workers : []
+  return [{
+    id,
+    job_id: jobId,
+    status,
+    stage: textValue(compression.stage) ?? "started",
+    label: textValue(compression.label) ?? contextCompressionLabel(status),
+    started_at: textValue(compression.started_at) ?? undefined,
+    completed_at: textValue(compression.completed_at) ?? undefined,
+    duration_ms: numberValue(compression.duration_ms),
+    reason: textValue(compression.reason),
+    source_conversation_id: textValue(compression.source_conversation_id),
+    target_conversation_id: textValue(compression.target_conversation_id),
+    compression_index: numberValue(compression.compression_index) ?? null,
+    source_message_count: numberValue(compression.source_message_count) ?? null,
+    compressed_range_start: numberValue(compression.compressed_range_start) ?? null,
+    compressed_range_end: numberValue(compression.compressed_range_end) ?? null,
+    retained_tail_range_start: numberValue(compression.retained_tail_range_start) ?? null,
+    retained_tail_range_end: numberValue(compression.retained_tail_range_end) ?? null,
+    retained_tail_message_count: numberValue(compression.retained_tail_message_count) ?? null,
+    assembly_status: compression.assembly_status === "completed" ? "completed" : compression.assembly_status === "running" ? "running" : undefined,
+    verification_status: compression.verification_status === "completed" ? "completed" : compression.verification_status === "running" ? "running" : undefined,
+    rebind_completed: compression.rebind_completed === true,
+    workers: rawWorkers.flatMap((worker) => normalizeExecutionProcessContextCompressionWorker(worker)),
+    summary_message_id: textValue(compression.summary_message_id),
+    summary_message_index: numberValue(compression.summary_message_index) ?? null,
+    archive_job_id: textValue(compression.archive_job_id),
+    final_markdown: textValue(compression.final_markdown),
+    final_markdown_status: compression.final_markdown_status === "loaded"
+      ? "loaded"
+      : compression.final_markdown_status === "loading"
+        ? "loading"
+        : compression.final_markdown_status === "failed"
+          ? "failed"
+          : "idle",
+    final_markdown_error: textValue(compression.final_markdown_error),
+    error_type: textValue(compression.error_type),
+    error_message: textValue(compression.error_message),
+    communication_message_id: communicationMessageId,
+    communication_seq: communicationSeq,
+  }]
+}
+
+function normalizeExecutionProcessContextCompressionWorker(value: unknown): ExecutionProcessContextCompressionWorkerMetadata[] {
+  const worker = recordValue(value)
+  if (!worker) return []
+  const id = textValue(worker.id)
+  const communicationMessageId = textValue(worker.communication_message_id)
+  const communicationSeq = numberValue(worker.communication_seq)
+  if (!id || !communicationMessageId || communicationSeq === undefined) return []
+  const status = worker.status === "completed"
+    ? "completed"
+    : worker.status === "failed"
+      ? "failed"
+      : worker.status === "running"
+        ? "running"
+        : "queued"
+  return [{
+    id,
+    name: textValue(worker.name) ?? id,
+    status,
+    role: textValue(worker.role),
+    output_section: textValue(worker.output_section),
+    input_mode: textValue(worker.input_mode),
+    round_index: numberValue(worker.round_index) ?? null,
+    max_rounds: numberValue(worker.max_rounds) ?? null,
+    provider_id: textValue(worker.provider_id),
+    model_binding_id: textValue(worker.model_binding_id),
+    waited_ms: numberValue(worker.waited_ms),
+    duration_ms: numberValue(worker.duration_ms),
+    progress_label: textValue(worker.progress_label) ?? undefined,
+    error_message: textValue(worker.error_message),
+    communication_message_id: communicationMessageId,
+    communication_seq: communicationSeq,
   }]
 }
 
@@ -739,7 +966,157 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       communication_seq: event.seq,
     })
   }
+  if (event.type.startsWith("context_compression.")) {
+    return reduceExecutionProcessContextCompressionEvent(metadata, event)
+  }
   return metadata
+}
+
+function reduceExecutionProcessContextCompressionEvent(
+  metadata: ExecutionProcessMetadata,
+  event: AgentEvent,
+): ExecutionProcessMetadata {
+  const payload = event.payload as ContextCompressionPayload
+  const jobId = payload.job_id ?? event.correlation_id ?? event.message_id
+  const current = metadata.context_compressions.find((compression) => compression.job_id === jobId)
+  const id = current?.id ?? `context-compression-${jobId}`
+  let status: ExecutionProcessContextCompressionMetadata["status"] = current?.status ?? "running"
+  let stage = current?.stage ?? "started"
+  let assemblyStatus = current?.assembly_status
+  let verificationStatus = current?.verification_status
+  let rebindCompleted = current?.rebind_completed
+  let completedAt = current?.completed_at
+  const workerPatch = contextCompressionWorkerPatch(event, payload)
+
+  if (event.type === "context_compression.range_planned") stage = "range_planned"
+  if (event.type.startsWith("context_compression.worker.") || event.type.startsWith("context_compression.section.")) stage = "workers"
+  if (event.type === "context_compression.assembly.started") {
+    stage = "assembly"
+    assemblyStatus = "running"
+  }
+  if (event.type === "context_compression.assembly.completed") {
+    stage = "assembly"
+    assemblyStatus = "completed"
+  }
+  if (event.type === "context_compression.verification.started") {
+    stage = "verification"
+    verificationStatus = "running"
+  }
+  if (event.type === "context_compression.verification.completed") {
+    stage = "verification"
+    verificationStatus = "completed"
+  }
+  if (event.type === "context_compression.conversation.rebind.completed") {
+    stage = "conversation_rebind"
+    rebindCompleted = true
+  }
+  if (event.type === "context_compression.completed") {
+    status = "completed"
+    stage = "completed"
+    completedAt = event.created_at
+  }
+  if (event.type === "context_compression.failed") {
+    status = "failed"
+    stage = "failed"
+    completedAt = event.created_at
+  }
+  if (event.type === "context_compression.cancelled") {
+    status = "cancelled"
+    stage = "cancelled"
+    completedAt = event.created_at
+  }
+  if (event.type === "context_compression.skipped") {
+    status = "skipped"
+    stage = "skipped"
+    completedAt = event.created_at
+  }
+
+  const compressedRange = recordValue(payload.compressed_range)
+  const retainedTailRange = recordValue(payload.retained_tail_range)
+  const patch: ExecutionProcessContextCompressionMetadata = {
+    id,
+    job_id: jobId,
+    status,
+    stage,
+    label: contextCompressionLabel(status),
+    started_at: current?.started_at ?? event.created_at,
+    completed_at: completedAt,
+    duration_ms: numberValue(payload.metrics?.duration_ms) ?? current?.duration_ms,
+    reason: payload.reason ?? current?.reason ?? null,
+    source_conversation_id: payload.source_conversation_id ?? current?.source_conversation_id ?? null,
+    target_conversation_id: payload.target_conversation_id ?? current?.target_conversation_id ?? null,
+    compression_index: payload.compression_index ?? current?.compression_index ?? null,
+    source_message_count: payload.source_message_count ?? current?.source_message_count ?? null,
+    compressed_range_start: numberValue(compressedRange?.start_index) ?? current?.compressed_range_start ?? null,
+    compressed_range_end: numberValue(compressedRange?.end_index) ?? current?.compressed_range_end ?? null,
+    retained_tail_range_start: numberValue(retainedTailRange?.start_index) ?? current?.retained_tail_range_start ?? null,
+    retained_tail_range_end: numberValue(retainedTailRange?.end_index) ?? current?.retained_tail_range_end ?? null,
+    retained_tail_message_count: payload.retained_tail_message_count ?? current?.retained_tail_message_count ?? null,
+    assembly_status: assemblyStatus,
+    verification_status: verificationStatus,
+    rebind_completed: rebindCompleted,
+    workers: workerPatch ? upsertContextCompressionWorker(current?.workers ?? [], workerPatch) : current?.workers ?? [],
+    summary_message_id: payload.summary_message_id ?? current?.summary_message_id ?? null,
+    summary_message_index: payload.summary_message_index ?? current?.summary_message_index ?? null,
+    archive_job_id: payload.archive_job_id ?? current?.archive_job_id ?? null,
+    final_markdown: payload.final_markdown ?? current?.final_markdown ?? null,
+    final_markdown_status: payload.final_markdown
+      ? "loaded"
+      : current?.final_markdown_status ?? "idle",
+    final_markdown_error: current?.final_markdown_error ?? null,
+    error_type: payload.error_type ?? current?.error_type ?? null,
+    error_message: payload.error_message ?? current?.error_message ?? null,
+    communication_message_id: event.message_id,
+    communication_seq: event.seq,
+  }
+  return upsertExecutionProcessContextCompression(metadata, patch)
+}
+
+function contextCompressionWorkerPatch(
+  event: AgentEvent,
+  payload: ContextCompressionPayload,
+): ExecutionProcessContextCompressionWorkerMetadata | null {
+  if (!event.type.startsWith("context_compression.worker.")) return null
+  const worker = payload.worker
+  if (!worker) return null
+  const id = contextCompressionWorkerId(event, payload)
+  const status = event.type === "context_compression.worker.completed"
+    ? "completed"
+    : event.type === "context_compression.worker.failed"
+      ? "failed"
+      : event.type === "context_compression.worker.started" || event.type === "context_compression.worker.progress"
+        ? "running"
+        : "queued"
+  return {
+    id,
+    name: worker.name ?? worker.output_section ?? id,
+    status,
+    role: worker.role ?? null,
+    output_section: worker.output_section ?? null,
+    input_mode: worker.input_mode ?? null,
+    round_index: worker.round_index ?? null,
+    max_rounds: worker.max_rounds ?? null,
+    provider_id: worker.provider_id ?? null,
+    model_binding_id: worker.model_binding_id ?? null,
+    waited_ms: worker.concurrency?.waited_ms ?? undefined,
+    duration_ms: worker.duration_ms ?? undefined,
+    progress_label: contextCompressionWorkerProgressLabel(worker.progress),
+    error_message: worker.error_message ?? null,
+    communication_message_id: event.message_id,
+    communication_seq: event.seq,
+  }
+}
+
+function contextCompressionWorkerProgressLabel(progress: unknown): string | undefined {
+  const record = recordValue(progress)
+  if (!record) return undefined
+  const appended = numberValue(record.section_items_appended)
+  const total = numberValue(record.total_section_items)
+  if (appended !== undefined && total !== undefined) return `${appended}/${total} 项`
+  if (appended !== undefined) return `已追加 ${appended} 项`
+  const chunks = numberValue(record.final_markdown_chunks_appended)
+  if (chunks !== undefined) return `已生成 ${chunks} 段`
+  return undefined
 }
 
 function argumentsPreviewFromPayload(payload: LlmToolCallArgumentsPayload): Record<string, unknown> | null {
@@ -883,6 +1260,90 @@ function upsertExecutionProcessTool(
   return { ...metadata, iterations: targetIterations }
 }
 
+function upsertExecutionProcessContextCompression(
+  metadata: ExecutionProcessMetadata,
+  patch: ExecutionProcessContextCompressionMetadata,
+): ExecutionProcessMetadata {
+  let updated = false
+  const contextCompressions = metadata.context_compressions.map((compression) => {
+    if (compression.id !== patch.id && compression.job_id !== patch.job_id) return compression
+    updated = true
+    return mergeExecutionProcessContextCompression(compression, patch)
+  })
+  if (!updated) contextCompressions.push(patch)
+  return { ...metadata, context_compressions: contextCompressions }
+}
+
+function mergeExecutionProcessContextCompression(
+  current: ExecutionProcessContextCompressionMetadata,
+  patch: ExecutionProcessContextCompressionMetadata,
+): ExecutionProcessContextCompressionMetadata {
+  return {
+    ...current,
+    ...patch,
+    id: current.id,
+    job_id: current.job_id,
+    started_at: current.started_at ?? patch.started_at,
+    completed_at: patch.completed_at ?? current.completed_at,
+    duration_ms: patch.duration_ms ?? current.duration_ms,
+    reason: patch.reason ?? current.reason,
+    source_conversation_id: patch.source_conversation_id ?? current.source_conversation_id,
+    target_conversation_id: patch.target_conversation_id ?? current.target_conversation_id,
+    compression_index: patch.compression_index ?? current.compression_index,
+    source_message_count: patch.source_message_count ?? current.source_message_count,
+    compressed_range_start: patch.compressed_range_start ?? current.compressed_range_start,
+    compressed_range_end: patch.compressed_range_end ?? current.compressed_range_end,
+    retained_tail_range_start: patch.retained_tail_range_start ?? current.retained_tail_range_start,
+    retained_tail_range_end: patch.retained_tail_range_end ?? current.retained_tail_range_end,
+    retained_tail_message_count: patch.retained_tail_message_count ?? current.retained_tail_message_count,
+    assembly_status: patch.assembly_status ?? current.assembly_status,
+    verification_status: patch.verification_status ?? current.verification_status,
+    rebind_completed: current.rebind_completed || patch.rebind_completed,
+    workers: patch.workers,
+    summary_message_id: patch.summary_message_id ?? current.summary_message_id,
+    summary_message_index: patch.summary_message_index ?? current.summary_message_index,
+    archive_job_id: patch.archive_job_id ?? current.archive_job_id,
+    final_markdown: patch.final_markdown ?? current.final_markdown,
+    final_markdown_status: patch.final_markdown_status ?? current.final_markdown_status,
+    final_markdown_error: patch.final_markdown_error ?? current.final_markdown_error,
+    error_type: patch.error_type ?? current.error_type,
+    error_message: patch.error_message ?? current.error_message,
+    communication_message_id: patch.communication_message_id,
+    communication_seq: patch.communication_seq,
+  }
+}
+
+function upsertContextCompressionWorker(
+  workers: ExecutionProcessContextCompressionWorkerMetadata[],
+  patch: ExecutionProcessContextCompressionWorkerMetadata,
+): ExecutionProcessContextCompressionWorkerMetadata[] {
+  let updated = false
+  const next = workers.map((worker) => {
+    if (worker.id !== patch.id) return worker
+    updated = true
+    return {
+      ...worker,
+      ...patch,
+      name: patch.name ?? worker.name,
+      role: patch.role ?? worker.role,
+      output_section: patch.output_section ?? worker.output_section,
+      input_mode: patch.input_mode ?? worker.input_mode,
+      round_index: patch.round_index ?? worker.round_index,
+      max_rounds: patch.max_rounds ?? worker.max_rounds,
+      provider_id: patch.provider_id ?? worker.provider_id,
+      model_binding_id: patch.model_binding_id ?? worker.model_binding_id,
+      waited_ms: patch.waited_ms ?? worker.waited_ms,
+      duration_ms: patch.duration_ms ?? worker.duration_ms,
+      progress_label: patch.progress_label ?? worker.progress_label,
+      error_message: patch.error_message ?? worker.error_message,
+      communication_message_id: patch.communication_message_id,
+      communication_seq: patch.communication_seq,
+    }
+  })
+  if (!updated) next.push(patch)
+  return next
+}
+
 // ── metadata 派生属性 ─────────────────────────────────────────────────
 
 /** 计算 metadata.process_status：所有工具完成且 LLM 不在 thinking/waiting 时为 completed/failed。 */
@@ -891,6 +1352,8 @@ export function executionProcessStatus(metadata: ExecutionProcessMetadata): "str
   if (tools.some((tool) => tool.status === "running")) return "streaming"
   const llms = metadata.iterations.flatMap((iteration) => (iteration.llm ? [iteration.llm] : []))
   if (llms.some((llm) => llm.status === "waiting" || llm.status === "thinking")) return "streaming"
+  if (metadata.context_compressions.some((compression) => compression.status === "running")) return "streaming"
+  if (metadata.context_compressions.some((compression) => compression.status === "failed")) return "failed"
   if (llms.length > 0 && llms.every((llm) => llm.status === "failed")) return "failed"
   return "completed"
 }
@@ -899,6 +1362,10 @@ export function executionProcessStatus(metadata: ExecutionProcessMetadata): "str
 export function executionProcessText(metadata: ExecutionProcessMetadata): string {
   const iterationCount = metadata.iterations.length
   const toolCount = metadata.iterations.reduce((sum, iteration) => sum + iteration.tools.length, 0)
+  const compressionCount = metadata.context_compressions.length
+  if (iterationCount > 0 && toolCount > 0 && compressionCount > 0) return `Agent 执行过程：${iterationCount} 轮 LLM 响应，${toolCount} 个工具调用，${compressionCount} 次上下文压缩`
+  if (iterationCount > 0 && compressionCount > 0) return `Agent 执行过程：${iterationCount} 轮 LLM 响应，${compressionCount} 次上下文压缩`
+  if (compressionCount > 0) return `Agent 执行过程：${compressionCount} 次上下文压缩`
   if (iterationCount > 0 && toolCount > 0) return `Agent 执行过程：${iterationCount} 轮 LLM 响应，${toolCount} 个工具调用`
   if (iterationCount > 0) return `Agent 执行过程：${iterationCount} 轮 LLM 响应`
   return "Agent 执行过程"
@@ -924,6 +1391,94 @@ export function parseExecutionProcessIterations(metadata: Record<string, unknown
       tools,
     }]
   })
+}
+
+export function parseExecutionProcessContextCompressions(metadata: Record<string, unknown>): ExecutionProcessContextCompressionView[] {
+  const rawContextCompressions = Array.isArray(metadata.context_compressions) ? metadata.context_compressions : []
+  return rawContextCompressions.flatMap((rawCompression) => {
+    const compression = recordValue(rawCompression)
+    if (!compression) return []
+    const id = textValue(compression.id)
+    const jobId = textValue(compression.job_id)
+    if (!id || !jobId) return []
+    const status = compression.status === "completed"
+      ? "completed"
+      : compression.status === "failed"
+        ? "failed"
+        : compression.status === "cancelled"
+          ? "cancelled"
+          : compression.status === "skipped"
+            ? "skipped"
+            : "running"
+    const stage = textValue(compression.stage) ?? "started"
+    const rawWorkers = Array.isArray(compression.workers) ? compression.workers : []
+    return [{
+      id,
+      jobId,
+      status,
+      stage,
+      label: textValue(compression.label) ?? contextCompressionLabel(status),
+      stageLabel: contextCompressionStageLabel(stage),
+      durationMs: numberValue(compression.duration_ms),
+      reason: textValue(compression.reason),
+      sourceConversationId: textValue(compression.source_conversation_id),
+      targetConversationId: textValue(compression.target_conversation_id),
+      compressionIndex: numberValue(compression.compression_index) ?? null,
+      sourceMessageCount: numberValue(compression.source_message_count) ?? null,
+      compressedRangeStart: numberValue(compression.compressed_range_start) ?? null,
+      compressedRangeEnd: numberValue(compression.compressed_range_end) ?? null,
+      retainedTailRangeStart: numberValue(compression.retained_tail_range_start) ?? null,
+      retainedTailRangeEnd: numberValue(compression.retained_tail_range_end) ?? null,
+      retainedTailMessageCount: numberValue(compression.retained_tail_message_count) ?? null,
+      assemblyStatus: compression.assembly_status === "completed" ? "completed" : compression.assembly_status === "running" ? "running" : undefined,
+      verificationStatus: compression.verification_status === "completed" ? "completed" : compression.verification_status === "running" ? "running" : undefined,
+      rebindCompleted: compression.rebind_completed === true,
+      workers: rawWorkers.flatMap((worker) => parseExecutionProcessContextCompressionWorker(worker)),
+      summaryMessageId: textValue(compression.summary_message_id),
+      summaryMessageIndex: numberValue(compression.summary_message_index) ?? null,
+      archiveJobId: textValue(compression.archive_job_id),
+      finalMarkdown: textValue(compression.final_markdown),
+      finalMarkdownStatus: compression.final_markdown_status === "loaded"
+        ? "loaded"
+        : compression.final_markdown_status === "loading"
+          ? "loading"
+          : compression.final_markdown_status === "failed"
+            ? "failed"
+            : "idle",
+      finalMarkdownError: textValue(compression.final_markdown_error),
+      errorMessage: textValue(compression.error_message),
+    }]
+  })
+}
+
+function parseExecutionProcessContextCompressionWorker(value: unknown): ExecutionProcessContextCompressionWorkerView[] {
+  const worker = recordValue(value)
+  if (!worker) return []
+  const id = textValue(worker.id)
+  if (!id) return []
+  const status = worker.status === "completed"
+    ? "completed"
+    : worker.status === "failed"
+      ? "failed"
+      : worker.status === "running"
+        ? "running"
+        : "queued"
+  return [{
+    id,
+    name: textValue(worker.name) ?? id,
+    status,
+    role: textValue(worker.role),
+    outputSection: textValue(worker.output_section),
+    inputMode: textValue(worker.input_mode),
+    roundIndex: numberValue(worker.round_index) ?? null,
+    maxRounds: numberValue(worker.max_rounds) ?? null,
+    providerId: textValue(worker.provider_id),
+    modelBindingId: textValue(worker.model_binding_id),
+    waitedMs: numberValue(worker.waited_ms),
+    durationMs: numberValue(worker.duration_ms),
+    progressLabel: textValue(worker.progress_label) ?? undefined,
+    errorMessage: textValue(worker.error_message),
+  }]
 }
 
 function parseExecutionProcessLlm(value: unknown): ExecutionProcessLlmView | undefined {

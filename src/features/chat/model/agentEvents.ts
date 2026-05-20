@@ -32,6 +32,24 @@ export const KNOWN_AGENT_EVENT_TYPES = [
   "llm.tool_call.completed",
   "llm.response.started",
   "llm.response.completed",
+  "context_compression.started",
+  "context_compression.range_planned",
+  "context_compression.worker.queued",
+  "context_compression.worker.started",
+  "context_compression.worker.progress",
+  "context_compression.worker.completed",
+  "context_compression.worker.failed",
+  "context_compression.section.started",
+  "context_compression.section.completed",
+  "context_compression.assembly.started",
+  "context_compression.assembly.completed",
+  "context_compression.verification.started",
+  "context_compression.verification.completed",
+  "context_compression.conversation.rebind.completed",
+  "context_compression.completed",
+  "context_compression.failed",
+  "context_compression.cancelled",
+  "context_compression.skipped",
   "tool.call.started",
   "tool.call.progress",
   "tool.call.completed",
@@ -197,6 +215,73 @@ export type LlmCallFailedPayload = {
 
 export type LlmResponseStartedPayload = LlmRequestStartedPayload & {
   content_type?: string | null
+}
+
+export type ContextCompressionMessageRange = {
+  start_index?: number | null
+  end_index?: number | null
+  anchor?: string | null
+}
+
+export type ContextCompressionWorkerPayload = {
+  worker_id?: string | null
+  id?: string | null
+  name?: string | null
+  role?: string | null
+  output_section?: string | null
+  input_mode?: string | null
+  round_index?: number | null
+  max_rounds?: number | null
+  provider_id?: string | null
+  model_binding_id?: string | null
+  concurrency?: {
+    global_limit?: number | null
+    provider_key?: string | null
+    provider_limit?: number | null
+    waited_ms?: number | null
+  } | null
+  prompt_revision?: {
+    use_default?: boolean | null
+    revision?: number | null
+  } | null
+  progress?: {
+    section_items_appended?: number | null
+    total_section_items?: number | null
+    final_markdown_chunks_appended?: number | null
+  } | null
+  error_type?: string | null
+  error_message?: string | null
+  duration_ms?: number | null
+}
+
+export type ContextCompressionPayload = {
+  payload_version?: string
+  job_id?: string | null
+  task_id?: string | null
+  agent_instance_id?: string | null
+  root_conversation_id?: string | null
+  source_conversation_id?: string | null
+  target_conversation_id?: string | null
+  compression_index?: number | null
+  phase?: string | null
+  status?: string | null
+  reason?: string | null
+  compressed_range?: ContextCompressionMessageRange | null
+  retained_tail_range?: ContextCompressionMessageRange | null
+  worker?: ContextCompressionWorkerPayload | null
+  metrics?: Record<string, unknown> | null
+  source_message_count?: number | null
+  target_message_count?: number | null
+  compressed_message_count?: number | null
+  retained_tail_message_count?: number | null
+  summary_message_id?: string | null
+  summary_message_index?: number | null
+  archive_job_id?: string | null
+  final_markdown?: string | null
+  token_usage_before?: Record<string, unknown> | null
+  estimated_token_usage_after?: Record<string, unknown> | null
+  error_type?: string | null
+  error_message?: string | null
 }
 
 export type LlmSemanticStreamPayload = {
