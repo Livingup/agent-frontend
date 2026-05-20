@@ -767,6 +767,19 @@ function ToolParametersPopover({
   onClose: () => void
 }) {
   const value = activeTab === "request" ? tool.argumentsPreview : tool.resultPreview
+  const formattedParameters = formatToolParameters(value, activeTab)
+  const [copySucceeded, setCopySucceeded] = useState(false)
+  const copyFeedbackTimeoutRef = useRef<number | null>(null)
+  useEffect(() => {
+    return () => {
+      if (copyFeedbackTimeoutRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimeoutRef.current)
+      }
+    }
+  }, [])
+  useEffect(() => {
+    setCopySucceeded(false)
+  }, [activeTab])
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose()
@@ -774,6 +787,22 @@ function ToolParametersPopover({
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
   }, [onClose])
+  const handleCopyParameters = () => {
+    void writeClipboardText(formattedParameters)
+      .then(() => {
+        setCopySucceeded(true)
+        if (copyFeedbackTimeoutRef.current !== null) {
+          window.clearTimeout(copyFeedbackTimeoutRef.current)
+        }
+        copyFeedbackTimeoutRef.current = window.setTimeout(() => {
+          setCopySucceeded(false)
+          copyFeedbackTimeoutRef.current = null
+        }, COPY_FEEDBACK_DURATION_MS)
+      })
+      .catch((error) => {
+        console.warn("[chat] copy tool parameters failed:", error)
+      })
+  }
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-6 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={`查看工具参数 ${tool.toolName}`}>
@@ -792,16 +821,30 @@ function ToolParametersPopover({
             关闭
           </button>
         </div>
-        <div className="flex shrink-0 border-b border-stone-200 px-3 pt-2">
-          <ToolParameterTabButton active={activeTab === "request"} onClick={() => onActiveTabChange("request")}>
-            请求
-          </ToolParameterTabButton>
-          <ToolParameterTabButton active={activeTab === "response"} onClick={() => onActiveTabChange("response")}>
-            响应
-          </ToolParameterTabButton>
+        <div className="flex shrink-0 items-end justify-between gap-3 border-b border-stone-200 px-3 pt-2">
+          <div className="flex min-w-0">
+            <ToolParameterTabButton active={activeTab === "request"} onClick={() => onActiveTabChange("request")}>
+              请求
+            </ToolParameterTabButton>
+            <ToolParameterTabButton active={activeTab === "response"} onClick={() => onActiveTabChange("response")}>
+              响应
+            </ToolParameterTabButton>
+          </div>
+          <button
+            type="button"
+            onClick={handleCopyParameters}
+            className={`mb-1.5 inline-flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-xs transition focus:outline-none focus:ring-2 ${
+              copySucceeded
+                ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 focus:ring-emerald-400"
+                : "text-stone-500 hover:bg-stone-100 hover:text-stone-900 focus:ring-stone-400"
+            }`}
+          >
+            {copySucceeded ? <Check size={13} /> : <Copy size={13} />}
+            <span>{copySucceeded ? "已复制" : activeTab === "request" ? "复制请求 JSON" : "复制响应 JSON"}</span>
+          </button>
         </div>
         <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words bg-white p-4 font-mono text-xs leading-relaxed text-stone-800">
-          {formatToolParameters(value, activeTab)}
+          {formattedParameters}
         </pre>
       </div>
     </div>,
