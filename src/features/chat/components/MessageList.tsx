@@ -767,30 +767,45 @@ function ToolParametersPopover({
   onClose: () => void
 }) {
   const value = activeTab === "request" ? tool.argumentsPreview : tool.resultPreview
-  return (
-    <div className="absolute left-8 right-3 top-full z-30 mt-1 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-xl shadow-stone-900/10">
-      <div className="flex items-center justify-between gap-3 border-b border-stone-200 bg-stone-50 px-3 py-2">
-        <div className="min-w-0 truncate font-mono text-xs text-stone-700">{tool.toolName}</div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="shrink-0 rounded px-2 py-1 text-xs text-stone-500 transition hover:bg-stone-200 hover:text-stone-900 focus:outline-none focus:ring-2 focus:ring-stone-400"
-        >
-          关闭
-        </button>
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose()
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [onClose])
+
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-6 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={`查看工具参数 ${tool.toolName}`}>
+      <button type="button" aria-label="关闭工具参数浮层" className="absolute inset-0 cursor-default" onClick={onClose} />
+      <div className="relative z-10 flex max-h-[82vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl shadow-stone-950/25">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-stone-200 bg-stone-50 px-4 py-3">
+          <div className="min-w-0">
+            <div className="truncate font-mono text-sm font-medium text-stone-800">{tool.toolName}</div>
+            {tool.title !== tool.toolName ? <div className="truncate text-xs text-stone-500">{tool.title}</div> : null}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="shrink-0 rounded px-2 py-1 text-xs text-stone-500 transition hover:bg-stone-200 hover:text-stone-900 focus:outline-none focus:ring-2 focus:ring-stone-400"
+          >
+            关闭
+          </button>
+        </div>
+        <div className="flex shrink-0 border-b border-stone-200 px-3 pt-2">
+          <ToolParameterTabButton active={activeTab === "request"} onClick={() => onActiveTabChange("request")}>
+            请求
+          </ToolParameterTabButton>
+          <ToolParameterTabButton active={activeTab === "response"} onClick={() => onActiveTabChange("response")}>
+            响应
+          </ToolParameterTabButton>
+        </div>
+        <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words bg-white p-4 font-mono text-xs leading-relaxed text-stone-800">
+          {formatToolParameters(value, activeTab)}
+        </pre>
       </div>
-      <div className="flex border-b border-stone-200 px-2 pt-2">
-        <ToolParameterTabButton active={activeTab === "request"} onClick={() => onActiveTabChange("request")}>
-          请求
-        </ToolParameterTabButton>
-        <ToolParameterTabButton active={activeTab === "response"} onClick={() => onActiveTabChange("response")}>
-          响应
-        </ToolParameterTabButton>
-      </div>
-      <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words bg-white p-3 font-mono text-xs leading-relaxed text-stone-800">
-        {formatToolParameters(value, activeTab)}
-      </pre>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
