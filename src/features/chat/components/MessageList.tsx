@@ -25,7 +25,7 @@ type ToolCallDisplay = {
   toolCallId: string
   toolName: string
   title: string
-  status: "running" | "completed" | "failed"
+  status: "running" | "completed" | "failed" | "cancelled"
   durationMs?: number
   errorMessage?: string
   argumentsPreview?: Record<string, unknown> | null
@@ -326,6 +326,7 @@ function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
                   <div className="flex min-w-0 items-center gap-2 text-sm font-medium text-stone-800">
                     {iteration.llm.status === "waiting" || iteration.llm.status === "thinking" ? <Loader2 size={14} className="shrink-0 animate-spin text-stone-500" /> : null}
                     {iteration.llm.status === "completed" ? <CheckCircle2 size={14} className="shrink-0 text-emerald-600" /> : null}
+                    {iteration.llm.status === "cancelled" ? <XCircle size={14} className="shrink-0 text-stone-500" /> : null}
                     {iteration.llm.status === "failed" ? <XCircle size={14} className="shrink-0 text-red-600" /> : null}
                     {iteration.llm.attemptLabel ? <span className="shrink-0 text-stone-700">{iteration.llm.attemptLabel}</span> : null}
                     {iteration.llm.modelAlias ? (
@@ -690,7 +691,7 @@ function ToolCallBubble({ message }: { message: ChatMessage }) {
   const toolName = textMetadata(metadata.tool_name) ?? textMetadata(metadata.title) ?? message.content.text
   const title = textMetadata(metadata.title) ?? toolName
   const rawStatus = textMetadata(metadata.tool_status) ?? message.status
-  const status = rawStatus === "failed" ? "failed" : rawStatus === "running" || rawStatus === "streaming" ? "running" : "completed"
+  const status = rawStatus === "cancelled" ? "cancelled" : rawStatus === "failed" ? "failed" : rawStatus === "running" || rawStatus === "streaming" ? "running" : "completed"
   const durationMs = numberMetadata(metadata.duration_ms)
   const errorMessage = textMetadata(metadata.error_message)
   const tool: ToolCallDisplay = {
@@ -727,6 +728,7 @@ function ToolCallRow({ tool }: { tool: ToolCallDisplay }) {
       <div className="flex min-w-0 items-center gap-2">
         {tool.status === "running" ? <Circle size={10} className="shrink-0 text-amber-500" /> : null}
         {tool.status === "completed" ? <Check size={12} className="shrink-0 text-stone-400" /> : null}
+        {tool.status === "cancelled" ? <X size={12} className="shrink-0 text-stone-400" /> : null}
         {tool.status === "failed" ? <X size={12} className="shrink-0 text-red-500" /> : null}
         <div className="min-w-0">
           <button
@@ -891,6 +893,7 @@ function recordMetadata(value: unknown): Record<string, unknown> | undefined {
 
 function toolDurationLabel(tool: Pick<ToolCallDisplay, "status" | "durationMs" | "source">): string {
   if (tool.status === "running") return tool.source === "llm_generated" ? "生成中..." : "执行中..."
+  if (tool.status === "cancelled") return "已取消"
   if (tool.status === "failed") return "失败"
   return tool.durationMs !== undefined ? formatDuration(tool.durationMs) : "完成"
 }

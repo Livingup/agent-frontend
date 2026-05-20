@@ -19,6 +19,7 @@
 import type {
   AgentEvent,
   LlmCallFailedPayload,
+  LlmRequestCancelledPayload,
   LlmSemanticStreamPayload,
   LlmRequestFailedPayload,
   LlmRequestStartedPayload,
@@ -27,6 +28,7 @@ import type {
   LlmStreamDeltaPayload,
   LlmToolCallArgumentsPayload,
   LlmToolCallStartedPayload,
+  ToolCallCancelledPayload,
   ToolCallCompletedPayload,
   ToolCallFailedPayload,
   ToolCallProgressPayload,
@@ -55,7 +57,8 @@ function previewRecord(value: unknown): Record<string, unknown> | null {
   return { input: value }
 }
 
-function defaultLlmLabel(status: "waiting" | "thinking" | "completed" | "failed"): string {
+function defaultLlmLabel(status: "waiting" | "thinking" | "completed" | "failed" | "cancelled"): string {
+  if (status === "cancelled") return "LLM 请求已取消"
   if (status === "failed") return "LLM 请求失败"
   if (status === "completed") return "LLM 响应完成"
   if (status === "thinking") return "LLM 响应中..."
@@ -96,13 +99,14 @@ function llmLabelFromState({
   contentCompleted,
   tokenUsage,
 }: {
-  status: "waiting" | "thinking" | "completed" | "failed"
+  status: "waiting" | "thinking" | "completed" | "failed" | "cancelled"
   thinkingStarted: boolean
   thinkingCompleted: boolean
   contentStarted: boolean
   contentCompleted: boolean
   tokenUsage: unknown
 }): string {
+  if (status === "cancelled") return "LLM 请求已取消"
   if (status === "failed") return "LLM 请求失败"
   const tokens = reasoningTokenCount(tokenUsage)
   const thinkingLabel = thinkingStarted
@@ -128,7 +132,7 @@ function llmLabelFromState({
 
 export type ExecutionProcessLlmMetadata = {
   id: string
-  status: "waiting" | "thinking" | "completed" | "failed"
+  status: "waiting" | "thinking" | "completed" | "failed" | "cancelled"
   label: string
   model_alias?: string
   started_at?: string
@@ -159,7 +163,7 @@ export type ExecutionProcessToolMetadata = {
   tool_call_id: string
   tool_name: string
   title: string
-  status: "running" | "completed" | "failed"
+  status: "running" | "completed" | "failed" | "cancelled"
   started_at?: string
   completed_at?: string
   duration_ms?: number
@@ -189,7 +193,7 @@ export type ExecutionProcessMetadata = Record<string, unknown> & {
 
 export type ExecutionProcessLlmView = {
   id: string
-  status: "waiting" | "thinking" | "completed" | "failed"
+  status: "waiting" | "thinking" | "completed" | "failed" | "cancelled"
   label: string
   modelAlias?: string
   durationMs?: number
@@ -207,7 +211,7 @@ export type ExecutionProcessToolView = {
   toolCallId: string
   toolName: string
   title: string
-  status: "running" | "completed" | "failed"
+  status: "running" | "completed" | "failed" | "cancelled"
   durationMs?: number
   errorMessage?: string
   argumentsPreview?: Record<string, unknown> | null
@@ -227,6 +231,7 @@ export type ExecutionProcessIterationView = {
 /** 判断 AgentEvent 是否属于「执行过程」类（LLM/工具调用），属于则进入 metadata reducer。 */
 export function isExecutionProcessEvent(event: AgentEvent): boolean {
   return event.type === "llm.request.started" ||
+    event.type === "llm.request.cancelled" ||
     event.type === "llm.request.failed" ||
     event.type === "llm.call.failed" ||
     event.type === "llm.response.started" ||
@@ -243,6 +248,7 @@ export function isExecutionProcessEvent(event: AgentEvent): boolean {
     event.type === "tool.call.started" ||
     event.type === "tool.call.progress" ||
     event.type === "tool.call.completed" ||
+    event.type === "tool.call.cancelled" ||
     event.type === "tool.call.failed"
 }
 
@@ -292,13 +298,15 @@ function normalizeExecutionProcessLlm(value: unknown): ExecutionProcessLlmMetada
   const id = textValue(llm.id)
   const communicationMessageId = textValue(llm.communication_message_id)
   const communicationSeq = numberValue(llm.communication_seq)
-  const status = llm.status === "failed"
-    ? "failed"
-    : llm.status === "completed"
-      ? "completed"
-      : llm.status === "thinking"
-        ? "thinking"
-        : "waiting"
+  const status = llm.status === "cancelled"
+    ? "cancelled"
+    : llm.status === "failed"
+      ? "failed"
+      : llm.status === "completed"
+        ? "completed"
+        : llm.status === "thinking"
+          ? "thinking"
+          : "waiting"
   if (!id || !communicationMessageId || communicationSeq === undefined) return undefined
   return {
     id,
@@ -340,7 +348,7 @@ function normalizeExecutionProcessTool(value: unknown): ExecutionProcessToolMeta
     tool_call_id: toolCallId,
     tool_name: toolName,
     title: textValue(tool.title) ?? toolName,
-    status: tool.status === "failed" ? "failed" : tool.status === "completed" ? "completed" : "running",
+    status: tool.status === "cancelled" ? "cancelled" : tool.status === "failed" ? "failed" : tool.status === "completed" ? "completed" : "running",
     started_at: textValue(tool.started_at) ?? undefined,
     completed_at: textValue(tool.completed_at) ?? undefined,
     duration_ms: numberValue(tool.duration_ms),
@@ -615,6 +623,28 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       communication_seq: event.seq,
     })
   }
+  if (event.type === "llm.request.cancelled") {
+    const payload = event.payload as LlmRequestCancelledPayload
+    const llmId = llmIdFromPayload(event, payload)
+    return upsertExecutionProcessLlm(metadata, {
+      id: llmId,
+      status: "cancelled",
+      label: "LLM 请求已取消",
+      model_alias: payload.model_alias,
+      completed_at: event.created_at,
+      duration_ms: payload.duration_ms,
+      error_message: payload.reason ?? "用户已取消本次 LLM 请求。",
+      llm_call_id: payload.llm_call_id,
+      llm_request_id: payload.llm_request_id,
+      candidate_index: payload.candidate_index,
+      api_key_index: payload.api_key_index ?? null,
+      api_key_label: payload.api_key_label ?? null,
+      retry_index: payload.retry_index ?? null,
+      attempt_count: payload.attempt_count,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
   if (event.type === "llm.call.failed") {
     const payload = event.payload as LlmCallFailedPayload
     return upsertExecutionProcessLlm(metadata, {
@@ -668,6 +698,21 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       duration_ms: payload.duration_ms,
       result_preview: payload.result_preview ?? null,
       error_message: payload.error_message ?? null,
+      source: payload.source ?? payload.tool_source ?? null,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
+  }
+  if (event.type === "tool.call.cancelled") {
+    const payload = event.payload as ToolCallCancelledPayload
+    return upsertExecutionProcessTool(metadata, {
+      tool_call_id: payload.tool_call_id,
+      tool_name: payload.tool_name,
+      title: payload.tool_name,
+      status: "cancelled",
+      completed_at: event.created_at,
+      error_message: payload.reason ?? "用户已取消工具执行。",
+      result_preview: payload.result_preview ?? null,
       source: payload.source ?? payload.tool_source ?? null,
       communication_message_id: event.message_id,
       communication_seq: event.seq,
@@ -886,13 +931,15 @@ function parseExecutionProcessLlm(value: unknown): ExecutionProcessLlmView | und
   if (!llm) return undefined
   const id = textValue(llm.id) ?? textValue(llm.communication_message_id)
   if (!id) return undefined
-  const status = llm.status === "failed"
-    ? "failed"
-    : llm.status === "completed"
-      ? "completed"
-      : llm.status === "thinking"
-        ? "thinking"
-        : "waiting"
+  const status = llm.status === "cancelled"
+    ? "cancelled"
+    : llm.status === "failed"
+      ? "failed"
+      : llm.status === "completed"
+        ? "completed"
+        : llm.status === "thinking"
+          ? "thinking"
+          : "waiting"
   const thinkingStarted = llm.thinking_started === true
   const thinkingCompleted = llm.thinking_completed === true
   const contentStarted = llm.content_started === true
@@ -931,7 +978,7 @@ function parseExecutionProcessTool(value: unknown): ExecutionProcessToolView[] {
   const toolCallId = textValue(tool.tool_call_id)
   const toolName = textValue(tool.tool_name)
   if (!toolCallId || !toolName) return []
-  const status = tool.status === "failed" ? "failed" : tool.status === "completed" ? "completed" : "running"
+  const status = tool.status === "cancelled" ? "cancelled" : tool.status === "failed" ? "failed" : tool.status === "completed" ? "completed" : "running"
   return [{
     toolCallId,
     toolName,

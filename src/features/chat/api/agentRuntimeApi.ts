@@ -157,6 +157,19 @@ export type SwitchAgentInstanceLlmPolicyRequest = {
   llm_policy_group_id: string
 }
 
+export type InterruptAgentInstanceRequest = {
+  reason?: string
+}
+
+export type AgentInterruptResponse = {
+  status: string
+  task_id: string
+  agent_instance_id: string
+  conversation_id: string | null
+  interrupt_requested: boolean
+  reason: string
+}
+
 export type AttachSceneRequest = {
   /**
    * 项目目录绝对路径。必填：后端据此路由到 <workspace>/.spread-ai/ 下的 manifest 与
@@ -316,6 +329,13 @@ export function sendAgentInstanceMessage(instanceId: string, body: SendAgentInst
 export function switchAgentInstanceLlmPolicy(instanceId: string, body: SwitchAgentInstanceLlmPolicyRequest) {
   return requestJson<AgentRuntimeInstance>(`/api/agent-runtime/instances/${encodeURIComponent(instanceId)}/llm-policy`, {
     method: "PATCH",
+    body,
+  })
+}
+
+export function interruptAgentInstance(instanceId: string, body: InterruptAgentInstanceRequest = {}) {
+  return requestJson<AgentInterruptResponse>(`/api/agent-runtime/instances/${encodeURIComponent(instanceId)}/interrupt`, {
+    method: "POST",
     body,
   })
 }

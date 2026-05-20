@@ -8,6 +8,7 @@ import {
   attachScene,
   createSceneChatBubble,
   deleteSceneTerminal,
+  interruptAgentInstance,
   listSceneChatBubbles,
   listSceneTerminals,
   patchSceneChatBubble,
@@ -683,6 +684,17 @@ export function ChatPage() {
     },
   })
 
+  const interruptMutation = useMutation({
+    mutationFn: (args: { sceneId: string; instanceId: string }) =>
+      interruptAgentInstance(args.instanceId, { reason: "user_requested" }),
+    onError: (error, variables) => {
+      appendAssistantMessage(
+        variables.sceneId,
+        error instanceof Error ? error.message : "Interrupt failed.",
+      )
+    },
+  })
+
   const workspaceTreeStatus: WorkspaceTreeStatus = workspace
     ? "ready"
     : workspaceMutation.isPending
@@ -1312,6 +1324,21 @@ export function ChatPage() {
                   })
                 }
               />
+              {runStatus === "running" ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    interruptMutation.mutate({
+                      sceneId: activeSceneId,
+                      instanceId: agentInstance.instance_id,
+                    })
+                  }
+                  disabled={interruptMutation.isPending}
+                  className="inline-flex h-7 shrink-0 items-center rounded-md border border-amber-300 bg-amber-50 px-2 text-xs font-medium text-amber-800 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {interruptMutation.isPending ? "中断中..." : "中断"}
+                </button>
+              ) : null}
             </div>
           </header>
         ) : null}

@@ -18,6 +18,7 @@ export const KNOWN_AGENT_EVENT_TYPES = [
   "agent.lifecycle.message",
   "agent.interaction.requested",
   "llm.request.started",
+  "llm.request.cancelled",
   "llm.request.failed",
   "llm.call.failed",
   "llm.thinking.started",
@@ -34,6 +35,7 @@ export const KNOWN_AGENT_EVENT_TYPES = [
   "tool.call.started",
   "tool.call.progress",
   "tool.call.completed",
+  "tool.call.cancelled",
   "tool.call.failed",
   "terminal.created",
   "terminal.session.started",
@@ -176,6 +178,14 @@ export type LlmRequestFailedPayload = {
   error_message: string
 }
 
+export type LlmRequestCancelledPayload = LlmRequestStartedPayload & {
+  cancelled_by?: string
+  cancelled_stage?: string
+  partial_response?: boolean
+  duration_ms?: number
+  reason?: string
+}
+
 export type LlmCallFailedPayload = {
   llm_call_id?: string
   candidate_index?: number
@@ -279,6 +289,17 @@ export type ToolCallFailedPayload = {
   error_type: string
   error_message: string
   duration_ms?: number
+  result_preview?: Record<string, unknown> | null
+}
+
+export type ToolCallCancelledPayload = {
+  tool_call_id: string
+  tool_name: string
+  source?: "local" | "mcp"
+  tool_source?: "local" | "mcp"
+  cancelled_by?: string
+  phase?: string
+  reason?: string
   result_preview?: Record<string, unknown> | null
 }
 
