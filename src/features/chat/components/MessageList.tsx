@@ -821,7 +821,7 @@ function ToolParametersPopover({
             关闭
           </button>
         </div>
-        <div className="flex shrink-0 items-end justify-between gap-3 border-b border-stone-200 px-3 pt-2">
+        <div className="flex shrink-0 items-end gap-3 border-b border-stone-200 px-3 pt-2">
           <div className="flex min-w-0">
             <ToolParameterTabButton active={activeTab === "request"} onClick={() => onActiveTabChange("request")}>
               请求
@@ -833,14 +833,15 @@ function ToolParametersPopover({
           <button
             type="button"
             onClick={handleCopyParameters}
-            className={`mb-1.5 inline-flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-xs transition focus:outline-none focus:ring-2 ${
+            title={copySucceeded ? "已复制" : activeTab === "request" ? "复制请求 JSON" : "复制响应 JSON"}
+            aria-label={copySucceeded ? "已复制" : activeTab === "request" ? "复制请求 JSON" : "复制响应 JSON"}
+            className={`mb-1.5 inline-flex size-7 shrink-0 items-center justify-center rounded text-xs transition focus:outline-none focus:ring-2 ${
               copySucceeded
                 ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 focus:ring-emerald-400"
                 : "text-stone-500 hover:bg-stone-100 hover:text-stone-900 focus:ring-stone-400"
             }`}
           >
             {copySucceeded ? <Check size={13} /> : <Copy size={13} />}
-            <span>{copySucceeded ? "已复制" : activeTab === "request" ? "复制请求 JSON" : "复制响应 JSON"}</span>
           </button>
         </div>
         <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words bg-white p-4 font-mono text-xs leading-relaxed text-stone-800">
