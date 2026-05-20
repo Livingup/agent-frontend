@@ -17,12 +17,18 @@ export const Composer = memo(function Composer({
   sceneId,
   disabled,
   placeholder = "输入消息，或使用 / 触发指令",
+  isRunning = false,
+  isInterrupting = false,
+  onInterrupt,
   onReset,
   onSubmit,
 }: {
   sceneId: string
   disabled?: boolean
   placeholder?: string
+  isRunning?: boolean
+  isInterrupting?: boolean
+  onInterrupt?: () => void
   onReset: () => void
   onSubmit: (message: string, attachments?: UserMessageAttachment[]) => void
 }) {
@@ -230,6 +236,21 @@ export const Composer = memo(function Composer({
             />
           </div>
           <div className="flex items-center gap-2">
+            {isRunning && onInterrupt ? (
+              <button
+                type="button"
+                onClick={onInterrupt}
+                disabled={isInterrupting}
+                title="中断当前 Agent 运行"
+                className="group inline-flex items-center gap-2 rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs text-stone-700 transition hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <span className="relative inline-flex size-2 shrink-0">
+                  <span className="absolute inset-0 animate-ping rounded-full bg-emerald-400 opacity-75 group-hover:bg-red-400" />
+                  <span className="relative inline-flex size-2 rounded-full bg-emerald-500 group-hover:bg-red-500" />
+                </span>
+                {isInterrupting ? "中断中…" : "中断"}
+              </button>
+            ) : null}
             <button onClick={onReset} className="inline-flex items-center gap-2 rounded-lg border border-stone-300 px-3 py-2 text-xs text-stone-600 hover:bg-stone-100">
               <RotateCcw size={16} />
               重置
