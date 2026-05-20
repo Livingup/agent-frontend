@@ -9,6 +9,7 @@ import type {
   AskUserRequestedPayload,
   FrontendDebugElementSelectedPayload,
   LifecycleFrontendMessagePayload,
+  TerminalCreatedPayload,
   TerminalDeletedPayload,
   TerminalOutputDeltaPayload,
   TerminalSessionCompletedPayload,
@@ -622,6 +623,25 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
     }
   }
 
+  if (event.type === "terminal.created") {
+    const payload = event.payload as TerminalCreatedPayload
+    const terminalId = payload.terminal_id
+    if (state.terminalSessions.some((session) => (session.terminalId ?? session.id) === terminalId)) return baseState
+    const session: TerminalSession = {
+      id: terminalId,
+      terminalId,
+      commandVisible: false,
+      toolCallId: event.correlation_id ?? terminalId,
+      commandLine: "",
+      cwd: payload.cwd,
+      shell: payload.shell,
+      status: "completed",
+      output: [],
+      agentInstanceId: eventAgentInstanceId,
+    }
+    return { ...baseState, terminalSessions: compactTerminalSessions([session, ...state.terminalSessions], terminalLineLimitForTier(state.cacheTier)) }
+  }
+
   if (event.type === "terminal.session.started") {
     const payload = event.payload as TerminalSessionStartedPayload
     const session: TerminalSession = {
@@ -636,7 +656,8 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
       output: [],
       agentInstanceId: eventAgentInstanceId,
     }
-    return { ...baseState, terminalSessions: compactTerminalSessions([session, ...state.terminalSessions], terminalLineLimitForTier(state.cacheTier)) }
+    const terminalSessions = state.terminalSessions.filter((existingSession) => existingSession.id !== (payload.terminal_id ?? payload.terminal_session_id))
+    return { ...baseState, terminalSessions: compactTerminalSessions([session, ...terminalSessions], terminalLineLimitForTier(state.cacheTier)) }
   }
 
   if (event.type === "terminal.output.delta") {

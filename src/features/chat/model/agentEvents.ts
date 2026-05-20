@@ -35,6 +35,7 @@ export const KNOWN_AGENT_EVENT_TYPES = [
   "tool.call.progress",
   "tool.call.completed",
   "tool.call.failed",
+  "terminal.created",
   "terminal.session.started",
   "terminal.output.delta",
   "terminal.session.completed",
@@ -308,6 +309,14 @@ export type AskUserRequestedPayload = {
     decision: "pause"
     reason?: string | null
   }
+}
+
+export type TerminalCreatedPayload = {
+  terminal_id: string
+  cwd: string
+  shell: string
+  status: string
+  created_at?: string | null
 }
 
 export type TerminalSessionStartedPayload = {

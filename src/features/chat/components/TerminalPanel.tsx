@@ -37,6 +37,8 @@ const XTERM_THEME = {
 }
 
 const TERMINAL_RIGHT_GUTTER_PX = 6
+const TERMINAL_BOTTOM_GUTTER_PX = 36
+const TERMINAL_BACKGROUND = XTERM_THEME.background
 
 type XtermRuntime = {
   terminal: XtermTerminal
@@ -123,6 +125,11 @@ export function TerminalPanel({
       runtime.terminal.open(host)
     }
     runtime.terminal.element?.style.setProperty("padding-right", `${TERMINAL_RIGHT_GUTTER_PX}px`)
+    runtime.terminal.element?.style.setProperty("padding-bottom", `${TERMINAL_BOTTOM_GUTTER_PX}px`)
+    runtime.terminal.element?.style.setProperty("background", TERMINAL_BACKGROUND)
+    runtime.terminal.element?.querySelector<HTMLElement>(".xterm-scrollable-element")?.style.setProperty("background", TERMINAL_BACKGROUND)
+    runtime.terminal.element?.querySelector<HTMLElement>(".xterm-viewport")?.style.setProperty("background", TERMINAL_BACKGROUND)
+    runtime.terminal.element?.querySelector<HTMLElement>(".xterm-screen")?.style.setProperty("background", TERMINAL_BACKGROUND)
     const animationFrame = requestAnimationFrame(() => {
       if (runtimeByTerminalIdRef.current.get(activePane.terminalId) !== runtime) return
       fitAndScrollToBottom(runtime)
@@ -194,7 +201,7 @@ export function TerminalPanel({
   }, [])
 
   return (
-    <aside className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#0d0f10] text-slate-100">
+    <aside className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden text-slate-100" style={{ background: TERMINAL_BACKGROUND }}>
       {panes.length > 0 ? (
         <div className="flex shrink-0 items-center border-b border-white/10">
           <div className="terminal-scrollbar flex min-w-0 flex-1 overflow-x-auto px-2">
@@ -252,7 +259,9 @@ export function TerminalPanel({
       ) : null}
 
       {activePane ? (
-        <div ref={setActiveTerminalHost} className="min-h-0 flex-1 overflow-hidden bg-[#0d0f10] pb-4 pl-3 pt-3" />
+        <div className="min-h-0 flex-1 pl-3 pt-3" style={{ background: TERMINAL_BACKGROUND }}>
+          <div ref={setActiveTerminalHost} className="h-full min-h-0 overflow-hidden" style={{ background: TERMINAL_BACKGROUND }} />
+        </div>
       ) : (
         <div className="flex flex-1 items-center justify-center px-6 text-center text-sm leading-6 text-slate-500">
           Agent 执行命令后，会在这里以终端 UI 显示输出。
