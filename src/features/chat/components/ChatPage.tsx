@@ -703,25 +703,6 @@ export function ChatPage() {
         ? "error"
         : "empty"
 
-  /** 当前活动场景：重置它的在线运行作业、SSE、Agent 实例；Tab 本身保留。 */
-  const resetChat = () => {
-    if (!activeSceneId) return
-    // scene-local 资源全清，避免重置后旧 heartbeat / quick-retry / recovery-retry timer
-    // 通过 setInterval/setTimeout 节拍下来继续向已 reset 的 scene 写状态。
-    // 保留 sceneWorkspace 映射，用户随后 retry 仍可复用。
-    sceneCommunication.closeEventClient(activeSceneId)
-    sceneCommunication.stopHeartbeat(activeSceneId)
-    sceneCommunication.clearPendingEvents(activeSceneId)
-    chatBubblePersistence.clearScene(activeSceneId)
-    sceneCommunication.clearRecoveryRetry(activeSceneId)
-    sceneCommunication.clearHeartbeatQuickRetry(activeSceneId)
-    sceneCommunication.unmarkReattaching(activeSceneId)
-    sceneCommunication.clearCursor(activeSceneId)
-    updateCommunicationHealthState(activeSceneId, () => ({ ...IDLE_COMMUNICATION_HEALTH_STATE }))
-    setAgentInstance(activeSceneId, null)
-    useChatStore.getState().resetScene(activeSceneId)
-  }
-
   const retryActiveCommunication = () => {
     if (!activeSceneId) return
     const wsPath = sceneCommunication.getSceneWorkspace(activeSceneId) ?? currentWorkspacePath
@@ -1404,7 +1385,6 @@ export function ChatPage() {
                     instanceId: agentInstance.instance_id,
                   })
                 }
-                onReset={resetChat}
                 onSubmit={submitUserMessage}
               />
             </>

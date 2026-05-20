@@ -1,4 +1,4 @@
-import { AtSign, FileText, ImageIcon, Loader2, Paperclip, RotateCcw, Send, X, XCircle } from "lucide-react"
+import { AtSign, FileText, ImageIcon, Loader2, Paperclip, Send, X, XCircle } from "lucide-react"
 import { memo, useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react"
 
 import { createFileResources, fileResourceContentUrl, fileResourceToAttachment, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
@@ -20,7 +20,6 @@ export const Composer = memo(function Composer({
   isRunning = false,
   isInterrupting = false,
   onInterrupt,
-  onReset,
   onSubmit,
 }: {
   sceneId: string
@@ -29,7 +28,6 @@ export const Composer = memo(function Composer({
   isRunning?: boolean
   isInterrupting?: boolean
   onInterrupt?: () => void
-  onReset: () => void
   onSubmit: (message: string, attachments?: UserMessageAttachment[]) => void
 }) {
   const value = useChatStore((state) => state.scenes[sceneId]?.composerDraft ?? "")
@@ -251,10 +249,6 @@ export const Composer = memo(function Composer({
                 {isInterrupting ? "中断中…" : "中断"}
               </button>
             ) : null}
-            <button onClick={onReset} className="inline-flex items-center gap-2 rounded-lg border border-stone-300 px-3 py-2 text-xs text-stone-600 hover:bg-stone-100">
-              <RotateCcw size={16} />
-              重置
-            </button>
             <button
               onClick={submit}
               disabled={sendDisabled}
