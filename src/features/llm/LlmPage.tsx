@@ -843,12 +843,28 @@ function KeyValueEditor({ title, rows, onChange, compact }: { title: string; row
 
 function ApiKeyEditor({ title = "API Keys", rows, onChange, compact, required, error }: { title?: string; rows: ApiKeyRow[]; onChange: (rows: ApiKeyRow[]) => void; compact?: boolean; required?: boolean; error?: string }) {
   const hasError = Boolean(error)
+  const [draggingApiKeyUiId, setDraggingApiKeyUiId] = useState<string | null>(null)
+
+  function moveApiKey(sourceUiId: string, targetUiId: string) {
+    if (sourceUiId === targetUiId) return
+    const sourceIndex = rows.findIndex((row) => row.uiId === sourceUiId)
+    const targetIndex = rows.findIndex((row) => row.uiId === targetUiId)
+    if (sourceIndex < 0 || targetIndex < 0) return
+    const next = [...rows]
+    const [moved] = next.splice(sourceIndex, 1)
+    next.splice(targetIndex, 0, moved)
+    onChange(next)
+  }
+
   return (
     <section className={compact ? "" : "rounded-lg border border-white/10 bg-white/[0.02] p-4"}>
       <div className="mb-2 flex items-center justify-between gap-3">
-        <div className="text-sm font-medium text-slate-200">
-          {title}
-          {required && <span className="ml-1 text-red-300">*</span>}
+        <div>
+          <div className="text-sm font-medium text-slate-200">
+            {title}
+            {required && <span className="ml-1 text-red-300">*</span>}
+          </div>
+          <div className="mt-1 text-xs text-slate-500">按列表顺序轮换；拖动序号可调整优先级。</div>
         </div>
         <button type="button" onClick={() => onChange([...rows, { uiId: crypto.randomUUID(), key: "", name: null }])} className="rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10">
           新增
@@ -856,8 +872,33 @@ function ApiKeyEditor({ title = "API Keys", rows, onChange, compact, required, e
       </div>
       {hasError && <div className="mb-2 text-xs text-red-300">{error}</div>}
       <div className="space-y-2">
-        {rows.map((row) => (
-          <div key={row.uiId} className="grid grid-cols-1 gap-2 md:grid-cols-[minmax(0,0.8fr)_minmax(0,1.6fr)_auto]">
+        {rows.map((row, index) => (
+          <div
+            key={row.uiId}
+            draggable
+            onDragStart={(event: DragEvent<HTMLDivElement>) => {
+              event.dataTransfer.effectAllowed = "move"
+              event.dataTransfer.setData("text/plain", row.uiId)
+              setDraggingApiKeyUiId(row.uiId)
+            }}
+            onDragOver={(event: DragEvent<HTMLDivElement>) => {
+              event.preventDefault()
+              event.dataTransfer.dropEffect = "move"
+            }}
+            onDrop={(event: DragEvent<HTMLDivElement>) => {
+              event.preventDefault()
+              const sourceUiId = event.dataTransfer.getData("text/plain") || draggingApiKeyUiId
+              if (sourceUiId) moveApiKey(sourceUiId, row.uiId)
+              setDraggingApiKeyUiId(null)
+            }}
+            onDragEnd={() => setDraggingApiKeyUiId(null)}
+            className={`grid grid-cols-1 gap-2 rounded border border-transparent p-1 md:grid-cols-[2.5rem_minmax(0,0.8fr)_minmax(0,1.6fr)_auto] ${draggingApiKeyUiId === row.uiId ? "opacity-50" : ""}`}
+          >
+            <div className="flex items-center">
+              <div className="flex h-9 w-10 cursor-grab select-none items-center justify-center rounded border border-white/10 bg-white/[0.03] font-mono text-xs text-slate-400" title="拖动调整 Key 轮换顺序">
+                {index + 1}
+              </div>
+            </div>
             <input value={row.name ?? ""} onChange={(event) => onChange(rows.map((item) => (item.uiId === row.uiId ? { ...item, name: event.target.value || null } : item)))} placeholder="Name" className={inputClass(false)} />
             <input value={row.key} onChange={(event) => onChange(rows.map((item) => (item.uiId === row.uiId ? { ...item, key: event.target.value } : item)))} placeholder="${ENV_NAME} 或 sk-..." className={inputClass(true)} />
             <button type="button" onClick={() => onChange(rows.filter((item) => item.uiId !== row.uiId))} className="rounded px-2 text-xs text-red-400 hover:bg-red-500/10">
