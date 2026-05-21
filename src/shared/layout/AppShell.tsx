@@ -1,4 +1,5 @@
 import {
+  Archive,
   AppWindow,
   Bot,
   BookOpen,
@@ -94,6 +95,7 @@ const mainNavItems = [
       { to: "/llm/policies", label: "Policies", icon: FileText },
     ],
   },
+  { to: "/context-compression", label: "Compression", icon: Archive },
   { to: "/tools", label: "Tools", icon: Wrench },
 ]
 
