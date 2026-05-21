@@ -205,7 +205,7 @@ export type ExecutionProcessToolMetadata = {
 export type ExecutionProcessContextCompressionWorkerMetadata = {
   id: string
   name: string
-  status: "queued" | "running" | "completed" | "failed"
+  status: "queued" | "running" | "completed" | "failed" | "cancelled"
   role?: string | null
   output_section?: string | null
   input_mode?: string | null
@@ -213,9 +213,9 @@ export type ExecutionProcessContextCompressionWorkerMetadata = {
   max_rounds?: number | null
   provider_id?: string | null
   model_binding_id?: string | null
+  reason?: string | null
   waited_ms?: number
   duration_ms?: number
-  progress_label?: string
   error_message?: string | null
   communication_message_id: string
   communication_seq: number
@@ -310,17 +310,15 @@ export type ExecutionProcessIterationView = {
 export type ExecutionProcessContextCompressionWorkerView = {
   id: string
   name: string
-  status: "queued" | "running" | "completed" | "failed"
+  status: "queued" | "running" | "completed" | "failed" | "cancelled"
   role?: string | null
   outputSection?: string | null
   inputMode?: string | null
-  roundIndex?: number | null
-  maxRounds?: number | null
   providerId?: string | null
   modelBindingId?: string | null
+  reason?: string | null
   waitedMs?: number
   durationMs?: number
-  progressLabel?: string
   errorMessage?: string | null
 }
 
@@ -566,9 +564,11 @@ function normalizeExecutionProcessContextCompressionWorker(value: unknown): Exec
     ? "completed"
     : worker.status === "failed"
       ? "failed"
-      : worker.status === "running"
-        ? "running"
-        : "queued"
+      : worker.status === "cancelled"
+        ? "cancelled"
+        : worker.status === "running"
+          ? "running"
+          : "queued"
   return [{
     id,
     name: textValue(worker.name) ?? id,
@@ -580,9 +580,9 @@ function normalizeExecutionProcessContextCompressionWorker(value: unknown): Exec
     max_rounds: numberValue(worker.max_rounds) ?? null,
     provider_id: textValue(worker.provider_id),
     model_binding_id: textValue(worker.model_binding_id),
+    reason: textValue(worker.reason),
     waited_ms: numberValue(worker.waited_ms),
     duration_ms: numberValue(worker.duration_ms),
-    progress_label: textValue(worker.progress_label) ?? undefined,
     error_message: textValue(worker.error_message),
     communication_message_id: communicationMessageId,
     communication_seq: communicationSeq,
@@ -986,6 +986,7 @@ function reduceExecutionProcessContextCompressionEvent(
   let verificationStatus = current?.verification_status
   let rebindCompleted = current?.rebind_completed
   let completedAt = current?.completed_at
+  const currentIsTerminal = current?.status !== undefined && current.status !== "running"
   const workerPatch = contextCompressionWorkerPatch(event, payload)
 
   if (event.type === "context_compression.range_planned") stage = "range_planned"
@@ -1029,6 +1030,11 @@ function reduceExecutionProcessContextCompressionEvent(
     status = "skipped"
     stage = "skipped"
     completedAt = event.created_at
+  }
+  if (currentIsTerminal && !isContextCompressionTerminalEvent(event.type)) {
+    status = current.status
+    stage = current.stage
+    completedAt = current.completed_at
   }
 
   const compressedRange = recordValue(payload.compressed_range)
@@ -1084,9 +1090,11 @@ function contextCompressionWorkerPatch(
     ? "completed"
     : event.type === "context_compression.worker.failed"
       ? "failed"
-      : event.type === "context_compression.worker.started" || event.type === "context_compression.worker.progress"
-        ? "running"
-        : "queued"
+      : event.type === "context_compression.worker.cancelled"
+        ? "cancelled"
+        : event.type === "context_compression.worker.started" || event.type === "context_compression.worker.progress"
+          ? "running"
+          : "queued"
   return {
     id,
     name: worker.name ?? worker.output_section ?? id,
@@ -1098,25 +1106,20 @@ function contextCompressionWorkerPatch(
     max_rounds: worker.max_rounds ?? null,
     provider_id: worker.provider_id ?? null,
     model_binding_id: worker.model_binding_id ?? null,
+    reason: textValue(worker.reason),
     waited_ms: worker.concurrency?.waited_ms ?? undefined,
     duration_ms: worker.duration_ms ?? undefined,
-    progress_label: contextCompressionWorkerProgressLabel(worker.progress),
     error_message: worker.error_message ?? null,
     communication_message_id: event.message_id,
     communication_seq: event.seq,
   }
 }
 
-function contextCompressionWorkerProgressLabel(progress: unknown): string | undefined {
-  const record = recordValue(progress)
-  if (!record) return undefined
-  const appended = numberValue(record.section_items_appended)
-  const total = numberValue(record.total_section_items)
-  if (appended !== undefined && total !== undefined) return `${appended}/${total} 项`
-  if (appended !== undefined) return `已追加 ${appended} 项`
-  const chunks = numberValue(record.final_markdown_chunks_appended)
-  if (chunks !== undefined) return `已生成 ${chunks} 段`
-  return undefined
+function isContextCompressionTerminalEvent(eventType: string): boolean {
+  return eventType === "context_compression.completed" ||
+    eventType === "context_compression.failed" ||
+    eventType === "context_compression.cancelled" ||
+    eventType === "context_compression.skipped"
 }
 
 function argumentsPreviewFromPayload(payload: LlmToolCallArgumentsPayload): Record<string, unknown> | null {
@@ -1324,6 +1327,7 @@ function upsertContextCompressionWorker(
     return {
       ...worker,
       ...patch,
+      status: mergeContextCompressionWorkerStatus(worker.status, patch.status),
       name: patch.name ?? worker.name,
       role: patch.role ?? worker.role,
       output_section: patch.output_section ?? worker.output_section,
@@ -1332,9 +1336,9 @@ function upsertContextCompressionWorker(
       max_rounds: patch.max_rounds ?? worker.max_rounds,
       provider_id: patch.provider_id ?? worker.provider_id,
       model_binding_id: patch.model_binding_id ?? worker.model_binding_id,
+      reason: patch.reason === undefined ? worker.reason : patch.reason,
       waited_ms: patch.waited_ms ?? worker.waited_ms,
       duration_ms: patch.duration_ms ?? worker.duration_ms,
-      progress_label: patch.progress_label ?? worker.progress_label,
       error_message: patch.error_message ?? worker.error_message,
       communication_message_id: patch.communication_message_id,
       communication_seq: patch.communication_seq,
@@ -1342,6 +1346,16 @@ function upsertContextCompressionWorker(
   })
   if (!updated) next.push(patch)
   return next
+}
+
+function mergeContextCompressionWorkerStatus(
+  current: ExecutionProcessContextCompressionWorkerMetadata["status"],
+  patch: ExecutionProcessContextCompressionWorkerMetadata["status"],
+): ExecutionProcessContextCompressionWorkerMetadata["status"] {
+  if (current === "failed") return "failed"
+  if (current === "cancelled") return "cancelled"
+  if (current === "completed" && (patch === "queued" || patch === "running")) return "completed"
+  return patch
 }
 
 // ── metadata 派生属性 ─────────────────────────────────────────────────
@@ -1460,9 +1474,11 @@ function parseExecutionProcessContextCompressionWorker(value: unknown): Executio
     ? "completed"
     : worker.status === "failed"
       ? "failed"
-      : worker.status === "running"
-        ? "running"
-        : "queued"
+      : worker.status === "cancelled"
+        ? "cancelled"
+        : worker.status === "running"
+          ? "running"
+          : "queued"
   return [{
     id,
     name: textValue(worker.name) ?? id,
@@ -1470,13 +1486,11 @@ function parseExecutionProcessContextCompressionWorker(value: unknown): Executio
     role: textValue(worker.role),
     outputSection: textValue(worker.output_section),
     inputMode: textValue(worker.input_mode),
-    roundIndex: numberValue(worker.round_index) ?? null,
-    maxRounds: numberValue(worker.max_rounds) ?? null,
     providerId: textValue(worker.provider_id),
     modelBindingId: textValue(worker.model_binding_id),
+    reason: textValue(worker.reason),
     waitedMs: numberValue(worker.waited_ms),
     durationMs: numberValue(worker.duration_ms),
-    progressLabel: textValue(worker.progress_label) ?? undefined,
     errorMessage: textValue(worker.error_message),
   }]
 }

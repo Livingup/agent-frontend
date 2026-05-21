@@ -39,6 +39,7 @@ export const KNOWN_AGENT_EVENT_TYPES = [
   "context_compression.worker.progress",
   "context_compression.worker.completed",
   "context_compression.worker.failed",
+  "context_compression.worker.cancelled",
   "context_compression.section.started",
   "context_compression.section.completed",
   "context_compression.assembly.started",
@@ -249,6 +250,7 @@ export type ContextCompressionWorkerPayload = {
     total_section_items?: number | null
     final_markdown_chunks_appended?: number | null
   } | null
+  reason?: string | null
   error_type?: string | null
   error_message?: string | null
   duration_ms?: number | null

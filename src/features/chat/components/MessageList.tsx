@@ -384,6 +384,7 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
   )
   const [loadError, setLoadError] = useState<string | null>(compression.finalMarkdownError ?? null)
   const targetConversationId = compression.targetConversationId ?? null
+  const workerSummary = contextCompressionWorkerSummary(compression.workers)
   const hasMarkdownReference = !!targetConversationId && (
     !!compression.summaryMessageId ||
     (compression.summaryMessageIndex !== null && compression.summaryMessageIndex !== undefined) ||
@@ -449,6 +450,7 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
             {compression.sourceMessageCount !== null && compression.sourceMessageCount !== undefined ? <span>源消息 {compression.sourceMessageCount} 条</span> : null}
             {compression.compressedRangeStart !== null && compression.compressedRangeStart !== undefined && compression.compressedRangeEnd !== null && compression.compressedRangeEnd !== undefined ? <span>压缩范围 {compression.compressedRangeStart}-{compression.compressedRangeEnd}</span> : null}
             {compression.retainedTailMessageCount !== null && compression.retainedTailMessageCount !== undefined ? <span>保留尾部 {compression.retainedTailMessageCount} 条</span> : null}
+            {workerSummary ? <span>{workerSummary}</span> : null}
             {compression.durationMs !== undefined ? <span>{formatDuration(compression.durationMs)}</span> : null}
           </div>
         </div>
@@ -509,7 +511,7 @@ function ContextCompressionWorkerRow({ worker }: { worker: ExecutionProcessConte
       <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-stone-500">
         {worker.outputSection ? <span>{worker.outputSection}</span> : null}
         {worker.inputMode ? <span>{worker.inputMode}</span> : null}
-        {worker.progressLabel ? <span>{worker.progressLabel}</span> : null}
+        {worker.reason ? <span>{contextCompressionWorkerReasonText(worker.reason)}</span> : null}
         {worker.waitedMs !== undefined && worker.waitedMs > 0 ? <span>等待 {formatDuration(worker.waitedMs)}</span> : null}
         {worker.durationMs !== undefined ? <span>{formatDuration(worker.durationMs)}</span> : null}
       </div>
@@ -544,6 +546,7 @@ function contextCompressionWorkerStatusIcon(status: ExecutionProcessContextCompr
   if (status === "running") return <Loader2 size={12} className="shrink-0 animate-spin text-indigo-600" />
   if (status === "completed") return <Check size={12} className="shrink-0 text-emerald-600" />
   if (status === "failed") return <XCircle size={12} className="shrink-0 text-red-600" />
+  if (status === "cancelled") return <X size={12} className="shrink-0 text-stone-500" />
   return <Circle size={8} className="shrink-0 text-stone-400" />
 }
 
@@ -551,7 +554,29 @@ function contextCompressionWorkerStatusText(status: ExecutionProcessContextCompr
   if (status === "running") return "运行中"
   if (status === "completed") return "完成"
   if (status === "failed") return "失败"
+  if (status === "cancelled") return "已取消"
   return "排队"
+}
+
+function contextCompressionWorkerSummary(workers: ExecutionProcessContextCompressionView["workers"]) {
+  if (workers.length === 0) return null
+  const running = workers.filter((worker) => worker.status === "running").length
+  const completed = workers.filter((worker) => worker.status === "completed").length
+  const failed = workers.filter((worker) => worker.status === "failed").length
+  const cancelled = workers.filter((worker) => worker.status === "cancelled").length
+  const parts = [`Worker ${completed}/${workers.length} 完成`]
+  if (running > 0) parts.push(`${running} 运行中`)
+  if (failed > 0) parts.push(`${failed} 失败`)
+  if (cancelled > 0) parts.push(`${cancelled} 已取消`)
+  return parts.join(" · ")
+}
+
+function contextCompressionWorkerReasonText(reason: string) {
+  if (reason === "sibling_worker_failed") return "因其他 Worker 失败而取消"
+  if (reason === "context_compression_cancelled") return "压缩任务已取消"
+  if (reason === "interrupted") return "用户中断"
+  if (reason === "waiting_for_concurrent_start") return "等待并发启动"
+  return reason
 }
 
 function LlmRequestIdChip({ requestId }: { requestId: string }) {
