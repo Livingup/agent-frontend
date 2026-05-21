@@ -277,7 +277,7 @@ function ensureXtermRuntime(terminalId: string, runtimeByTerminalId: Map<string,
 
   const terminal = new XtermTerminal({
     allowProposedApi: false,
-    convertEol: true,
+    convertEol: false,
     cursorBlink: false,
     disableStdin: true,
     fontFamily: "JetBrains Mono, Cascadia Code, Consolas, ui-monospace, SFMono-Regular, Menlo, Monaco, monospace",

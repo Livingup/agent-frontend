@@ -60,7 +60,7 @@ export function buildTerminalPlaybackChunks(pane: TerminalPane): TerminalPlaybac
 
   for (const session of pane.sessions) {
     for (const outputChunk of session.output) {
-      const text = normalizeTerminalNewlines(outputChunk.chunk)
+      const text = outputChunk.chunk
       if (!text) continue
       chunks.push({
         id: `${session.id}:output:${outputChunk.chunk_index}`,
@@ -86,8 +86,4 @@ export function terminalPaneStatusLabel(pane: TerminalPane): string {
 
 function terminalSessionKey(session: TerminalSession): string {
   return session.terminalId ?? session.id
-}
-
-function normalizeTerminalNewlines(text: string): string {
-  return text.replace(/\r?\n/g, "\r\n")
 }
