@@ -109,6 +109,7 @@ export type ChatStore = {
   appendUserMessage: (sceneId: string, text: string, clientMessageId: string, interactionSelection?: InteractionSelection, attachments?: UserMessageAttachment[]) => void
   enqueueUserMessage: (sceneId: string, message: QueuedUserMessage, interactionSelection?: InteractionSelection) => void
   markQueuedUserMessageFailed: (sceneId: string, clientMessageId: string, errorMessage: string) => void
+  removeQueuedUserMessage: (sceneId: string, pendingMessageId: string) => void
   appendAssistantMessage: (sceneId: string, text: string) => void
   appendEvent: (sceneId: string, event: AgentEvent) => void
   appendEvents: (sceneId: string, events: AgentEvent[]) => void
@@ -326,6 +327,23 @@ export const useChatStore = create<ChatStore>((set) => ({
             ? { ...message, status: "failed", errorMessage }
             : message,
         ),
+      })),
+    ),
+  removeQueuedUserMessage: (sceneId, pendingMessageId) =>
+    set((state) =>
+      patchSlice(state, sceneId, (slice) => ({
+        ...slice,
+        queuedUserMessages: slice.queuedUserMessages.filter((message) => message.pendingMessageId !== pendingMessageId),
+        agentInstance: slice.agentInstance
+          ? (() => {
+              const pendingMessages = slice.agentInstance.pending_user_messages.filter((message) => message.message_id !== pendingMessageId)
+              return {
+                ...slice.agentInstance,
+                pending_user_message_count: pendingMessages.length,
+                pending_user_messages: pendingMessages,
+              }
+            })()
+          : slice.agentInstance,
       })),
     ),
   appendAssistantMessage: (sceneId, text) =>

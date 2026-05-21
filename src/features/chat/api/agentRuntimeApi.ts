@@ -153,6 +153,12 @@ export type AgentMessageSubmissionResponse = {
   root_agent_instance?: AgentRuntimeInstance | null
 }
 
+export type RemovePendingUserMessageResponse = {
+  status: string
+  agent_instance: AgentRuntimeInstance
+  removed_message: PendingAgentUserMessage
+}
+
 export type SwitchAgentInstanceLlmPolicyRequest = {
   llm_policy_group_id: string
 }
@@ -323,6 +329,12 @@ export function sendAgentInstanceMessage(instanceId: string, body: SendAgentInst
   return requestJson<AgentMessageSubmissionResponse>(`/api/agent-runtime/instances/${encodeURIComponent(instanceId)}/messages`, {
     method: "POST",
     body,
+  })
+}
+
+export function removeAgentInstancePendingUserMessage(instanceId: string, pendingMessageId: string) {
+  return requestJson<RemovePendingUserMessageResponse>(`/api/agent-runtime/instances/${encodeURIComponent(instanceId)}/pending-user-messages/${encodeURIComponent(pendingMessageId)}`, {
+    method: "DELETE",
   })
 }
 

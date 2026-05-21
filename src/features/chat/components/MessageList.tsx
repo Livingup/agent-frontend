@@ -44,10 +44,12 @@ type MessageListScrollState = {
 export const MessageList = memo(function MessageList({
   sceneId,
   onSubmitUserMessage,
+  onRecallQueuedUserMessage,
   submitDisabled,
 }: {
   sceneId: string
   onSubmitUserMessage: (text: string, interactionSelection?: InteractionSelection) => void
+  onRecallQueuedUserMessage: (message: QueuedUserMessage) => void
   submitDisabled: boolean
 }) {
   const { messages, queuedUserMessages, pendingInteraction } = useChatStore(useShallow((state) => {
@@ -242,15 +244,15 @@ export const MessageList = memo(function MessageList({
           <ArrowDown size={18} />
         </button>
       ) : null}
-      <QueuedUserMessagePanel messages={queuedUserMessages} />
+      <QueuedUserMessagePanel messages={queuedUserMessages} onRecall={onRecallQueuedUserMessage} />
     </div>
   )
 })
 
-function QueuedUserMessagePanel({ messages }: { messages: QueuedUserMessage[] }) {
+function QueuedUserMessagePanel({ messages, onRecall }: { messages: QueuedUserMessage[]; onRecall: (message: QueuedUserMessage) => void }) {
   if (messages.length === 0) return null
   return (
-    <aside className="pointer-events-none absolute bottom-4 right-4 z-20 w-80 max-w-[calc(100%-2rem)] rounded-2xl border border-amber-200 bg-amber-50/95 p-3 shadow-xl backdrop-blur">
+    <aside className="absolute bottom-4 right-4 z-20 w-80 max-w-[calc(100%-2rem)] rounded-2xl border border-amber-200 bg-amber-50/95 p-3 shadow-xl backdrop-blur">
       <div className="mb-2 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-sm font-semibold text-amber-900">
           <Clock3 size={15} className="text-amber-700" />
@@ -275,6 +277,17 @@ function QueuedUserMessagePanel({ messages }: { messages: QueuedUserMessage[] })
               <AttachmentGrid attachments={message.attachments} compact />
             ) : null}
             {message.errorMessage ? <div className="mt-1 line-clamp-2 text-xs text-red-700">{message.errorMessage}</div> : null}
+            {message.status === "queued" ? (
+              <button
+                type="button"
+                onClick={() => onRecall(message)}
+                className="mt-2 inline-flex items-center rounded-full border border-amber-200 px-2 py-0.5 text-xs font-medium text-amber-800 transition hover:border-amber-300 hover:bg-amber-50 hover:text-amber-950 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                title="从等待发送队列撤回这条消息"
+                aria-label="从等待发送队列撤回这条消息"
+              >
+                撤回
+              </button>
+            ) : null}
           </div>
         ))}
         {messages.length > 3 ? (

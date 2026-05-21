@@ -13,6 +13,7 @@ import {
   listSceneTerminals,
   patchSceneChatBubble,
   readSceneTerminalOutput,
+  removeAgentInstancePendingUserMessage,
   sendAgentInstanceMessage,
   switchAgentInstanceLlmPolicy,
   type ChatBubbleMessageDto,
@@ -297,6 +298,7 @@ export function ChatPage() {
   const appendUserMessage = useChatStore((state) => state.appendUserMessage)
   const enqueueUserMessage = useChatStore((state) => state.enqueueUserMessage)
   const markQueuedUserMessageFailed = useChatStore((state) => state.markQueuedUserMessageFailed)
+  const removeQueuedUserMessage = useChatStore((state) => state.removeQueuedUserMessage)
   const appendAssistantMessage = useChatStore((state) => state.appendAssistantMessage)
   const appendEvents = useChatStore((state) => state.appendEvents)
   const hydrateSceneFromBubbles = useChatStore((state) => state.hydrateSceneFromBubbles)
@@ -672,6 +674,20 @@ export function ChatPage() {
     },
   })
 
+  const recallQueuedMessageMutation = useMutation({
+    mutationFn: (args: { sceneId: string; instanceId: string; pendingMessageId: string }) =>
+      removeAgentInstancePendingUserMessage(args.instanceId, args.pendingMessageId),
+    onSuccess: (data, variables) => {
+      setAgentInstance(variables.sceneId, data.agent_instance, { syncRunStatus: false })
+      removeQueuedUserMessage(variables.sceneId, variables.pendingMessageId)
+    },
+    onError: (error, variables) => {
+      appendAssistantMessage(
+        variables.sceneId,
+        error instanceof Error ? error.message : "Recall queued message failed.",
+      )
+    },
+  })
   const switchPolicyMutation = useMutation({
     mutationFn: (args: { sceneId: string; instanceId: string; llmPolicyGroupId: string }) =>
       switchAgentInstanceLlmPolicy(args.instanceId, { llm_policy_group_id: args.llmPolicyGroupId }),
@@ -824,6 +840,16 @@ export function ChatPage() {
     closeSceneInChatStore(sceneId)
   }
 
+  const recallQueuedUserMessage = (message: QueuedUserMessage) => {
+    if (!activeSceneId) return
+    const instanceId = message.agentInstanceId ?? agentInstance?.instance_id
+    if (!instanceId) return
+    recallQueuedMessageMutation.mutate({
+      sceneId: activeSceneId,
+      instanceId,
+      pendingMessageId: message.pendingMessageId,
+    })
+  }
   const submitUserMessage = (message: string, attachmentsOrSelection?: UserMessageAttachment[] | InteractionSelection, maybeSelection?: InteractionSelection) => {
     const trimmed = message.trim()
     const attachments = Array.isArray(attachmentsOrSelection) ? attachmentsOrSelection : []
@@ -1371,6 +1397,7 @@ export function ChatPage() {
               <MessageList
                 sceneId={activeSceneId}
                 onSubmitUserMessage={submitUserMessage}
+                onRecallQueuedUserMessage={recallQueuedUserMessage}
                 submitDisabled={sendMessageMutation.isPending}
               />
               <Composer
