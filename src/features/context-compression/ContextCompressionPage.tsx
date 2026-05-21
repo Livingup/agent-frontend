@@ -20,6 +20,7 @@ import {
   type LlmExecutionPolicy,
   listLlmExecutionPolicies,
 } from "@/features/settings/settingsApi"
+import { DarkSelect, type DarkSelectOption } from "@/shared/components/DarkSelect"
 
 const WORKER_GROUP_ORDER: ContextCompressionWorkerGroup[] = [
   "section",
@@ -326,56 +327,59 @@ function PolicyBindingBar({
 
   const policyMissing = settings.llm_policy_group_status === "missing"
 
+  const options = useMemo<DarkSelectOption[]>(() => {
+    const policyOptions: DarkSelectOption[] = policies.map((policy) => {
+      const baseLabel = policy.name && policy.name !== policy.policy_group_id
+        ? `${policy.name} (${policy.policy_group_id})`
+        : policy.policy_group_id
+      return {
+        value: policy.policy_group_id,
+        label: policy.enabled ? baseLabel : `${baseLabel}（已禁用）`,
+      }
+    })
+    if (policyMissing && initial && !policies.some((p) => p.policy_group_id === initial)) {
+      policyOptions.push({ value: initial, label: `${initial}（已绑定但不在列表中）` })
+    }
+    return [{ value: "", label: "未选择（保存后压缩将无法运行）" }, ...policyOptions]
+  }, [policies, policyMissing, initial])
+
   return (
     <div className="flex flex-wrap items-center gap-3 border-b border-white/10 bg-[#101112] px-6 py-3">
-      <h1 className="text-base font-semibold text-slate-100">上下文压缩</h1>
-      <div className="ml-auto flex flex-wrap items-center gap-2">
-        <label className="text-xs text-slate-400">LLM 执行策略组</label>
-        {policiesLoading ? (
-          <div className="inline-flex h-8 items-center gap-2 rounded-md border border-white/10 bg-white/[0.04] px-3 text-xs text-slate-400">
-            <Loader2 size={12} className="animate-spin" />
-            加载中
-          </div>
-        ) : policiesError ? (
-          <span className="text-xs text-red-400">策略列表加载失败</span>
-        ) : (
-          <select
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            disabled={saving}
-            className="h-8 min-w-[16rem] rounded-md border border-white/10 bg-white/[0.04] px-2 text-xs text-slate-100 outline-none focus:border-white/25"
-          >
-            <option value="">未选择（保存后压缩将无法运行）</option>
-            {policies.map((policy) => (
-              <option key={policy.policy_group_id} value={policy.policy_group_id}>
-                {policy.name ? `${policy.name} (${policy.policy_group_id})` : policy.policy_group_id}
-                {policy.enabled ? "" : "（已禁用）"}
-              </option>
-            ))}
-            {policyMissing && initial && !policies.some((p) => p.policy_group_id === initial) ? (
-              <option value={initial}>{`${initial}（已绑定但不在列表中）`}</option>
-            ) : null}
-          </select>
-        )}
-        <button
-          type="button"
-          onClick={() => onSave(draft ? draft : null)}
-          disabled={!dirty || saving}
-          className="inline-flex h-8 items-center gap-1 rounded-md bg-blue-600 px-3 text-xs font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
-          保存
-        </button>
-        <PolicyStatusHint
-          status={settings.llm_policy_group_status}
-          message={settings.llm_policy_group_status_message}
+      <label className="text-xs text-slate-400">LLM 执行策略组</label>
+      {policiesLoading ? (
+        <div className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-3 text-sm text-slate-400">
+          <Loader2 size={12} className="animate-spin" />
+          加载中
+        </div>
+      ) : policiesError ? (
+        <span className="text-xs text-red-400">策略列表加载失败</span>
+      ) : (
+        <DarkSelect
+          value={draft}
+          options={options}
+          onChange={(next) => setDraft(next)}
+          disabled={saving}
+          containerClassName="min-w-[18rem]"
         />
-        {saveError ? (
-          <span className="text-xs text-red-400">
-            {saveError instanceof Error ? saveError.message : "保存失败"}
-          </span>
-        ) : null}
-      </div>
+      )}
+      <button
+        type="button"
+        onClick={() => onSave(draft ? draft : null)}
+        disabled={!dirty || saving}
+        className="inline-flex h-9 items-center gap-1 rounded-lg bg-blue-600 px-3 text-xs font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
+      >
+        {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
+        保存
+      </button>
+      <PolicyStatusHint
+        status={settings.llm_policy_group_status}
+        message={settings.llm_policy_group_status_message}
+      />
+      {saveError ? (
+        <span className="text-xs text-red-400">
+          {saveError instanceof Error ? saveError.message : "保存失败"}
+        </span>
+      ) : null}
     </div>
   )
 }
