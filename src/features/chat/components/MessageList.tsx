@@ -12,8 +12,9 @@ import type { ChatMessage, InteractionSelection, PendingInteraction, QueuedUserM
 import { useChatStore } from "@/features/chat/model/chatStore"
 import {
   type ExecutionProcessContextCompressionView,
+  isContextCompressionMessage,
   isExecutionProcessMessage,
-  parseExecutionProcessContextCompressions,
+  parseContextCompressionBubble,
   parseExecutionProcessIterations,
 } from "@/features/chat/runtime/executionProcess"
 
@@ -309,6 +310,9 @@ function MessageItemView({
   onSubmitUserMessage: (text: string, interactionSelection?: InteractionSelection) => void
   submitDisabled: boolean
 }) {
+  if (isContextCompressionMessage(message)) {
+    return <ContextCompressionBubble message={message} />
+  }
   if (isExecutionProcessMessage(message)) {
     return <ExecutionProcessBubble message={message} />
   }
@@ -327,7 +331,6 @@ function MessageItemView({
 
 function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
   const iterations = parseExecutionProcessIterations(message.content.metadata ?? {})
-  const contextCompressions = parseExecutionProcessContextCompressions(message.content.metadata ?? {})
   return (
     <div className="flex justify-start px-6 py-3">
       <div className="flex w-full min-w-0 flex-col items-stretch">
@@ -377,13 +380,38 @@ function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
                 ) : null}
               </section>
             )) : null}
-            {contextCompressions.map((compression) => (
-              <ContextCompressionStageBubble key={compression.id} compression={compression} />
-            ))}
-            {iterations.length === 0 && contextCompressions.length === 0 ? (
+            {iterations.length === 0 ? (
               <div className="text-sm text-stone-600">{message.content.text}</div>
             ) : null}
           </div>
+        </article>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * 上下文压缩独立气泡。
+ *
+ * 该气泡 bubble_kind=context_compression，与用户消息、Agent 普通对话消息一样是聊天流中的独立隔断点：
+ * 不与前后的 execution_process 气泡合并。压缩成功后产生的新 LLM/tool 事件会路由到下一个 execution_process
+ * 气泡中，在压缩气泡的下方出现；不会出现在压缩气泡上方。
+ */
+function ContextCompressionBubble({ message }: { message: ChatMessage }) {
+  const compression = parseContextCompressionBubble(message.content.metadata ?? {})
+  return (
+    <div className="flex justify-start px-6 py-3">
+      <div className="flex w-full min-w-0 flex-col items-stretch">
+        <div className="mb-1.5 flex items-center gap-2 text-xs text-stone-500">
+          <span className="font-medium text-stone-800">Agent</span>
+          <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
+        </div>
+        <article className="min-w-0 rounded-2xl border border-stone-300/80 bg-white/70 p-4 text-stone-950 shadow-sm">
+          {compression ? (
+            <ContextCompressionStageBubble compression={compression} />
+          ) : (
+            <div className="text-sm text-stone-600">{message.content.text}</div>
+          )}
         </article>
       </div>
     </div>

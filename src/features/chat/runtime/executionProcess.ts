@@ -267,7 +267,21 @@ export type ExecutionProcessMetadata = Record<string, unknown> & {
   bubble_kind: "execution_process"
   process_status: "streaming" | "completed" | "failed"
   iterations: ExecutionProcessIterationMetadata[]
-  context_compressions: ExecutionProcessContextCompressionMetadata[]
+}
+
+/**
+ * 上下文压缩气泡 metadata。
+ *
+ * 上下文压缩气泡是一个独立 bubble_kind，在聊天流中起天然分隔符作用，
+ * 与用户消息、Agent 普通对话消息地位相同。每个 compression job 唯一对应一个独立气泡，
+ * 由 job_id 标识；同 job 的所有 `context_compression.*` 事件聚合到同一气泡，
+ * 不与前后的 execution_process 气泡合并，从而保证压缩成功后的新 LLM/tool 事件
+ * 在视觉上必然出现在压缩气泡的下方。
+ */
+export type ContextCompressionBubbleMetadata = Record<string, unknown> & {
+  bubble_kind: "context_compression"
+  process_status: "streaming" | "completed" | "failed"
+  compression: ExecutionProcessContextCompressionMetadata
 }
 
 // ── 渲染视图类型（camelCase，metadata 的渲染投影） ────────────────────
@@ -355,7 +369,8 @@ export type ExecutionProcessContextCompressionView = {
 
 // ── 事件归属判断 ──────────────────────────────────────────────────────
 
-/** 判断 AgentEvent 是否属于「执行过程」类（LLM/工具调用），属于则进入 metadata reducer。 */
+/** 判断 AgentEvent 是否属于「执行过程」类（LLM/工具调用），属于则进入 execution_process metadata reducer。
+ *  注意：context_compression.* 事件不属于执行过程聚合范畴，由独立的 context compression bubble 处理。 */
 export function isExecutionProcessEvent(event: AgentEvent): boolean {
   return event.type === "llm.request.started" ||
     event.type === "llm.request.cancelled" ||
@@ -376,13 +391,28 @@ export function isExecutionProcessEvent(event: AgentEvent): boolean {
     event.type === "tool.call.progress" ||
     event.type === "tool.call.completed" ||
     event.type === "tool.call.cancelled" ||
-    event.type === "tool.call.failed" ||
-    event.type.startsWith("context_compression.")
+    event.type === "tool.call.failed"
 }
 
 /** 判断 ChatMessage 的 metadata.bubble_kind 是否为执行过程聚合气泡。 */
 export function isExecutionProcessMessage(message: ChatMessage): boolean {
   return message.content.metadata?.bubble_kind === "execution_process"
+}
+
+/** 判断 AgentEvent 是否属于「上下文压缩」类，进入独立的 context compression bubble reducer。 */
+export function isContextCompressionEvent(event: AgentEvent): boolean {
+  return event.type.startsWith("context_compression.")
+}
+
+/** 判断 ChatMessage 的 metadata.bubble_kind 是否为独立的上下文压缩气泡。 */
+export function isContextCompressionMessage(message: ChatMessage): boolean {
+  return message.content.metadata?.bubble_kind === "context_compression"
+}
+
+/** 从 `context_compression.*` 事件 payload 中解析出 job_id；不存在时回退到 correlation_id / message_id。 */
+export function contextCompressionEventJobId(event: AgentEvent): string {
+  const payload = event.payload as ContextCompressionPayload
+  return payload.job_id ?? event.correlation_id ?? event.message_id
 }
 
 // ── metadata 规范化（旧 metadata → 规范 metadata） ─────────────────────
@@ -408,18 +438,41 @@ export function normalizeExecutionProcessMetadata(metadata: unknown): ExecutionP
       tools,
     }]
   })
-  const rawContextCompressions = Array.isArray(source.context_compressions) ? source.context_compressions : []
-  const contextCompressions = rawContextCompressions.flatMap((item) => normalizeExecutionProcessContextCompression(item))
+  // 上下文压缩已迁移到独立的 context_compression bubble。这里有意丢弃旧 execution_process metadata
+  // 中可能残留的 context_compressions 字段，避免在新模型中继续渲染。历史持久化数据中遗留的压缩条目
+  // 会失去在 execution_process 气泡中的渲染入口；这是模型迁移的一次性视觉损失，可接受。
+  const { context_compressions: _legacyContextCompressions, ...rest } = source
+  return {
+    ...rest,
+    bubble_kind: "execution_process",
+    process_status: rest.process_status === "failed"
+      ? "failed"
+      : rest.process_status === "completed"
+        ? "completed"
+        : "streaming",
+    iterations,
+  }
+}
+
+/**
+ * 把任意来源的 metadata 规范为 ContextCompressionBubbleMetadata。
+ * 持久化恢复场景下 metadata 中应已存在 `compression` 字段；若不存在则返回 null，
+ * 调用方应使用 buildInitialContextCompressionBubbleMetadata 基于事件构造新 metadata。
+ */
+export function normalizeContextCompressionBubbleMetadata(metadata: unknown): ContextCompressionBubbleMetadata | null {
+  const source = recordValue(metadata)
+  if (!source) return null
+  const compressions = normalizeExecutionProcessContextCompression(source.compression)
+  if (compressions.length === 0) return null
   return {
     ...source,
-    bubble_kind: "execution_process",
+    bubble_kind: "context_compression",
     process_status: source.process_status === "failed"
       ? "failed"
       : source.process_status === "completed"
         ? "completed"
         : "streaming",
-    iterations,
-    context_compressions: contextCompressions,
+    compression: compressions[0],
   }
 }
 
@@ -966,27 +1019,53 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       communication_seq: event.seq,
     })
   }
-  if (event.type.startsWith("context_compression.")) {
-    return reduceExecutionProcessContextCompressionEvent(metadata, event)
-  }
   return metadata
 }
 
-function reduceExecutionProcessContextCompressionEvent(
-  metadata: ExecutionProcessMetadata,
+/**
+ * 基于首个 `context_compression.*` 事件构造初始 ContextCompressionBubbleMetadata。
+ * 调用时机：ChatPage 在未找到同 jobId 的现有压缩气泡时，用本函数生成初始 metadata，
+ * 再交给 reduceContextCompressionBubbleMetadata 进一步合并该事件的 patch。
+ */
+export function buildInitialContextCompressionBubbleMetadata(event: AgentEvent): ContextCompressionBubbleMetadata {
+  const jobId = contextCompressionEventJobId(event)
+  return {
+    bubble_kind: "context_compression",
+    process_status: "streaming",
+    compression: {
+      id: `context-compression-${jobId}`,
+      job_id: jobId,
+      status: "running",
+      stage: "started",
+      label: contextCompressionLabel("running"),
+      started_at: event.created_at,
+      workers: [],
+      final_markdown_status: "idle",
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    },
+  }
+}
+
+/**
+ * 给定当前 ContextCompressionBubbleMetadata 与一个 `context_compression.*` AgentEvent，返回新 metadata。
+ * 入参 metadata.compression 必须与 event 属于同一 job_id；调用方负责隔离不同 jobId 的事件。
+ */
+export function reduceContextCompressionBubbleMetadata(
+  metadata: ContextCompressionBubbleMetadata,
   event: AgentEvent,
-): ExecutionProcessMetadata {
+): ContextCompressionBubbleMetadata {
   const payload = event.payload as ContextCompressionPayload
-  const jobId = payload.job_id ?? event.correlation_id ?? event.message_id
-  const current = metadata.context_compressions.find((compression) => compression.job_id === jobId)
-  const id = current?.id ?? `context-compression-${jobId}`
-  let status: ExecutionProcessContextCompressionMetadata["status"] = current?.status ?? "running"
-  let stage = current?.stage ?? "started"
-  let assemblyStatus = current?.assembly_status
-  let verificationStatus = current?.verification_status
-  let rebindCompleted = current?.rebind_completed
-  let completedAt = current?.completed_at
-  const currentIsTerminal = current?.status !== undefined && current.status !== "running"
+  const jobId = contextCompressionEventJobId(event)
+  const current = metadata.compression
+  const id = current.id || `context-compression-${jobId}`
+  let status: ExecutionProcessContextCompressionMetadata["status"] = current.status
+  let stage = current.stage
+  let assemblyStatus = current.assembly_status
+  let verificationStatus = current.verification_status
+  let rebindCompleted = current.rebind_completed
+  let completedAt = current.completed_at
+  const currentIsTerminal = current.status !== "running"
   const workerPatch = contextCompressionWorkerPatch(event, payload)
 
   if (event.type === "context_compression.range_planned") stage = "range_planned"
@@ -1039,43 +1118,60 @@ function reduceExecutionProcessContextCompressionEvent(
 
   const compressedRange = recordValue(payload.compressed_range)
   const retainedTailRange = recordValue(payload.retained_tail_range)
+  const incomingWorkers = workerPatch
+    ? upsertContextCompressionWorker(current.workers, workerPatch)
+    : current.workers
   const patch: ExecutionProcessContextCompressionMetadata = {
     id,
     job_id: jobId,
     status,
     stage,
     label: contextCompressionLabel(status),
-    started_at: current?.started_at ?? event.created_at,
+    started_at: current.started_at ?? event.created_at,
     completed_at: completedAt,
-    duration_ms: numberValue(payload.metrics?.duration_ms) ?? current?.duration_ms,
-    reason: payload.reason ?? current?.reason ?? null,
-    source_conversation_id: payload.source_conversation_id ?? current?.source_conversation_id ?? null,
-    target_conversation_id: payload.target_conversation_id ?? current?.target_conversation_id ?? null,
-    compression_index: payload.compression_index ?? current?.compression_index ?? null,
-    source_message_count: payload.source_message_count ?? current?.source_message_count ?? null,
-    compressed_range_start: numberValue(compressedRange?.start_index) ?? current?.compressed_range_start ?? null,
-    compressed_range_end: numberValue(compressedRange?.end_index) ?? current?.compressed_range_end ?? null,
-    retained_tail_range_start: numberValue(retainedTailRange?.start_index) ?? current?.retained_tail_range_start ?? null,
-    retained_tail_range_end: numberValue(retainedTailRange?.end_index) ?? current?.retained_tail_range_end ?? null,
-    retained_tail_message_count: payload.retained_tail_message_count ?? current?.retained_tail_message_count ?? null,
+    duration_ms: numberValue(payload.metrics?.duration_ms) ?? current.duration_ms,
+    reason: payload.reason ?? current.reason ?? null,
+    source_conversation_id: payload.source_conversation_id ?? current.source_conversation_id ?? null,
+    target_conversation_id: payload.target_conversation_id ?? current.target_conversation_id ?? null,
+    compression_index: payload.compression_index ?? current.compression_index ?? null,
+    source_message_count: payload.source_message_count ?? current.source_message_count ?? null,
+    compressed_range_start: numberValue(compressedRange?.start_index) ?? current.compressed_range_start ?? null,
+    compressed_range_end: numberValue(compressedRange?.end_index) ?? current.compressed_range_end ?? null,
+    retained_tail_range_start: numberValue(retainedTailRange?.start_index) ?? current.retained_tail_range_start ?? null,
+    retained_tail_range_end: numberValue(retainedTailRange?.end_index) ?? current.retained_tail_range_end ?? null,
+    retained_tail_message_count: payload.retained_tail_message_count ?? current.retained_tail_message_count ?? null,
     assembly_status: assemblyStatus,
     verification_status: verificationStatus,
     rebind_completed: rebindCompleted,
-    workers: workerPatch ? upsertContextCompressionWorker(current?.workers ?? [], workerPatch) : current?.workers ?? [],
-    summary_message_id: payload.summary_message_id ?? current?.summary_message_id ?? null,
-    summary_message_index: payload.summary_message_index ?? current?.summary_message_index ?? null,
-    archive_job_id: payload.archive_job_id ?? current?.archive_job_id ?? null,
-    final_markdown: payload.final_markdown ?? current?.final_markdown ?? null,
+    workers: incomingWorkers,
+    summary_message_id: payload.summary_message_id ?? current.summary_message_id ?? null,
+    summary_message_index: payload.summary_message_index ?? current.summary_message_index ?? null,
+    archive_job_id: payload.archive_job_id ?? current.archive_job_id ?? null,
+    final_markdown: payload.final_markdown ?? current.final_markdown ?? null,
     final_markdown_status: payload.final_markdown
       ? "loaded"
-      : current?.final_markdown_status ?? "idle",
-    final_markdown_error: current?.final_markdown_error ?? null,
-    error_type: payload.error_type ?? current?.error_type ?? null,
-    error_message: payload.error_message ?? current?.error_message ?? null,
+      : current.final_markdown_status ?? "idle",
+    final_markdown_error: current.final_markdown_error ?? null,
+    error_type: payload.error_type ?? current.error_type ?? null,
+    error_message: payload.error_message ?? current.error_message ?? null,
     communication_message_id: event.message_id,
     communication_seq: event.seq,
   }
-  return upsertExecutionProcessContextCompression(metadata, patch)
+  const merged = mergeExecutionProcessContextCompression(current, patch)
+  return {
+    ...metadata,
+    bubble_kind: "context_compression",
+    process_status: contextCompressionStatusToProcessStatus(merged.status),
+    compression: merged,
+  }
+}
+
+function contextCompressionStatusToProcessStatus(
+  status: ExecutionProcessContextCompressionMetadata["status"],
+): "streaming" | "completed" | "failed" {
+  if (status === "running") return "streaming"
+  if (status === "failed") return "failed"
+  return "completed"
 }
 
 function contextCompressionWorkerPatch(
@@ -1263,20 +1359,6 @@ function upsertExecutionProcessTool(
   return { ...metadata, iterations: targetIterations }
 }
 
-function upsertExecutionProcessContextCompression(
-  metadata: ExecutionProcessMetadata,
-  patch: ExecutionProcessContextCompressionMetadata,
-): ExecutionProcessMetadata {
-  let updated = false
-  const contextCompressions = metadata.context_compressions.map((compression) => {
-    if (compression.id !== patch.id && compression.job_id !== patch.job_id) return compression
-    updated = true
-    return mergeExecutionProcessContextCompression(compression, patch)
-  })
-  if (!updated) contextCompressions.push(patch)
-  return { ...metadata, context_compressions: contextCompressions }
-}
-
 function mergeExecutionProcessContextCompression(
   current: ExecutionProcessContextCompressionMetadata,
   patch: ExecutionProcessContextCompressionMetadata,
@@ -1360,14 +1442,12 @@ function mergeContextCompressionWorkerStatus(
 
 // ── metadata 派生属性 ─────────────────────────────────────────────────
 
-/** 计算 metadata.process_status：所有工具完成且 LLM 不在 thinking/waiting 时为 completed/failed。 */
+/** 计算 ExecutionProcess metadata 的 process_status。 */
 export function executionProcessStatus(metadata: ExecutionProcessMetadata): "streaming" | "completed" | "failed" {
   const tools = metadata.iterations.flatMap((iteration) => iteration.tools)
   if (tools.some((tool) => tool.status === "running")) return "streaming"
   const llms = metadata.iterations.flatMap((iteration) => (iteration.llm ? [iteration.llm] : []))
   if (llms.some((llm) => llm.status === "waiting" || llm.status === "thinking")) return "streaming"
-  if (metadata.context_compressions.some((compression) => compression.status === "running")) return "streaming"
-  if (metadata.context_compressions.some((compression) => compression.status === "failed")) return "failed"
   if (llms.length > 0 && llms.every((llm) => llm.status === "failed")) return "failed"
   return "completed"
 }
@@ -1376,13 +1456,22 @@ export function executionProcessStatus(metadata: ExecutionProcessMetadata): "str
 export function executionProcessText(metadata: ExecutionProcessMetadata): string {
   const iterationCount = metadata.iterations.length
   const toolCount = metadata.iterations.reduce((sum, iteration) => sum + iteration.tools.length, 0)
-  const compressionCount = metadata.context_compressions.length
-  if (iterationCount > 0 && toolCount > 0 && compressionCount > 0) return `Agent 执行过程：${iterationCount} 轮 LLM 响应，${toolCount} 个工具调用，${compressionCount} 次上下文压缩`
-  if (iterationCount > 0 && compressionCount > 0) return `Agent 执行过程：${iterationCount} 轮 LLM 响应，${compressionCount} 次上下文压缩`
-  if (compressionCount > 0) return `Agent 执行过程：${compressionCount} 次上下文压缩`
   if (iterationCount > 0 && toolCount > 0) return `Agent 执行过程：${iterationCount} 轮 LLM 响应，${toolCount} 个工具调用`
   if (iterationCount > 0) return `Agent 执行过程：${iterationCount} 轮 LLM 响应`
   return "Agent 执行过程"
+}
+
+/** 计算上下文压缩气泡的 process_status，用于 chat bubble status 字段。 */
+export function contextCompressionBubbleStatus(metadata: ContextCompressionBubbleMetadata): "streaming" | "completed" | "failed" {
+  return contextCompressionStatusToProcessStatus(metadata.compression.status)
+}
+
+/** 生成上下文压缩气泡的纯文本摘要，用于 chat bubble 的 text 字段。 */
+export function contextCompressionBubbleText(metadata: ContextCompressionBubbleMetadata): string {
+  const indexLabel = metadata.compression.compression_index !== null && metadata.compression.compression_index !== undefined
+    ? `（#${metadata.compression.compression_index}）`
+    : ""
+  return `${metadata.compression.label}${indexLabel}`
 }
 
 // ── metadata → view-model parser（渲染用） ────────────────────────────
@@ -1407,15 +1496,23 @@ export function parseExecutionProcessIterations(metadata: Record<string, unknown
   })
 }
 
-export function parseExecutionProcessContextCompressions(metadata: Record<string, unknown>): ExecutionProcessContextCompressionView[] {
-  const rawContextCompressions = Array.isArray(metadata.context_compressions) ? metadata.context_compressions : []
-  return rawContextCompressions.flatMap((rawCompression) => {
-    const compression = recordValue(rawCompression)
-    if (!compression) return []
-    const id = textValue(compression.id)
-    const jobId = textValue(compression.job_id)
-    if (!id || !jobId) return []
-    const status = compression.status === "completed"
+/**
+ * 把上下文压缩气泡 metadata 解析为 MessageList 渲染需要的 view。
+ * 返回 null 表示 metadata 中不含有效的 compression 字段。
+ */
+export function parseContextCompressionBubble(metadata: Record<string, unknown>): ExecutionProcessContextCompressionView | null {
+  const compressions = parseContextCompressionFromRecord(metadata.compression)
+  if (compressions.length === 0) return null
+  return compressions[0]
+}
+
+function parseContextCompressionFromRecord(rawCompression: unknown): ExecutionProcessContextCompressionView[] {
+  const compression = recordValue(rawCompression)
+  if (!compression) return []
+  const id = textValue(compression.id)
+  const jobId = textValue(compression.job_id)
+  if (!id || !jobId) return []
+  const status = compression.status === "completed"
       ? "completed"
       : compression.status === "failed"
         ? "failed"
@@ -1462,7 +1559,6 @@ export function parseExecutionProcessContextCompressions(metadata: Record<string
       finalMarkdownError: textValue(compression.final_markdown_error),
       errorMessage: textValue(compression.error_message),
     }]
-  })
 }
 
 function parseExecutionProcessContextCompressionWorker(value: unknown): ExecutionProcessContextCompressionWorkerView[] {

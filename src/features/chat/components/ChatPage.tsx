@@ -70,11 +70,19 @@ import {
   type CommunicationHealthState,
 } from "@/features/chat/runtime/communicationHealth"
 import {
+  buildInitialContextCompressionBubbleMetadata,
+  contextCompressionBubbleStatus,
+  contextCompressionBubbleText,
+  contextCompressionEventJobId,
   executionProcessStatus,
   executionProcessText,
+  isContextCompressionEvent,
+  isContextCompressionMessage,
   isExecutionProcessEvent,
   isExecutionProcessMessage,
+  normalizeContextCompressionBubbleMetadata,
   normalizeExecutionProcessMetadata,
+  reduceContextCompressionBubbleMetadata,
   reduceExecutionProcessMetadata,
   type ExecutionProcessMetadata,
 } from "@/features/chat/runtime/executionProcess"
@@ -216,6 +224,51 @@ function buildExecutionProcessBubbleBody(
   }
 }
 
+/**
+ * 为 `context_compression.*` 事件构造 chat bubble body。
+ *
+ * 上下文压缩气泡是独立 bubble_kind=context_compression，按 job_id 独立成 bubble，
+ * 与前后的 execution_process 气泡互不合并，在聊天流中作为天然分隔符出现：
+ * 压缩成功后产生的新 LLM/tool 事件会被路由到下一个 execution_process 气泡中，在压缩气泡的下方。
+ */
+function buildContextCompressionBubbleBody(
+  sceneId: string,
+  event: AgentEvent,
+  agentInstanceId: string | null,
+  taskId: string | null,
+  conversationId: string | null,
+): CreateChatBubbleMessageRequest | null {
+  if (!isContextCompressionEvent(event)) return null
+  const jobId = contextCompressionEventJobId(event)
+  const current = findOpenContextCompressionMessage(sceneId, agentInstanceId, jobId)
+  const bubbleId = current?.id ?? `context-compression-${jobId}`
+  const seed = current
+    ? normalizeContextCompressionBubbleMetadata(current.content.metadata) ?? buildInitialContextCompressionBubbleMetadata(event)
+    : buildInitialContextCompressionBubbleMetadata(event)
+  const metadata = reduceContextCompressionBubbleMetadata(seed, event)
+  const status = contextCompressionBubbleStatus(metadata)
+  metadata.process_status = status
+  metadata.communication_message_id = event.message_id
+  metadata.communication_seq = event.seq
+  metadata.updated_at = event.created_at
+  if (agentInstanceId) metadata.agent_instance_id = agentInstanceId
+  if (taskId) metadata.task_id = taskId
+  if (conversationId) metadata.conversation_id = conversationId
+  return {
+    bubble_id: bubbleId,
+    agent_instance_id: agentInstanceId,
+    task_id: taskId,
+    conversation_id: conversationId,
+    role: "assistant",
+    status,
+    text: contextCompressionBubbleText(metadata),
+    text_format: "plain_text",
+    channel: "tool",
+    backend_message_id: event.message_id,
+    metadata,
+  }
+}
+
 function findOpenExecutionProcessMessage(sceneId: string, agentInstanceId: string | null) {
   const messages = useChatStore.getState().scenes[sceneId]?.messages ?? []
   for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -224,6 +277,28 @@ function findOpenExecutionProcessMessage(sceneId: string, agentInstanceId: strin
       if (!agentInstanceId || !message.agentInstanceId || message.agentInstanceId === agentInstanceId) return message
       continue
     }
+    return null
+  }
+  return null
+}
+
+/**
+ * 查找当前可复用的上下文压缩气泡，仅在完全匹配 jobId 时返回。
+ *
+ * 压缩气泡作为天然分隔符，不会跨越其他类型气泡去继续合并；所以只检查最后一条气泡：
+ * - 是同 jobId 的压缩气泡 -> 复用
+ * - 不同 jobId 的压缩气泡 -> 不复用（新压缩独立成 bubble）
+ * - 其他类型气泡 -> 不复用
+ */
+function findOpenContextCompressionMessage(sceneId: string, agentInstanceId: string | null, jobId: string) {
+  const messages = useChatStore.getState().scenes[sceneId]?.messages ?? []
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (!isContextCompressionMessage(message)) return null
+    if (agentInstanceId && message.agentInstanceId && message.agentInstanceId !== agentInstanceId) continue
+    const metadata = recordValue(message.content.metadata)
+    const compression = recordValue(metadata?.compression)
+    if (typeof compression?.job_id === "string" && compression.job_id === jobId) return message
     return null
   }
   return null
@@ -1007,7 +1082,11 @@ export function ChatPage() {
       }
     }
 
-    if (isExecutionProcessEvent(event)) {
+    if (isContextCompressionEvent(event)) {
+      label = "context compression bubble"
+      hydrateLocalBubble = true
+      body = buildContextCompressionBubbleBody(sceneId, event, agentInstanceId, taskId, conversationId)
+    } else if (isExecutionProcessEvent(event)) {
       label = "execution process bubble"
       hydrateLocalBubble = true
       body = buildExecutionProcessBubbleBody(sceneId, event, agentInstanceId, taskId, conversationId)
