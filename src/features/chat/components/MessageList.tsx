@@ -95,7 +95,7 @@ export const MessageList = memo(function MessageList({
   const userMessageAnchors = useMemo(() => {
     const maxIndex = Math.max(1, messages.length - 1)
     return messages.flatMap((message, index) => {
-      if (message.role !== "user") return []
+      if (message.role !== "user" || isRemoteAgentMessage(message)) return []
       const sentAt = new Date(message.createdAt).toLocaleTimeString()
       const textPreview = message.content.text.trim().replace(/\s+/g, " ").slice(0, 80)
       return [{
@@ -318,6 +318,9 @@ function MessageItemView({
   }
   if (message.content.metadata?.bubble_kind === "tool_call") {
     return <ToolCallBubble message={message} />
+  }
+  if (isRemoteAgentMessage(message)) {
+    return <RemoteAgentBubble message={message} />
   }
   return (
     <ChatBubble
@@ -658,6 +661,73 @@ function LlmRequestIdChip({ requestId }: { requestId: string }) {
         {copied ? <Check size={12} /> : <Copy size={12} />}
       </button>
     </span>
+  )
+}
+
+function RemoteAgentBubble({ message }: { message: ChatMessage }) {
+  const metadata = message.content.metadata ?? {}
+  const remoteAgent = recordMetadata(metadata.remote_agent) ?? {}
+  const name = textMetadata(remoteAgent.name) ?? "Remote Agent"
+  const instanceId = textMetadata(remoteAgent.instance_id) ?? textMetadata(remoteAgent.id)
+  const workspace = textMetadata(remoteAgent.workspace)
+  const displayText = textMetadata(metadata.display_text) ?? message.content.text
+  const [copySucceeded, setCopySucceeded] = useState(false)
+  const copyFeedbackTimeoutRef = useRef<number | null>(null)
+  useEffect(() => {
+    return () => {
+      if (copyFeedbackTimeoutRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimeoutRef.current)
+      }
+    }
+  }, [])
+  const handleCopyMessage = () => {
+    void writeClipboardText(displayText)
+      .then(() => {
+        setCopySucceeded(true)
+        if (copyFeedbackTimeoutRef.current !== null) {
+          window.clearTimeout(copyFeedbackTimeoutRef.current)
+        }
+        copyFeedbackTimeoutRef.current = window.setTimeout(() => {
+          setCopySucceeded(false)
+          copyFeedbackTimeoutRef.current = null
+        }, COPY_FEEDBACK_DURATION_MS)
+      })
+      .catch((error) => {
+        console.warn("[chat] copy message failed:", error)
+      })
+  }
+  return (
+    <div className="flex justify-start px-6 py-3">
+      <div className="flex max-w-[78%] min-w-0 flex-col items-start">
+        <div className="mb-1.5 flex min-w-0 items-center gap-2 text-xs text-stone-500">
+          <span className="rounded-full bg-cyan-100 px-2 py-0.5 font-semibold text-cyan-800">Remote Agent</span>
+          <span className="max-w-40 truncate font-medium text-stone-800" title={name}>{name}</span>
+          {instanceId ? <span className="max-w-36 truncate text-stone-500" title={instanceId}>{instanceId}</span> : null}
+          <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
+          {message.status === "accepted" ? <span>???</span> : null}
+          <button
+            type="button"
+            onClick={handleCopyMessage}
+            className={`inline-flex size-6 items-center justify-center rounded-md transition focus:outline-none focus:ring-2 ${
+              copySucceeded
+                ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 focus:ring-emerald-400"
+                : "text-stone-500 hover:bg-stone-200/70 hover:text-stone-900 focus:ring-stone-400"
+            }`}
+            title={copySucceeded ? "???" : "??????"}
+            aria-label={copySucceeded ? "???????" : "??????"}
+          >
+            {copySucceeded ? <Check size={13} /> : <Copy size={13} />}
+          </button>
+        </div>
+        <article className="min-w-0 rounded-2xl border border-cyan-300/80 bg-cyan-50/80 p-4 text-stone-950 shadow-sm">
+          {workspace ? <div className="mb-2 max-w-full truncate text-[11px] text-cyan-800" title={workspace}>?????{workspace}</div> : null}
+          <MarkdownContent text={displayText} format={message.content.text_format} />
+          {message.attachments && message.attachments.length > 0 ? (
+            <AttachmentGrid attachments={message.attachments} />
+          ) : null}
+        </article>
+      </div>
+    </div>
   )
 }
 
@@ -1128,6 +1198,11 @@ function ToolParameterTabButton({
       {children}
     </button>
   )
+}
+
+function isRemoteAgentMessage(message: ChatMessage): boolean {
+  const metadata = message.content.metadata ?? {}
+  return metadata.source_type === "remote_agent" || metadata.transport === "lacp" || message.content.channel === "lacp"
 }
 
 function textMetadata(value: unknown): string | null {

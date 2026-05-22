@@ -8,6 +8,7 @@ import {
   attachScene,
   createSceneChatBubble,
   deleteSceneTerminal,
+  getLacpInstanceRegistration,
   interruptAgentInstance,
   listSceneChatBubbles,
   listSceneTerminals,
@@ -15,9 +16,11 @@ import {
   readSceneTerminalOutput,
   removeAgentInstancePendingUserMessage,
   sendAgentInstanceMessage,
+  setLacpInstanceRegistration,
   switchAgentInstanceLlmPolicy,
   type ChatBubbleMessageDto,
   type CreateChatBubbleMessageRequest,
+  type LacpRegistrationResponse,
   type SceneTerminal,
 } from "@/features/chat/api/agentRuntimeApi"
 import { attachmentToRequest, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
@@ -502,6 +505,32 @@ export function ChatPage() {
     () => (policiesQuery.data ?? []).filter((policy) => policy.enabled && (policy.candidates ?? []).some((candidate) => candidate.enabled)),
     [policiesQuery.data],
   )
+  const lacpRegistrationQuery = useQuery({
+    queryKey: ["chat", "lacp-registration", agentInstance?.instance_id],
+    queryFn: () => getLacpInstanceRegistration(agentInstance!.instance_id),
+    enabled: Boolean(agentInstance?.instance_id),
+  })
+  const lacpRegistrationMutation = useMutation({
+    mutationFn: (args: { sceneId: string; instanceId: string; enabled: boolean }) =>
+      setLacpInstanceRegistration(args.instanceId, args.enabled),
+    onSuccess: () => {
+      void lacpRegistrationQuery.refetch()
+    },
+    onError: (error, variables) => {
+      appendAssistantMessage(
+        variables.sceneId,
+        error instanceof Error ? error.message : "LACP registration update failed.",
+      )
+    },
+  })
+  const lacpRegistration = lacpRegistrationMutation.data?.instance_id === agentInstance?.instance_id
+    ? lacpRegistrationMutation.data
+    : lacpRegistrationQuery.data
+  const lacpRegistrationError = lacpRegistrationQuery.error instanceof Error
+    ? lacpRegistrationQuery.error.message
+    : lacpRegistrationMutation.error instanceof Error
+      ? lacpRegistrationMutation.error.message
+      : null
 
   const workspaceMutation = useMutation({
     mutationFn: (directoryPath: string) =>
@@ -1410,6 +1439,19 @@ export function ChatPage() {
                   })
                 }
               />
+              <LacpRegistrationToggle
+                registration={lacpRegistration ?? null}
+                isLoading={lacpRegistrationQuery.isFetching}
+                isUpdating={lacpRegistrationMutation.isPending}
+                error={lacpRegistrationError}
+                onToggle={(enabled) =>
+                  lacpRegistrationMutation.mutate({
+                    sceneId: activeSceneId!,
+                    instanceId: agentInstance.instance_id,
+                    enabled,
+                  })
+                }
+              />
             </div>
           </header>
         ) : null}
@@ -1533,6 +1575,60 @@ export function ChatPage() {
     </div>
     </>
   )
+}
+
+function LacpRegistrationToggle({
+  registration,
+  isLoading,
+  isUpdating,
+  error,
+  onToggle,
+}: {
+  registration: LacpRegistrationResponse | null
+  isLoading: boolean
+  isUpdating: boolean
+  error: string | null
+  onToggle: (enabled: boolean) => void
+}) {
+  const enabled = registration?.enabled === true
+  const status = registration?.status ?? "disabled"
+  const label = isUpdating
+    ? "LACP updating"
+    : enabled
+      ? `LACP ${lacpRegistrationStatusLabel(status)}`
+      : "LACP off"
+  const dotClassName = enabled
+    ? status === "registered"
+      ? "bg-emerald-500"
+      : status === "failed"
+        ? "bg-red-500"
+        : "bg-amber-500"
+    : "bg-stone-400"
+  return (
+    <button
+      type="button"
+      disabled={isLoading || isUpdating}
+      onClick={() => onToggle(!enabled)}
+      className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition focus:outline-none focus:ring-2 focus:ring-cyan-500 ${
+        enabled
+          ? "bg-cyan-50 text-cyan-800 hover:bg-cyan-100"
+          : "text-stone-600 hover:bg-stone-900/[0.04] hover:text-stone-900"
+      } disabled:cursor-not-allowed disabled:opacity-60`}
+      title={error ? `LACP?${error}` : enabled ? "Disable LACP registration" : "Enable LACP registration"}
+      aria-pressed={enabled}
+    >
+      <span className={`size-1.5 rounded-full ${dotClassName}`} />
+      <span>{isLoading ? "LACP loading" : label}</span>
+    </button>
+  )
+}
+
+function lacpRegistrationStatusLabel(status: string): string {
+  if (status === "registered") return "online"
+  if (status === "registering") return "registering"
+  if (status === "failed") return "failed"
+  if (status === "unregistering") return "unregistering"
+  return "off"
 }
 
 async function loadSceneTerminalSessions(

@@ -1080,6 +1080,11 @@ function accumulateTokenUsage(totals: TokenUsageTotals, usage: TokenUsage): Toke
 function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPayload, event: AgentEvent): SceneSlice {
   const pendingMessageId = payload.pending_message_id ?? undefined
   const clientMessageId = payload.client_message_id ?? undefined
+  const messageMetadata = payload.metadata ?? {}
+  const messageChannel = payload.channel ?? "web"
+  const acceptedText = typeof messageMetadata.display_text === "string" && messageMetadata.display_text.length > 0
+    ? messageMetadata.display_text
+    : payload.text
   const queuedMessage = state.queuedUserMessages.find((message) =>
     (pendingMessageId && message.pendingMessageId === pendingMessageId) ||
     (clientMessageId && message.clientMessageId === clientMessageId),
@@ -1095,7 +1100,7 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
       role: "user",
       createdAt: event.created_at,
       status: "accepted",
-      content: { text: payload.text || queuedMessage.text, text_format: "markdown", channel: "web" },
+      content: { text: acceptedText || queuedMessage.text, text_format: "markdown", channel: messageChannel, metadata: messageMetadata },
       attachments: acceptedAttachments,
       clientMessageId: queuedMessage.clientMessageId,
       backendMessageId: payload.user_message_id ?? null,
@@ -1112,6 +1117,11 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
         status: "accepted" as const,
         backendMessageId: payload.user_message_id ?? null,
         attachments: acceptedAttachments ?? message.attachments,
+        content: {
+          ...message.content,
+          channel: messageChannel,
+          metadata: { ...(message.content.metadata ?? {}), ...messageMetadata },
+        },
       }
     }
     return message
@@ -1126,7 +1136,7 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
       role: "user",
       createdAt: event.created_at,
       status: "accepted",
-      content: { text: payload.text, text_format: "markdown", channel: "web" },
+      content: { text: acceptedText, text_format: "markdown", channel: messageChannel, metadata: messageMetadata },
       attachments: payload.attachments?.map(requestAttachmentToUiAttachment) ?? [],
       clientMessageId,
       backendMessageId: payload.user_message_id ?? null,

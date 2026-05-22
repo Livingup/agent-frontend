@@ -1,4 +1,4 @@
-import { requestJson } from "@/shared/api/httpClient"
+import { HttpError, requestJson } from "@/shared/api/httpClient"
 import { SseClient } from "@/shared/api/sseClient"
 import { COMMUNICATION_SSE_EVENT_TYPE, type AgentEvent } from "@/features/chat/model/agentEvents"
 import type { TokenUsage } from "@/features/chat/model/agentEvents"
@@ -18,6 +18,7 @@ export type PendingAgentUserMessage = {
   client_message_id?: string | null
   attachments?: UserMessageAttachmentRequest[]
   received_at: string
+  metadata?: Record<string, unknown>
 }
 
 export type UserMessageAttachmentRequest = {
@@ -138,6 +139,7 @@ export type SendAgentInstanceMessageRequest = {
   render_options?: Record<string, unknown>
   request_overrides?: Record<string, unknown>
   communication_stream_id?: string | null
+  message_metadata?: Record<string, unknown>
 }
 
 export type AgentMessageSubmissionResponse = {
@@ -151,6 +153,7 @@ export type AgentMessageSubmissionResponse = {
   client_message_id?: string | null
   queued_for_later: boolean
   root_agent_instance?: AgentRuntimeInstance | null
+  message_metadata?: Record<string, unknown>
 }
 
 export type RemovePendingUserMessageResponse = {
@@ -174,6 +177,22 @@ export type AgentInterruptResponse = {
   conversation_id: string | null
   interrupt_requested: boolean
   reason: string
+}
+
+export type LacpRegistrationResponse = {
+  instance_id: string
+  role_name: string
+  description: string
+  workspace?: string | null
+  enabled: boolean
+  status: string
+  error_code?: string | null
+  error_message?: string | null
+  updated_at: string
+}
+
+export type LacpRegistrationListResponse = {
+  registrations: LacpRegistrationResponse[]
 }
 
 export type AttachSceneRequest = {
@@ -323,6 +342,22 @@ export function detachSceneBeacon(sceneId: string, workspacePath: string): boole
   const url = `/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/detach`
   const blob = new Blob([JSON.stringify({ workspace_path: workspacePath })], { type: "application/json" })
   return navigator.sendBeacon(url, blob)
+}
+
+export async function getLacpInstanceRegistration(instanceId: string): Promise<LacpRegistrationResponse | null> {
+  try {
+    return await requestJson<LacpRegistrationResponse>(`/api/lacp/instances/${encodeURIComponent(instanceId)}/registration`)
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return null
+    throw error
+  }
+}
+
+export function setLacpInstanceRegistration(instanceId: string, enabled: boolean) {
+  return requestJson<LacpRegistrationResponse>(`/api/lacp/instances/${encodeURIComponent(instanceId)}/registration`, {
+    method: "PUT",
+    body: { enabled },
+  })
 }
 
 export function sendAgentInstanceMessage(instanceId: string, body: SendAgentInstanceMessageRequest) {

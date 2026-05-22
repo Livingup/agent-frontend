@@ -114,6 +114,8 @@ export type UserMessageAcceptedPayload = {
     height?: number | null
     page_count?: number | null
   }>
+  channel?: string | null
+  metadata?: Record<string, unknown>
   part_count?: number
   queued_received_at?: string | null
 }
