@@ -123,7 +123,7 @@ function LacpSettingsPanel({
     <section className="rounded-2xl border border-white/10 bg-white/[0.03]">
       <div className="border-b border-white/10 px-5 py-4">
         <h2 className="text-lg font-semibold text-slate-100">Registry 服务配置</h2>
-        <p className="mt-1 text-sm leading-6 text-slate-400">保存后后端会热重载 LACP client；API Key 写入后端配置目录的 .env，不写入 YAML。</p>
+        <p className="mt-1 text-sm leading-6 text-slate-400">保存后端会写入运行时数据库并热重载 LACP client；API Key 不写入 YAML。</p>
       </div>
       <div className="space-y-5 p-5">
         <label className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.025] px-4 py-3">
@@ -191,7 +191,7 @@ function LacpSettingsPanel({
             {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
             保存设置
           </button>
-          <span className="text-xs text-slate-500">配置文件：<span className="font-mono">{settings.config_path}</span></span>
+          <span className="text-xs text-slate-500">设置数据库：<span className="font-mono">{settings.db_path}</span></span>
         </div>
       </div>
     </section>

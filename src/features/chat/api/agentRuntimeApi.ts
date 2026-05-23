@@ -213,8 +213,8 @@ export type LacpSettingsResponse = {
   enabled: boolean
   registry_url: string
   api_key_configured: boolean
-  config_path: string
-  env_file_path: string
+  db_path: string
+  updated_at?: string | null
 }
 
 export type LacpSettingsUpdateRequest = {
