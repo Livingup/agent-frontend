@@ -7,7 +7,7 @@ import { defineConfig, loadEnv } from "vite"
 export default defineConfig(({ mode }) => {
   const projectRoot = __dirname
   const env = loadEnv(mode, projectRoot, "")
-  const apiBaseUrl = env.VITE_API_BASE_URL || "http://127.0.0.1:8000"
+  const apiBaseUrl = env.VITE_API_BASE_URL || "http://127.0.0.1:18000"
 
   return {
     root: projectRoot,

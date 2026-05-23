@@ -1,5 +1,6 @@
 import { createRequire } from "node:module"
 import fs from "node:fs/promises"
+import fsSync from "node:fs"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
@@ -18,6 +19,7 @@ const distRootWithSeparator = `${distRoot}${path.sep}`
 const devServerUrl = process.env.ELECTRON_RENDERER_URL
 const isDebugMode = process.env.ELECTRON_DEBUG_MODE === "1" || Boolean(devServerUrl)
 const llmStreamLogFilePath = () => path.join(app.getPath("temp"), "spread-ai", "llm-stream.log")
+const packagedRoot = app.isPackaged ? path.dirname(process.execPath) : projectRoot
 
 const windows = new Set()
 
@@ -37,6 +39,9 @@ function registerRendererProtocol() {
   protocol.handle("app", async (request) => {
     const url = new URL(request.url)
     const pathname = decodeURIComponent(url.pathname)
+    if (pathname === "/api" || pathname.startsWith("/api/")) {
+      return proxyApiRequest(request, pathname, url.search)
+    }
     const relativePath = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "")
     let filePath = path.normalize(path.join(distRoot, relativePath))
 
@@ -52,6 +57,62 @@ function registerRendererProtocol() {
 
     return net.fetch(pathToFileURL(filePath).toString())
   })
+}
+
+function loadDesktopEnvFiles() {
+  const explicitEnvFile = process.env.SPREAD_AI_DESKTOP_ENV_FILE
+  const candidatePaths = [
+    explicitEnvFile,
+    path.join(packagedRoot, ".env.production"),
+    path.join(packagedRoot, ".env"),
+    path.join(projectRoot, ".env.production"),
+    path.join(projectRoot, ".env"),
+  ].filter(Boolean)
+
+  for (const candidatePath of candidatePaths) {
+    loadDesktopEnvFile(candidatePath)
+  }
+}
+
+function loadDesktopEnvFile(envFilePath) {
+  if (!fsSync.existsSync(envFilePath)) return
+  const content = fsSync.readFileSync(envFilePath, "utf8")
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith("#") || !line.includes("=")) continue
+    const [rawKey, ...rawValueParts] = line.split("=")
+    const key = rawKey.trim()
+    if (!key || process.env[key] !== undefined) continue
+    let value = rawValueParts.join("=").trim()
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1)
+    }
+    process.env[key] = value
+  }
+}
+
+function desktopApiBaseUrl() {
+  return (
+    process.env.SPREAD_AI_DESKTOP_API_BASE_URL ||
+    process.env.VITE_API_BASE_URL ||
+    "http://127.0.0.1:8000"
+  ).replace(/\/+$/, "")
+}
+
+function proxyApiRequest(request, pathname, search) {
+  const targetUrl = `${desktopApiBaseUrl()}${pathname}${search}`
+  const init = {
+    method: request.method,
+    headers: request.headers,
+  }
+  if (!["GET", "HEAD"].includes(request.method.toUpperCase())) {
+    init.body = request.body
+    init.duplex = "half"
+  }
+  return net.fetch(targetUrl, init)
 }
 
 function createMainWindow(loadPath = "/") {
@@ -134,6 +195,7 @@ function createMainWindow(loadPath = "/") {
 }
 
 app.whenReady().then(() => {
+  loadDesktopEnvFiles()
   registerRendererProtocol()
   // IPC：renderer 通过 preload 暴露的 spreadDesktop.openNewWindow() 触发多窗口创建。
   // 用 invoke/handle 而不是 send/on，便于 renderer 拿到回执并在失败时给用户提示。
