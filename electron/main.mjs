@@ -26,6 +26,21 @@ const packagedRoot = app.isPackaged ? path.dirname(process.execPath) : projectRo
 const windows = new Set()
 let packagedBackendProcess = null
 let packagedBackendBaseUrl = null
+let packagedBackendCleanupStarted = false
+let packagedBackendClientRegistered = false
+let packagedBackendClientHeartbeatTimer = null
+
+const PACKAGED_BACKEND_POLL_INTERVAL_MS = 500
+const PACKAGED_BACKEND_START_TIMEOUT_MS = 60_000
+const PACKAGED_BACKEND_LOCK_STALE_MS = 90_000
+const PACKAGED_BACKEND_CLIENT_STALE_MS = 30_000
+const PACKAGED_BACKEND_CLIENT_HEARTBEAT_MS = 10_000
+
+const packagedBackendRuntimeDir = () => path.join(app.getPath("userData"), "backend-runtime")
+const packagedBackendStateFilePath = () => path.join(packagedBackendRuntimeDir(), "backend-state.json")
+const packagedBackendLockFilePath = () => path.join(packagedBackendRuntimeDir(), "backend.lock")
+const packagedBackendClientsDir = () => path.join(packagedBackendRuntimeDir(), "clients")
+const packagedBackendClientFilePath = () => path.join(packagedBackendClientsDir(), `${process.pid}.json`)
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -156,8 +171,100 @@ function packagedBackendExecutablePath() {
   return path.join(process.resourcesPath, "backend", executableName)
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function readJsonFile(filePath) {
+  try {
+    return JSON.parse(await fs.readFile(filePath, "utf8"))
+  } catch {
+    return null
+  }
+}
+
+async function writeJsonFile(filePath, value) {
+  await fs.mkdir(path.dirname(filePath), { recursive: true })
+  const tempFilePath = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`
+  await fs.writeFile(tempFilePath, JSON.stringify(value, null, 2), "utf8")
+  await fs.rename(tempFilePath, filePath)
+}
+
+async function removeFileIfExists(filePath) {
+  try {
+    await fs.unlink(filePath)
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error
+  }
+}
+
+function isProcessAlive(pid) {
+  if (!Number.isFinite(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function readPackagedBackendState() {
+  return readJsonFile(packagedBackendStateFilePath())
+}
+
+async function writePackagedBackendState(state) {
+  await writeJsonFile(packagedBackendStateFilePath(), state)
+}
+
+async function checkPackagedBackendHealth(baseUrl) {
+  try {
+    const response = await net.fetch(`${baseUrl}/api/health`)
+    return response.ok
+  } catch {
+    return false
+  }
+}
+
+async function resolveHealthyPackagedBackend(state) {
+  const pid = Number(state?.pid)
+  const baseUrl = typeof state?.baseUrl === "string" ? state.baseUrl.replace(/\/+$/, "") : ""
+  if (!baseUrl || !isProcessAlive(pid)) return null
+  if (await checkPackagedBackendHealth(baseUrl)) return { ...state, baseUrl, pid }
+  return null
+}
+
+async function acquirePackagedBackendStartupLock() {
+  await fs.mkdir(packagedBackendRuntimeDir(), { recursive: true })
+  const lockFilePath = packagedBackendLockFilePath()
+  try {
+    const handle = await fs.open(lockFilePath, "wx")
+    try {
+      await handle.writeFile(JSON.stringify({ pid: process.pid, createdAt: Date.now() }, null, 2), "utf8")
+    } finally {
+      await handle.close()
+    }
+    return true
+  } catch (error) {
+    if (error?.code !== "EEXIST") throw error
+    const lock = await readJsonFile(lockFilePath)
+    const createdAt = Number(lock?.createdAt)
+    if (!Number.isFinite(createdAt) || Date.now() - createdAt > PACKAGED_BACKEND_LOCK_STALE_MS) {
+      await removeFileIfExists(lockFilePath)
+      return acquirePackagedBackendStartupLock()
+    }
+    return false
+  }
+}
+
+async function releasePackagedBackendStartupLock() {
+  const lock = await readJsonFile(packagedBackendLockFilePath())
+  if (Number(lock?.pid) === process.pid) {
+    await removeFileIfExists(packagedBackendLockFilePath())
+  }
+}
+
 async function waitForPackagedBackend(baseUrl) {
-  const deadline = Date.now() + 60_000
+  const deadline = Date.now() + PACKAGED_BACKEND_START_TIMEOUT_MS
   let lastError = null
   while (Date.now() < deadline) {
     try {
@@ -166,78 +273,228 @@ async function waitForPackagedBackend(baseUrl) {
     } catch (error) {
       lastError = error
     }
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    await sleep(PACKAGED_BACKEND_POLL_INTERVAL_MS)
   }
   throw new Error(`Timed out waiting for packaged backend: ${lastError?.message ?? "unknown error"}`)
 }
 
-function appendPackagedBackendLog(streamName, chunk) {
+function packagedBackendLogFilePath(streamName) {
   const logDir = path.join(app.getPath("userData"), "logs")
   fsSync.mkdirSync(logDir, { recursive: true })
-  fsSync.appendFileSync(
-    path.join(logDir, `backend-${streamName}.log`),
-    chunk.toString(),
-    "utf8",
-  )
+  return path.join(logDir, `backend-${streamName}.log`)
 }
 
-async function startPackagedBackend() {
-  if (!app.isPackaged || devServerUrl) return
-  if (packagedBackendProcess) return
-
-  const backendExecutable = packagedBackendExecutablePath()
-  if (!fsSync.existsSync(backendExecutable)) {
-    throw new Error(`Packaged backend executable not found: ${backendExecutable}`)
+function openPackagedBackendLogFiles() {
+  return {
+    stdout: fsSync.openSync(packagedBackendLogFilePath("stdout"), "a"),
+    stderr: fsSync.openSync(packagedBackendLogFilePath("stderr"), "a"),
   }
+}
 
+async function writePackagedBackendClientHeartbeat() {
+  if (!packagedBackendClientRegistered) return
+  try {
+    await writeJsonFile(packagedBackendClientFilePath(), {
+      pid: process.pid,
+      updatedAt: Date.now(),
+    })
+  } catch (error) {
+    console.warn("Failed to write packaged backend client heartbeat", error)
+  }
+}
+
+async function registerPackagedBackendClient() {
+  if (packagedBackendClientRegistered) return
+  packagedBackendClientRegistered = true
+  await fs.mkdir(packagedBackendClientsDir(), { recursive: true })
+  await writePackagedBackendClientHeartbeat()
+  packagedBackendClientHeartbeatTimer = setInterval(
+    () => {
+      writePackagedBackendClientHeartbeat()
+    },
+    PACKAGED_BACKEND_CLIENT_HEARTBEAT_MS,
+  )
+  packagedBackendClientHeartbeatTimer.unref?.()
+}
+
+async function unregisterPackagedBackendClient() {
+  if (packagedBackendClientHeartbeatTimer) {
+    clearInterval(packagedBackendClientHeartbeatTimer)
+    packagedBackendClientHeartbeatTimer = null
+  }
+  packagedBackendClientRegistered = false
+  await removeFileIfExists(packagedBackendClientFilePath())
+}
+
+async function listActivePackagedBackendClientPids() {
+  let entries = []
+  try {
+    entries = await fs.readdir(packagedBackendClientsDir())
+  } catch {
+    return []
+  }
+  const now = Date.now()
+  const activePids = []
+  for (const entry of entries) {
+    const filePath = path.join(packagedBackendClientsDir(), entry)
+    const client = await readJsonFile(filePath)
+    const pid = Number(client?.pid ?? path.basename(entry, ".json"))
+    const updatedAt = Number(client?.updatedAt)
+    if (
+      Number.isFinite(pid) &&
+      pid > 0 &&
+      isProcessAlive(pid) &&
+      Number.isFinite(updatedAt) &&
+      now - updatedAt <= PACKAGED_BACKEND_CLIENT_STALE_MS
+    ) {
+      activePids.push(pid)
+    } else {
+      await removeFileIfExists(filePath)
+    }
+  }
+  return activePids
+}
+
+async function launchPackagedBackend(backendExecutable) {
   const host = "127.0.0.1"
   const configuredPort = Number.parseInt(process.env.SPREAD_AI_DESKTOP_BACKEND_PORT || "", 10)
   const port = Number.isFinite(configuredPort) && configuredPort > 0
     ? configuredPort
     : await findAvailablePort(host)
   const { configFilePath } = await ensurePackagedRuntimeConfig()
-  packagedBackendBaseUrl = `http://${host}:${port}`
-  process.env.SPREAD_AI_DESKTOP_API_BASE_URL = packagedBackendBaseUrl
+  const baseUrl = `http://${host}:${port}`
+  const logFiles = openPackagedBackendLogFiles()
 
-  packagedBackendProcess = spawn(
-    backendExecutable,
-    [
-      "--config-file",
-      configFilePath,
-      "--host",
-      host,
-      "--port",
-      String(port),
-    ],
-    {
-      cwd: path.dirname(backendExecutable),
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: undefined,
-        SPREAD_AI_SERVICE_HOST: host,
-        SPREAD_AI_SERVICE_PORT: String(port),
-        SPREAD_AI_SERVICE_ENVIRONMENT: "prod",
-        SPREAD_AI_SERVICE_INSTANCE_NAME: "spread-ai-desktop",
+  try {
+    packagedBackendProcess = spawn(
+      backendExecutable,
+      [
+        "--config-file",
+        configFilePath,
+        "--host",
+        host,
+        "--port",
+        String(port),
+      ],
+      {
+        cwd: path.dirname(backendExecutable),
+        windowsHide: true,
+        detached: true,
+        stdio: ["ignore", logFiles.stdout, logFiles.stderr],
+        env: {
+          ...process.env,
+          ELECTRON_RUN_AS_NODE: undefined,
+          SPREAD_AI_SERVICE_HOST: host,
+          SPREAD_AI_SERVICE_PORT: String(port),
+          SPREAD_AI_SERVICE_ENVIRONMENT: "prod",
+          SPREAD_AI_SERVICE_INSTANCE_NAME: "spread-ai-desktop",
+        },
       },
-    },
-  )
+    )
+  } finally {
+    fsSync.closeSync(logFiles.stdout)
+    fsSync.closeSync(logFiles.stderr)
+  }
 
-  packagedBackendProcess.stdout?.on("data", (chunk) => appendPackagedBackendLog("stdout", chunk))
-  packagedBackendProcess.stderr?.on("data", (chunk) => appendPackagedBackendLog("stderr", chunk))
-  packagedBackendProcess.on("exit", () => {
-    packagedBackendProcess = null
-    packagedBackendBaseUrl = null
+  const backendPid = packagedBackendProcess.pid
+  packagedBackendProcess.unref()
+  packagedBackendBaseUrl = baseUrl
+  process.env.SPREAD_AI_DESKTOP_API_BASE_URL = packagedBackendBaseUrl
+  await writePackagedBackendState({
+    pid: backendPid,
+    ownerPid: process.pid,
+    host,
+    port,
+    baseUrl,
+    configFilePath,
+    startedAt: Date.now(),
   })
 
-  await waitForPackagedBackend(packagedBackendBaseUrl)
+  packagedBackendProcess.on("exit", async () => {
+    const state = await readPackagedBackendState()
+    if (Number(state?.pid) === backendPid) {
+      await removeFileIfExists(packagedBackendStateFilePath())
+    }
+    if (Number(packagedBackendProcess?.pid) === backendPid) {
+      packagedBackendProcess = null
+      packagedBackendBaseUrl = null
+    }
+  })
+
+  try {
+    await waitForPackagedBackend(baseUrl)
+  } catch (error) {
+    try {
+      if (Number.isFinite(backendPid)) process.kill(backendPid)
+    } catch {
+    }
+    await removeFileIfExists(packagedBackendStateFilePath())
+    throw error
+  }
+
+  return baseUrl
 }
 
-function stopPackagedBackend() {
-  if (!packagedBackendProcess) return
-  packagedBackendProcess.kill()
+async function startPackagedBackend() {
+  if (!app.isPackaged || devServerUrl) return
+  if (packagedBackendBaseUrl) return
+
+  const backendExecutable = packagedBackendExecutablePath()
+  if (!fsSync.existsSync(backendExecutable)) {
+    throw new Error(`Packaged backend executable not found: ${backendExecutable}`)
+  }
+
+  await registerPackagedBackendClient()
+  const deadline = Date.now() + PACKAGED_BACKEND_START_TIMEOUT_MS
+
+  while (Date.now() < deadline) {
+    const healthyState = await resolveHealthyPackagedBackend(await readPackagedBackendState())
+    if (healthyState) {
+      packagedBackendBaseUrl = healthyState.baseUrl
+      process.env.SPREAD_AI_DESKTOP_API_BASE_URL = packagedBackendBaseUrl
+      return
+    }
+
+    const acquired = await acquirePackagedBackendStartupLock()
+    if (acquired) {
+      try {
+        const latestHealthyState = await resolveHealthyPackagedBackend(await readPackagedBackendState())
+        if (latestHealthyState) {
+          packagedBackendBaseUrl = latestHealthyState.baseUrl
+          process.env.SPREAD_AI_DESKTOP_API_BASE_URL = packagedBackendBaseUrl
+          return
+        }
+        await launchPackagedBackend(backendExecutable)
+        return
+      } finally {
+        await releasePackagedBackendStartupLock()
+      }
+    }
+
+    await sleep(PACKAGED_BACKEND_POLL_INTERVAL_MS)
+  }
+
+  throw new Error("Timed out waiting for shared packaged backend.")
+}
+
+async function stopPackagedBackend() {
+  if (!app.isPackaged || devServerUrl) return
+  await unregisterPackagedBackendClient()
+  const activeClientPids = await listActivePackagedBackendClientPids()
+  if (activeClientPids.length > 0) return
+
+  const state = await readPackagedBackendState()
+  const backendPid = Number(state?.pid ?? packagedBackendProcess?.pid)
+  if (Number.isFinite(backendPid) && backendPid > 0 && isProcessAlive(backendPid)) {
+    try {
+      process.kill(backendPid)
+    } catch {
+    }
+  }
+  await removeFileIfExists(packagedBackendStateFilePath())
+  await removeFileIfExists(packagedBackendLockFilePath())
   packagedBackendProcess = null
+  packagedBackendBaseUrl = null
 }
 
 function createMainWindow(loadPath = "/") {
@@ -354,8 +611,17 @@ app.whenReady().then(async () => {
   app.quit()
 })
 
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
+  if (packagedBackendCleanupStarted) return
+  packagedBackendCleanupStarted = true
+  event.preventDefault()
   stopPackagedBackend()
+    .catch((error) => {
+      console.warn("Failed to stop packaged backend cleanly", error)
+    })
+    .finally(() => {
+      app.quit()
+    })
 })
 
 app.on("window-all-closed", () => {
