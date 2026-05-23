@@ -137,9 +137,7 @@ function findAvailablePort(host = "127.0.0.1") {
 
 async function ensurePackagedRuntimeConfig() {
   const runtimeConfigDir = path.join(app.getPath("userData"), "runtime-config")
-  const runtimeDataRoot = path.join(app.getPath("userData"), "runtime-data")
   await fs.mkdir(runtimeConfigDir, { recursive: true })
-  await fs.mkdir(runtimeDataRoot, { recursive: true })
 
   const targetConfigPath = path.join(runtimeConfigDir, "agent_runtime.yaml")
   const templateConfigPath = path.join(process.resourcesPath, "runtime-config", "agent_runtime.yaml")
@@ -163,7 +161,7 @@ async function ensurePackagedRuntimeConfig() {
     )
   }
 
-  return { configFilePath: targetConfigPath, envFilePath, runtimeDataRoot }
+  return { configFilePath: targetConfigPath, envFilePath }
 }
 
 function packagedBackendExecutablePath() {
@@ -213,7 +211,7 @@ async function startPackagedBackend() {
   const port = Number.isFinite(configuredPort) && configuredPort > 0
     ? configuredPort
     : await findAvailablePort(host)
-  const { configFilePath, envFilePath, runtimeDataRoot } = await ensurePackagedRuntimeConfig()
+  const { configFilePath, envFilePath } = await ensurePackagedRuntimeConfig()
   packagedBackendBaseUrl = `http://${host}:${port}`
   process.env.SPREAD_AI_DESKTOP_API_BASE_URL = packagedBackendBaseUrl
 
@@ -236,7 +234,6 @@ async function startPackagedBackend() {
       env: {
         ...process.env,
         ELECTRON_RUN_AS_NODE: undefined,
-        SPREAD_AI_DATA_ROOT: runtimeDataRoot,
         SPREAD_AI_SERVICE_HOST: host,
         SPREAD_AI_SERVICE_PORT: String(port),
         SPREAD_AI_SERVICE_ENVIRONMENT: "prod",
