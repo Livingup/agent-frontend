@@ -20,6 +20,9 @@ const distRoot = path.resolve(projectRoot, "dist")
 const distRootWithSeparator = `${distRoot}${path.sep}`
 const devServerUrl = process.env.ELECTRON_RENDERER_URL
 const isDebugMode = process.env.ELECTRON_DEBUG_MODE === "1" || Boolean(devServerUrl)
+if (devServerUrl) {
+  app.setPath("userData", path.join(app.getPath("appData"), "spread-ai-web-dev"))
+}
 const llmStreamLogFilePath = () => path.join(app.getPath("temp"), "spread-ai", "llm-stream.log")
 const packagedRoot = app.isPackaged ? path.dirname(process.execPath) : projectRoot
 
@@ -41,6 +44,31 @@ const packagedBackendStateFilePath = () => path.join(packagedBackendRuntimeDir()
 const packagedBackendLockFilePath = () => path.join(packagedBackendRuntimeDir(), "backend.lock")
 const packagedBackendClientsDir = () => path.join(packagedBackendRuntimeDir(), "clients")
 const packagedBackendClientFilePath = () => path.join(packagedBackendClientsDir(), `${process.pid}.json`)
+
+function electronMainLogFilePath() {
+  let userDataPath
+  try {
+    userDataPath = app.getPath("userData")
+  } catch {
+    userDataPath = path.join(process.env.APPDATA || process.cwd(), "spread-ai-web")
+  }
+  return path.join(userDataPath, "logs", "electron-main.log")
+}
+
+function appendElectronMainLog(message, error = null) {
+  try {
+    const line = [
+      new Date().toISOString(),
+      `[pid:${process.pid}]`,
+      message,
+      error ? error.stack || error.message || String(error) : "",
+    ].filter(Boolean).join(" ")
+    const filePath = electronMainLogFilePath()
+    fsSync.mkdirSync(path.dirname(filePath), { recursive: true })
+    fsSync.appendFileSync(filePath, `${line}\n`, "utf8")
+  } catch {
+  }
+}
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -436,10 +464,12 @@ async function launchPackagedBackend(backendExecutable) {
 }
 
 async function startPackagedBackend() {
+  appendElectronMainLog(`startPackagedBackend enter app.isPackaged=${app.isPackaged} devServerUrl=${devServerUrl || ""}`)
   if (!app.isPackaged || devServerUrl) return
   if (packagedBackendBaseUrl) return
 
   const backendExecutable = packagedBackendExecutablePath()
+  appendElectronMainLog(`packaged backend executable=${backendExecutable}`)
   if (!fsSync.existsSync(backendExecutable)) {
     throw new Error(`Packaged backend executable not found: ${backendExecutable}`)
   }
@@ -452,19 +482,23 @@ async function startPackagedBackend() {
     if (healthyState) {
       packagedBackendBaseUrl = healthyState.baseUrl
       process.env.SPREAD_AI_DESKTOP_API_BASE_URL = packagedBackendBaseUrl
+      appendElectronMainLog(`reuse packaged backend pid=${healthyState.pid} baseUrl=${packagedBackendBaseUrl}`)
       return
     }
 
     const acquired = await acquirePackagedBackendStartupLock()
+    appendElectronMainLog(`packaged backend startup lock acquired=${acquired}`)
     if (acquired) {
       try {
         const latestHealthyState = await resolveHealthyPackagedBackend(await readPackagedBackendState())
         if (latestHealthyState) {
           packagedBackendBaseUrl = latestHealthyState.baseUrl
           process.env.SPREAD_AI_DESKTOP_API_BASE_URL = packagedBackendBaseUrl
+          appendElectronMainLog(`reuse packaged backend after lock pid=${latestHealthyState.pid} baseUrl=${packagedBackendBaseUrl}`)
           return
         }
         await launchPackagedBackend(backendExecutable)
+        appendElectronMainLog(`launched packaged backend baseUrl=${packagedBackendBaseUrl}`)
         return
       } finally {
         await releasePackagedBackendStartupLock()
@@ -577,8 +611,10 @@ function createMainWindow(loadPath = "/") {
 }
 
 app.whenReady().then(async () => {
+  appendElectronMainLog("app.whenReady begin")
   loadDesktopEnvFiles()
   await startPackagedBackend()
+  appendElectronMainLog("packaged backend ready")
   registerRendererProtocol()
   // IPC：renderer 通过 preload 暴露的 spreadDesktop.openNewWindow() 触发多窗口创建。
   // 用 invoke/handle 而不是 send/on，便于 renderer 拿到回执并在失败时给用户提示。
@@ -606,6 +642,7 @@ app.whenReady().then(async () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow()
   })
 }).catch((error) => {
+  appendElectronMainLog("app startup failed", error)
   console.error(error)
   dialog.showErrorBox("Spread AI 启动失败", error?.message ?? String(error))
   app.quit()
