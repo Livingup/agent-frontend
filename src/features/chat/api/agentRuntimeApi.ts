@@ -212,6 +212,7 @@ export type LacpClientStatusResponse = {
 export type LacpSettingsResponse = {
   enabled: boolean
   registry_url: string
+  api_key?: string | null
   api_key_configured: boolean
   db_path: string
   updated_at?: string | null

@@ -75,26 +75,24 @@ function LacpSettingsPanel({
   const [enabled, setEnabled] = useState(false)
   const [registryUrl, setRegistryUrl] = useState("")
   const [apiKey, setApiKey] = useState("")
-  const [apiKeyTouched, setApiKeyTouched] = useState(false)
 
   useEffect(() => {
     if (!settings) return
     setEnabled(settings.enabled)
     setRegistryUrl(settings.registry_url)
-    setApiKey("")
-    setApiKeyTouched(false)
+    setApiKey(settings.api_key ?? "")
   }, [settings])
 
   const dirty = settings
     ? (
     enabled !== settings.enabled ||
     registryUrl !== settings.registry_url ||
-    apiKeyTouched
+    apiKey !== (settings.api_key ?? "")
     )
     : false
   const validationError = enabled && !registryUrl.trim()
     ? "启用 LACP 前必须填写 Registry URL。"
-    : enabled && !settings?.api_key_configured && !apiKey.trim()
+    : enabled && !apiKey.trim()
       ? "启用 LACP 前必须填写 API Key。"
       : null
 
@@ -150,15 +148,12 @@ function LacpSettingsPanel({
 
         <Field
           label="API Key"
-          hint={settings.api_key_configured ? "已配置。留空保存表示保留当前 API Key；输入新值会覆盖。" : "尚未配置。启用 LACP 前必须填写。"}
+          hint={settings.api_key_configured ? "已配置，当前输入框显示已保存的 API Key；可直接编辑覆盖。" : "尚未配置。启用 LACP 前必须填写。"}
         >
           <input
             value={apiKey}
-            onChange={(event) => {
-              setApiKey(event.target.value)
-              setApiKeyTouched(true)
-            }}
-            placeholder={settings.api_key_configured ? "保留当前 API Key" : "输入 LACP API Key"}
+            onChange={(event) => setApiKey(event.target.value)}
+            placeholder="输入 LACP API Key"
             type="password"
             className="h-10 w-full rounded-lg border border-white/10 bg-white/[0.04] px-3 font-mono text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-cyan-400/50"
           />
@@ -184,7 +179,7 @@ function LacpSettingsPanel({
             onClick={() => onSave({
               enabled,
               registry_url: registryUrl.trim(),
-              api_key: apiKeyTouched ? apiKey : undefined,
+              api_key: apiKey,
             })}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-cyan-600 px-3 text-xs font-medium text-white transition hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-40"
           >
