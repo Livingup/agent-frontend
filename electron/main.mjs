@@ -145,23 +145,7 @@ async function ensurePackagedRuntimeConfig() {
     await fs.copyFile(templateConfigPath, targetConfigPath)
   }
 
-  const envFilePath = path.join(runtimeConfigDir, ".env")
-  if (!fsSync.existsSync(envFilePath)) {
-    await fs.writeFile(
-      envFilePath,
-      [
-        "SPREAD_AI_SERVICE_INSTANCE_NAME=spread-ai-desktop",
-        "SPREAD_AI_SERVICE_ENVIRONMENT=prod",
-        "SPREAD_AI_SERVICE_HOST=127.0.0.1",
-        "OSS_ACCESS_KEY_ID=",
-        "OSS_ACCESS_KEY_SECRET=",
-        "",
-      ].join("\n"),
-      "utf8",
-    )
-  }
-
-  return { configFilePath: targetConfigPath, envFilePath }
+  return { configFilePath: targetConfigPath }
 }
 
 function packagedBackendExecutablePath() {
@@ -211,7 +195,7 @@ async function startPackagedBackend() {
   const port = Number.isFinite(configuredPort) && configuredPort > 0
     ? configuredPort
     : await findAvailablePort(host)
-  const { configFilePath, envFilePath } = await ensurePackagedRuntimeConfig()
+  const { configFilePath } = await ensurePackagedRuntimeConfig()
   packagedBackendBaseUrl = `http://${host}:${port}`
   process.env.SPREAD_AI_DESKTOP_API_BASE_URL = packagedBackendBaseUrl
 
@@ -220,8 +204,6 @@ async function startPackagedBackend() {
     [
       "--config-file",
       configFilePath,
-      "--env-file",
-      envFilePath,
       "--host",
       host,
       "--port",

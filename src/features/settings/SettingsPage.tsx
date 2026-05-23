@@ -1,8 +1,10 @@
-﻿import { useQuery } from "@tanstack/react-query"
+﻿import { useEffect, useState, type ReactNode } from "react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   AlertCircle,
   Bot,
   Brain,
+  CheckCircle2,
   Database,
   FileText,
   FolderOpen,
@@ -10,12 +12,23 @@ import {
   Loader2,
   MessageSquareText,
   Plug,
+  Save,
   Server,
   ShieldCheck,
   type LucideIcon,
 } from "lucide-react"
 
-import { getSystemSettings, type SystemSettingsSnapshot } from "@/features/settings/settingsApi"
+import {
+  getObjectStorageSettings,
+  getSkillSettings,
+  getSystemSettings,
+  updateObjectStorageSettings,
+  updateSkillSettings,
+  type ObjectStorageSettings,
+  type ObjectStorageSettingsBody,
+  type SkillSettings,
+  type SystemSettingsSnapshot,
+} from "@/features/settings/settingsApi"
 
 type ConfigRecord = Record<string, unknown>
 type FieldKind = "text" | "number" | "path" | "url" | "provider" | "secret"
@@ -76,25 +89,6 @@ const SERVICE_DOMAINS: ServiceDomainDefinition[] = [
         fields: [
           { path: ["file_resource_batch_limit"], label: "单次批量处理上限", hint: "限制一次接口调用最多接收多少个文件。调大可以一次上传更多文件，调小可以减少单次请求占用的内存和 I/O。", kind: "number" },
           { path: ["local_resource_storage_root_path"], label: "本地文件缓存目录", hint: "后端把上传的图片、PDF 等文件先保存到这个本机目录。需要迁移数据盘或清理缓存位置时改这里。", kind: "path" },
-          { path: ["object_storage_gateway_provider"], label: "对象存储类型", hint: "决定文件上传到哪类远端存储。当前服务配置使用 aliyun_oss，表示把文件上传到阿里云 OSS 并返回 OSS 外链。", kind: "provider" },
-        ],
-        nestedGroups: [
-          {
-            path: ["object_storage_gateway"],
-            title: "对象存储网关",
-            purpose: "这组配置描述文件资源同步到云端对象存储时使用的服务商、桶、访问地址和凭据来源。",
-            fields: [
-              { path: ["gateway_provider"], label: "对象存储服务商", hint: "必须和上面的对象存储类型保持一致。选择 aliyun_oss 时，下面的 Endpoint、Region、Bucket 和 AccessKey 会用于连接阿里云 OSS。", kind: "provider" },
-              { path: ["object_storage_endpoint"], label: "对象存储 Endpoint", hint: "后端上传文件时连接的 OSS API 地址。不同地域的 Bucket 要填写对应地域的 Endpoint。", kind: "url" },
-              { path: ["object_storage_region"], label: "对象存储区域", hint: "Bucket 所在地域。应选择国内外模型服务都能稳定读取资源的区域，并确保它和 Endpoint、Bucket 的实际地域一致。" },
-              { path: ["object_storage_bucket_name"], label: "Bucket 名称", hint: "文件最终上传到这个 OSS Bucket。换 Bucket 就会把新文件写入另一个存储桶。" },
-              { path: ["object_storage_public_base_url"], label: "资源访问 URL 前缀", hint: "后端上传文件后会用这个前缀拼出资源外链并返回给前端或模型。这个地址必须是访问文件对象的地址，不是后端 API 地址。", kind: "url" },
-              { path: ["object_storage_object_key_prefix"], label: "对象 Key 前缀", hint: "文件在 Bucket 内保存到这个目录前缀下，用来把本项目文件和桶里的其他文件隔离开。", kind: "path" },
-              { path: ["object_storage_access_key_id"], label: "AccessKey ID 来源", hint: "后端连接 OSS 使用的账号 ID。这里通常写环境变量占位符，真实密钥放在 .env 或系统环境变量中，不写进 YAML。", kind: "secret" },
-              { path: ["object_storage_access_key_secret"], label: "AccessKey Secret 来源", hint: "后端连接 OSS 使用的账号密钥。这里通常写环境变量占位符，页面只显示变量名或脱敏值。", kind: "secret" },
-              { path: ["connect_timeout_seconds"], label: "对象存储连接超时", hint: "后端连接 OSS 超过这个秒数还没响应就失败。网络慢可以调大，想更快失败可以调小。", kind: "number" },
-            ],
-          },
         ],
       },
     ],
@@ -138,9 +132,12 @@ const SERVICE_DOMAINS: ServiceDomainDefinition[] = [
       {
         section: "skill_service",
         title: "Skill 仓库",
-        purpose: "这组配置告诉系统 Skill 仓库根目录在哪里。",
+        purpose: "这组配置提供 Skill 仓库根目录默认值；实际用户目录可在上方用户设置中修改。",
         icon: Brain,
-        fields: [{ path: ["skills_dir"], label: "Skill 根目录", hint: "Skill 仓库根目录", kind: "path" }],
+        fields: [
+          { path: ["skills_dir"], label: "Skill 根目录默认值", hint: "没有用户设置时使用的 Skill 仓库根目录。", kind: "path" },
+          { path: ["settings_dir"], label: "Skill 设置数据库目录", hint: "保存用户配置的 Skill 根目录。", kind: "path" },
+        ],
       },
       {
         section: "mcp_client",
@@ -174,13 +171,44 @@ const SERVICE_DOMAINS: ServiceDomainDefinition[] = [
 ]
 
 export function SettingsPage() {
+  const queryClient = useQueryClient()
   const systemSettingsQuery = useQuery({ queryKey: ["settings", "system-settings"], queryFn: getSystemSettings })
+  const objectStorageQuery = useQuery({ queryKey: ["settings", "object-storage"], queryFn: getObjectStorageSettings })
+  const skillSettingsQuery = useQuery({ queryKey: ["settings", "skill"], queryFn: getSkillSettings })
+  const objectStorageMutation = useMutation({
+    mutationFn: updateObjectStorageSettings,
+    onSuccess: (next) => {
+      queryClient.setQueryData(["settings", "object-storage"], next)
+    },
+  })
+  const skillSettingsMutation = useMutation({
+    mutationFn: updateSkillSettings,
+    onSuccess: (next) => {
+      queryClient.setQueryData(["settings", "skill"], next)
+      queryClient.invalidateQueries({ queryKey: ["skills"] })
+    },
+  })
 
   return (
     <div className="h-full overflow-auto px-8 py-7">
       <header className="mb-7">
         <h1 className="text-3xl font-semibold tracking-tight">系统服务配置</h1>
       </header>
+
+      <UserSettingsPanel
+        objectStorageSettings={objectStorageQuery.data}
+        objectStorageLoading={objectStorageQuery.isLoading}
+        objectStorageError={objectStorageQuery.error}
+        objectStorageSaving={objectStorageMutation.isPending}
+        objectStorageSaveError={objectStorageMutation.error}
+        onSaveObjectStorage={(body) => objectStorageMutation.mutate(body)}
+        skillSettings={skillSettingsQuery.data}
+        skillLoading={skillSettingsQuery.isLoading}
+        skillError={skillSettingsQuery.error}
+        skillSaving={skillSettingsMutation.isPending}
+        skillSaveError={skillSettingsMutation.error}
+        onSaveSkill={(skillsDir) => skillSettingsMutation.mutate({ skills_dir: skillsDir })}
+      />
 
       <SystemSettingsPanel
         data={systemSettingsQuery.data}
@@ -222,6 +250,328 @@ function SystemSettingsPanel({
   }
 
   return data ? <SystemSettingsContent data={data} /> : null
+}
+
+function UserSettingsPanel({
+  objectStorageSettings,
+  objectStorageLoading,
+  objectStorageError,
+  objectStorageSaving,
+  objectStorageSaveError,
+  onSaveObjectStorage,
+  skillSettings,
+  skillLoading,
+  skillError,
+  skillSaving,
+  skillSaveError,
+  onSaveSkill,
+}: {
+  objectStorageSettings: ObjectStorageSettings | undefined
+  objectStorageLoading: boolean
+  objectStorageError: unknown
+  objectStorageSaving: boolean
+  objectStorageSaveError: unknown
+  onSaveObjectStorage: (body: ObjectStorageSettingsBody) => void
+  skillSettings: SkillSettings | undefined
+  skillLoading: boolean
+  skillError: unknown
+  skillSaving: boolean
+  skillSaveError: unknown
+  onSaveSkill: (skillsDir: string) => void
+}) {
+  return (
+    <section className="mb-7 grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(22rem,0.8fr)]">
+      <ObjectStorageSettingsCard
+        settings={objectStorageSettings}
+        isLoading={objectStorageLoading}
+        error={objectStorageError}
+        saving={objectStorageSaving}
+        saveError={objectStorageSaveError}
+        onSave={onSaveObjectStorage}
+      />
+      <SkillSettingsCard
+        settings={skillSettings}
+        isLoading={skillLoading}
+        error={skillError}
+        saving={skillSaving}
+        saveError={skillSaveError}
+        onSave={onSaveSkill}
+      />
+    </section>
+  )
+}
+
+function ObjectStorageSettingsCard({
+  settings,
+  isLoading,
+  error,
+  saving,
+  saveError,
+  onSave,
+}: {
+  settings: ObjectStorageSettings | undefined
+  isLoading: boolean
+  error: unknown
+  saving: boolean
+  saveError: unknown
+  onSave: (body: ObjectStorageSettingsBody) => void
+}) {
+  const [gatewayProvider, setGatewayProvider] = useState("aliyun_oss")
+  const [endpoint, setEndpoint] = useState("")
+  const [region, setRegion] = useState("")
+  const [bucketName, setBucketName] = useState("")
+  const [publicBaseUrl, setPublicBaseUrl] = useState("")
+  const [objectKeyPrefix, setObjectKeyPrefix] = useState("")
+  const [accessKeyId, setAccessKeyId] = useState("")
+  const [accessKeySecret, setAccessKeySecret] = useState("")
+  const [connectTimeoutSeconds, setConnectTimeoutSeconds] = useState("10")
+
+  useEffect(() => {
+    if (!settings) return
+    setGatewayProvider(settings.gateway_provider)
+    setEndpoint(settings.object_storage_endpoint)
+    setRegion(settings.object_storage_region)
+    setBucketName(settings.object_storage_bucket_name)
+    setPublicBaseUrl(settings.object_storage_public_base_url)
+    setObjectKeyPrefix(settings.object_storage_object_key_prefix)
+    setAccessKeyId(settings.object_storage_access_key_id ?? "")
+    setAccessKeySecret(settings.object_storage_access_key_secret ?? "")
+    setConnectTimeoutSeconds(String(settings.connect_timeout_seconds))
+  }, [settings])
+
+  const dirty = settings
+    ? gatewayProvider !== settings.gateway_provider ||
+      endpoint !== settings.object_storage_endpoint ||
+      region !== settings.object_storage_region ||
+      bucketName !== settings.object_storage_bucket_name ||
+      publicBaseUrl !== settings.object_storage_public_base_url ||
+      objectKeyPrefix !== settings.object_storage_object_key_prefix ||
+      accessKeyId !== (settings.object_storage_access_key_id ?? "") ||
+      accessKeySecret !== (settings.object_storage_access_key_secret ?? "") ||
+      Number(connectTimeoutSeconds) !== settings.connect_timeout_seconds
+    : false
+  const timeoutValue = Number(connectTimeoutSeconds)
+  const validationError = !gatewayProvider.trim()
+    ? "对象存储服务商不能为空。"
+    : gatewayProvider !== "aliyun_oss" && gatewayProvider !== "memory"
+      ? "当前仅支持 aliyun_oss 或 memory。"
+      : !Number.isFinite(timeoutValue) || timeoutValue <= 0
+        ? "连接超时时间必须大于 0。"
+        : null
+  const configured = Boolean(
+    settings?.object_storage_endpoint &&
+    settings.object_storage_region &&
+    settings.object_storage_bucket_name &&
+    settings.object_storage_public_base_url &&
+    settings.object_storage_access_key_id_configured &&
+    settings.object_storage_access_key_secret_configured,
+  )
+
+  if (isLoading) return <LoadingCard label="正在加载 OSS 用户设置" />
+  if (error || !settings) return <ErrorCard title="OSS 设置加载失败" error={error} />
+
+  return (
+    <section className="rounded-2xl border border-white/10 bg-white/[0.03]">
+      <div className="flex items-start justify-between gap-4 border-b border-white/10 px-5 py-4">
+        <div>
+          <h2 className="text-lg font-semibold text-slate-100">对象存储用户设置</h2>
+          <p className="mt-1 text-sm leading-6 text-slate-400">图片/PDF 上传使用这里的共享用户配置，不再读取 release 环境变量。</p>
+        </div>
+        <StatusPill ok={configured} okLabel="已配置" failLabel="未完整配置" />
+      </div>
+      <div className="grid gap-4 p-5 md:grid-cols-2">
+        <SettingsField label="服务商" hint="正式上传使用 aliyun_oss；memory 仅用于本地调试。">
+          <input value={gatewayProvider} onChange={(event) => setGatewayProvider(event.target.value)} className={inputClassName} />
+        </SettingsField>
+        <SettingsField label="连接超时秒数" hint="后端连接 OSS 的超时时间。">
+          <input value={connectTimeoutSeconds} onChange={(event) => setConnectTimeoutSeconds(event.target.value)} className={inputClassName} />
+        </SettingsField>
+        <SettingsField label="Endpoint" hint="例如 https://oss-cn-hongkong.aliyuncs.com">
+          <input value={endpoint} onChange={(event) => setEndpoint(event.target.value)} className={inputClassName} />
+        </SettingsField>
+        <SettingsField label="Region" hint="例如 cn-hongkong">
+          <input value={region} onChange={(event) => setRegion(event.target.value)} className={inputClassName} />
+        </SettingsField>
+        <SettingsField label="Bucket" hint="对象存储桶名称。">
+          <input value={bucketName} onChange={(event) => setBucketName(event.target.value)} className={inputClassName} />
+        </SettingsField>
+        <SettingsField label="对象 Key 前缀" hint="例如 agent-runtime/file-resource">
+          <input value={objectKeyPrefix} onChange={(event) => setObjectKeyPrefix(event.target.value)} className={inputClassName} />
+        </SettingsField>
+        <div className="md:col-span-2">
+          <SettingsField label="公共访问 URL 前缀" hint="上传成功后返回给模型/前端访问文件的 URL 前缀。">
+            <input value={publicBaseUrl} onChange={(event) => setPublicBaseUrl(event.target.value)} className={inputClassName} />
+          </SettingsField>
+        </div>
+        <SettingsField label="AccessKey ID" hint={settings.object_storage_access_key_id_configured ? "已配置，可直接编辑覆盖。" : "尚未配置。"}>
+          <input value={accessKeyId} onChange={(event) => setAccessKeyId(event.target.value)} className={inputClassName} />
+        </SettingsField>
+        <SettingsField label="AccessKey Secret" hint={settings.object_storage_access_key_secret_configured ? "已配置，可直接编辑覆盖。" : "尚未配置。"}>
+          <input value={accessKeySecret} onChange={(event) => setAccessKeySecret(event.target.value)} className={inputClassName} />
+        </SettingsField>
+      </div>
+      <SettingsFooter
+        dbPath={settings.db_path}
+        dirty={dirty}
+        saving={saving}
+        validationError={validationError}
+        saveError={saveError}
+        onSave={() => onSave({
+          gateway_provider: gatewayProvider.trim(),
+          object_storage_endpoint: endpoint.trim(),
+          object_storage_region: region.trim(),
+          object_storage_bucket_name: bucketName.trim(),
+          object_storage_public_base_url: publicBaseUrl.trim(),
+          object_storage_object_key_prefix: objectKeyPrefix.trim(),
+          object_storage_access_key_id: accessKeyId,
+          object_storage_access_key_secret: accessKeySecret,
+          connect_timeout_seconds: timeoutValue,
+        })}
+      />
+    </section>
+  )
+}
+
+function SkillSettingsCard({
+  settings,
+  isLoading,
+  error,
+  saving,
+  saveError,
+  onSave,
+}: {
+  settings: SkillSettings | undefined
+  isLoading: boolean
+  error: unknown
+  saving: boolean
+  saveError: unknown
+  onSave: (skillsDir: string) => void
+}) {
+  const [skillsDir, setSkillsDir] = useState("")
+
+  useEffect(() => {
+    if (!settings) return
+    setSkillsDir(settings.skills_dir)
+  }, [settings])
+
+  if (isLoading) return <LoadingCard label="正在加载 Skill 用户设置" />
+  if (error || !settings) return <ErrorCard title="Skill 设置加载失败" error={error} />
+
+  const dirty = skillsDir !== settings.skills_dir
+  const validationError = !skillsDir.trim() ? "Skill 根目录不能为空。" : null
+
+  return (
+    <section className="rounded-2xl border border-white/10 bg-white/[0.03]">
+      <div className="border-b border-white/10 px-5 py-4">
+        <h2 className="text-lg font-semibold text-slate-100">Skill 用户设置</h2>
+        <p className="mt-1 text-sm leading-6 text-slate-400">Skill 根目录保存到共享用户数据库，dev 和 release 共同使用。</p>
+      </div>
+      <div className="p-5">
+        <SettingsField label="Skill 根目录" hint="包含各个 Skill 子目录，每个子目录内应有 SKILL.md。">
+          <input value={skillsDir} onChange={(event) => setSkillsDir(event.target.value)} className={inputClassName} />
+        </SettingsField>
+      </div>
+      <SettingsFooter
+        dbPath={settings.db_path}
+        dirty={dirty}
+        saving={saving}
+        validationError={validationError}
+        saveError={saveError}
+        onSave={() => onSave(skillsDir.trim())}
+      />
+    </section>
+  )
+}
+
+const inputClassName = "h-10 w-full rounded-lg border border-white/10 bg-white/[0.04] px-3 font-mono text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-sky-400/50"
+
+function SettingsField({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
+  return (
+    <label className="block">
+      <div className="mb-1.5 flex flex-wrap items-baseline gap-2">
+        <span className="text-sm font-medium text-slate-100">{label}</span>
+        <span className="text-xs text-slate-500">{hint}</span>
+      </div>
+      {children}
+    </label>
+  )
+}
+
+function SettingsFooter({
+  dbPath,
+  dirty,
+  saving,
+  validationError,
+  saveError,
+  onSave,
+}: {
+  dbPath: string
+  dirty: boolean
+  saving: boolean
+  validationError: string | null
+  saveError: unknown
+  onSave: () => void
+}) {
+  return (
+    <div className="border-t border-white/10 px-5 py-4">
+      {validationError ? <InlineMessage tone="warn" text={validationError} /> : null}
+      {saveError ? <InlineMessage tone="error" text={saveError instanceof Error ? saveError.message : "保存失败。"} /> : null}
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          disabled={!dirty || saving || Boolean(validationError)}
+          onClick={onSave}
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-xs font-medium text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+          保存设置
+        </button>
+        <span className="min-w-0 truncate text-xs text-slate-500">设置数据库：<span className="font-mono">{dbPath}</span></span>
+      </div>
+    </div>
+  )
+}
+
+function InlineMessage({ tone, text }: { tone: "warn" | "error"; text: string }) {
+  const className = tone === "warn"
+    ? "mb-2 flex items-start gap-2 rounded-lg border border-amber-400/20 bg-amber-500/10 p-3 text-xs text-amber-100"
+    : "mb-2 flex items-start gap-2 rounded-lg border border-red-400/20 bg-red-500/10 p-3 text-xs text-red-100"
+  return (
+    <div className={className}>
+      <AlertCircle size={13} className="mt-0.5 shrink-0" />
+      {text}
+    </div>
+  )
+}
+
+function StatusPill({ ok, okLabel, failLabel }: { ok: boolean; okLabel: string; failLabel: string }) {
+  return (
+    <div className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${ok ? "border-emerald-400/20 bg-emerald-500/10 text-emerald-200" : "border-amber-400/20 bg-amber-500/10 text-amber-100"}`}>
+      {ok ? <CheckCircle2 size={13} /> : <AlertCircle size={13} />}
+      {ok ? okLabel : failLabel}
+    </div>
+  )
+}
+
+function LoadingCard({ label }: { label: string }) {
+  return (
+    <div className="flex h-48 items-center justify-center gap-2 rounded-2xl border border-white/10 bg-white/[0.03] text-sm text-slate-400">
+      <Loader2 size={16} className="animate-spin" />
+      {label}
+    </div>
+  )
+}
+
+function ErrorCard({ title, error }: { title: string; error: unknown }) {
+  return (
+    <div className="rounded-2xl border border-red-400/20 bg-red-500/10 p-4 text-sm text-red-100">
+      <div className="mb-2 flex items-center gap-2 font-medium">
+        <AlertCircle size={16} />
+        {title}
+      </div>
+      <div>{error instanceof Error ? error.message : "请求失败。"}</div>
+    </div>
+  )
 }
 
 function SystemSettingsContent({ data }: { data: SystemSettingsSnapshot }) {

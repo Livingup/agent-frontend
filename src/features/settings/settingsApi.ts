@@ -83,8 +83,64 @@ export type SystemSettingsSnapshot = {
   watch_enabled: boolean
 }
 
+export type ObjectStorageSettings = {
+  gateway_provider: string
+  object_storage_endpoint: string
+  object_storage_region: string
+  object_storage_bucket_name: string
+  object_storage_public_base_url: string
+  object_storage_object_key_prefix: string
+  object_storage_access_key_id: string | null
+  object_storage_access_key_secret: string | null
+  object_storage_access_key_id_configured: boolean
+  object_storage_access_key_secret_configured: boolean
+  connect_timeout_seconds: number
+  db_path: string
+  updated_at: string | null
+}
+
+export type ObjectStorageSettingsBody = {
+  gateway_provider: string
+  object_storage_endpoint: string
+  object_storage_region: string
+  object_storage_bucket_name: string
+  object_storage_public_base_url: string
+  object_storage_object_key_prefix: string
+  object_storage_access_key_id?: string | null
+  object_storage_access_key_secret?: string | null
+  connect_timeout_seconds: number
+}
+
+export type SkillSettings = {
+  skills_dir: string
+  db_path: string
+  updated_at: string | null
+}
+
 export function getSystemSettings() {
   return requestJson<SystemSettingsSnapshot>("/api/system-settings")
+}
+
+export function getObjectStorageSettings() {
+  return requestJson<ObjectStorageSettings>("/api/file-resources/object-storage-settings")
+}
+
+export function updateObjectStorageSettings(body: ObjectStorageSettingsBody) {
+  return requestJson<ObjectStorageSettings>("/api/file-resources/object-storage-settings", {
+    method: "PUT",
+    body,
+  })
+}
+
+export function getSkillSettings() {
+  return requestJson<SkillSettings>("/api/skills/settings")
+}
+
+export function updateSkillSettings(body: { skills_dir: string }) {
+  return requestJson<SkillSettings>("/api/skills/settings", {
+    method: "PUT",
+    body,
+  })
 }
 
 export function getLlmRegistryMetadata() {

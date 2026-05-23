@@ -28,7 +28,7 @@ export async function requestJson<TResponse>(
   })
 
   const text = await response.text()
-  const body = text ? JSON.parse(text) : null
+  const body = parseResponseBody(text)
 
   if (!response.ok) {
     throw new HttpError(errorMessageFromBody(body) ?? (response.statusText || "HTTP request failed"), response.status, body)
@@ -37,7 +37,17 @@ export async function requestJson<TResponse>(
   return body as TResponse
 }
 
+function parseResponseBody(text: string): unknown {
+  if (!text) return null
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
+  }
+}
+
 function errorMessageFromBody(body: unknown): string | null {
+  if (typeof body === "string" && body.trim()) return body
   if (!body || typeof body !== "object") return null
   const record = body as Record<string, unknown>
   const detail = record.detail
