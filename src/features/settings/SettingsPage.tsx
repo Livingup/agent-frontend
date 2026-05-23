@@ -316,54 +316,21 @@ function ObjectStorageSettingsCard({
   saveError: unknown
   onSave: (body: ObjectStorageSettingsBody) => void
 }) {
-  const [gatewayProvider, setGatewayProvider] = useState("aliyun_oss")
-  const [endpoint, setEndpoint] = useState("")
-  const [region, setRegion] = useState("")
-  const [bucketName, setBucketName] = useState("")
-  const [publicBaseUrl, setPublicBaseUrl] = useState("")
-  const [objectKeyPrefix, setObjectKeyPrefix] = useState("")
   const [accessKeyId, setAccessKeyId] = useState("")
   const [accessKeySecret, setAccessKeySecret] = useState("")
-  const [connectTimeoutSeconds, setConnectTimeoutSeconds] = useState("10")
 
   useEffect(() => {
     if (!settings) return
-    setGatewayProvider(settings.gateway_provider)
-    setEndpoint(settings.object_storage_endpoint)
-    setRegion(settings.object_storage_region)
-    setBucketName(settings.object_storage_bucket_name)
-    setPublicBaseUrl(settings.object_storage_public_base_url)
-    setObjectKeyPrefix(settings.object_storage_object_key_prefix)
     setAccessKeyId(settings.object_storage_access_key_id ?? "")
     setAccessKeySecret(settings.object_storage_access_key_secret ?? "")
-    setConnectTimeoutSeconds(String(settings.connect_timeout_seconds))
   }, [settings])
 
   const dirty = settings
-    ? gatewayProvider !== settings.gateway_provider ||
-      endpoint !== settings.object_storage_endpoint ||
-      region !== settings.object_storage_region ||
-      bucketName !== settings.object_storage_bucket_name ||
-      publicBaseUrl !== settings.object_storage_public_base_url ||
-      objectKeyPrefix !== settings.object_storage_object_key_prefix ||
-      accessKeyId !== (settings.object_storage_access_key_id ?? "") ||
-      accessKeySecret !== (settings.object_storage_access_key_secret ?? "") ||
-      Number(connectTimeoutSeconds) !== settings.connect_timeout_seconds
+    ? accessKeyId !== (settings.object_storage_access_key_id ?? "") ||
+      accessKeySecret !== (settings.object_storage_access_key_secret ?? "")
     : false
-  const timeoutValue = Number(connectTimeoutSeconds)
-  const validationError = !gatewayProvider.trim()
-    ? "对象存储服务商不能为空。"
-    : gatewayProvider !== "aliyun_oss" && gatewayProvider !== "memory"
-      ? "当前仅支持 aliyun_oss 或 memory。"
-      : !Number.isFinite(timeoutValue) || timeoutValue <= 0
-        ? "连接超时时间必须大于 0。"
-        : null
   const configured = Boolean(
-    settings?.object_storage_endpoint &&
-    settings.object_storage_region &&
-    settings.object_storage_bucket_name &&
-    settings.object_storage_public_base_url &&
-    settings.object_storage_access_key_id_configured &&
+    settings?.object_storage_access_key_id_configured &&
     settings.object_storage_access_key_secret_configured,
   )
 
@@ -375,33 +342,19 @@ function ObjectStorageSettingsCard({
       <div className="flex items-start justify-between gap-4 border-b border-white/10 px-5 py-4">
         <div>
           <h2 className="text-lg font-semibold text-slate-100">对象存储用户设置</h2>
-          <p className="mt-1 text-sm leading-6 text-slate-400">图片/PDF 上传使用这里的共享用户配置，不再读取 release 环境变量。</p>
+          <p className="mt-1 text-sm leading-6 text-slate-400">OSS 服务商、Endpoint、Region、Bucket 和对象路径使用产品内置默认值；用户只需要配置访问密钥。</p>
         </div>
         <StatusPill ok={configured} okLabel="已配置" failLabel="未完整配置" />
       </div>
       <div className="grid gap-4 p-5 md:grid-cols-2">
-        <SettingsField label="服务商" hint="正式上传使用 aliyun_oss；memory 仅用于本地调试。">
-          <input value={gatewayProvider} onChange={(event) => setGatewayProvider(event.target.value)} className={inputClassName} />
-        </SettingsField>
-        <SettingsField label="连接超时秒数" hint="后端连接 OSS 的超时时间。">
-          <input value={connectTimeoutSeconds} onChange={(event) => setConnectTimeoutSeconds(event.target.value)} className={inputClassName} />
-        </SettingsField>
-        <SettingsField label="Endpoint" hint="例如 https://oss-cn-hongkong.aliyuncs.com">
-          <input value={endpoint} onChange={(event) => setEndpoint(event.target.value)} className={inputClassName} />
-        </SettingsField>
-        <SettingsField label="Region" hint="例如 cn-hongkong">
-          <input value={region} onChange={(event) => setRegion(event.target.value)} className={inputClassName} />
-        </SettingsField>
-        <SettingsField label="Bucket" hint="对象存储桶名称。">
-          <input value={bucketName} onChange={(event) => setBucketName(event.target.value)} className={inputClassName} />
-        </SettingsField>
-        <SettingsField label="对象 Key 前缀" hint="例如 agent-runtime/file-resource">
-          <input value={objectKeyPrefix} onChange={(event) => setObjectKeyPrefix(event.target.value)} className={inputClassName} />
-        </SettingsField>
+        <ReadonlySettingsValue label="服务商" value={settings.gateway_provider} />
+        <ReadonlySettingsValue label="Region" value={settings.object_storage_region} />
+        <ReadonlySettingsValue label="Endpoint" value={settings.object_storage_endpoint} />
+        <ReadonlySettingsValue label="Bucket" value={settings.object_storage_bucket_name} />
+        <ReadonlySettingsValue label="对象 Key 前缀" value={settings.object_storage_object_key_prefix} />
+        <ReadonlySettingsValue label="连接超时秒数" value={String(settings.connect_timeout_seconds)} />
         <div className="md:col-span-2">
-          <SettingsField label="公共访问 URL 前缀" hint="上传成功后返回给模型/前端访问文件的 URL 前缀。">
-            <input value={publicBaseUrl} onChange={(event) => setPublicBaseUrl(event.target.value)} className={inputClassName} />
-          </SettingsField>
+          <ReadonlySettingsValue label="公共访问 URL 前缀" value={settings.object_storage_public_base_url} />
         </div>
         <SettingsField label="AccessKey ID" hint={settings.object_storage_access_key_id_configured ? "已配置，可直接编辑覆盖。" : "尚未配置。"}>
           <input value={accessKeyId} onChange={(event) => setAccessKeyId(event.target.value)} className={inputClassName} />
@@ -414,18 +367,18 @@ function ObjectStorageSettingsCard({
         dbPath={settings.db_path}
         dirty={dirty}
         saving={saving}
-        validationError={validationError}
+        validationError={null}
         saveError={saveError}
         onSave={() => onSave({
-          gateway_provider: gatewayProvider.trim(),
-          object_storage_endpoint: endpoint.trim(),
-          object_storage_region: region.trim(),
-          object_storage_bucket_name: bucketName.trim(),
-          object_storage_public_base_url: publicBaseUrl.trim(),
-          object_storage_object_key_prefix: objectKeyPrefix.trim(),
+          gateway_provider: settings.gateway_provider,
+          object_storage_endpoint: settings.object_storage_endpoint,
+          object_storage_region: settings.object_storage_region,
+          object_storage_bucket_name: settings.object_storage_bucket_name,
+          object_storage_public_base_url: settings.object_storage_public_base_url,
+          object_storage_object_key_prefix: settings.object_storage_object_key_prefix,
           object_storage_access_key_id: accessKeyId,
           object_storage_access_key_secret: accessKeySecret,
-          connect_timeout_seconds: timeoutValue,
+          connect_timeout_seconds: settings.connect_timeout_seconds,
         })}
       />
     </section>
@@ -494,6 +447,20 @@ function SettingsField({ label, hint, children }: { label: string; hint: string;
       </div>
       {children}
     </label>
+  )
+}
+
+function ReadonlySettingsValue({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="block">
+      <div className="mb-1.5 flex flex-wrap items-baseline gap-2">
+        <span className="text-sm font-medium text-slate-100">{label}</span>
+        <span className="text-xs text-slate-500">产品内置值</span>
+      </div>
+      <div className="min-h-10 rounded-lg border border-white/10 bg-white/[0.02] px-3 py-2 font-mono text-sm text-slate-300">
+        {value || "未设置"}
+      </div>
+    </div>
   )
 }
 
