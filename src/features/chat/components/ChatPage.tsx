@@ -45,6 +45,7 @@ import {
 } from "@/features/chat/components/ChatPlaceholders"
 import { CommunicationStatusOverlay } from "@/features/chat/components/CommunicationStatusOverlay"
 import { Composer } from "@/features/chat/components/Composer"
+import { LacpInstanceRegistrationToggle } from "@/features/chat/components/LacpInstanceRegistrationToggle"
 import { LacpStatusOverlay } from "@/features/chat/components/LacpStatusOverlay"
 import { MessageList } from "@/features/chat/components/MessageList"
 import { RuntimePolicySwitcher } from "@/features/chat/components/RuntimePolicySwitcher"
@@ -1407,6 +1408,7 @@ export function ChatPage() {
                 {agentInstance.agent_definition_id}
               </span>
               <AgentStatusBadge status={runStatus} hasInstance />
+              <LacpInstanceRegistrationToggle instanceId={agentInstance.instance_id} />
               <TokenMeterContainer sceneId={activeSceneId} />
               <RuntimePolicySwitcher
                 agent={availableAgents.find((agent) => agent.agent_id === agentInstance.agent_definition_id) ?? null}
