@@ -9,6 +9,7 @@
     "build": "tsc -b && vite build",
     "electron:dev": "node scripts/electron-dev.mjs",
     "electron:start": "npm run build && electron .",
+    "package:win": "node scripts/package-win.mjs",
     "preview": "vite preview",
     "typecheck": "tsc -b"
   },
@@ -34,9 +35,45 @@
     "@vitejs/plugin-react": "^4.3.3",
     "autoprefixer": "^10.4.20",
     "electron": "^42.0.1",
+    "electron-builder": "^26.0.12",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.15",
     "typescript": "^5.6.3",
     "vite": "^5.4.11"
+  },
+  "build": {
+    "appId": "chat.mindloop.spread-ai",
+    "productName": "Spread AI",
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "build-resources/backend",
+        "to": "backend"
+      },
+      {
+        "from": "build-resources/runtime-config",
+        "to": "runtime-config"
+      }
+    ],
+    "asarUnpack": [
+      "electron/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "directories": {
+      "output": "release"
+    }
   }
 }

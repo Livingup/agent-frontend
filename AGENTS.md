@@ -1,4 +1,4 @@
-# Spread AI Web Frontend
+﻿# Spread AI Web Frontend
 
 独立 Web 前端项目，作为 AgentRuntime 的浏览器端用户界面。该目录是独立 Git 项目，不与后端仓库共享提交历史。
 
@@ -75,9 +75,11 @@ npm run typecheck
 npm run build
 ```
 
-- **浏览器调试**：运行 `npm run dev` 启动 Vite dev server，用浏览器访问控制台输出的本地地址。
-- **Electron 桌面调试**：运行 `npm run electron:dev`，脚本会启动 Vite dev server，等待 renderer 可访问后打开 Electron 窗口。
+- **浏览器调试**：运行 `npm run dev` 启动 Vite dev server，用浏览器访问控制台输出的本地地址；浏览器 dev API 通过 Vite `/api` proxy 指向 `VITE_API_BASE_URL`，默认 `http://127.0.0.1:18000`。
+- **Electron 桌面调试**：先在后端仓库运行 `spread-ai serve --config-file config/agent_runtime.yaml --env-file config/.env.dev` 启动 dev 后端，再运行 `npm run electron:dev`。该脚本只启动 Vite 和 Electron dev 壳，不自动启动后端。
 - **浏览器生产预览**：运行 `npm run build` 后运行 `npm run preview`，用 Vite preview 检查生产构建产物。
-- **Electron 正式启动验证**：运行 `npm run electron:start`，脚本会先构建 renderer，再用 Electron 加载本地 `dist/` 产物。
-- **桌面应用打包状态**：当前项目已有 Electron 壳和本地 `dist/` 加载能力，但还未接入安装包打包配置。后续可用 `electron-builder` 或 Electron Forge 生成 Windows `.exe` 安装包/便携包，以及 macOS `.app`/`.dmg`，实现双击运行。
-- **正式桌面产品注意事项**：打包前需要明确 AgentRuntime 后端是随应用一起启动、作为外部服务连接，还是由用户单独安装；macOS 正式分发还需要代码签名和 notarization，Windows 正式分发建议做代码签名。
+- **Electron 正式启动验证**：运行 `npm run electron:start` 只用于本地验证 `dist/` 加载能力；它不是正式发布包，也不会模拟 packaged 模式自动携带后端 sidecar。
+- **Windows 正式版打包**：运行 `npm run package:win`。脚本会调用后端仓库 `scripts/build_desktop_runtime.py` 生成 `build-resources/backend/spread-ai-runtime.exe`，复制后端 `config/agent_runtime.yaml` 到 `build-resources/runtime-config/agent_runtime.yaml`，执行前端 production build，并用 `electron-builder` 生成 Windows portable exe 到 `release/`。
+- **正式版后端启动方式**：正式版用户只双击 `Spread AI.exe`。Electron packaged 主进程会在启动时从 `resources/backend/spread-ai-runtime.exe` 拉起后端，动态选择 `127.0.0.1` 本地端口，等待 `/api/health` 成功后打开窗口，并通过 `app://renderer/api/*` 代理到内部后端。用户不需要也不应该手动执行 `spread-ai serve`。
+- **正式版配置与数据目录**：首次启动时，Electron 会把 `resources/runtime-config/agent_runtime.yaml` 复制到 Electron `userData/runtime-config/agent_runtime.yaml`，并创建 `userData/runtime-config/.env`。正式版运行数据根目录由主进程注入 `SPREAD_AI_DATA_ROOT=<userData>/runtime-data`，默认和 dev 的 `~/.spread-ai` 隔离。
+- **正式桌面产品注意事项**：Windows 正式分发建议做代码签名；如果后续需要安装包而非 portable exe，可在 `electron-builder` 配置中增加 NSIS target。

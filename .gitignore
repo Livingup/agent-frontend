@@ -1,5 +1,7 @@
 ﻿node_modules/
 dist/
+build-resources/
+release/
 *.tsbuildinfo
 .env
 .env.*
