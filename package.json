@@ -59,9 +59,6 @@
         "to": "runtime-config"
       }
     ],
-    "asarUnpack": [
-      "electron/**/*"
-    ],
     "win": {
       "target": [
         {

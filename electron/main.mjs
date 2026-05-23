@@ -12,6 +12,31 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 // 安全提示开关，避免控制台被反复打印的 CSP / unsafe-eval 警告淹没。
 process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = "true"
 
+function earlyElectronMainLogFilePath() {
+  const appDataRoot = process.env.APPDATA || process.cwd()
+  const userDataName = process.env.ELECTRON_RENDERER_URL ? "spread-ai-web-dev" : "spread-ai-web"
+  return path.join(appDataRoot, userDataName, "logs", "electron-main.log")
+}
+
+function appendEarlyElectronMainLog(message, error = null) {
+  try {
+    const line = [
+      new Date().toISOString(),
+      `[pid:${process.pid}]`,
+      message,
+      error ? error.stack || error.message || String(error) : "",
+    ].filter(Boolean).join(" ")
+    const filePath = earlyElectronMainLogFilePath()
+    fsSync.mkdirSync(path.dirname(filePath), { recursive: true })
+    fsSync.appendFileSync(filePath, `${line}\n`, "utf8")
+  } catch {
+  }
+}
+
+appendEarlyElectronMainLog("main module loading")
+process.on("uncaughtException", (error) => appendEarlyElectronMainLog("uncaughtException", error))
+process.on("unhandledRejection", (error) => appendEarlyElectronMainLog("unhandledRejection", error))
+
 const require = createRequire(import.meta.url)
 const { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } = require("electron")
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -196,6 +221,10 @@ function packagedBackendExecutablePath() {
     return process.env.SPREAD_AI_BACKEND_EXECUTABLE
   }
   const executableName = process.platform === "win32" ? "spread-ai-runtime.exe" : "spread-ai-runtime"
+  const onedirExecutablePath = path.join(process.resourcesPath, "backend", "spread-ai-runtime", executableName)
+  if (fsSync.existsSync(onedirExecutablePath)) {
+    return onedirExecutablePath
+  }
   return path.join(process.resourcesPath, "backend", executableName)
 }
 
