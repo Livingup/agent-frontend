@@ -154,7 +154,7 @@ function LacpSettingsPanel({
             value={apiKey}
             onChange={(event) => setApiKey(event.target.value)}
             placeholder="输入 LACP API Key"
-            type="password"
+            type="text"
             className="h-10 w-full rounded-lg border border-white/10 bg-white/[0.04] px-3 font-mono text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-cyan-400/50"
           />
         </Field>
