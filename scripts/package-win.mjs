@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process"
 import fs from "node:fs/promises"
+import fsSync from "node:fs"
 import path from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
@@ -12,14 +13,15 @@ const backendOutputDir = path.join(resourcesRoot, "backend")
 const runtimeConfigDir = path.join(resourcesRoot, "runtime-config")
 
 function run(command, args, options = {}) {
+  const env = {
+    ...process.env,
+    ...options.env,
+  }
+  delete env.ELECTRON_RUN_AS_NODE
   const result = spawnSync(command, args, {
     cwd: options.cwd ?? projectRoot,
     stdio: "inherit",
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: undefined,
-      ...options.env,
-    },
+    env,
   })
   if (result.error) {
     console.error(result.error)
@@ -28,6 +30,14 @@ function run(command, args, options = {}) {
   if (result.status !== 0) {
     process.exit(result.status ?? 1)
   }
+}
+
+function npmCliPath() {
+  const explicitPath = process.env.npm_execpath
+  if (explicitPath && fsSync.existsSync(explicitPath)) {
+    return explicitPath
+  }
+  return path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js")
 }
 
 await fs.mkdir(backendOutputDir, { recursive: true })
@@ -39,8 +49,7 @@ await fs.copyFile(
 
 run("python", ["-m", "pip", "install", "pyinstaller>=6.0,<7.0"], { cwd: runtimeRoot })
 run("python", ["scripts/build_desktop_runtime.py", "--output", backendOutputDir], { cwd: runtimeRoot })
-const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm"
-const npxCommand = process.platform === "win32" ? "npx.cmd" : "npx"
+const electronBuilderCliPath = path.join(projectRoot, "node_modules", "electron-builder", "cli.js")
 
-run(npmCommand, ["run", "build"], { cwd: projectRoot })
-run(npxCommand, ["electron-builder", "--win", "portable"], { cwd: projectRoot })
+run(process.execPath, [npmCliPath(), "run", "build"], { cwd: projectRoot })
+run(process.execPath, [electronBuilderCliPath, "--win", "portable"], { cwd: projectRoot })
