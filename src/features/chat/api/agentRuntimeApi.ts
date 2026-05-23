@@ -209,6 +209,20 @@ export type LacpClientStatusResponse = {
   registered_count: number
 }
 
+export type LacpSettingsResponse = {
+  enabled: boolean
+  registry_url: string
+  api_key_configured: boolean
+  config_path: string
+  env_file_path: string
+}
+
+export type LacpSettingsUpdateRequest = {
+  enabled: boolean
+  registry_url: string
+  api_key?: string | null
+}
+
 export type AttachSceneRequest = {
   /**
    * 项目目录绝对路径。必填：后端据此路由到 <workspace>/.spread-ai/ 下的 manifest 与
@@ -376,6 +390,17 @@ export function setLacpInstanceRegistration(instanceId: string, enabled: boolean
 
 export function getLacpClientStatus() {
   return requestJson<LacpClientStatusResponse>("/api/lacp/status")
+}
+
+export function getLacpSettings() {
+  return requestJson<LacpSettingsResponse>("/api/lacp/settings")
+}
+
+export function updateLacpSettings(body: LacpSettingsUpdateRequest) {
+  return requestJson<LacpSettingsResponse>("/api/lacp/settings", {
+    method: "PUT",
+    body,
+  })
 }
 
 export function sendAgentInstanceMessage(instanceId: string, body: SendAgentInstanceMessageRequest) {

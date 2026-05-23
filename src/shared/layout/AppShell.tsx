@@ -8,6 +8,7 @@ import {
   FileSearch,
   FileText,
   Plug,
+  RadioTower,
   Server,
   Settings,
   Sparkles,
@@ -96,6 +97,7 @@ const mainNavItems = [
     ],
   },
   { to: "/context-compression", label: "Compression", icon: Archive },
+  { to: "/lacp", label: "LACP", icon: RadioTower },
   { to: "/tools", label: "Tools", icon: Wrench },
 ]
 

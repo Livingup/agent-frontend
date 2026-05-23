@@ -1485,10 +1485,7 @@ export function ChatPage() {
                 view={activeCommunicationView}
                 onRetry={retryActiveCommunication}
               />
-              <LacpStatusOverlay
-                status={lacpStatusQuery.data}
-                stacked={Boolean(activeCommunicationView && activeCommunicationView.tone !== "ok" && activeCommunicationView.tone !== "neutral")}
-              />
+              <LacpStatusOverlay status={lacpStatusQuery.data} />
               <MessageList
                 sceneId={activeSceneId}
                 onSubmitUserMessage={submitUserMessage}

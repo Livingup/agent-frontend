@@ -5,15 +5,13 @@ import type { StatusTone } from "@/features/chat/runtime/communicationHealth"
 
 export function LacpStatusOverlay({
   status,
-  stacked = false,
 }: {
   status: LacpClientStatusResponse | null | undefined
-  stacked?: boolean
 }) {
   const view = lacpStatusView(status)
   return (
     <span
-      className={`pointer-events-auto absolute ${stacked ? "left-3 top-16" : "left-10 top-3"} z-10 inline-flex items-center justify-center rounded-full p-1 transition-colors hover:bg-white/70 hover:shadow-sm hover:backdrop-blur-sm ${lacpIconColorForTone(view.tone)}`}
+      className={`pointer-events-auto absolute left-10 top-3 z-10 inline-flex items-center justify-center rounded-full p-1 transition-colors hover:bg-white/70 hover:shadow-sm hover:backdrop-blur-sm ${lacpIconColorForTone(view.tone)}`}
       title={`LACP WS：${view.detail}`}
       aria-label={`LACP WS：${view.label}`}
       role="status"

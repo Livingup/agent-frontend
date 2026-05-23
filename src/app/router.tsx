@@ -2,6 +2,7 @@ import { Navigate, createBrowserRouter } from "react-router-dom"
 
 import { AgentsPage } from "@/features/agents/AgentsPage"
 import { ContextCompressionPage } from "@/features/context-compression/ContextCompressionPage"
+import { LacpPage } from "@/features/lacp/LacpPage"
 import { LlmPage } from "@/features/llm/LlmPage"
 import { LogsPage } from "@/features/logs/LogsPage"
 import { McpPage } from "@/features/mcp/McpPage"
@@ -34,6 +35,7 @@ export const router = createBrowserRouter([
       { path: "llm/models", element: <LlmPage resource="models" /> },
       { path: "llm/policies", element: <LlmPage resource="policies" /> },
       { path: "context-compression", element: <ContextCompressionPage /> },
+      { path: "lacp", element: <LacpPage /> },
       { path: "logs", element: <Navigate to="/logs/llm-http" replace /> },
       { path: "logs/llm-http", element: <LogsPage /> },
 
