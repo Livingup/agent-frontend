@@ -206,9 +206,14 @@ async function proxyApiRequest(request, pathname, search) {
     })
   }
   const targetUrl = `${desktopApiBaseUrl()}${pathname}${search}`
+  // 关键：把 renderer 端 fetch / EventSource 的 abort 信号转发给上游 net.fetch。
+  // 不转发会导致 SSE 等长连接在 renderer 关闭后仍维持上游 TCP 连接，僵尸连接占满
+  // Chromium per-origin 连接池 (HTTP/1.1 上限 6)，进而阻塞所有后续 API 请求 (attach /
+  // diagnose / heartbeat) 永远拿不到连接槽位，前端 mutation 永远 pending，必须重启程序。
   const init = {
     method: request.method,
     headers: request.headers,
+    signal: request.signal,
   }
   if (!["GET", "HEAD"].includes(request.method.toUpperCase())) {
     init.body = request.body

@@ -454,9 +454,16 @@ export function interruptAgentInstance(instanceId: string, body: InterruptAgentI
   })
 }
 
-export function listSceneTerminals(sceneId: string, workspacePath: string) {
+type RequestOptions = {
+  signal?: AbortSignal
+  timeoutMs?: number
+}
+
+export function listSceneTerminals(sceneId: string, workspacePath: string, options: RequestOptions = {}) {
   const search = new URLSearchParams({ workspace_path: workspacePath })
-  return requestJson<SceneTerminal[]>(`/api/scene/${encodeURIComponent(sceneId)}/terminals?${search.toString()}`)
+  return requestJson<SceneTerminal[]>(`/api/scene/${encodeURIComponent(sceneId)}/terminals?${search.toString()}`, {
+    timeoutMs: options.timeoutMs,
+  })
 }
 
 export function readSceneTerminalOutput(
@@ -469,6 +476,7 @@ export function readSceneTerminalOutput(
     tail_lines?: number
     limit_chars?: number
   },
+  options: RequestOptions = {},
 ) {
   const search = new URLSearchParams({ workspace_path: query.workspace_path })
   if (query.command_id) search.set("command_id", query.command_id)
@@ -477,6 +485,7 @@ export function readSceneTerminalOutput(
   if (typeof query.limit_chars === "number") search.set("limit_chars", String(query.limit_chars))
   return requestJson<ReadSceneTerminalOutputResponse>(
     `/api/scene/${encodeURIComponent(sceneId)}/terminals/${encodeURIComponent(terminalId)}/output?${search.toString()}`,
+    { timeoutMs: options.timeoutMs },
   )
 }
 
@@ -491,6 +500,7 @@ export function deleteSceneTerminal(sceneId: string, terminalId: string, workspa
 export function listSceneChatBubbles(
   sceneId: string,
   query: { limit?: number; before_sort_order?: number | null; agent_instance_id?: string | null } = {},
+  options: RequestOptions = {},
 ) {
   const search = new URLSearchParams()
   if (typeof query.limit === "number") search.set("limit", String(query.limit))
@@ -500,7 +510,7 @@ export function listSceneChatBubbles(
   const url = `/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/chat-bubbles${
     queryString ? `?${queryString}` : ""
   }`
-  return requestJson<ListChatBubbleMessagesResponse>(url)
+  return requestJson<ListChatBubbleMessagesResponse>(url, { timeoutMs: options.timeoutMs })
 }
 
 export function createSceneChatBubble(

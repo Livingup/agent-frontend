@@ -18,12 +18,20 @@ export type ListCommunicationMessagesQuery = {
   latest?: boolean
 }
 
+export type ListCommunicationMessagesOptions = {
+  timeoutMs?: number
+}
+
 /**
  * 拉取指定通信流的历史消息（按 seq 升序）。
  *
  * 用于前端 attach 后 hydrate 最近 N 条事件，重建已运行场景的对话上下文。
  */
-export function listCommunicationMessages(streamId: string, query: ListCommunicationMessagesQuery = {}) {
+export function listCommunicationMessages(
+  streamId: string,
+  query: ListCommunicationMessagesQuery = {},
+  options: ListCommunicationMessagesOptions = {},
+) {
   const search = new URLSearchParams()
   if (typeof query.after_seq === "number") {
     search.set("after_seq", String(query.after_seq))
@@ -38,5 +46,5 @@ export function listCommunicationMessages(streamId: string, query: ListCommunica
   const url = `/api/communication/streams/${encodeURIComponent(streamId)}/messages${
     queryString ? `?${queryString}` : ""
   }`
-  return requestJson<CommunicationMessage[]>(url)
+  return requestJson<CommunicationMessage[]>(url, { timeoutMs: options.timeoutMs })
 }

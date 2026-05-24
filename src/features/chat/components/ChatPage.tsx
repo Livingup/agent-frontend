@@ -105,6 +105,7 @@ import {
   MIN_TERMINAL_PANEL_WIDTH_PX,
   MIN_WORKSPACE_PANEL_WIDTH_PX,
   SCENE_CACHE_POLICY_INTERVAL_MS,
+  SCENE_ATTACH_HYDRATE_REQUEST_TIMEOUT_MS,
   SPLIT_SEPARATOR_WIDTH_PX,
 } from "@/features/chat/runtime/runtimeConfig"
 import { listLlmExecutionPolicies, type LlmExecutionPolicy } from "@/features/settings/settingsApi"
@@ -621,40 +622,52 @@ export function ChatPage() {
         workspace_path: args.workspacePath,
         llm_policy_group_id: args.fallbackLlm?.llm_policy_group_id ?? null,
       })
-      try {
-        const chatBubbles = await listSceneChatBubbles(args.sceneId, { limit: 100 })
-        let latestSeq = 0
-        try {
-          const latestEvents = await listCommunicationMessages(response.communication_stream_id, {
-            limit: LATEST_COMMUNICATION_CURSOR_EVENT_LIMIT,
-            latest: true,
-          })
-          latestSeq = latestEvents[latestEvents.length - 1]?.seq ?? 0
-          chatDebug("attach latest communication cursor", {
-            sceneId: args.sceneId,
-            streamId: response.communication_stream_id,
-            restoreReason: args.restoreReason ?? null,
-            ...summarizeAgentEvents(latestEvents),
-          })
-        } catch (error) {
-          console.warn("[chat] load communication seq cursor failed:", error)
-        }
-        let terminalSessions: TerminalSession[] = []
-        try {
-          terminalSessions = await loadSceneTerminalSessions(
-            args.sceneId,
-            args.workspacePath,
-            response.root_agent_instance.instance_id,
-          )
-        } catch (error) {
-          console.warn("[chat] hydrate terminal output failed:", error)
-        }
-        return { sceneId: args.sceneId, response, chatBubbles: chatBubbles.messages, latestSeq, terminalSessions }
-      } catch (error) {
-        // 历史气泡拉取失败不应阻塞 Scene 打开；实时 SSE 和新消息发送仍然可用。
-        console.warn("[chat] hydrate chat bubbles failed:", error)
-        return { sceneId: args.sceneId, response, chatBubbles: [], latestSeq: 0, terminalSessions: [] }
+      // 补水请求（历史气泡 / 最近通信游标 / 终端会话）改为 Promise.allSettled 并行化：
+      // 任何一个失败 / 超时都不再阻塞其他补水路径，也不会让 mutation 永远 pending。
+      // 这是为了避免出现"attach 已成功，但补水链路里某个 HTTP 卡住 → onSuccess 永不执行 →
+      // connectEventStream / startHeartbeat 永不调用 → restoreStatus 永远停在 reattaching"
+      // 这种"必须重启程序才好"的状态机不收敛问题。
+      // requestJson 已自带默认 60s 兜底超时，挂起的调用会被自动 reject。
+      const [bubblesResult, latestEventsResult, terminalSessionsResult] = await Promise.allSettled([
+        listSceneChatBubbles(args.sceneId, { limit: 100 }, { timeoutMs: SCENE_ATTACH_HYDRATE_REQUEST_TIMEOUT_MS }),
+        listCommunicationMessages(response.communication_stream_id, {
+          limit: LATEST_COMMUNICATION_CURSOR_EVENT_LIMIT,
+          latest: true,
+        }, { timeoutMs: SCENE_ATTACH_HYDRATE_REQUEST_TIMEOUT_MS }),
+        loadSceneTerminalSessions(
+          args.sceneId,
+          args.workspacePath,
+          response.root_agent_instance.instance_id,
+          SCENE_ATTACH_HYDRATE_REQUEST_TIMEOUT_MS,
+        ),
+      ])
+
+      const chatBubbles = bubblesResult.status === "fulfilled" ? bubblesResult.value.messages : []
+      if (bubblesResult.status === "rejected") {
+        console.warn("[chat] hydrate chat bubbles failed:", bubblesResult.reason)
       }
+
+      let latestSeq = 0
+      if (latestEventsResult.status === "fulfilled") {
+        const latestEvents = latestEventsResult.value
+        latestSeq = latestEvents[latestEvents.length - 1]?.seq ?? 0
+        chatDebug("attach latest communication cursor", {
+          sceneId: args.sceneId,
+          streamId: response.communication_stream_id,
+          restoreReason: args.restoreReason ?? null,
+          ...summarizeAgentEvents(latestEvents),
+        })
+      } else {
+        console.warn("[chat] load communication seq cursor failed:", latestEventsResult.reason)
+      }
+
+      const terminalSessions: TerminalSession[] =
+        terminalSessionsResult.status === "fulfilled" ? terminalSessionsResult.value : []
+      if (terminalSessionsResult.status === "rejected") {
+        console.warn("[chat] hydrate terminal output failed:", terminalSessionsResult.reason)
+      }
+
+      return { sceneId: args.sceneId, response, chatBubbles, latestSeq, terminalSessions }
     },
     onMutate: (args) => {
       const isReattach = sceneCommunication.isReattaching(args.sceneId)
@@ -1682,11 +1695,12 @@ async function loadSceneTerminalSessions(
   sceneId: string,
   workspacePath: string,
   agentInstanceId: string,
+  timeoutMs?: number,
 ): Promise<TerminalSession[]> {
-  const terminals = await listSceneTerminals(sceneId, workspacePath)
+  const terminals = await listSceneTerminals(sceneId, workspacePath, { timeoutMs })
   const sessions = await Promise.all(terminals.map(async (terminal) => {
     try {
-      return await loadTerminalSession(sceneId, workspacePath, terminal, agentInstanceId)
+      return await loadTerminalSession(sceneId, workspacePath, terminal, agentInstanceId, timeoutMs)
     } catch (error) {
       console.warn("[chat] hydrate terminal output failed:", terminal.terminal_id, error)
       return null
@@ -1700,6 +1714,7 @@ async function loadTerminalSession(
   workspacePath: string,
   terminal: SceneTerminal,
   agentInstanceId: string,
+  timeoutMs?: number,
 ): Promise<TerminalSession | null> {
   const command = terminal.latest_command
   if (!command) return null
@@ -1710,7 +1725,7 @@ async function loadTerminalSession(
     mode: "tail",
     tail_lines: LATEST_TERMINAL_OUTPUT_LINE_LIMIT,
     limit_chars: LATEST_TERMINAL_OUTPUT_CHAR_LIMIT,
-  })
+  }, { timeoutMs })
 
   return {
     id: command.command_id,

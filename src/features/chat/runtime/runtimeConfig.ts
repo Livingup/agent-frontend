@@ -46,6 +46,7 @@ export const CHAT_BUBBLE_PERSISTENCE_RETRY_DELAY_MS = 500
 
 export const LATEST_COMMUNICATION_CURSOR_EVENT_LIMIT = 1
 export const COMMUNICATION_GAP_REPLAY_LIMIT = 5_000
+export const SCENE_ATTACH_HYDRATE_REQUEST_TIMEOUT_MS = 10_000
 
 // ── Scene 终端历史回放（attach 后初始化用） ─────────────────────────
 
