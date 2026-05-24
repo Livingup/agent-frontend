@@ -1,4 +1,4 @@
-import { HttpError, requestJson } from "@/shared/api/httpClient"
+import { requestJson } from "@/shared/api/httpClient"
 import { SseClient } from "@/shared/api/sseClient"
 import { COMMUNICATION_SSE_EVENT_TYPE, type AgentEvent } from "@/features/chat/model/agentEvents"
 import type { TokenUsage } from "@/features/chat/model/agentEvents"
@@ -373,13 +373,8 @@ export function detachSceneBeacon(sceneId: string, workspacePath: string): boole
   return navigator.sendBeacon(url, blob)
 }
 
-export async function getLacpInstanceRegistration(instanceId: string): Promise<LacpRegistrationResponse | null> {
-  try {
-    return await requestJson<LacpRegistrationResponse>(`/api/lacp/instances/${encodeURIComponent(instanceId)}/registration`)
-  } catch (error) {
-    if (error instanceof HttpError && error.status === 404) return null
-    throw error
-  }
+export function getLacpInstanceRegistration(instanceId: string): Promise<LacpRegistrationResponse> {
+  return requestJson<LacpRegistrationResponse>(`/api/lacp/instances/${encodeURIComponent(instanceId)}/registration`)
 }
 
 export function setLacpInstanceRegistration(instanceId: string, enabled: boolean) {
