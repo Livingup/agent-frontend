@@ -3,16 +3,22 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { FileText, Image, Plus, Trash2, Type } from "lucide-react"
 
 import {
+  deleteCodexOAuthAccount,
   deleteLlmModel,
   deleteLlmExecutionPolicy,
   deleteLlmProvider,
+  ensureCodexOAuthProvider,
   getLlmRegistryMetadata,
+  listCodexOAuthAccounts,
   listLlmExecutionPolicies,
   listLlmModels,
   listLlmProviders,
+  refreshCodexOAuthAccount,
   saveLlmExecutionPolicy,
   saveLlmModel,
   saveLlmProvider,
+  startCodexOAuthLogin,
+  type CodexOAuthAccount,
   type LlmApiKey,
   type LlmExecutionPolicy,
   type LlmExecutionPolicyBody,
@@ -55,6 +61,8 @@ const DEFAULT_RETRY: LlmRetryPolicy = {
 const INPUT_MODALITY_LABELS: Record<string, string> = { text: "文本", image: "图片", pdf: "pdf" }
 const INPUT_MODALITY_ORDER = ["text", "image", "pdf"]
 const DEFAULT_UNSUPPORTED_INPUT_MODALITY_STRATEGY = "degrade"
+const CODEX_PROVIDER_ID = "openai_codex"
+const CODEX_API_KEY_REF_PREFIX = "codex-oauth-ref:"
 const UNSUPPORTED_INPUT_MODALITY_STRATEGY_LABELS: Record<string, string> = {
   degrade: "降级调用（继续调用当前候选）",
   skip_candidate: "跳过候选（切换到下一个支持模态的候选）",
@@ -63,15 +71,15 @@ type BindingJsonTemplateField = "tool_choice" | "thinking"
 type BindingJsonTemplate = { id: string; field: BindingJsonTemplateField; apiFormats: string[]; label: string; value: string; note?: string }
 
 const BINDING_JSON_TEMPLATES: BindingJsonTemplate[] = [
-  { id: "openai_style_tool_required", field: "tool_choice", apiFormats: ["openai_chat_completions", "openai_responses"], label: "OpenAI 风格 · 必须调用工具", value: jsonTemplate({ tool_choice: "required" }), note: "适用于 OpenAI Chat Completions / Responses、DeepSeek V4 等支持 required 的接口；Kimi K2.5/K2.6 开启思考时不要用。" },
-  { id: "openai_style_tool_auto", field: "tool_choice", apiFormats: ["openai_chat_completions", "openai_responses"], label: "OpenAI 风格 · 自动工具选择", value: jsonTemplate({ tool_choice: "auto" }), note: "适用于 OpenAI 兼容接口、Kimi K2.5/K2.6 思考模式、GLM 5.1；有工具时让模型自行决定是否调用。" },
+  { id: "openai_style_tool_required", field: "tool_choice", apiFormats: ["openai_chat_completions", "openai_responses", "codex_responses"], label: "OpenAI 风格 · 必须调用工具", value: jsonTemplate({ tool_choice: "required" }), note: "适用于 OpenAI Chat Completions / Responses、DeepSeek V4 等支持 required 的接口；Kimi K2.5/K2.6 开启思考时不要用。" },
+  { id: "openai_style_tool_auto", field: "tool_choice", apiFormats: ["openai_chat_completions", "openai_responses", "codex_responses"], label: "OpenAI 风格 · 自动工具选择", value: jsonTemplate({ tool_choice: "auto" }), note: "适用于 OpenAI 兼容接口、Kimi K2.5/K2.6 思考模式、GLM 5.1；有工具时让模型自行决定是否调用。" },
   { id: "anthropic_messages_tool_auto", field: "tool_choice", apiFormats: ["anthropic_messages"], label: "Anthropic Messages · 自动工具选择", value: jsonTemplate({ tool_choice: { type: "auto" } }), note: "Claude extended thinking 只兼容 auto 或 none，不兼容 any / 指定 tool 的强制工具调用。" },
   { id: "gemini_generate_content_tool_any", field: "tool_choice", apiFormats: ["gemini_generate_content"], label: "Gemini generateContent · 必须调用工具", value: jsonTemplate({ toolConfig: { functionCallingConfig: { mode: "ANY" } } }), note: "Gemini 的工具选择放在 toolConfig.functionCallingConfig.mode，ANY 表示必须调用函数。" },
   { id: "openai_chat_completions_thinking_max", field: "thinking", apiFormats: ["openai_chat_completions"], label: "OpenAI Chat Completions · 开启最大推理", value: jsonTemplate({ reasoning_effort: "xhigh" }), note: "reasoning_effort 可取值依模型而定，官方列举包括 none / minimal / low / medium / high / xhigh；xhigh 是最高档。" },
   { id: "deepseek_v4_thinking_max", field: "thinking", apiFormats: ["openai_chat_completions"], label: "DeepSeek V4 · 开启最大推理", value: jsonTemplate({ thinking: { type: "enabled" }, reasoning_effort: "max" }), note: "thinking.type 取值 enabled / disabled；reasoning_effort 取值 high / max，兼容 low/medium→high、xhigh→max；max 是最高档。" },
   { id: "kimi_k25_k26_thinking_max", field: "thinking", apiFormats: ["openai_chat_completions"], label: "Kimi K2.5/K2.6 · 开启最大推理", value: jsonTemplate({ thinking: { type: "enabled" } }), note: "thinking.type 取值 enabled / disabled；官方未提供独立 max/effort/budget 档位，最大推理由模型默认思考策略和 max_tokens 共同决定；开启思考时 tool_choice 只能 auto 或 none。" },
   { id: "glm_51_thinking_max", field: "thinking", apiFormats: ["openai_chat_completions"], label: "GLM 5.1 · 开启最大推理", value: jsonTemplate({ thinking: { type: "enabled", clear_thinking: false } }), note: "thinking.type 取值 enabled / disabled；clear_thinking 取值 true / false；官方未提供独立 max/effort 档位，clear_thinking:false 用于保留 reasoning_content 支持多轮工具推理。" },
-  { id: "openai_responses_thinking_max", field: "thinking", apiFormats: ["openai_responses"], label: "OpenAI Responses · 开启最大推理", value: jsonTemplate({ reasoning: { effort: "xhigh" } }), note: "reasoning.effort 可取值依模型而定，官方列举包括 none / minimal / low / medium / high / xhigh；xhigh 是最高档。默认不请求推理摘要；如需调试可手动添加 summary，常见取值为 auto / concise / detailed。" },
+  { id: "openai_responses_thinking_max", field: "thinking", apiFormats: ["openai_responses", "codex_responses"], label: "OpenAI Responses · 开启最大推理", value: jsonTemplate({ reasoning: { effort: "xhigh" } }), note: "reasoning.effort 可取值依模型而定，官方列举包括 none / minimal / low / medium / high / xhigh；xhigh 是最高档。默认不请求推理摘要；如需调试可手动添加 summary，常见取值为 auto / concise / detailed。" },
   { id: "anthropic_messages_thinking_max", field: "thinking", apiFormats: ["anthropic_messages"], label: "Anthropic Messages · 开启最大推理", value: jsonTemplate({ thinking: { type: "adaptive" }, output_config: { effort: "max" } }), note: "新 Claude 使用 adaptive thinking + output_config.effort，effort 取值 low / medium / high / xhigh / max，max 是最高档；旧 Claude 使用 thinking.type: enabled + 数字 budget_tokens，现已是旧/兼容写法。" },
   { id: "gemini_25_thinking_max", field: "thinking", apiFormats: ["gemini_generate_content"], label: "Gemini 2.5 generateContent · 开启最大推理", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingBudget: 32768 } } }), note: "Gemini 2.5 不支持 thinkingLevel。thinkingBudget 是同一模板结构：2.5 Pro 范围 128-32768，Flash 范围 0-24576，Flash Lite 范围 512-24576；Flash / Lite 最大推理请把 32768 改为 24576；-1 是动态思考，不是最大预算。" },
   { id: "gemini_3_thinking_high", field: "thinking", apiFormats: ["gemini_generate_content"], label: "Gemini 3 generateContent · 开启最大推理", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingLevel: "high" } } }), note: "Gemini 3 推荐 thinkingLevel，取值 minimal / low / medium / high；high 是最高思考层级。不要与 thinkingBudget 同时设置。" },
@@ -637,11 +645,18 @@ function ProviderEditor({
   const [retryStatusCodesText, setRetryStatusCodesText] = useState(() => (original?.retry ?? DEFAULT_RETRY).retryable_status_codes.join(","))
   const [bindings, setBindings] = useState<BindingRow[]>(() => (original?.models?.length ? original.models.map(bindingToRow) : []))
   const [localError, setLocalError] = useState("")
+  const [codexNotice, setCodexNotice] = useState("")
   const providerTitle = isCreate ? "新增服务商" : original?.provider_id
+  const isCodexProvider = providerId.trim() === CODEX_PROVIDER_ID || original?.provider_id === CODEX_PROVIDER_ID
   const providerIdError = providerId.trim() ? "" : "服务商 ID 必填"
   const groupError = group.trim() ? "" : "分组必填"
   const apiBaseUrlError = apiBaseUrl.trim() ? "" : "默认 API Base URL 必填"
-  const defaultApiKeysError = normalizeApiKeys(apiKeys).length > 0 ? "" : "默认 API Keys 必填"
+  const defaultApiKeysError = isCodexProvider || normalizeApiKeys(apiKeys).length > 0 ? "" : "默认 API Keys 必填"
+  const codexAccountsQuery = useQuery({
+    queryKey: ["codex-oauth", "accounts"],
+    queryFn: listCodexOAuthAccounts,
+    enabled: isCodexProvider,
+  })
   const saveMut = useMutation({
     mutationFn: ({ id, body }: { id: string; body: LlmProviderDefinitionBody }) => saveLlmProvider(id, body),
     onSuccess: () => {
@@ -649,6 +664,46 @@ function ProviderEditor({
       onClose()
     },
   })
+  const connectCodexMut = useMutation({
+    mutationFn: startCodexOAuthLogin,
+    onSuccess: (result) => {
+      window.open(result.authorization_url, "_blank", "noopener,noreferrer")
+      setCodexNotice("已打开 ChatGPT/Codex 授权页面。授权完成后，请点击“刷新账号列表”。")
+    },
+  })
+  const refreshCodexAccountMut = useMutation({
+    mutationFn: refreshCodexOAuthAccount,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["codex-oauth", "accounts"] })
+      qc.invalidateQueries({ queryKey: ["llm", "providers"] })
+      setCodexNotice("授权账号 token 已刷新。")
+    },
+  })
+  const deleteCodexAccountMut = useMutation({
+    mutationFn: deleteCodexOAuthAccount,
+    onSuccess: (_data, credentialId) => {
+      const deletedRef = codexRefFromCredentialId(credentialId)
+      setApiKeys((rows) => rows.filter((row) => row.key !== deletedRef))
+      qc.invalidateQueries({ queryKey: ["codex-oauth", "accounts"] })
+      qc.invalidateQueries({ queryKey: ["llm", "providers"] })
+      setCodexNotice("授权账号已删除。")
+    },
+  })
+  const ensureCodexProviderMut = useMutation({
+    mutationFn: ensureCodexOAuthProvider,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["llm", "providers"] })
+      setCodexNotice("Codex 官方服务商已同步。")
+    },
+  })
+
+  useEffect(() => {
+    if (!isCodexProvider || !codexAccountsQuery.data) return
+    setApiKeys((rows) => {
+      const nextRows = syncCodexApiKeyRows(rows, codexAccountsQuery.data)
+      return areApiKeyRowsEquivalent(rows, nextRows) ? rows : nextRows
+    })
+  }, [codexAccountsQuery.data, isCodexProvider])
 
   function handleSave() {
     setLocalError("")
@@ -657,7 +712,7 @@ function ProviderEditor({
       if (!group.trim()) throw new Error("分组不能为空")
       if (!apiBaseUrl.trim()) throw new Error("API Base URL 不能为空")
       const normalizedApiKeys = normalizeApiKeys(apiKeys)
-      if (normalizedApiKeys.length === 0) throw new Error("默认 API Keys 不能为空")
+      if (!isCodexProvider && normalizedApiKeys.length === 0) throw new Error("默认 API Keys 不能为空")
       const normalizedRetry: LlmRetryPolicy = { ...retry, retryable_status_codes: parseRetryableStatusCodes(retryStatusCodesText) }
       const body: LlmProviderDefinitionBody = {
         group: group.trim(),
@@ -689,7 +744,27 @@ function ProviderEditor({
           </div>
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             <KeyValueEditor title="自定义请求头" rows={headers} onChange={setHeaders} compact />
-            <ApiKeyEditor title="默认 API Keys" rows={apiKeys} onChange={setApiKeys} compact required error={defaultApiKeysError} />
+            {isCodexProvider ? (
+              <CodexOAuthAccountPanel
+                rows={apiKeys}
+                accounts={codexAccountsQuery.data ?? []}
+                loading={codexAccountsQuery.isLoading}
+                error={mutationError(codexAccountsQuery.error)}
+                notice={codexNotice}
+                onRowsChange={setApiKeys}
+                onConnect={() => connectCodexMut.mutate()}
+                onRefreshList={() => {
+                  codexAccountsQuery.refetch()
+                  ensureCodexProviderMut.mutate()
+                }}
+                onRefreshAccount={(credentialId) => refreshCodexAccountMut.mutate(credentialId)}
+                onDeleteAccount={(credentialId) => deleteCodexAccountMut.mutate(credentialId)}
+                busy={connectCodexMut.isPending || refreshCodexAccountMut.isPending || deleteCodexAccountMut.isPending || ensureCodexProviderMut.isPending}
+                actionError={mutationError(connectCodexMut.error) || mutationError(refreshCodexAccountMut.error) || mutationError(deleteCodexAccountMut.error) || mutationError(ensureCodexProviderMut.error)}
+              />
+            ) : (
+              <ApiKeyEditor title="默认 API Keys" rows={apiKeys} onChange={setApiKeys} compact required error={defaultApiKeysError} />
+            )}
           </div>
           <RetryEditor value={retry} statusCodesText={retryStatusCodesText} onStatusCodesTextChange={setRetryStatusCodesText} onChange={setRetry} compact required />
         </ProviderEditorBlock>
@@ -911,6 +986,126 @@ function ApiKeyEditor({ title = "API Keys", rows, onChange, compact, required, e
   )
 }
 
+function CodexOAuthAccountPanel({
+  rows,
+  accounts,
+  loading,
+  error,
+  notice,
+  onRowsChange,
+  onConnect,
+  onRefreshList,
+  onRefreshAccount,
+  onDeleteAccount,
+  busy,
+  actionError,
+}: {
+  rows: ApiKeyRow[]
+  accounts: CodexOAuthAccount[]
+  loading: boolean
+  error: string
+  notice: string
+  onRowsChange: (rows: ApiKeyRow[]) => void
+  onConnect: () => void
+  onRefreshList: () => void
+  onRefreshAccount: (credentialId: string) => void
+  onDeleteAccount: (credentialId: string) => void
+  busy: boolean
+  actionError: string
+}) {
+  const [draggingUiId, setDraggingUiId] = useState<string | null>(null)
+  const accountByRef = new Map(accounts.map((account) => [codexRefFromCredentialId(account.credential_id), account]))
+  const orderedRows = rows.filter((row) => accountByRef.has(row.key))
+
+  function moveRow(sourceUiId: string, targetUiId: string) {
+    if (sourceUiId === targetUiId) return
+    const sourceIndex = rows.findIndex((row) => row.uiId === sourceUiId)
+    const targetIndex = rows.findIndex((row) => row.uiId === targetUiId)
+    if (sourceIndex < 0 || targetIndex < 0) return
+    const next = [...rows]
+    const [moved] = next.splice(sourceIndex, 1)
+    next.splice(targetIndex, 0, moved)
+    onRowsChange(next)
+  }
+
+  return (
+    <section className="rounded-lg border border-cyan-500/20 bg-cyan-500/[0.04] p-4">
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-medium text-cyan-100">Codex 官方账号授权</div>
+          <div className="mt-1 text-xs leading-5 text-slate-400">ChatGPT/Codex OAuth token 存在后端凭证库；这里的账号顺序会保存为 `codex-oauth-ref` Key 轮换顺序。</div>
+        </div>
+        <div className="flex shrink-0 flex-wrap gap-2">
+          <button type="button" onClick={onRefreshList} disabled={busy} className="rounded border border-white/10 px-3 py-1.5 text-xs text-slate-300 hover:bg-white/10 disabled:opacity-40">
+            刷新账号列表
+          </button>
+          <button type="button" onClick={onConnect} disabled={busy} className="rounded bg-cyan-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-cyan-500 disabled:opacity-40">
+            连接 ChatGPT/Codex 账号
+          </button>
+        </div>
+      </div>
+      {loading && <div className="mb-2 text-xs text-slate-400">正在读取 Codex 授权账号...</div>}
+      {notice && <div className="mb-2 rounded border border-cyan-500/20 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-100">{notice}</div>}
+      {(error || actionError) && <div className="mb-2 rounded border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-200">{error || actionError}</div>}
+      {orderedRows.length === 0 ? (
+        <div className="rounded border border-dashed border-white/10 p-3 text-xs text-slate-500">暂无授权账号。点击连接后完成浏览器授权，再刷新账号列表。</div>
+      ) : (
+        <div className="space-y-2">
+          {orderedRows.map((row, index) => {
+            const account = accountByRef.get(row.key)
+            if (!account) return null
+            return (
+              <div
+                key={row.uiId}
+                draggable
+                onDragStart={(event: DragEvent<HTMLDivElement>) => {
+                  event.dataTransfer.effectAllowed = "move"
+                  event.dataTransfer.setData("text/plain", row.uiId)
+                  setDraggingUiId(row.uiId)
+                }}
+                onDragOver={(event: DragEvent<HTMLDivElement>) => {
+                  event.preventDefault()
+                  event.dataTransfer.dropEffect = "move"
+                }}
+                onDrop={(event: DragEvent<HTMLDivElement>) => {
+                  event.preventDefault()
+                  const sourceUiId = event.dataTransfer.getData("text/plain") || draggingUiId
+                  if (sourceUiId) moveRow(sourceUiId, row.uiId)
+                  setDraggingUiId(null)
+                }}
+                onDragEnd={() => setDraggingUiId(null)}
+                className={`grid grid-cols-1 gap-3 rounded border border-white/10 bg-black/15 p-3 md:grid-cols-[2.5rem_minmax(0,1fr)_auto] ${draggingUiId === row.uiId ? "opacity-50" : ""}`}
+              >
+                <div className="flex items-center">
+                  <div className="flex h-9 w-10 cursor-grab select-none items-center justify-center rounded border border-white/10 bg-white/[0.03] font-mono text-xs text-slate-400" title="拖动调整账号轮换顺序">
+                    {index + 1}
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="truncate text-sm text-slate-100">{account.label}</div>
+                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                    <span className="font-mono">{account.account_id ?? account.credential_id}</span>
+                    <span>originator {account.originator}</span>
+                    <span>过期 {formatCodexAccountExpiry(account.expires_at)}</span>
+                  </div>
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button type="button" onClick={() => onRefreshAccount(account.credential_id)} disabled={busy} className="rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10 disabled:opacity-40">
+                    刷新 token
+                  </button>
+                  <button type="button" onClick={() => onDeleteAccount(account.credential_id)} disabled={busy} className="rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 disabled:opacity-40">
+                    删除
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
+}
+
 function RetryEditor({ value, statusCodesText, onStatusCodesTextChange, onChange, compact, required }: { value: LlmRetryPolicy; statusCodesText: string; onStatusCodesTextChange: (value: string) => void; onChange: (value: LlmRetryPolicy) => void; compact?: boolean; required?: boolean }) {
   return (
     <section className={compact ? "" : "rounded-lg border border-white/10 bg-white/[0.02] p-4"}>
@@ -1113,6 +1308,39 @@ function rowsToObject(rows: KeyValueRow[]) {
 
 function normalizeApiKeys(rows: ApiKeyRow[]) {
   return rows.filter((row) => row.key.trim()).map(({ key, name }) => ({ key: key.trim(), name: name?.trim() || null }))
+}
+
+function codexRefFromCredentialId(credentialId: string) {
+  return `${CODEX_API_KEY_REF_PREFIX}${credentialId}`
+}
+
+function syncCodexApiKeyRows(rows: ApiKeyRow[], accounts: CodexOAuthAccount[]) {
+  const accountByRef = new Map(accounts.map((account) => [codexRefFromCredentialId(account.credential_id), account]))
+  const seen = new Set<string>()
+  const nextRows: ApiKeyRow[] = []
+  for (const row of rows) {
+    const account = accountByRef.get(row.key)
+    if (!account || seen.has(row.key)) continue
+    seen.add(row.key)
+    nextRows.push({ ...row, name: account.label })
+  }
+  for (const account of accounts) {
+    const ref = codexRefFromCredentialId(account.credential_id)
+    if (seen.has(ref)) continue
+    seen.add(ref)
+    nextRows.push({ uiId: crypto.randomUUID(), key: ref, name: account.label })
+  }
+  return nextRows
+}
+
+function areApiKeyRowsEquivalent(left: ApiKeyRow[], right: ApiKeyRow[]) {
+  if (left.length !== right.length) return false
+  return left.every((item, index) => item.key === right[index]?.key && (item.name ?? null) === (right[index]?.name ?? null))
+}
+
+function formatCodexAccountExpiry(expiresAtSeconds: number) {
+  if (!Number.isFinite(expiresAtSeconds) || expiresAtSeconds <= 0) return "未知"
+  return new Date(expiresAtSeconds * 1000).toLocaleString()
 }
 
 function jsonTemplate(value: unknown) {

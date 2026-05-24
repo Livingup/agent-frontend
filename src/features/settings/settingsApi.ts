@@ -73,6 +73,29 @@ export type LlmRegistryMetadata = {
   unsupported_input_modality_strategies: string[]
 }
 
+export type CodexOAuthLoginStartResponse = {
+  authorization_url: string
+  state: string
+  redirect_uri: string
+  expires_at: string
+}
+
+export type CodexOAuthAccount = {
+  credential_id: string
+  account_id: string | null
+  email: string | null
+  display_name: string | null
+  label: string
+  expires_at: number
+  scopes: string | null
+  originator: string
+  session_id: string
+  disabled: boolean
+  created_at: string
+  updated_at: string
+  last_used_at: string | null
+}
+
 export type SystemSettingsSnapshot = {
   config_path: string
   env_file_path: string | null
@@ -153,6 +176,35 @@ export function listLlmModels() {
 
 export function listLlmProviders() {
   return requestJson<LlmProviderDefinition[]>("/api/llm-registry/providers")
+}
+
+export function listCodexOAuthAccounts() {
+  return requestJson<CodexOAuthAccount[]>("/api/codex-oauth/accounts")
+}
+
+export function startCodexOAuthLogin() {
+  return requestJson<CodexOAuthLoginStartResponse>("/api/codex-oauth/login/start", {
+    method: "POST",
+    body: {},
+  })
+}
+
+export function refreshCodexOAuthAccount(credentialId: string) {
+  return requestJson<CodexOAuthAccount>(`/api/codex-oauth/accounts/${encodeURIComponent(credentialId)}/refresh`, {
+    method: "POST",
+  })
+}
+
+export function deleteCodexOAuthAccount(credentialId: string) {
+  return requestJson<null>(`/api/codex-oauth/accounts/${encodeURIComponent(credentialId)}`, {
+    method: "DELETE",
+  })
+}
+
+export function ensureCodexOAuthProvider() {
+  return requestJson<null>("/api/codex-oauth/provider/ensure", {
+    method: "POST",
+  })
 }
 
 export function listLlmExecutionPolicies() {
