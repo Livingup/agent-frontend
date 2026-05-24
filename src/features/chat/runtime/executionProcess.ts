@@ -85,11 +85,16 @@ function contextCompressionLabel(status: ExecutionProcessContextCompressionMetad
 }
 
 function contextCompressionStageLabel(stage: string): string {
+  if (stage === "started") return "准备上下文压缩"
   if (stage === "range_planned") return "规划压缩范围"
   if (stage === "workers") return "Worker 并发压缩"
   if (stage === "assembly") return "组装压缩摘要"
   if (stage === "verification") return "校验压缩结果"
   if (stage === "conversation_rebind") return "切换压缩后会话"
+  if (stage === "completed") return "压缩完成"
+  if (stage === "failed") return "压缩失败"
+  if (stage === "cancelled") return "已取消"
+  if (stage === "skipped") return "已跳过"
   return "准备上下文压缩"
 }
 
@@ -202,6 +207,20 @@ export type ExecutionProcessToolMetadata = {
   communication_seq?: number
 }
 
+export type ExecutionProcessContextCompressionWorkerActivityMetadata = {
+  kind?: string | null
+  text: string
+  provider_id?: string | null
+  model_id?: string | null
+  model_alias?: string | null
+  api_key_index?: number | null
+  api_key_label?: string | null
+  retry_index?: number | null
+  attempt_count?: number | null
+  error_type?: string | null
+  error_message?: string | null
+}
+
 export type ExecutionProcessContextCompressionWorkerMetadata = {
   id: string
   name: string
@@ -217,6 +236,7 @@ export type ExecutionProcessContextCompressionWorkerMetadata = {
   waited_ms?: number
   duration_ms?: number
   error_message?: string | null
+  activity?: ExecutionProcessContextCompressionWorkerActivityMetadata | null
   communication_message_id: string
   communication_seq: number
 }
@@ -234,6 +254,7 @@ export type ExecutionProcessContextCompressionMetadata = {
   source_conversation_id?: string | null
   target_conversation_id?: string | null
   compression_index?: number | null
+  input_mode?: string | null
   source_message_count?: number | null
   compressed_range_start?: number | null
   compressed_range_end?: number | null
@@ -334,6 +355,7 @@ export type ExecutionProcessContextCompressionWorkerView = {
   waitedMs?: number
   durationMs?: number
   errorMessage?: string | null
+  activityText?: string | null
 }
 
 export type ExecutionProcessContextCompressionView = {
@@ -348,6 +370,7 @@ export type ExecutionProcessContextCompressionView = {
   sourceConversationId?: string | null
   targetConversationId?: string | null
   compressionIndex?: number | null
+  inputMode?: string | null
   sourceMessageCount?: number | null
   compressedRangeStart?: number | null
   compressedRangeEnd?: number | null
@@ -577,6 +600,7 @@ function normalizeExecutionProcessContextCompression(value: unknown): ExecutionP
     source_conversation_id: textValue(compression.source_conversation_id),
     target_conversation_id: textValue(compression.target_conversation_id),
     compression_index: numberValue(compression.compression_index) ?? null,
+    input_mode: textValue(compression.input_mode),
     source_message_count: numberValue(compression.source_message_count) ?? null,
     compressed_range_start: numberValue(compression.compressed_range_start) ?? null,
     compressed_range_end: numberValue(compression.compressed_range_end) ?? null,
@@ -637,9 +661,30 @@ function normalizeExecutionProcessContextCompressionWorker(value: unknown): Exec
     waited_ms: numberValue(worker.waited_ms),
     duration_ms: numberValue(worker.duration_ms),
     error_message: textValue(worker.error_message),
+    activity: normalizeContextCompressionWorkerActivity(worker.activity),
     communication_message_id: communicationMessageId,
     communication_seq: communicationSeq,
   }]
+}
+
+function normalizeContextCompressionWorkerActivity(value: unknown): ExecutionProcessContextCompressionWorkerActivityMetadata | null {
+  const activity = recordValue(value)
+  if (!activity) return null
+  const text = textValue(activity.text)
+  if (!text) return null
+  return {
+    kind: textValue(activity.kind),
+    text,
+    provider_id: textValue(activity.provider_id),
+    model_id: textValue(activity.model_id),
+    model_alias: textValue(activity.model_alias),
+    api_key_index: numberValue(activity.api_key_index) ?? null,
+    api_key_label: textValue(activity.api_key_label),
+    retry_index: numberValue(activity.retry_index) ?? null,
+    attempt_count: numberValue(activity.attempt_count) ?? null,
+    error_type: textValue(activity.error_type),
+    error_message: textValue(activity.error_message),
+  }
 }
 
 // ── 事件 → metadata reducer ───────────────────────────────────────────
@@ -1134,6 +1179,7 @@ export function reduceContextCompressionBubbleMetadata(
     source_conversation_id: payload.source_conversation_id ?? current.source_conversation_id ?? null,
     target_conversation_id: payload.target_conversation_id ?? current.target_conversation_id ?? null,
     compression_index: payload.compression_index ?? current.compression_index ?? null,
+    input_mode: payload.input_mode ?? payload.worker?.input_mode ?? current.input_mode ?? null,
     source_message_count: payload.source_message_count ?? current.source_message_count ?? null,
     compressed_range_start: numberValue(compressedRange?.start_index) ?? current.compressed_range_start ?? null,
     compressed_range_end: numberValue(compressedRange?.end_index) ?? current.compressed_range_end ?? null,
@@ -1188,12 +1234,14 @@ function contextCompressionWorkerPatch(
       ? "failed"
       : event.type === "context_compression.worker.cancelled"
         ? "cancelled"
-        : event.type === "context_compression.worker.started" || event.type === "context_compression.worker.progress"
+        : event.type === "context_compression.worker.started" || event.type === "context_compression.worker.progress" || event.type === "context_compression.worker.activity"
           ? "running"
           : "queued"
+  const activity = normalizeContextCompressionWorkerActivity(worker.activity)
+  const terminalWorkerEvent = status === "completed" || status === "cancelled" || status === "failed"
   return {
     id,
-    name: worker.name ?? worker.output_section ?? id,
+    name: worker.title ?? worker.name ?? worker.output_section ?? id,
     status,
     role: worker.role ?? null,
     output_section: worker.output_section ?? null,
@@ -1202,10 +1250,11 @@ function contextCompressionWorkerPatch(
     max_rounds: worker.max_rounds ?? null,
     provider_id: worker.provider_id ?? null,
     model_binding_id: worker.model_binding_id ?? null,
-    reason: textValue(worker.reason),
+    reason: terminalWorkerEvent ? null : textValue(worker.reason),
     waited_ms: worker.concurrency?.waited_ms ?? undefined,
-    duration_ms: worker.duration_ms ?? undefined,
+    duration_ms: terminalWorkerEvent ? worker.duration_ms ?? undefined : undefined,
     error_message: worker.error_message ?? null,
+    activity: status === "running" ? activity : null,
     communication_message_id: event.message_id,
     communication_seq: event.seq,
   }
@@ -1375,6 +1424,7 @@ function mergeExecutionProcessContextCompression(
     source_conversation_id: patch.source_conversation_id ?? current.source_conversation_id,
     target_conversation_id: patch.target_conversation_id ?? current.target_conversation_id,
     compression_index: patch.compression_index ?? current.compression_index,
+    input_mode: patch.input_mode ?? current.input_mode,
     source_message_count: patch.source_message_count ?? current.source_message_count,
     compressed_range_start: patch.compressed_range_start ?? current.compressed_range_start,
     compressed_range_end: patch.compressed_range_end ?? current.compressed_range_end,
@@ -1406,10 +1456,13 @@ function upsertContextCompressionWorker(
   const next = workers.map((worker) => {
     if (worker.id !== patch.id) return worker
     updated = true
+    const mergedStatus = mergeContextCompressionWorkerStatus(worker.status, patch.status)
+    const staleRunningPatch = worker.status !== "running" && patch.status === "running"
+    const terminalPatch = patch.status === "completed" || patch.status === "cancelled" || patch.status === "failed"
     return {
       ...worker,
       ...patch,
-      status: mergeContextCompressionWorkerStatus(worker.status, patch.status),
+      status: mergedStatus,
       name: patch.name ?? worker.name,
       role: patch.role ?? worker.role,
       output_section: patch.output_section ?? worker.output_section,
@@ -1420,8 +1473,9 @@ function upsertContextCompressionWorker(
       model_binding_id: patch.model_binding_id ?? worker.model_binding_id,
       reason: patch.reason === undefined ? worker.reason : patch.reason,
       waited_ms: patch.waited_ms ?? worker.waited_ms,
-      duration_ms: patch.duration_ms ?? worker.duration_ms,
-      error_message: patch.error_message ?? worker.error_message,
+      duration_ms: terminalPatch && !staleRunningPatch ? patch.duration_ms ?? worker.duration_ms : worker.duration_ms,
+      error_message: staleRunningPatch ? worker.error_message : patch.error_message ?? worker.error_message,
+      activity: mergedStatus === "running" ? patch.activity ?? worker.activity : null,
       communication_message_id: patch.communication_message_id,
       communication_seq: patch.communication_seq,
     }
@@ -1535,6 +1589,7 @@ function parseContextCompressionFromRecord(rawCompression: unknown): ExecutionPr
       sourceConversationId: textValue(compression.source_conversation_id),
       targetConversationId: textValue(compression.target_conversation_id),
       compressionIndex: numberValue(compression.compression_index) ?? null,
+      inputMode: textValue(compression.input_mode),
       sourceMessageCount: numberValue(compression.source_message_count) ?? null,
       compressedRangeStart: numberValue(compression.compressed_range_start) ?? null,
       compressedRangeEnd: numberValue(compression.compressed_range_end) ?? null,
@@ -1588,6 +1643,7 @@ function parseExecutionProcessContextCompressionWorker(value: unknown): Executio
     waitedMs: numberValue(worker.waited_ms),
     durationMs: numberValue(worker.duration_ms),
     errorMessage: textValue(worker.error_message),
+    activityText: status === "running" ? textValue(recordValue(worker.activity)?.text) : null,
   }]
 }
 

@@ -409,13 +409,13 @@ function ContextCompressionBubble({ message }: { message: ChatMessage }) {
           <span className="font-medium text-stone-800">Agent</span>
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
         </div>
-        <article className="min-w-0 rounded-2xl border border-stone-300/80 bg-white/70 p-4 text-stone-950 shadow-sm">
-          {compression ? (
-            <ContextCompressionStageBubble compression={compression} />
-          ) : (
+        {compression ? (
+          <ContextCompressionStageBubble compression={compression} />
+        ) : (
+          <article className="min-w-0 rounded-2xl border border-stone-300/80 bg-white/70 p-4 text-stone-950 shadow-sm">
             <div className="text-sm text-stone-600">{message.content.text}</div>
-          )}
-        </article>
+          </article>
+        )}
       </div>
     </div>
   )
@@ -492,6 +492,7 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
           </div>
           <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-indigo-900/70">
             {compression.sourceMessageCount !== null && compression.sourceMessageCount !== undefined ? <span>源消息 {compression.sourceMessageCount} 条</span> : null}
+            {compression.inputMode ? <span>{compression.inputMode}</span> : null}
             {compression.compressedRangeStart !== null && compression.compressedRangeStart !== undefined && compression.compressedRangeEnd !== null && compression.compressedRangeEnd !== undefined ? <span>压缩范围 {compression.compressedRangeStart}-{compression.compressedRangeEnd}</span> : null}
             {compression.retainedTailMessageCount !== null && compression.retainedTailMessageCount !== undefined ? <span>保留尾部 {compression.retainedTailMessageCount} 条</span> : null}
             {workerSummary ? <span>{workerSummary}</span> : null}
@@ -511,11 +512,13 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
           ))}
         </div>
       ) : null}
-      <div className="mt-3 flex flex-wrap gap-1.5 text-xs">
-        <ContextCompressionStagePill label="组装" active={compression.assemblyStatus === "running"} completed={compression.assemblyStatus === "completed"} />
-        <ContextCompressionStagePill label="校验" active={compression.verificationStatus === "running"} completed={compression.verificationStatus === "completed"} />
-        <ContextCompressionStagePill label="会话切换" completed={compression.rebindCompleted} />
-      </div>
+      {compression.assemblyStatus || compression.verificationStatus || compression.rebindCompleted ? (
+        <div className="mt-3 flex flex-wrap gap-1.5 text-xs">
+          {compression.assemblyStatus ? <ContextCompressionStagePill label="组装" active={compression.assemblyStatus === "running"} completed={compression.assemblyStatus === "completed"} /> : null}
+          {compression.verificationStatus ? <ContextCompressionStagePill label="校验" active={compression.verificationStatus === "running"} completed={compression.verificationStatus === "completed"} /> : null}
+          {compression.rebindCompleted ? <ContextCompressionStagePill label="会话切换" completed={compression.rebindCompleted} /> : null}
+        </div>
+      ) : null}
       {compression.errorMessage ? <div className="mt-3 text-xs text-red-700">{compression.errorMessage}</div> : null}
       {compression.status === "completed" ? (
         <div className="mt-3 overflow-hidden rounded-xl border border-indigo-100 bg-white/80">
@@ -543,6 +546,15 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
 }
 
 function ContextCompressionWorkerRow({ worker }: { worker: ExecutionProcessContextCompressionView["workers"][number] }) {
+  const statusParts = [contextCompressionWorkerStatusText(worker.status)]
+  if (worker.durationMs !== undefined) statusParts.push(formatDuration(worker.durationMs))
+  const secondaryText = worker.status === "running"
+    ? worker.activityText ?? (worker.waitedMs !== undefined && worker.waitedMs > 0 ? `等待 ${formatDuration(worker.waitedMs)}` : null)
+    : worker.status === "failed"
+      ? worker.errorMessage
+      : worker.status === "queued"
+        ? (worker.reason ? contextCompressionWorkerReasonText(worker.reason) : "等待并发槽位")
+        : null
   return (
     <div className="min-w-0 rounded-lg border border-indigo-100 bg-white/70 px-2.5 py-2 text-xs">
       <div className="flex min-w-0 items-center justify-between gap-2">
@@ -550,16 +562,9 @@ function ContextCompressionWorkerRow({ worker }: { worker: ExecutionProcessConte
           {contextCompressionWorkerStatusIcon(worker.status)}
           <span className="truncate">{worker.name}</span>
         </div>
-        <span className="shrink-0 text-stone-500">{contextCompressionWorkerStatusText(worker.status)}</span>
+        <span className="shrink-0 text-stone-500">{statusParts.join(" · ")}</span>
       </div>
-      <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-stone-500">
-        {worker.outputSection ? <span>{worker.outputSection}</span> : null}
-        {worker.inputMode ? <span>{worker.inputMode}</span> : null}
-        {worker.reason ? <span>{contextCompressionWorkerReasonText(worker.reason)}</span> : null}
-        {worker.waitedMs !== undefined && worker.waitedMs > 0 ? <span>等待 {formatDuration(worker.waitedMs)}</span> : null}
-        {worker.durationMs !== undefined ? <span>{formatDuration(worker.durationMs)}</span> : null}
-      </div>
-      {worker.errorMessage ? <div className="mt-1 text-red-700">{worker.errorMessage}</div> : null}
+      {secondaryText ? <div className={`mt-1 truncate ${worker.status === "failed" ? "text-red-700" : "text-stone-500"}`}>{secondaryText}</div> : null}
     </div>
   )
 }

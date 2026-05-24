@@ -36,6 +36,7 @@ export const KNOWN_AGENT_EVENT_TYPES = [
   "context_compression.range_planned",
   "context_compression.worker.queued",
   "context_compression.worker.started",
+  "context_compression.worker.activity",
   "context_compression.worker.progress",
   "context_compression.worker.completed",
   "context_compression.worker.failed",
@@ -230,6 +231,7 @@ export type ContextCompressionWorkerPayload = {
   worker_id?: string | null
   id?: string | null
   name?: string | null
+  title?: string | null
   role?: string | null
   output_section?: string | null
   input_mode?: string | null
@@ -256,6 +258,19 @@ export type ContextCompressionWorkerPayload = {
   error_type?: string | null
   error_message?: string | null
   duration_ms?: number | null
+  activity?: {
+    kind?: string | null
+    text?: string | null
+    provider_id?: string | null
+    model_id?: string | null
+    model_alias?: string | null
+    api_key_index?: number | null
+    api_key_label?: string | null
+    retry_index?: number | null
+    attempt_count?: number | null
+    error_type?: string | null
+    error_message?: string | null
+  } | null
 }
 
 export type ContextCompressionPayload = {
@@ -267,6 +282,7 @@ export type ContextCompressionPayload = {
   source_conversation_id?: string | null
   target_conversation_id?: string | null
   compression_index?: number | null
+  input_mode?: string | null
   phase?: string | null
   status?: string | null
   reason?: string | null
