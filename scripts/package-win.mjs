@@ -52,4 +52,4 @@ run("python", ["scripts/build_desktop_runtime.py", "--output", backendOutputDir]
 const electronBuilderCliPath = path.join(projectRoot, "node_modules", "electron-builder", "cli.js")
 
 run(process.execPath, [npmCliPath(), "run", "build"], { cwd: projectRoot })
-run(process.execPath, [electronBuilderCliPath, "--win", "portable"], { cwd: projectRoot })
+run(process.execPath, [electronBuilderCliPath, "--win"], { cwd: projectRoot })
