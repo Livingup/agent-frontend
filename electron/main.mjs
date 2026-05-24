@@ -50,6 +50,9 @@ if (devServerUrl) {
 }
 const llmStreamLogFilePath = () => path.join(app.getPath("temp"), "spread-ai", "llm-stream.log")
 const packagedRoot = app.isPackaged ? path.dirname(process.execPath) : projectRoot
+const appIconPath = app.isPackaged
+  ? path.join(process.resourcesPath, "icons", "icon.png")
+  : path.join(projectRoot, "build-resources", "icons", "icon.png")
 
 const windows = new Set()
 let packagedBackendProcess = null
@@ -574,6 +577,7 @@ function createMainWindow(loadPath = "/") {
       symbolColor: "#cbd5e1",
       height: 36,
     },
+    icon: appIconPath,
     autoHideMenuBar: true,
     backgroundColor: "#f5efe5",
     webPreferences: {

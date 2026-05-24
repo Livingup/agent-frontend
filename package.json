@@ -57,9 +57,14 @@
       {
         "from": "build-resources/runtime-config",
         "to": "runtime-config"
+      },
+      {
+        "from": "build-resources/icons",
+        "to": "icons"
       }
     ],
     "win": {
+      "icon": "build-resources/icons/icon.ico",
       "target": [
         {
           "target": "portable",

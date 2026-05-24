@@ -1,6 +1,8 @@
 ﻿node_modules/
 dist/
-build-resources/
+build-resources/*
+!build-resources/icons/
+!build-resources/icons/**
 release/
 *.tsbuildinfo
 .env
