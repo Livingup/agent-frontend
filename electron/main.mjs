@@ -38,7 +38,7 @@ process.on("uncaughtException", (error) => appendEarlyElectronMainLog("uncaughtE
 process.on("unhandledRejection", (error) => appendEarlyElectronMainLog("unhandledRejection", error))
 
 const require = createRequire(import.meta.url)
-const { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } = require("electron")
+const { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell, Tray } = require("electron")
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const projectRoot = path.resolve(__dirname, "..")
 const distRoot = path.resolve(projectRoot, "dist")
@@ -53,8 +53,13 @@ const packagedRoot = app.isPackaged ? path.dirname(process.execPath) : projectRo
 const appIconPath = app.isPackaged
   ? path.join(process.resourcesPath, "icons", "icon.png")
   : path.join(projectRoot, "build-resources", "icons", "icon.png")
+const appTrayIconPath = app.isPackaged
+  ? path.join(process.resourcesPath, "icons", "icon.ico")
+  : path.join(projectRoot, "build-resources", "icons", "icon.ico")
 
 const windows = new Set()
+let tray = null
+let explicitQuitRequested = false
 let packagedBackendProcess = null
 let packagedBackendBaseUrl = null
 let packagedBackendStartupPromise = null
@@ -67,6 +72,17 @@ const PACKAGED_BACKEND_START_TIMEOUT_MS = 60_000
 const PACKAGED_BACKEND_LOCK_STALE_MS = 90_000
 const PACKAGED_BACKEND_CLIENT_STALE_MS = 30_000
 const PACKAGED_BACKEND_CLIENT_HEARTBEAT_MS = 10_000
+
+if (app.isPackaged && !devServerUrl) {
+  const gotSingleInstanceLock = app.requestSingleInstanceLock()
+  if (!gotSingleInstanceLock) {
+    app.exit(0)
+  } else {
+    app.on("second-instance", () => {
+      app.whenReady().then(() => showOrCreateMainWindow())
+    })
+  }
+}
 
 const packagedBackendRuntimeDir = () => path.join(app.getPath("userData"), "backend-runtime")
 const packagedBackendStateFilePath = () => path.join(packagedBackendRuntimeDir(), "backend-state.json")
@@ -629,6 +645,14 @@ function createMainWindow(loadPath = "/") {
 
   windows.add(window)
 
+  window.on("close", (event) => {
+    if (isRuntimeTrayEnabled() && !explicitQuitRequested) {
+      event.preventDefault()
+      window.hide()
+      appendElectronMainLog("main window hidden to tray")
+    }
+  })
+
   window.once("ready-to-show", () => {
     appendElectronMainLog("main window ready-to-show")
     window.setMenuBarVisibility(false)
@@ -676,6 +700,48 @@ function createMainWindow(loadPath = "/") {
   return window
 }
 
+function isRuntimeTrayEnabled() {
+  return app.isPackaged && !devServerUrl
+}
+
+function showOrCreateMainWindow(loadPath = "/") {
+  const existingWindow = [...windows].find((window) => !window.isDestroyed())
+  if (!existingWindow) return createMainWindow(loadPath)
+  if (existingWindow.isMinimized()) existingWindow.restore()
+  existingWindow.show()
+  existingWindow.focus()
+  return existingWindow
+}
+
+function createRuntimeTray() {
+  if (!isRuntimeTrayEnabled() || tray) return
+  const iconPath = fsSync.existsSync(appTrayIconPath) ? appTrayIconPath : appIconPath
+  try {
+    tray = new Tray(iconPath)
+    tray.setToolTip("Spread AI")
+    tray.setContextMenu(Menu.buildFromTemplate([
+      {
+        label: "打开 Spread AI",
+        click: () => showOrCreateMainWindow(),
+      },
+      { type: "separator" },
+      {
+        label: "退出 Spread AI",
+        click: () => {
+          explicitQuitRequested = true
+          app.quit()
+        },
+      },
+    ]))
+    tray.on("click", () => showOrCreateMainWindow())
+    tray.on("double-click", () => showOrCreateMainWindow())
+    appendElectronMainLog(`runtime tray created icon=${iconPath}`)
+  } catch (error) {
+    tray = null
+    appendElectronMainLog("runtime tray creation failed", error)
+  }
+}
+
 app.whenReady().then(async () => {
   appendElectronMainLog("app.whenReady begin")
   loadDesktopEnvFiles()
@@ -700,22 +766,25 @@ app.whenReady().then(async () => {
     await fs.appendFile(filePath, `${line}\n`, "utf8")
     return { ok: true, filePath }
   })
+  createRuntimeTray()
   createMainWindow()
   ensurePackagedBackendStarted().catch((error) => {
     dialog.showErrorBox("Spread AI 后端启动失败", error?.message ?? String(error))
   })
 
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createMainWindow()
+    if (BrowserWindow.getAllWindows().length === 0) showOrCreateMainWindow()
   })
 }).catch((error) => {
   appendElectronMainLog("app startup failed", error)
   console.error(error)
   dialog.showErrorBox("Spread AI 启动失败", error?.message ?? String(error))
+  explicitQuitRequested = true
   app.quit()
 })
 
 app.on("before-quit", (event) => {
+  explicitQuitRequested = true
   if (packagedBackendCleanupStarted) return
   packagedBackendCleanupStarted = true
   event.preventDefault()
@@ -729,5 +798,9 @@ app.on("before-quit", (event) => {
 })
 
 app.on("window-all-closed", () => {
+  if (isRuntimeTrayEnabled() && !explicitQuitRequested) {
+    appendElectronMainLog("all windows closed; app remains in tray")
+    return
+  }
   if (process.platform !== "darwin") app.quit()
 })
