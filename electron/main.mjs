@@ -371,9 +371,13 @@ function packagedBackendLogFilePath(streamName) {
 }
 
 function openPackagedBackendLogFiles() {
+  const stdoutPath = packagedBackendLogFilePath("stdout")
+  const stderrPath = packagedBackendLogFilePath("stderr")
   return {
-    stdout: fsSync.openSync(packagedBackendLogFilePath("stdout"), "a"),
-    stderr: fsSync.openSync(packagedBackendLogFilePath("stderr"), "a"),
+    stdoutPath,
+    stderrPath,
+    stdout: fsSync.openSync(stdoutPath, "a"),
+    stderr: fsSync.openSync(stderrPath, "a"),
   }
 }
 
@@ -474,6 +478,8 @@ async function launchPackagedBackend(backendExecutable) {
           SPREAD_AI_SERVICE_PORT: String(port),
           SPREAD_AI_SERVICE_ENVIRONMENT: "prod",
           SPREAD_AI_SERVICE_INSTANCE_NAME: "spread-ai-desktop",
+          SPREAD_AI_DESKTOP_BACKEND_STDOUT_LOG: logFiles.stdoutPath,
+          SPREAD_AI_DESKTOP_BACKEND_STDERR_LOG: logFiles.stderrPath,
         },
       },
     )
