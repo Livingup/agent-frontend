@@ -58,6 +58,7 @@ const appTrayIconPath = app.isPackaged
   : path.join(projectRoot, "build-resources", "icons", "icon.ico")
 
 const windows = new Set()
+let primaryWindow = null
 let tray = null
 let explicitQuitRequested = false
 let packagedBackendProcess = null
@@ -607,8 +608,9 @@ async function stopPackagedBackend() {
   packagedBackendBaseUrl = null
 }
 
-function createMainWindow(loadPath = "/") {
-  appendElectronMainLog(`createMainWindow begin loadPath=${loadPath}`)
+function createMainWindow(loadPath = "/", options = {}) {
+  const isPrimaryWindow = Boolean(options.primary)
+  appendElectronMainLog(`createMainWindow begin loadPath=${loadPath} primary=${isPrimaryWindow}`)
   const window = new BrowserWindow({
     width: 1440,
     height: 920,
@@ -644,12 +646,13 @@ function createMainWindow(loadPath = "/") {
   }
 
   windows.add(window)
+  if (isPrimaryWindow) primaryWindow = window
 
   window.on("close", (event) => {
-    if (isRuntimeTrayEnabled() && !explicitQuitRequested) {
+    if (isPrimaryWindow && isRuntimeTrayEnabled() && !explicitQuitRequested) {
       event.preventDefault()
       window.hide()
-      appendElectronMainLog("main window hidden to tray")
+      appendElectronMainLog("primary window hidden to tray")
     }
   })
 
@@ -695,6 +698,7 @@ function createMainWindow(loadPath = "/") {
 
   window.on("closed", () => {
     windows.delete(window)
+    if (primaryWindow === window) primaryWindow = null
   })
 
   return window
@@ -705,8 +709,8 @@ function isRuntimeTrayEnabled() {
 }
 
 function showOrCreateMainWindow(loadPath = "/") {
-  const existingWindow = [...windows].find((window) => !window.isDestroyed())
-  if (!existingWindow) return createMainWindow(loadPath)
+  const existingWindow = primaryWindow && !primaryWindow.isDestroyed() ? primaryWindow : null
+  if (!existingWindow) return createMainWindow(loadPath, { primary: true })
   if (existingWindow.isMinimized()) existingWindow.restore()
   existingWindow.show()
   existingWindow.focus()
@@ -767,13 +771,17 @@ app.whenReady().then(async () => {
     return { ok: true, filePath }
   })
   createRuntimeTray()
-  createMainWindow()
+  createMainWindow("/", { primary: true })
   ensurePackagedBackendStarted().catch((error) => {
     dialog.showErrorBox("Spread AI 后端启动失败", error?.message ?? String(error))
   })
 
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) showOrCreateMainWindow()
+    if (isRuntimeTrayEnabled()) {
+      showOrCreateMainWindow()
+      return
+    }
+    if (BrowserWindow.getAllWindows().length === 0) createMainWindow("/", { primary: true })
   })
 }).catch((error) => {
   appendElectronMainLog("app startup failed", error)
