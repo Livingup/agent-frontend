@@ -646,6 +646,7 @@ function ProviderEditor({
   const [bindings, setBindings] = useState<BindingRow[]>(() => (original?.models?.length ? original.models.map(bindingToRow) : []))
   const [localError, setLocalError] = useState("")
   const [codexNotice, setCodexNotice] = useState("")
+  const [codexAuthorizationUrl, setCodexAuthorizationUrl] = useState("")
   const providerTitle = isCreate ? "新增服务商" : original?.provider_id
   const isCodexProvider = providerId.trim() === CODEX_PROVIDER_ID || original?.provider_id === CODEX_PROVIDER_ID
   const providerIdError = providerId.trim() ? "" : "服务商 ID 必填"
@@ -667,8 +668,8 @@ function ProviderEditor({
   const connectCodexMut = useMutation({
     mutationFn: startCodexOAuthLogin,
     onSuccess: (result) => {
-      window.open(result.authorization_url, "_blank", "noopener,noreferrer")
-      setCodexNotice("已打开 ChatGPT/Codex 授权页面。授权完成后，请点击“刷新账号列表”。")
+      setCodexAuthorizationUrl(result.authorization_url)
+      setCodexNotice("已生成 ChatGPT/Codex 授权链接。可复制链接到可访问 OpenAI 的浏览器或网络环境打开；授权完成后，请点击“刷新账号列表”。")
     },
   })
   const refreshCodexAccountMut = useMutation({
@@ -751,6 +752,7 @@ function ProviderEditor({
                 loading={codexAccountsQuery.isLoading}
                 error={mutationError(codexAccountsQuery.error)}
                 notice={codexNotice}
+                authorizationUrl={codexAuthorizationUrl}
                 onRowsChange={setApiKeys}
                 onConnect={() => connectCodexMut.mutate()}
                 onRefreshList={() => {
@@ -992,6 +994,7 @@ function CodexOAuthAccountPanel({
   loading,
   error,
   notice,
+  authorizationUrl,
   onRowsChange,
   onConnect,
   onRefreshList,
@@ -1005,6 +1008,7 @@ function CodexOAuthAccountPanel({
   loading: boolean
   error: string
   notice: string
+  authorizationUrl: string
   onRowsChange: (rows: ApiKeyRow[]) => void
   onConnect: () => void
   onRefreshList: () => void
@@ -1046,6 +1050,20 @@ function CodexOAuthAccountPanel({
       </div>
       {loading && <div className="mb-2 text-xs text-slate-400">正在读取 Codex 授权账号...</div>}
       {notice && <div className="mb-2 rounded border border-cyan-500/20 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-100">{notice}</div>}
+      {authorizationUrl && (
+        <div className="mb-2 rounded border border-white/10 bg-black/20 p-3">
+          <div className="mb-2 text-xs font-medium text-slate-200">ChatGPT/Codex 授权链接</div>
+          <div className="break-all rounded border border-white/10 bg-black/30 px-3 py-2 font-mono text-[11px] leading-5 text-slate-300">{authorizationUrl}</div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <a href={authorizationUrl} target="_blank" rel="noreferrer" className="rounded bg-cyan-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-cyan-500">
+              打开授权链接
+            </a>
+            <button type="button" onClick={() => void navigator.clipboard.writeText(authorizationUrl)} className="rounded border border-white/10 px-3 py-1.5 text-xs text-slate-300 hover:bg-white/10">
+              复制链接
+            </button>
+          </div>
+        </div>
+      )}
       {(error || actionError) && <div className="mb-2 rounded border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-200">{error || actionError}</div>}
       {orderedRows.length === 0 ? (
         <div className="rounded border border-dashed border-white/10 p-3 text-xs text-slate-500">暂无授权账号。点击连接后完成浏览器授权，再刷新账号列表。</div>
