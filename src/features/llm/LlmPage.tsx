@@ -241,10 +241,10 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
             {filteredProviders.map((provider) => (
               <ResourceCard
                 key={provider.provider_id}
-                title={provider.provider_id}
+                title={<ProviderCardTitle provider={provider} />}
                 description={<ProviderCardSummary provider={provider} />}
                 onClick={() => setEditing({ resource: "provider", mode: "edit", original: provider })}
-                actions={
+                actions={isManagedOAuthProvider(provider) ? null : (
                   <button
                     type="button"
                     onClick={() => {
@@ -255,8 +255,8 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
                     <Trash2 size={12} />
                     删除
                   </button>
-                }
-                badges={provider.models.length > 0 ? <ProviderCardMeta provider={provider} /> : null}
+                )}
+                badges={<ProviderCardMeta provider={provider} />}
               />
             ))}
           </ResourceGrid>
@@ -648,7 +648,7 @@ function ProviderEditor({
   const [codexNotice, setCodexNotice] = useState("")
   const [codexAuthorizationUrl, setCodexAuthorizationUrl] = useState("")
   const providerTitle = isCreate ? "新增服务商" : original?.provider_id
-  const isCodexProvider = providerId.trim() === CODEX_PROVIDER_ID || original?.provider_id === CODEX_PROVIDER_ID
+  const isCodexProvider = providerId.trim() === CODEX_PROVIDER_ID || original?.provider_id === CODEX_PROVIDER_ID || Boolean(original && isManagedOAuthProvider(original))
   const providerIdError = providerId.trim() ? "" : "服务商 ID 必填"
   const groupError = group.trim() ? "" : "分组必填"
   const apiBaseUrlError = apiBaseUrl.trim() ? "" : "默认 API Base URL 必填"
@@ -1554,12 +1554,37 @@ function getUnsupportedInputModalityStrategyOptions(values: string[]) {
   }))
 }
 
+function isManagedOAuthProvider(provider: LlmProviderDefinition) {
+  return provider.managed === true && provider.auth_type === "oauth"
+}
+
+function ProviderCardTitle({ provider }: { provider: LlmProviderDefinition }) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <span className="truncate font-mono">{provider.provider_id}</span>
+      {provider.builtin && (
+        <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 text-[10px] font-medium text-cyan-200">
+          内置
+        </span>
+      )}
+      {provider.auth_type === "oauth" && (
+        <span className="rounded border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-medium text-violet-200">
+          OAuth
+        </span>
+      )}
+    </div>
+  )
+}
+
 function ProviderCardSummary({ provider }: { provider: LlmProviderDefinition }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
       <span className="min-w-0 flex-1 truncate font-mono">{provider.api_base_url}</span>
       <span className="shrink-0 font-mono">
         <ModelInlineMetric label="分组" value={provider.group || "default"} />
+      </span>
+      <span className="shrink-0 font-mono">
+        <ModelInlineMetric label="鉴权" value={provider.auth_type || "api_key"} />
       </span>
     </div>
   )
@@ -1568,6 +1593,11 @@ function ProviderCardSummary({ provider }: { provider: LlmProviderDefinition }) 
 function ProviderCardMeta({ provider }: { provider: LlmProviderDefinition }) {
   return (
     <div className="flex flex-wrap gap-1.5">
+      {provider.managed && (
+        <span className="max-w-full truncate rounded border border-cyan-500/25 bg-cyan-500/10 px-1.5 py-0.5 text-[11px] text-cyan-200">
+          托管服务商
+        </span>
+      )}
       {provider.models.slice(0, 4).map((binding) => (
         <span key={binding.id} className="max-w-full truncate rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-slate-400">
           {binding.id}

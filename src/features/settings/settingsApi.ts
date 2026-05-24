@@ -39,6 +39,10 @@ export type LlmProviderModelBinding = {
 export type LlmProviderDefinition = {
   provider_id: string
   group: string
+  provider_type: "custom" | "builtin" | string
+  auth_type: "api_key" | "oauth" | string
+  builtin: boolean
+  managed: boolean
   api_base_url: string
   custom_headers: Record<string, string>
   api_keys: LlmApiKey[]
@@ -64,7 +68,7 @@ export type LlmExecutionPolicy = {
 }
 
 export type LlmModelMetadataBody = Omit<LlmModelMetadata, "model_id">
-export type LlmProviderDefinitionBody = Omit<LlmProviderDefinition, "provider_id">
+export type LlmProviderDefinitionBody = Omit<LlmProviderDefinition, "provider_id" | "provider_type" | "auth_type" | "builtin" | "managed">
 export type LlmExecutionPolicyBody = Omit<LlmExecutionPolicy, "policy_group_id">
 
 export type LlmRegistryMetadata = {
