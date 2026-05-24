@@ -244,7 +244,7 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
                 title={<ProviderCardTitle provider={provider} />}
                 description={<ProviderCardSummary provider={provider} />}
                 onClick={() => setEditing({ resource: "provider", mode: "edit", original: provider })}
-                actions={isManagedOAuthProvider(provider) ? null : (
+                actions={isBuiltinProvider(provider) ? null : (
                   <button
                     type="button"
                     onClick={() => {
@@ -1556,6 +1556,10 @@ function getUnsupportedInputModalityStrategyOptions(values: string[]) {
 
 function isManagedOAuthProvider(provider: LlmProviderDefinition) {
   return provider.managed === true && provider.auth_type === "oauth"
+}
+
+function isBuiltinProvider(provider: LlmProviderDefinition) {
+  return provider.builtin === true || provider.provider_type === "builtin"
 }
 
 function ProviderCardTitle({ provider }: { provider: LlmProviderDefinition }) {
