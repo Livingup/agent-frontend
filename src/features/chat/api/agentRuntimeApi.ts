@@ -244,6 +244,27 @@ export type AttachSceneResponse = {
   event_stream_url: string
 }
 
+export type SceneDiagnosticsRequest = {
+  workspace_path?: string | null
+  agent_instance_id?: string | null
+  task_id?: string | null
+  communication_stream_id?: string | null
+  frontend_snapshot?: Record<string, unknown>
+}
+
+export type SceneDiagnosticsResponse = {
+  status: string
+  diagnosis: {
+    category?: string
+    severity?: string
+    title?: string
+    description?: string
+    [key: string]: unknown
+  }
+  evidence: Record<string, unknown>
+  matched_rules: Array<Record<string, unknown>>
+}
+
 export type SceneTerminal = {
   terminal_id: string
   cwd?: string | null
@@ -305,6 +326,13 @@ export function createRootAgentInstance(body: CreateRootAgentInstanceRequest) {
  */
 export function attachScene(sceneId: string, body: AttachSceneRequest) {
   return requestJson<AttachSceneResponse>(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/attach`, {
+    method: "POST",
+    body,
+  })
+}
+
+export function diagnoseScene(sceneId: string, body: SceneDiagnosticsRequest) {
+  return requestJson<SceneDiagnosticsResponse>(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/diagnostics`, {
     method: "POST",
     body,
   })

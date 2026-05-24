@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { X } from "lucide-react"
+import { Loader2, Stethoscope, X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { createPortal } from "react-dom"
 import { useNavigate } from "react-router-dom"
@@ -8,6 +8,7 @@ import {
   attachScene,
   createSceneChatBubble,
   deleteSceneTerminal,
+  diagnoseScene,
   getLacpClientStatus,
   interruptAgentInstance,
   listSceneChatBubbles,
@@ -19,6 +20,7 @@ import {
   switchAgentInstanceLlmPolicy,
   type ChatBubbleMessageDto,
   type CreateChatBubbleMessageRequest,
+  type SceneDiagnosticsResponse,
   type SceneTerminal,
 } from "@/features/chat/api/agentRuntimeApi"
 import { attachmentToRequest, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
@@ -175,6 +177,55 @@ function summarizeSceneRuntime(scene: SceneSlice | undefined) {
     executionProcessBubbles: executionProcessMessages.length,
     tools: toolCount,
     runStatus: scene.runStatus,
+  }
+}
+
+function buildFrontendDiagnosticsSnapshot(
+  sceneId: string,
+  scene: SceneSlice | undefined,
+  health: CommunicationHealthState,
+  communication: {
+    hasEventClient: boolean
+    hasHeartbeat: boolean
+    isReattaching: boolean
+    cursor: number
+    workspacePath: string | null
+  },
+  lifecycle: ReturnType<typeof usePageLifecycleState>,
+) {
+  return {
+    captured_at: new Date().toISOString(),
+    scene_id: sceneId,
+    scene_name: scene?.sceneName ?? null,
+    workspace_path: communication.workspacePath,
+    agent_instance_id: scene?.agentInstance?.instance_id ?? scene?.rootAgentInstanceId ?? null,
+    task_id: scene?.taskId || scene?.agentInstance?.task_id || null,
+    root_agent_instance_id: scene?.rootAgentInstanceId ?? null,
+    communication_stream_id: scene?.streamId ?? null,
+    stream_id: scene?.streamId ?? null,
+    run_status: scene?.runStatus ?? "unknown",
+    agent_instance_status: scene?.agentInstance?.status ?? null,
+    frontend_last_seq: scene?.lastSeq ?? 0,
+    cursor: communication.cursor,
+    has_event_client: communication.hasEventClient,
+    has_heartbeat: communication.hasHeartbeat,
+    is_reattaching: communication.isReattaching,
+    is_dirty: scene?.isDirty ?? null,
+    is_restoring: scene?.isRestoring ?? null,
+    restore_reason: scene?.restoreReason ?? null,
+    message_count: scene?.messages.length ?? 0,
+    queued_user_message_count: scene?.queuedUserMessages.length ?? 0,
+    terminal_session_count: scene?.terminalSessions.length ?? 0,
+    communication_health: health,
+    lifecycle: {
+      is_visible: lifecycle.isVisible,
+      is_background: lifecycle.isBackground,
+      foreground_version: lifecycle.foregroundVersion,
+    },
+    browser: {
+      online: typeof navigator === "undefined" ? null : navigator.onLine,
+      visibility_state: typeof document === "undefined" ? null : document.visibilityState,
+    },
   }
 }
 
@@ -427,6 +478,8 @@ export function ChatPage() {
   const [terminalPanelWidth, setTerminalPanelWidth] = useState(DEFAULT_TERMINAL_PANEL_WIDTH_PX)
   const [communicationHealthStates, setCommunicationHealthStates] = useState<Record<string, CommunicationHealthState>>({})
   const [sceneTabsPortalElement, setSceneTabsPortalElement] = useState<HTMLElement | null>(null)
+  const [diagnosticsReport, setDiagnosticsReport] = useState<SceneDiagnosticsResponse | null>(null)
+  const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null)
   const communicationHealthStatesRef = useRef(communicationHealthStates)
   // header 上的 toggle 控制用户偏好；终端面板还要求至少有一个终端会话才会真的渲染。
   const workspacePanelVisible = usePanelVisibilityStore((state) => state.workspacePanelVisible)
@@ -794,6 +847,31 @@ export function ChatPage() {
     },
   })
 
+  const diagnosticsMutation = useMutation({
+    mutationFn: (args: {
+      sceneId: string
+      workspacePath: string | null
+      instanceId: string | null
+      taskId: string | null
+      streamId: string | null
+      frontendSnapshot: Record<string, unknown>
+    }) => diagnoseScene(args.sceneId, {
+      workspace_path: args.workspacePath,
+      agent_instance_id: args.instanceId,
+      task_id: args.taskId,
+      communication_stream_id: args.streamId,
+      frontend_snapshot: args.frontendSnapshot,
+    }),
+    onSuccess: (report) => {
+      setDiagnosticsError(null)
+      setDiagnosticsReport(report)
+    },
+    onError: (error) => {
+      setDiagnosticsReport(null)
+      setDiagnosticsError(error instanceof Error ? error.message : "诊断失败")
+    },
+  })
+
   const workspaceTreeStatus: WorkspaceTreeStatus = workspace
     ? "ready"
     : workspaceMutation.isPending
@@ -814,6 +892,36 @@ export function ChatPage() {
       errorMessage: undefined,
     }))
     attachSceneMutation.mutate({ sceneId: activeSceneId, workspacePath: wsPath, fallbackLlm: null, restoreReason: "manual" })
+  }
+
+  const runActiveSceneDiagnostics = () => {
+    if (!activeSceneId) return
+    const scene = useChatStore.getState().scenes[activeSceneId]
+    const workspacePath = sceneCommunication.getSceneWorkspace(activeSceneId) ?? currentWorkspacePath
+    const health = communicationHealthStatesRef.current[activeSceneId] ?? IDLE_COMMUNICATION_HEALTH_STATE
+    const frontendSnapshot = buildFrontendDiagnosticsSnapshot(
+      activeSceneId,
+      scene,
+      health,
+      {
+        hasEventClient: sceneCommunication.hasEventClient(activeSceneId),
+        hasHeartbeat: sceneCommunication.hasHeartbeat(activeSceneId),
+        isReattaching: sceneCommunication.isReattaching(activeSceneId),
+        cursor: sceneCommunication.getCursor(activeSceneId),
+        workspacePath,
+      },
+      lifecycleState,
+    )
+    setDiagnosticsReport(null)
+    setDiagnosticsError(null)
+    diagnosticsMutation.mutate({
+      sceneId: activeSceneId,
+      workspacePath,
+      instanceId: scene?.agentInstance?.instance_id ?? scene?.rootAgentInstanceId ?? null,
+      taskId: scene?.taskId || scene?.agentInstance?.task_id || null,
+      streamId: scene?.streamId ?? null,
+      frontendSnapshot,
+    })
   }
 
   const restoreSceneCommunication = (sceneId: string, reason: Exclude<SceneRestoreReason, null>) => {
@@ -1425,6 +1533,16 @@ export function ChatPage() {
                 }
               />
             </div>
+            <button
+              type="button"
+              onClick={runActiveSceneDiagnostics}
+              disabled={diagnosticsMutation.isPending}
+              className="ml-auto inline-flex h-7 items-center gap-1.5 rounded-md border border-stone-300 bg-white px-2.5 text-xs font-medium text-stone-700 shadow-sm transition hover:border-stone-500 hover:text-stone-950 disabled:cursor-wait disabled:opacity-60"
+              title="只读诊断当前对话卡住原因"
+            >
+              {diagnosticsMutation.isPending ? <Loader2 size={13} className="animate-spin" /> : <Stethoscope size={13} />}
+              诊断
+            </button>
           </header>
         ) : null}
 
@@ -1546,6 +1664,16 @@ export function ChatPage() {
         </>
       ) : null}
     </div>
+    {(diagnosticsReport || diagnosticsError) ? (
+      <DiagnosticsReportDialog
+        report={diagnosticsReport}
+        error={diagnosticsError}
+        onClose={() => {
+          setDiagnosticsReport(null)
+          setDiagnosticsError(null)
+        }}
+      />
+    ) : null}
     </>
   )
 }
@@ -1613,6 +1741,73 @@ function terminalSessionStatus(commandStatus: string, exitCode?: number | null):
   if (commandStatus === "running" || commandStatus === "accepted") return "running"
   if (commandStatus === "completed" && exitCode === 0) return "completed"
   return "failed"
+}
+
+function DiagnosticsReportDialog({
+  report,
+  error,
+  onClose,
+}: {
+  report: SceneDiagnosticsResponse | null
+  error: string | null
+  onClose: () => void
+}) {
+  const diagnosis = report?.diagnosis ?? {}
+  const title = typeof diagnosis.title === "string" ? diagnosis.title : "诊断报告"
+  const description = typeof diagnosis.description === "string" ? diagnosis.description : ""
+  const severity = typeof diagnosis.severity === "string" ? diagnosis.severity : "unknown"
+  const evidenceText = report ? JSON.stringify(report.evidence, null, 2) : ""
+  const rulesText = report ? JSON.stringify(report.matched_rules, null, 2) : ""
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-4 py-6">
+      <div className="flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-stone-300 bg-[#f8f1e8] text-stone-950 shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between border-b border-stone-300 px-5 py-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Stethoscope size={16} className="text-stone-600" />
+              <h2 className="truncate text-sm font-semibold">Agent 只读诊断报告</h2>
+              <span className="rounded-full border border-stone-300 bg-white px-2 py-0.5 text-[10px] uppercase text-stone-600">
+                {severity}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-stone-500">仅分析状态机快照，不执行恢复或修改。</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md p-1 text-stone-500 transition hover:bg-stone-200 hover:text-stone-900"
+            title="关闭诊断报告"
+          >
+            <X size={16} />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto px-5 py-4">
+          {error ? (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+              {error}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <section className="rounded-xl border border-stone-300 bg-white/70 p-4">
+                <div className="text-xs font-semibold uppercase tracking-wide text-stone-500">结论</div>
+                <div className="mt-2 text-base font-semibold text-stone-950">{title}</div>
+                {description ? <p className="mt-1 text-sm leading-6 text-stone-700">{description}</p> : null}
+              </section>
+              <section className="rounded-xl border border-stone-300 bg-white/70 p-4">
+                <div className="text-xs font-semibold uppercase tracking-wide text-stone-500">命中规则</div>
+                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-stone-950 p-3 text-[11px] leading-5 text-stone-100">{rulesText}</pre>
+              </section>
+              <section className="rounded-xl border border-stone-300 bg-white/70 p-4">
+                <div className="text-xs font-semibold uppercase tracking-wide text-stone-500">状态证据</div>
+                <pre className="mt-2 max-h-[420px] overflow-auto whitespace-pre-wrap rounded-lg bg-stone-950 p-3 text-[11px] leading-5 text-stone-100">{evidenceText}</pre>
+              </section>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  )
 }
 
 function clamp(value: number, min: number, max: number) {
