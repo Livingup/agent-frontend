@@ -57,6 +57,7 @@ const appIconPath = app.isPackaged
 const windows = new Set()
 let packagedBackendProcess = null
 let packagedBackendBaseUrl = null
+let packagedBackendStartupPromise = null
 let packagedBackendCleanupStarted = false
 let packagedBackendClientRegistered = false
 let packagedBackendClientHeartbeatTimer = null
@@ -178,7 +179,15 @@ function desktopApiBaseUrl() {
   ).replace(/\/+$/, "")
 }
 
-function proxyApiRequest(request, pathname, search) {
+async function proxyApiRequest(request, pathname, search) {
+  try {
+    await ensurePackagedBackendStarted()
+  } catch (error) {
+    return new Response(`Spread AI backend failed to start: ${error?.message ?? String(error)}`, {
+      status: 503,
+      headers: { "content-type": "text/plain; charset=utf-8" },
+    })
+  }
   const targetUrl = `${desktopApiBaseUrl()}${pathname}${search}`
   const init = {
     method: request.method,
@@ -499,6 +508,7 @@ async function startPackagedBackend() {
   appendElectronMainLog(`startPackagedBackend enter app.isPackaged=${app.isPackaged} devServerUrl=${devServerUrl || ""}`)
   if (!app.isPackaged || devServerUrl) return
   if (packagedBackendBaseUrl) return
+  if (packagedBackendCleanupStarted) return
 
   const backendExecutable = packagedBackendExecutablePath()
   appendElectronMainLog(`packaged backend executable=${backendExecutable}`)
@@ -510,6 +520,7 @@ async function startPackagedBackend() {
   const deadline = Date.now() + PACKAGED_BACKEND_START_TIMEOUT_MS
 
   while (Date.now() < deadline) {
+    if (packagedBackendCleanupStarted) return
     const healthyState = await resolveHealthyPackagedBackend(await readPackagedBackendState())
     if (healthyState) {
       packagedBackendBaseUrl = healthyState.baseUrl
@@ -529,6 +540,7 @@ async function startPackagedBackend() {
           appendElectronMainLog(`reuse packaged backend after lock pid=${latestHealthyState.pid} baseUrl=${packagedBackendBaseUrl}`)
           return
         }
+        if (packagedBackendCleanupStarted) return
         await launchPackagedBackend(backendExecutable)
         appendElectronMainLog(`launched packaged backend baseUrl=${packagedBackendBaseUrl}`)
         return
@@ -541,6 +553,22 @@ async function startPackagedBackend() {
   }
 
   throw new Error("Timed out waiting for shared packaged backend.")
+}
+
+function ensurePackagedBackendStarted() {
+  if (!app.isPackaged || devServerUrl || packagedBackendBaseUrl) return Promise.resolve()
+  if (!packagedBackendStartupPromise) {
+    packagedBackendStartupPromise = startPackagedBackend()
+      .then(() => {
+        appendElectronMainLog("packaged backend ready")
+      })
+      .catch((error) => {
+        packagedBackendStartupPromise = null
+        appendElectronMainLog("packaged backend startup failed", error)
+        throw error
+      })
+  }
+  return packagedBackendStartupPromise
 }
 
 async function stopPackagedBackend() {
@@ -564,6 +592,7 @@ async function stopPackagedBackend() {
 }
 
 function createMainWindow(loadPath = "/") {
+  appendElectronMainLog(`createMainWindow begin loadPath=${loadPath}`)
   const window = new BrowserWindow({
     width: 1440,
     height: 920,
@@ -601,8 +630,10 @@ function createMainWindow(loadPath = "/") {
   windows.add(window)
 
   window.once("ready-to-show", () => {
+    appendElectronMainLog("main window ready-to-show")
     window.setMenuBarVisibility(false)
     window.show()
+    appendElectronMainLog("main window shown")
   })
 
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -627,8 +658,10 @@ function createMainWindow(loadPath = "/") {
 
   const normalizedLoadPath = loadPath.startsWith("/") ? loadPath : `/${loadPath}`
   if (devServerUrl) {
+    appendElectronMainLog(`main window loadURL dev ${normalizedLoadPath}`)
     window.loadURL(new URL(normalizedLoadPath, devServerUrl).toString())
   } else {
+    appendElectronMainLog(`main window loadURL packaged ${normalizedLoadPath}`)
     window.loadURL(`app://renderer${normalizedLoadPath}`)
   }
 
@@ -646,8 +679,6 @@ function createMainWindow(loadPath = "/") {
 app.whenReady().then(async () => {
   appendElectronMainLog("app.whenReady begin")
   loadDesktopEnvFiles()
-  await startPackagedBackend()
-  appendElectronMainLog("packaged backend ready")
   registerRendererProtocol()
   // IPC：renderer 通过 preload 暴露的 spreadDesktop.openNewWindow() 触发多窗口创建。
   // 用 invoke/handle 而不是 send/on，便于 renderer 拿到回执并在失败时给用户提示。
@@ -670,6 +701,9 @@ app.whenReady().then(async () => {
     return { ok: true, filePath }
   })
   createMainWindow()
+  ensurePackagedBackendStarted().catch((error) => {
+    dialog.showErrorBox("Spread AI 后端启动失败", error?.message ?? String(error))
+  })
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow()
