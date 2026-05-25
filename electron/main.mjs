@@ -2,6 +2,8 @@ import { createRequire } from "node:module"
 import { spawn } from "node:child_process"
 import fs from "node:fs/promises"
 import fsSync from "node:fs"
+import http from "node:http"
+import https from "node:https"
 import { createServer } from "node:net"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -83,6 +85,21 @@ const NETWORK_REST_WARN_MS = 1000
 const NETWORK_REST_ERROR_MS = 3000
 const NETWORK_SSE_OPEN_WARN_MS = 3000
 const NETWORK_MAX_STRING_LENGTH = 500
+const PROXY_REST_HEALTH_TIMEOUT_MS = 5000
+const PROXY_REST_CONTROL_TIMEOUT_MS = 15000
+const PROXY_REST_DEFAULT_TIMEOUT_MS = 65000
+const PROXY_SSE_OPEN_TIMEOUT_MS = 15000
+const PROXY_SSE_MAX_SOCKETS = 128
+const PROXY_HOP_BY_HOP_HEADERS = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+])
 
 let activeProxyRestRequests = 0
 let activeProxySseStreams = 0
@@ -91,6 +108,8 @@ let networkLogFlushTimer = null
 let networkLogFlushInFlight = false
 let networkSnapshotTimer = null
 let droppedNetworkLogRecords = 0
+const sseHttpAgent = new http.Agent({ keepAlive: true, maxSockets: PROXY_SSE_MAX_SOCKETS })
+const sseHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: PROXY_SSE_MAX_SOCKETS })
 
 if (app.isPackaged && !devServerUrl) {
   const gotSingleInstanceLock = app.requestSingleInstanceLock()
@@ -370,30 +389,52 @@ async function proxyApiRequest(request, pathname, search) {
     })
   }
   const targetUrl = `${desktopApiBaseUrl()}${pathname}${search}`
-  if (requestType === "sse") activeProxySseStreams += 1
-  else activeProxyRestRequests += 1
-  const activeSnapshot = {
-    active_rest: activeProxyRestRequests,
-    active_sse: activeProxySseStreams,
+  if (requestType === "sse") {
+    return proxySseRequestWithNodeHttp({ request, targetUrl, pathname, search, traceId, method, startedAt })
   }
+  return proxyRestRequestWithNetFetch({ request, targetUrl, pathname, search, traceId, method, startedAt })
+}
+
+async function proxyRestRequestWithNetFetch({ request, targetUrl, pathname, search, traceId, method, startedAt }) {
+  activeProxyRestRequests += 1
+  const timeoutMs = proxyRestTimeoutMs(pathname)
   recordNetworkEvent({
     layer: "electron",
     type: "proxy.request.start",
     trace_id: traceId,
-    request_type: requestType,
+    request_type: "rest",
+    proxy_transport: "electron_net_fetch",
     method,
     path: safeProxyPath(pathname, search),
     target_url: safeProxyTargetUrl(targetUrl),
-    ...activeSnapshot,
+    timeout_ms: timeoutMs,
+    active_rest: activeProxyRestRequests,
+    active_sse: activeProxySseStreams,
   })
-  // 关键：把 renderer 端 fetch / EventSource 的 abort 信号转发给上游 net.fetch。
-  // 不转发会导致 SSE 等长连接在 renderer 关闭后仍维持上游 TCP 连接，僵尸连接占满
-  // Chromium per-origin 连接池 (HTTP/1.1 上限 6)，进而阻塞所有后续 API 请求 (attach /
-  // diagnose / heartbeat) 永远拿不到连接槽位，前端 mutation 永远 pending，必须重启程序。
+  // 关键：把 renderer 端 fetch abort 信号和主进程超时统一转发给上游 net.fetch。
+  // Electron 协议处理器不能在 renderer 已超时后继续保留未完成 REST 上游请求。
+  // 否则 active REST 会持续堆积，health / diagnose / heartbeat 等控制面请求会继续排队。
+  // SSE 已拆到独立 Node HTTP streaming transport，不再与 REST 共用该 net.fetch 通道。
+  const upstreamAbortController = new AbortController()
+  let timeoutFired = false
+  const timeout = setTimeout(() => {
+    timeoutFired = true
+    const error = new Error(`Proxy request timed out after ${timeoutMs}ms`)
+    error.name = "TimeoutError"
+    upstreamAbortController.abort(error)
+  }, timeoutMs)
+  timeout.unref?.()
+  const abortFromRenderer = () => {
+    if (!upstreamAbortController.signal.aborted) {
+      upstreamAbortController.abort(request.signal.reason)
+    }
+  }
+  if (request.signal.aborted) abortFromRenderer()
+  else request.signal.addEventListener("abort", abortFromRenderer, { once: true })
   const init = {
     method: request.method,
     headers: request.headers,
-    signal: request.signal,
+    signal: upstreamAbortController.signal,
   }
   if (!["GET", "HEAD"].includes(request.method.toUpperCase())) {
     init.body = request.body
@@ -403,12 +444,12 @@ async function proxyApiRequest(request, pathname, search) {
   try {
     response = await net.fetch(targetUrl, init)
     const firstByteMs = Date.now() - startedAt
-    const recordType = requestType === "sse" ? "proxy.sse.open" : "proxy.response.headers"
     recordNetworkEvent({
       layer: "electron",
-      type: recordType,
+      type: "proxy.response.headers",
       trace_id: traceId,
-      request_type: requestType,
+      request_type: "rest",
+      proxy_transport: "electron_net_fetch",
       method,
       path: safeProxyPath(pathname, search),
       status: response.status,
@@ -417,107 +458,305 @@ async function proxyApiRequest(request, pathname, search) {
       active_rest: activeProxyRestRequests,
       active_sse: activeProxySseStreams,
     })
-    if (requestType === "sse" && firstByteMs >= NETWORK_SSE_OPEN_WARN_MS) {
-      recordNetworkEvent({
-        layer: "electron",
-        type: "proxy.sse.open_slow",
-        trace_id: traceId,
-        request_type: requestType,
-        method,
-        path: safeProxyPath(pathname, search),
-        status: response.status,
-        first_byte_ms: firstByteMs,
-        active_rest: activeProxyRestRequests,
-        active_sse: activeProxySseStreams,
-      })
-    }
   } catch (error) {
-    if (requestType === "sse") activeProxySseStreams = Math.max(activeProxySseStreams - 1, 0)
-    else activeProxyRestRequests = Math.max(activeProxyRestRequests - 1, 0)
+    activeProxyRestRequests = Math.max(activeProxyRestRequests - 1, 0)
+    const eventType = timeoutFired
+      ? "proxy.request.timeout"
+      : request.signal.aborted
+        ? "proxy.request.aborted"
+        : "proxy.request.error"
     recordNetworkEvent({
       layer: "electron",
-      type: request.signal.aborted ? "proxy.request.aborted" : "proxy.request.error",
+      type: eventType,
       trace_id: traceId,
-      request_type: requestType,
+      request_type: "rest",
+      proxy_transport: "electron_net_fetch",
       method,
       path: safeProxyPath(pathname, search),
       duration_ms: Date.now() - startedAt,
+      timeout_ms: timeoutMs,
       active_rest: activeProxyRestRequests,
+      active_rest_after: activeProxyRestRequests,
       active_sse: activeProxySseStreams,
       error_type: error?.name || "proxy_error",
       error_message: error?.message ?? String(error),
     })
-    throw error
-  }
-  if (requestType === "rest") {
-    activeProxyRestRequests = Math.max(activeProxyRestRequests - 1, 0)
-    const durationMs = Date.now() - startedAt
-    recordNetworkEvent({
-      layer: "electron",
-      type: durationMs >= NETWORK_REST_ERROR_MS
-        ? "proxy.rest.error_slow"
-        : durationMs >= NETWORK_REST_WARN_MS
-          ? "proxy.rest.slow"
-          : "proxy.rest.complete",
-      trace_id: traceId,
-      request_type: requestType,
-      method,
-      path: safeProxyPath(pathname, search),
-      status: response.status,
-      duration_ms: durationMs,
-      active_rest: activeProxyRestRequests,
-      active_sse: activeProxySseStreams,
+    const status = timeoutFired ? 504 : request.signal.aborted ? 499 : 502
+    return new Response(error?.message ?? "Proxy request failed", {
+      status,
+      headers: { "content-type": "text/plain; charset=utf-8" },
     })
-    return response
+  } finally {
+    clearTimeout(timeout)
+    request.signal.removeEventListener("abort", abortFromRenderer)
   }
-  const originalBody = response.body
-  if (!originalBody) {
-    activeProxySseStreams = Math.max(activeProxySseStreams - 1, 0)
-    return response
-  }
-  const reader = originalBody.getReader()
-  let bytes = 0
-  let sseFinished = false
-  const finish = (reason, error = null) => {
-    if (sseFinished) return
-    sseFinished = true
-    finishProxySse(traceId, method, pathname, search, response.status, startedAt, bytes, reason, error)
-  }
-  const monitoredBody = new ReadableStream({
-    async pull(controller) {
-      try {
-        const result = await reader.read()
-        if (result.done) {
-          controller.close()
-          finish("backend_end")
-          return
-        }
-        bytes += result.value?.byteLength ?? 0
-        controller.enqueue(result.value)
-      } catch (error) {
-        controller.error(error)
-        finish("read_error", error)
-      }
-    },
-    cancel(reason) {
-      reader.cancel(reason).catch(() => undefined)
-      finish("renderer_cancel")
-    },
-  })
-  return new Response(monitoredBody, {
+  activeProxyRestRequests = Math.max(activeProxyRestRequests - 1, 0)
+  const durationMs = Date.now() - startedAt
+  recordNetworkEvent({
+    layer: "electron",
+    type: durationMs >= NETWORK_REST_ERROR_MS
+      ? "proxy.rest.error_slow"
+      : durationMs >= NETWORK_REST_WARN_MS
+        ? "proxy.rest.slow"
+        : "proxy.rest.complete",
+    trace_id: traceId,
+    request_type: "rest",
+    proxy_transport: "electron_net_fetch",
+    method,
+    path: safeProxyPath(pathname, search),
     status: response.status,
-    statusText: response.statusText,
-    headers: response.headers,
+    duration_ms: durationMs,
+    active_rest: activeProxyRestRequests,
+    active_rest_after: activeProxyRestRequests,
+    active_sse: activeProxySseStreams,
+  })
+  return response
+}
+
+function proxySseRequestWithNodeHttp({ request, targetUrl, pathname, search, traceId, method, startedAt }) {
+  activeProxySseStreams += 1
+  recordNetworkEvent({
+    layer: "electron",
+    type: "proxy.request.start",
+    trace_id: traceId,
+    request_type: "sse",
+    proxy_transport: "node_http_sse",
+    method,
+    path: safeProxyPath(pathname, search),
+    target_url: safeProxyTargetUrl(targetUrl),
+    active_rest: activeProxyRestRequests,
+    active_sse: activeProxySseStreams,
+  })
+  return new Promise((resolve) => {
+    const target = new URL(targetUrl)
+    const isHttps = target.protocol === "https:"
+    const transport = isHttps ? https : http
+    const upstreamRequest = transport.request({
+      protocol: target.protocol,
+      hostname: target.hostname,
+      port: target.port || (isHttps ? 443 : 80),
+      method,
+      path: `${target.pathname}${target.search}`,
+      headers: headersForNodeProxy(request.headers),
+      agent: isHttps ? sseHttpsAgent : sseHttpAgent,
+    })
+    let responseStarted = false
+    let upstreamDestroyed = false
+    let settledBeforeResponse = false
+    let openTimeout = null
+    const resolveBeforeResponseError = (eventType, status, error, reason = null) => {
+      if (responseStarted || settledBeforeResponse) return
+      settledBeforeResponse = true
+      activeProxySseStreams = Math.max(activeProxySseStreams - 1, 0)
+      request.signal.removeEventListener("abort", abortFromRenderer)
+      if (openTimeout !== null) {
+        clearTimeout(openTimeout)
+        openTimeout = null
+      }
+      recordNetworkEvent({
+        layer: "electron",
+        type: eventType,
+        trace_id: traceId,
+        request_type: "sse",
+        proxy_transport: "node_http_sse",
+        method,
+        path: safeProxyPath(pathname, search),
+        duration_ms: Date.now() - startedAt,
+        timeout_ms: eventType === "proxy.request.timeout" ? PROXY_SSE_OPEN_TIMEOUT_MS : undefined,
+        close_reason: reason,
+        active_rest: activeProxyRestRequests,
+        active_sse: activeProxySseStreams,
+        active_sse_after: activeProxySseStreams,
+        error_type: error?.name || eventType,
+        error_message: error?.message ?? String(error ?? eventType),
+      })
+      resolve(new Response(error?.message ?? "SSE proxy request failed", {
+        status,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      }))
+    }
+    const destroyUpstream = (reason, error = null) => {
+      if (upstreamDestroyed) return
+      upstreamDestroyed = true
+      recordNetworkEvent({
+        layer: "electron",
+        type: "proxy.sse.upstream_destroy",
+        trace_id: traceId,
+        request_type: "sse",
+        proxy_transport: "node_http_sse",
+        method,
+        path: safeProxyPath(pathname, search),
+        duration_ms: Date.now() - startedAt,
+        close_reason: reason,
+        active_rest: activeProxyRestRequests,
+        active_sse: activeProxySseStreams,
+        error_type: error?.name,
+        error_message: error?.message,
+      })
+      upstreamRequest.destroy(error ?? new Error(reason))
+    }
+    const abortFromRenderer = () => {
+      destroyUpstream("renderer_abort")
+      resolveBeforeResponseError("proxy.request.aborted", 499, request.signal.reason, "renderer_abort")
+    }
+    openTimeout = setTimeout(() => {
+      const error = new Error(`SSE proxy open timed out after ${PROXY_SSE_OPEN_TIMEOUT_MS}ms`)
+      error.name = "TimeoutError"
+      destroyUpstream("open_timeout", error)
+      resolveBeforeResponseError("proxy.request.timeout", 504, error, "open_timeout")
+    }, PROXY_SSE_OPEN_TIMEOUT_MS)
+    openTimeout.unref?.()
+    if (request.signal.aborted) abortFromRenderer()
+    else request.signal.addEventListener("abort", abortFromRenderer, { once: true })
+    upstreamRequest.on("response", (upstreamResponse) => {
+      if (settledBeforeResponse) {
+        upstreamResponse.destroy()
+        return
+      }
+      responseStarted = true
+      if (openTimeout !== null) {
+        clearTimeout(openTimeout)
+        openTimeout = null
+      }
+      const firstByteMs = Date.now() - startedAt
+      recordNetworkEvent({
+        layer: "electron",
+        type: "proxy.sse.open",
+        trace_id: traceId,
+        request_type: "sse",
+        proxy_transport: "node_http_sse",
+        method,
+        path: safeProxyPath(pathname, search),
+        status: upstreamResponse.statusCode,
+        first_byte_ms: firstByteMs,
+        duration_ms: firstByteMs,
+        active_rest: activeProxyRestRequests,
+        active_sse: activeProxySseStreams,
+      })
+      if (firstByteMs >= NETWORK_SSE_OPEN_WARN_MS) {
+        recordNetworkEvent({
+          layer: "electron",
+          type: "proxy.sse.open_slow",
+          trace_id: traceId,
+          request_type: "sse",
+          proxy_transport: "node_http_sse",
+          method,
+          path: safeProxyPath(pathname, search),
+          status: upstreamResponse.statusCode,
+          first_byte_ms: firstByteMs,
+          active_rest: activeProxyRestRequests,
+          active_sse: activeProxySseStreams,
+        })
+      }
+      let bytes = 0
+      let sseFinished = false
+      let paused = false
+      const finish = (reason, error = null) => {
+        if (sseFinished) return
+        sseFinished = true
+        request.signal.removeEventListener("abort", abortFromRenderer)
+        finishProxySse(traceId, method, pathname, search, upstreamResponse.statusCode, startedAt, bytes, reason, error, {
+          proxy_transport: "node_http_sse",
+          upstream_destroyed: upstreamDestroyed,
+        })
+      }
+      const monitoredBody = new ReadableStream({
+        start(controller) {
+          upstreamResponse.on("data", (chunk) => {
+            if (sseFinished) return
+            bytes += chunk.byteLength
+            try {
+              controller.enqueue(new Uint8Array(chunk))
+              if (controller.desiredSize !== null && controller.desiredSize <= 0) {
+                paused = true
+                upstreamResponse.pause()
+              }
+            } catch (error) {
+              destroyUpstream("stream_enqueue_error", error)
+              finish("stream_enqueue_error", error)
+            }
+          })
+          upstreamResponse.on("end", () => {
+            if (sseFinished) return
+            controller.close()
+            finish("backend_end")
+          })
+          upstreamResponse.on("error", (error) => {
+            if (sseFinished) return
+            controller.error(error)
+            finish("read_error", error)
+          })
+          upstreamResponse.on("close", () => {
+            if (sseFinished) return
+            controller.close()
+            finish(upstreamDestroyed ? "upstream_destroyed" : "upstream_close")
+          })
+        },
+        pull() {
+          if (paused) {
+            paused = false
+            upstreamResponse.resume()
+          }
+        },
+        cancel(reason) {
+          destroyUpstream("renderer_cancel")
+          finish("renderer_cancel", reason instanceof Error ? reason : null)
+        },
+      })
+      resolve(new Response(monitoredBody, {
+        status: upstreamResponse.statusCode ?? 502,
+        statusText: upstreamResponse.statusMessage,
+        headers: headersFromNodeResponse(upstreamResponse.headers),
+      }))
+    })
+    upstreamRequest.on("error", (error) => {
+      if (responseStarted || upstreamDestroyed) return
+      resolveBeforeResponseError(request.signal.aborted ? "proxy.request.aborted" : "proxy.request.error", request.signal.aborted ? 499 : 502, error)
+    })
+    if (!upstreamDestroyed && !settledBeforeResponse) upstreamRequest.end()
   })
 }
 
-function finishProxySse(traceId, method, pathname, search, status, startedAt, bytes, reason, error = null) {
+function headersForNodeProxy(headers) {
+  const result = {}
+  headers.forEach((value, key) => {
+    const lowerKey = key.toLowerCase()
+    if (PROXY_HOP_BY_HOP_HEADERS.has(lowerKey) || lowerKey === "host") return
+    result[key] = value
+  })
+  return result
+}
+
+function headersFromNodeResponse(headers) {
+  const result = new Headers()
+  for (const [key, value] of Object.entries(headers)) {
+    const lowerKey = key.toLowerCase()
+    if (PROXY_HOP_BY_HOP_HEADERS.has(lowerKey)) continue
+    if (Array.isArray(value)) {
+      for (const item of value) result.append(key, item)
+    } else if (value !== undefined) {
+      result.set(key, value)
+    }
+  }
+  return result
+}
+
+function proxyRestTimeoutMs(pathname) {
+  if (pathname === "/api/health") return PROXY_REST_HEALTH_TIMEOUT_MS
+  if (pathname.includes("/diagnostics") || pathname.includes("/heartbeat") || pathname.includes("/attach")) {
+    return PROXY_REST_CONTROL_TIMEOUT_MS
+  }
+  return PROXY_REST_DEFAULT_TIMEOUT_MS
+}
+
+function finishProxySse(traceId, method, pathname, search, status, startedAt, bytes, reason, error = null, extra = {}) {
   activeProxySseStreams = Math.max(activeProxySseStreams - 1, 0)
   recordNetworkEvent({
     layer: "electron",
     type: "proxy.sse.close",
     trace_id: traceId,
     request_type: "sse",
+    ...extra,
     method,
     path: safeProxyPath(pathname, search),
     status,
@@ -526,6 +765,7 @@ function finishProxySse(traceId, method, pathname, search, status, startedAt, by
     close_reason: reason,
     active_rest: activeProxyRestRequests,
     active_sse: activeProxySseStreams,
+    active_sse_after: activeProxySseStreams,
     error_type: error?.name,
     error_message: error?.message,
   })
