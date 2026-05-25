@@ -279,17 +279,19 @@ function ImageGenerationRuntimeSettingsPanel() {
 
         <ImageGenerationStatusCard data={settingsQuery.data ?? null} loading={isLoading} />
 
+        <ImageGenerationRuntimeScopeNote />
+
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="text-xs font-medium text-blue-300">图片生成 LLM 服务商</div>
-                <h3 className="mt-1 text-lg font-semibold">专用 Provider / Model Binding</h3>
+                <h3 className="mt-1 text-lg font-semibold">服务商接入</h3>
               </div>
               <span className="rounded-full border border-white/10 bg-black/30 px-2 py-1 text-xs text-slate-400">{imageBindings.length} 个图片接入</span>
             </div>
             <p className="mt-2 text-sm leading-6 text-slate-500">
-              图片生成服务商、API Key、重试、模型接入项由本页“服务商 / 模型”子 tab 维护，数据写入图片生成专用 registry。
+              这里显示当前可用于生图的服务商模型接入。服务商、API Key、重试和模型接入项在上方“服务商 / 模型”子页维护。
             </p>
             <ImageBindingList bindings={imageBindings} />
           </section>
@@ -298,12 +300,12 @@ function ImageGenerationRuntimeSettingsPanel() {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="text-xs font-medium text-blue-300">图片生成服务商策略</div>
-                <h3 className="mt-1 text-lg font-semibold">Tool Policy Binding</h3>
+                <h3 className="mt-1 text-lg font-semibold">执行策略绑定</h3>
               </div>
               <span className="rounded-full border border-white/10 bg-black/30 px-2 py-1 text-xs text-slate-400">{(policiesQuery.data ?? []).length} 个策略</span>
             </div>
             <p className="mt-2 text-sm leading-6 text-slate-500">
-              generate_image 只保存当前使用的图片生成专用 policy_group_id；策略候选由“服务商策略”子 tab 维护。
+              本页只保存 generate_image 工具运行时使用的图片生成策略。策略候选顺序在“服务商策略”子页维护。
             </p>
             <div className="mt-4 space-y-3">
               <label className="block">
@@ -329,12 +331,10 @@ function ImageGenerationRuntimeSettingsPanel() {
           </section>
         </div>
 
-        <ImageGenerationParameterOwnershipCard />
-
         <section className="sticky bottom-0 rounded-2xl border border-white/10 bg-[#111416]/95 p-4 shadow-2xl shadow-black/30 backdrop-blur">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="text-sm text-slate-400">
-              {savedAt ? <span className="text-emerald-300">已保存生图策略，时间 {savedAt}</span> : "保存后，后续生图会使用这个策略。"}
+              {savedAt ? <span className="text-emerald-300">已保存运行策略，时间 {savedAt}</span> : "保存后，后续 generate_image 调用会使用该策略。"}
               {localError || mutation.error ? <span className="ml-0 block text-red-300 sm:ml-3 sm:inline">{localError || errorToText(mutation.error)}</span> : null}
             </div>
             <button
@@ -343,7 +343,7 @@ function ImageGenerationRuntimeSettingsPanel() {
               disabled={!canSave}
               className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {mutation.isPending ? "保存中..." : "保存生图策略"}
+              {mutation.isPending ? "保存中..." : "保存运行策略"}
             </button>
           </div>
         </section>
@@ -427,80 +427,17 @@ function ImageGenerationStatusCard({ data, loading }: { data: ImageGenerationSet
       </div>
       {data.llm_policy_group_status_message ? <div className="mt-2 text-sm leading-6 opacity-80">{data.llm_policy_group_status_message}</div> : null}
       <div className="mt-3 grid gap-2 text-xs opacity-70 sm:grid-cols-2">
-        <div>出图参数：对话需求 + 系统默认值</div>
+        <div>请求参数：工具调用生成 + 运行时固定值</div>
         <div>更新时间：{data.updated_at ? new Date(data.updated_at).toLocaleString() : "从未保存"}</div>
       </div>
     </section>
   )
 }
 
-function ImageGenerationParameterOwnershipCard() {
-  const userControls = [
-    ["画面内容", "直接在对话里描述想要的图片。"],
-    ["张数", "可以说“生成 3 张”；不说默认 1 张。"],
-    ["画幅 / 尺寸", "可以说方图、横图、竖图，或指定 1536x864 这类尺寸；不说默认 1024x1024。"],
-    ["背景 / 格式", "需要透明背景、png、jpeg、webp 或压缩率时直接说；不说默认 png。"],
-  ] as const
-  const systemControls = [
-    ["质量", "固定 high，用户和 Agent 都不用选择。"],
-    ["模型服务", "使用本页保存的生图策略。"],
-    ["服务配置", "服务商、API Key、重试和模型接入在上方子页维护。"],
-  ] as const
-  const examples = [
-    "生成一张 16:9 横版产品海报",
-    "生成 3 张透明背景 png 图标",
-    "生成 1536x864 的网页首屏插画",
-  ]
+function ImageGenerationRuntimeScopeNote() {
   return (
-    <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
-      <div className="text-xs font-medium text-blue-300">生图参数怎么控制</div>
-      <h3 className="mt-1 text-lg font-semibold">在对话里说需求，这里只选服务策略</h3>
-      <p className="mt-2 text-sm leading-6 text-slate-500">
-        用户不用在这里填 JSON。想要什么画面、几张图、什么比例或格式，直接在对话里说；系统会用当前保存的生图策略调用模型。
-      </p>
-      <div className="mt-5 grid gap-4 xl:grid-cols-2">
-        <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-          <div className="text-sm font-semibold text-slate-200">用户可以在对话里控制</div>
-          <div className="mt-3 space-y-2">
-            {userControls.map(([name, detail]) => (
-              <div key={name} className="rounded-lg bg-white/[0.04] px-3 py-2">
-                <div className="font-mono text-xs text-blue-200">{name}</div>
-                <div className="mt-1 text-xs leading-5 text-slate-500">{detail}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-        <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-          <div className="text-sm font-semibold text-slate-200">系统自动处理</div>
-          <div className="mt-3 space-y-2">
-            {systemControls.map(([name, detail]) => (
-              <div key={name} className="rounded-lg bg-white/[0.04] px-3 py-2">
-                <div className="font-mono text-xs text-emerald-200">{name}</div>
-                <div className="mt-1 text-xs leading-5 text-slate-500">{detail}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-      <div className="mt-4 rounded-xl border border-white/10 bg-black/20 p-4">
-        <div className="text-sm font-semibold text-slate-200">示例说法</div>
-        <div className="mt-2 grid gap-2 text-xs leading-5 text-slate-400 md:grid-cols-3">
-          {examples.map((item) => (
-            <div key={item} className="rounded-lg bg-white/[0.04] px-3 py-2">{item}</div>
-          ))}
-        </div>
-      </div>
-      <details className="mt-4 rounded-xl border border-white/10 bg-black/20 p-4 text-xs leading-6 text-slate-500">
-        <summary className="cursor-pointer select-none text-sm font-semibold text-slate-300">查看高级参数边界</summary>
-        <div className="mt-3 grid gap-2 md:grid-cols-2">
-          <div>张数：1-10，默认 1。</div>
-          <div>质量：固定 high，不开放选择。</div>
-          <div>尺寸：auto、1024x1024、1536x1024、1024x1536，或合法 WIDTHxHEIGHT。</div>
-          <div>自定义尺寸：宽高可被 16 整除，比例 1:3 到 3:1，单边不超过 3840，总像素不超过 3840x2160。</div>
-          <div>背景：auto、transparent、opaque；透明背景需使用 png 或 webp。</div>
-          <div>格式：png、jpeg、webp；压缩率 0-100 仅用于 jpeg/webp。</div>
-        </div>
-      </details>
+    <section className="rounded-2xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-sm leading-6 text-blue-100/85">
+      本页只配置 generate_image 工具使用哪个图片生成执行策略。生图请求参数由 Agent 调用工具时生成；质量固定 high，模型来自所选策略的服务商模型接入。
     </section>
   )
 }
