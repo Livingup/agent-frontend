@@ -438,14 +438,14 @@ function ImageGenerationParameterOwnershipCard() {
   const agentParams = [
     ["prompt", "必填，由 Agent 按用户的画面需求生成。"],
     ["n", "可选，由 Agent 按用户要几张图决定；不传时运行时用 1。"],
-    ["size", "可选，由 Agent 按横图/竖图/方图需求决定；允许 1024x1024、1536x1024、1024x1536；不传时用 1024x1024。"],
-    ["quality", "可选，由 Agent 按质量/速度取舍决定；允许 auto、high、medium、low；不传时用 auto。"],
+    ["size", "可选，由 Agent 按用户需要的画幅决定；不传时用 1024x1024。允许 auto、1024x1024、1536x1024、1024x1536，或自定义 WIDTHxHEIGHT；自定义宽高必须能被 16 整除，比例在 1:3 到 3:1 之间，单边不超过 3840，总像素不超过 3840x2160。"],
     ["background", "可选，仅当用户要求透明或不透明背景时由 Agent 指定；允许 auto、transparent、opaque。"],
     ["output_format", "可选，由 Agent 按用户要 png/jpeg/webp 决定；不传时用 png。"],
     ["output_compression", "可选，仅 jpeg/webp 需要压缩率时由 Agent 指定；允许 0-100，png 不设置。"],
   ] as const
   const fixedItems = [
     ["model", "不由 Agent 传。实际请求模型来自图片生成服务商的模型接入项 model_alias。"],
+    ["quality", "固定 high，不暴露给 Agent，不在运行设置中配置。"],
     ["api_format", `固定为 ${IMAGE_API_FORMAT}。`],
     ["stream", "运行时固定 false，图片生成工具不走流式 partial image。"],
     ["provider / api_base_url / api_key / headers / retry", "属于服务商接入配置，在“服务商”子 tab 维护。"],
@@ -454,7 +454,7 @@ function ImageGenerationParameterOwnershipCard() {
   const blockedItems = [
     "不提供 request_params 任意 JSON 透传。",
     "不让 Agent 或前端配置页传 moderation/user 这类服务商治理字段。",
-    "不允许在运行设置里覆盖 prompt/model/n/stream/partial_images。",
+    "不允许在运行设置里覆盖 prompt/model/quality/n/stream/partial_images。",
   ]
   return (
     <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
