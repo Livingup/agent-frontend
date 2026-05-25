@@ -1,19 +1,24 @@
 ﻿import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
+import { LlmRegistryManager, type ActiveResource, type LlmRegistryApi } from "@/features/llm/LlmPage"
 import { getToolDetail, listTools, type ToolDetail, type ToolSummary } from "@/features/studio/studioApi"
 import {
+  deleteImageGenerationLlmExecutionPolicy,
+  deleteImageGenerationLlmModel,
+  deleteImageGenerationLlmProvider,
   getImageGenerationSettings,
-  listLlmProviders,
-  listLlmExecutionPolicies,
-  saveLlmExecutionPolicy,
-  saveLlmProvider,
+  getImageGenerationLlmRegistryMetadata,
+  listImageGenerationLlmExecutionPolicies,
+  listImageGenerationLlmModels,
+  listImageGenerationLlmProviders,
+  saveImageGenerationLlmExecutionPolicy,
+  saveImageGenerationLlmModel,
+  saveImageGenerationLlmProvider,
   updateImageGenerationSettings,
   type ImageGenerationSettings,
   type LlmExecutionPolicy,
-  type LlmExecutionPolicyBody,
   type LlmProviderDefinition,
-  type LlmProviderDefinitionBody,
 } from "@/features/settings/settingsApi"
 import { Badge } from "@/shared/components/Badge"
 import {
@@ -36,26 +41,42 @@ const CATEGORY_META: Record<string, { label: string; tone: "blue" | "amber" | "p
 }
 
 type ToolsTab = "list" | "image_generation"
+type ImageGenerationSettingsSubTab = "runtime" | ActiveResource
 
 const IMAGE_GENERATION_SETTINGS_QUERY_KEY = ["tools", "image-generation-settings"] as const
-const LLM_PROVIDERS_QUERY_KEY = ["llm-registry", "providers"] as const
-const LLM_POLICIES_QUERY_KEY = ["llm-registry", "execution-policies"] as const
+const IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX = ["image-generation", "llm-registry"] as const
+const IMAGE_GENERATION_LLM_PROVIDERS_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX, "providers"] as const
+const IMAGE_GENERATION_LLM_POLICIES_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX, "execution-policies"] as const
 const IMAGE_API_FORMAT = "openai_images_generations"
 const IMAGE_MODEL_ID = "gpt-image-2"
 const DEFAULT_IMAGE_REQUEST_PARAMS_TEXT = JSON.stringify({ size: "1024x1024", quality: "auto", output_format: "png" }, null, 2)
-const DEFAULT_IMAGE_PROVIDER_ID = "openai_images"
-const DEFAULT_IMAGE_POLICY_GROUP_ID = "image_generation"
-const DEFAULT_IMAGE_API_BASE_URL = "https://api.openai.com/v1"
-const DEFAULT_IMAGE_RETRY = {
-  max_retries_per_key: 3,
-  initial_delay_seconds: 1,
-  max_delay_seconds: 30,
-  retryable_status_codes: [429, 500, 502, 503, 504],
+
+const IMAGE_GENERATION_LLM_REGISTRY_API: LlmRegistryApi = {
+  queryKeyPrefix: IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX,
+  getMetadata: getImageGenerationLlmRegistryMetadata,
+  listModels: listImageGenerationLlmModels,
+  listProviders: listImageGenerationLlmProviders,
+  listExecutionPolicies: listImageGenerationLlmExecutionPolicies,
+  saveModel: saveImageGenerationLlmModel,
+  deleteModel: deleteImageGenerationLlmModel,
+  saveProvider: saveImageGenerationLlmProvider,
+  deleteProvider: deleteImageGenerationLlmProvider,
+  saveExecutionPolicy: saveImageGenerationLlmExecutionPolicy,
+  deleteExecutionPolicy: deleteImageGenerationLlmExecutionPolicy,
+  allowCodexOAuth: false,
 }
 
 type ImageBindingInfo = {
   provider: LlmProviderDefinition
   binding: LlmProviderDefinition["models"][number]
+}
+
+type ImagePolicyInfo = {
+  policy: LlmExecutionPolicy
+  candidates: Array<{
+    candidate: LlmExecutionPolicy["candidates"][number]
+    imageBinding: ImageBindingInfo | null
+  }>
 }
 
 export function ToolsPage() {
@@ -176,16 +197,61 @@ function ToolListPanel() {
 }
 
 function ImageGenerationSettingsPanel() {
+  const [activeSubTab, setActiveSubTab] = useState<ImageGenerationSettingsSubTab>("runtime")
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-[#0f1115] text-slate-100">
+      <div className="border-b border-white/10 px-6 pt-4">
+        <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+          <div className="min-w-0">
+            <div className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-blue-300">generate_image</div>
+            <h2 className="text-2xl font-semibold tracking-tight">图片生成工具配置</h2>
+            <p className="mt-1 max-w-4xl text-sm leading-6 text-slate-400">
+              图片生成工具使用独立的图片生成 LLM 配置数据域；服务商、模型和策略的交互结构与业务 Agent LLM 配置一致，但不会混入业务 Agent 的 LLM Registry。
+            </p>
+          </div>
+          <div className="rounded-xl border border-white/10 bg-black/20 px-3 py-2 font-mono text-xs text-slate-400">
+            {IMAGE_API_FORMAT}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <ImageGenerationSubTabButton active={activeSubTab === "runtime"} onClick={() => setActiveSubTab("runtime")}>工具运行设置</ImageGenerationSubTabButton>
+          <ImageGenerationSubTabButton active={activeSubTab === "providers"} onClick={() => setActiveSubTab("providers")}>服务商</ImageGenerationSubTabButton>
+          <ImageGenerationSubTabButton active={activeSubTab === "models"} onClick={() => setActiveSubTab("models")}>模型</ImageGenerationSubTabButton>
+          <ImageGenerationSubTabButton active={activeSubTab === "policies"} onClick={() => setActiveSubTab("policies")}>服务商策略</ImageGenerationSubTabButton>
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-hidden">
+        {activeSubTab === "runtime" ? (
+          <ImageGenerationRuntimeSettingsPanel />
+        ) : (
+          <LlmRegistryManager resource={activeSubTab} registryApi={IMAGE_GENERATION_LLM_REGISTRY_API} />
+        )}
+      </div>
+    </div>
+  )
+}
+
+function ImageGenerationSubTabButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={[
+        "rounded-t-lg border px-4 py-2 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-blue-400",
+        active ? "border-white/10 border-b-[#0f1115] bg-[#0f1115] text-slate-100" : "border-transparent text-slate-500 hover:bg-white/[0.04] hover:text-slate-300",
+      ].join(" ")}
+    >
+      {children}
+    </button>
+  )
+}
+
+function ImageGenerationRuntimeSettingsPanel() {
   const queryClient = useQueryClient()
   const settingsQuery = useQuery({ queryKey: IMAGE_GENERATION_SETTINGS_QUERY_KEY, queryFn: getImageGenerationSettings })
-  const providersQuery = useQuery({ queryKey: LLM_PROVIDERS_QUERY_KEY, queryFn: listLlmProviders })
-  const policiesQuery = useQuery({ queryKey: LLM_POLICIES_QUERY_KEY, queryFn: listLlmExecutionPolicies })
-  const [providerId, setProviderId] = useState(DEFAULT_IMAGE_PROVIDER_ID)
-  const [apiBaseUrl, setApiBaseUrl] = useState(DEFAULT_IMAGE_API_BASE_URL)
-  const [apiKey, setApiKey] = useState("")
-  const [bindingId, setBindingId] = useState(IMAGE_MODEL_ID)
-  const [modelAlias, setModelAlias] = useState(IMAGE_MODEL_ID)
-  const [policyId, setPolicyId] = useState(DEFAULT_IMAGE_POLICY_GROUP_ID)
+  const providersQuery = useQuery({ queryKey: IMAGE_GENERATION_LLM_PROVIDERS_QUERY_KEY, queryFn: listImageGenerationLlmProviders })
+  const policiesQuery = useQuery({ queryKey: IMAGE_GENERATION_LLM_POLICIES_QUERY_KEY, queryFn: listImageGenerationLlmExecutionPolicies })
+  const [policyId, setPolicyId] = useState("")
   const [paramsText, setParamsText] = useState("{}")
   const [jsonError, setJsonError] = useState<string | null>(null)
   const [localError, setLocalError] = useState<string | null>(null)
@@ -193,37 +259,8 @@ function ImageGenerationSettingsPanel() {
   const mutation = useMutation({
     mutationFn: async () => {
       const params = parseRequestParams(paramsText)
-      const normalizedProviderId = providerId.trim()
-      const normalizedApiBaseUrl = apiBaseUrl.trim()
-      const normalizedApiKey = apiKey.trim()
-      const normalizedBindingId = bindingId.trim()
-      const normalizedModelAlias = modelAlias.trim()
       const normalizedPolicyId = policyId.trim()
-      if (!normalizedProviderId) throw new Error("服务商 ID 不能为空")
-      if (!normalizedApiBaseUrl) throw new Error("API Base URL 不能为空")
-      if (!normalizedApiKey) throw new Error("API Key 不能为空；可以填写 ${OPENAI_API_KEY} 这类环境变量引用")
-      if (!normalizedBindingId) throw new Error("模型接入项 ID 不能为空")
-      if (!normalizedModelAlias) throw new Error("模型别名不能为空")
       if (!normalizedPolicyId) throw new Error("执行策略 ID 不能为空")
-
-      const existingProvider = providersQuery.data?.find((provider) => provider.provider_id === normalizedProviderId) ?? null
-      const providerBody = buildImageProviderBody({
-        existingProvider,
-        apiBaseUrl: normalizedApiBaseUrl,
-        apiKey: normalizedApiKey,
-        bindingId: normalizedBindingId,
-        modelAlias: normalizedModelAlias,
-      })
-      await saveLlmProvider(normalizedProviderId, providerBody)
-
-      const existingPolicy = policiesQuery.data?.find((policy) => policy.policy_group_id === normalizedPolicyId) ?? null
-      const policyBody = buildImagePolicyBody({
-        existingPolicy,
-        providerId: normalizedProviderId,
-        bindingId: normalizedBindingId,
-      })
-      await saveLlmExecutionPolicy(normalizedPolicyId, policyBody)
-
       return updateImageGenerationSettings({
         llm_policy_group_id: normalizedPolicyId,
         default_request_params: params,
@@ -231,32 +268,21 @@ function ImageGenerationSettingsPanel() {
     },
     onSuccess: (next) => {
       queryClient.setQueryData(IMAGE_GENERATION_SETTINGS_QUERY_KEY, next)
-      queryClient.invalidateQueries({ queryKey: LLM_PROVIDERS_QUERY_KEY })
-      queryClient.invalidateQueries({ queryKey: LLM_POLICIES_QUERY_KEY })
       setSavedAt(new Date().toLocaleTimeString())
     },
   })
 
   useEffect(() => {
-    if (!settingsQuery.data || !providersQuery.data || !policiesQuery.data) return
-    const inferred = inferImageGenerationConfig({
-      settings: settingsQuery.data,
-      providers: providersQuery.data,
-      policies: policiesQuery.data,
-    })
-    setProviderId(inferred.providerId)
-    setApiBaseUrl(inferred.apiBaseUrl)
-    setApiKey(inferred.apiKey)
-    setBindingId(inferred.bindingId)
-    setModelAlias(inferred.modelAlias)
-    setPolicyId(inferred.policyId)
+    if (!settingsQuery.data) return
+    setPolicyId(settingsQuery.data.llm_policy_group_id ?? "")
     setParamsText(JSON.stringify(settingsQuery.data.default_request_params ?? {}, null, 2))
     setJsonError(null)
     setLocalError(null)
-  }, [settingsQuery.data, providersQuery.data, policiesQuery.data])
+  }, [settingsQuery.data])
 
   const imageBindings = useMemo(() => collectImageBindings(providersQuery.data ?? []), [providersQuery.data])
   const selectedPolicy = useMemo(() => (policiesQuery.data ?? []).find((policy) => policy.policy_group_id === policyId) ?? null, [policiesQuery.data, policyId])
+  const imagePolicies = useMemo(() => collectImagePolicies(policiesQuery.data ?? [], imageBindings), [imageBindings, policiesQuery.data])
   const hasQueryError = Boolean(settingsQuery.error || providersQuery.error || policiesQuery.error)
   const isLoading = settingsQuery.isLoading || providersQuery.isLoading || policiesQuery.isLoading
   const canSave = !isLoading && !hasQueryError && !mutation.isPending
@@ -278,19 +304,6 @@ function ImageGenerationSettingsPanel() {
   return (
     <div className="h-full overflow-auto bg-[#0f1115] px-6 py-6 text-slate-100">
       <div className="mx-auto max-w-6xl space-y-5">
-        <div className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-gradient-to-br from-white/[0.06] to-white/[0.02] p-5 lg:flex-row lg:items-end lg:justify-between">
-          <div className="min-w-0">
-            <div className="mb-2 font-mono text-xs uppercase tracking-[0.2em] text-blue-300">generate_image</div>
-            <h2 className="text-2xl font-semibold tracking-tight">图片生成工具</h2>
-            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">
-              这里直接配置图片生成服务商、OpenAI Images 模型接入项、图片生成执行策略，以及 generate_image 工具默认请求参数。
-            </p>
-          </div>
-          <div className="rounded-xl border border-white/10 bg-black/20 px-3 py-2 font-mono text-xs text-slate-400">
-            {IMAGE_API_FORMAT}
-          </div>
-        </div>
-
         <ImageGenerationErrorPanel
           settingsError={settingsQuery.error}
           providersError={providersQuery.error}
@@ -308,65 +321,59 @@ function ImageGenerationSettingsPanel() {
             <div className="text-xs font-medium text-slate-500">调用链路</div>
             <div className="mt-3 space-y-2 font-mono text-xs text-slate-300">
               <div className="rounded-lg bg-black/25 px-3 py-2">Agent tool: generate_image</div>
-              <div className="rounded-lg bg-black/25 px-3 py-2">Provider: {providerId || "未设置"}</div>
-              <div className="rounded-lg bg-black/25 px-3 py-2">Binding: {bindingId || "未设置"} / {modelAlias || "未设置"}</div>
+              <div className="rounded-lg bg-black/25 px-3 py-2">Registry: image-generation dedicated LLM registry</div>
               <div className="rounded-lg bg-black/25 px-3 py-2">Policy: {policyId || "未设置"}</div>
               <div className="rounded-lg bg-black/25 px-3 py-2">Output: file resource image cards</div>
             </div>
           </section>
         </div>
 
-        <div className="grid gap-5 xl:grid-cols-[minmax(20rem,28rem)_minmax(20rem,28rem)_1fr]">
+        <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="text-xs font-medium text-blue-300">1. 服务商设置</div>
-                <h3 className="mt-1 text-lg font-semibold">OpenAI Images Provider</h3>
+                <div className="text-xs font-medium text-blue-300">图片生成 LLM 服务商</div>
+                <h3 className="mt-1 text-lg font-semibold">专用 Provider / Model Binding</h3>
               </div>
               <span className="rounded-full border border-white/10 bg-black/30 px-2 py-1 text-xs text-slate-400">{imageBindings.length} 个图片接入</span>
             </div>
             <p className="mt-2 text-sm leading-6 text-slate-500">
-              服务商承载 base URL、API Key、默认重试和模型接入项。API Key 可以直接填密钥，也可以填 ${"${OPENAI_API_KEY}"} 这种环境变量引用。
+              图片生成服务商、API Key、重试、模型接入项由本页“服务商 / 模型”子 tab 维护，数据写入图片生成专用 registry。
             </p>
-            <div className="mt-4 space-y-3">
-              <SettingsTextField label="服务商 ID" value={providerId} onChange={setProviderId} mono disabled={isLoading} />
-              <SettingsTextField label="API Base URL" value={apiBaseUrl} onChange={setApiBaseUrl} mono disabled={isLoading} />
-              <SettingsTextField label="API Key / 环境变量引用" value={apiKey} onChange={setApiKey} mono disabled={isLoading} placeholder="${OPENAI_API_KEY}" />
-            </div>
-          </section>
-
-          <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div className="text-xs font-medium text-blue-300">2. 模型接入项</div>
-                <h3 className="mt-1 text-lg font-semibold">gpt-image-2 Binding</h3>
-              </div>
-            </div>
-            <p className="mt-2 text-sm leading-6 text-slate-500">
-              模型定义是内置的 {IMAGE_MODEL_ID}；这里配置服务商模型接入项，实际请求里的 model 来自模型别名。
-            </p>
-            <div className="mt-4 space-y-3">
-              <SettingsTextField label="模型接入项 ID" value={bindingId} onChange={setBindingId} mono disabled={isLoading} />
-              <SettingsTextField label="模型定义 ID" value={IMAGE_MODEL_ID} onChange={() => undefined} mono disabled />
-              <SettingsTextField label="请求模型别名" value={modelAlias} onChange={setModelAlias} mono disabled={isLoading} />
-              <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 font-mono text-xs text-slate-300">api_format: {IMAGE_API_FORMAT}</div>
-            </div>
+            <ImageBindingList bindings={imageBindings} />
           </section>
 
           <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="text-xs font-medium text-blue-300">3. 服务商策略设置</div>
-                <h3 className="mt-1 text-lg font-semibold">图片生成执行策略</h3>
+                <div className="text-xs font-medium text-blue-300">图片生成服务商策略</div>
+                <h3 className="mt-1 text-lg font-semibold">Tool Policy Binding</h3>
               </div>
               <span className="rounded-full border border-white/10 bg-black/30 px-2 py-1 text-xs text-slate-400">{(policiesQuery.data ?? []).length} 个策略</span>
             </div>
             <p className="mt-2 text-sm leading-6 text-slate-500">
-              generate_image 工具只保存一个 policy_group_id。这个策略的候选会指向上面配置的服务商和模型接入项。
+              generate_image 只保存当前使用的图片生成专用 policy_group_id；策略候选由“服务商策略”子 tab 维护。
             </p>
             <div className="mt-4 space-y-3">
-              <SettingsTextField label="执行策略 ID" value={policyId} onChange={setPolicyId} mono disabled={isLoading} />
-              <SelectedPolicyPreview policy={selectedPolicy} providerId={providerId} bindingId={bindingId} />
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-medium text-slate-500">工具使用的执行策略</span>
+                <select
+                  value={policyId}
+                  onChange={(event) => {
+                    setPolicyId(event.target.value)
+                    setSavedAt(null)
+                  }}
+                  disabled={isLoading}
+                  className="h-9 w-full rounded-lg border border-white/10 bg-black/30 px-3 font-mono text-sm text-slate-100 outline-none transition focus:border-blue-400/60 disabled:cursor-not-allowed disabled:text-slate-500 disabled:opacity-70"
+                >
+                  <option value="">未选择</option>
+                  {(policiesQuery.data ?? []).map((policy) => (
+                    <option key={policy.policy_group_id} value={policy.policy_group_id}>{policy.policy_group_id}</option>
+                  ))}
+                </select>
+              </label>
+              <SelectedPolicyPreview policy={selectedPolicy} imageBindings={imageBindings} />
+              <ImagePolicyList policies={imagePolicies} />
             </div>
           </section>
         </div>
@@ -374,7 +381,7 @@ function ImageGenerationSettingsPanel() {
         <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <div className="text-xs font-medium text-blue-300">4. 默认请求参数</div>
+              <div className="text-xs font-medium text-blue-300">默认请求参数</div>
               <h3 className="mt-1 text-lg font-semibold">OpenAI Images 参数 JSON</h3>
             </div>
             <div className="flex gap-2">
@@ -415,7 +422,7 @@ function ImageGenerationSettingsPanel() {
         <section className="sticky bottom-0 rounded-2xl border border-white/10 bg-[#111416]/95 p-4 shadow-2xl shadow-black/30 backdrop-blur">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="text-sm text-slate-400">
-              {savedAt ? <span className="text-emerald-300">已保存服务商、模型接入、执行策略和工具设置，时间 {savedAt}</span> : "保存后立即影响后续 generate_image 工具调用。"}
+              {savedAt ? <span className="text-emerald-300">已保存工具运行设置，时间 {savedAt}</span> : "保存后立即影响后续 generate_image 工具调用。"}
               {localError || mutation.error ? <span className="ml-0 block text-red-300 sm:ml-3 sm:inline">{localError || errorToText(mutation.error)}</span> : null}
             </div>
             <button
@@ -424,7 +431,7 @@ function ImageGenerationSettingsPanel() {
               disabled={!canSave}
               className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {mutation.isPending ? "保存中..." : "保存服务商与图片生成策略"}
+              {mutation.isPending ? "保存中..." : "保存工具运行设置"}
             </button>
           </div>
         </section>
@@ -446,8 +453,8 @@ function ImageGenerationErrorPanel({
 }) {
   const errors = [
     settingsError ? { label: "图片生成设置接口", endpoint: "/api/image-generation/settings", error: settingsError } : null,
-    providersError ? { label: "LLM 服务商接口", endpoint: "/api/llm-registry/providers", error: providersError } : null,
-    policiesError ? { label: "LLM 执行策略接口", endpoint: "/api/llm-registry/execution-policies", error: policiesError } : null,
+    providersError ? { label: "图片生成 LLM 服务商接口", endpoint: "/api/image-generation/llm-registry/providers", error: providersError } : null,
+    policiesError ? { label: "图片生成 LLM 执行策略接口", endpoint: "/api/image-generation/llm-registry/execution-policies", error: policiesError } : null,
   ].filter(Boolean) as Array<{ label: string; endpoint: string; error: unknown }>
   if (!errors.length) return null
   return (
@@ -515,11 +522,11 @@ function ImageGenerationStatusCard({ data, loading }: { data: ImageGenerationSet
   )
 }
 
-function SelectedPolicyPreview({ policy, providerId, bindingId }: { policy: LlmExecutionPolicy | null; providerId: string; bindingId: string }) {
+function SelectedPolicyPreview({ policy, imageBindings }: { policy: LlmExecutionPolicy | null; imageBindings: ImageBindingInfo[] }) {
   if (!policy) {
     return (
       <div className="mt-4 rounded-xl border border-dashed border-white/10 bg-black/20 p-4 text-sm text-slate-500">
-        保存时会创建该图片生成执行策略，并将候选指向 {providerId || "provider"}/{bindingId || "binding"}。
+        尚未选择图片生成执行策略。请先在“服务商策略”子 tab 中创建策略，再回到这里绑定给 generate_image。
       </div>
     )
   }
@@ -535,48 +542,19 @@ function SelectedPolicyPreview({ policy, providerId, bindingId }: { policy: LlmE
         {policy.candidates.length === 0 ? (
           <div className="text-xs text-amber-300">该策略没有候选模型。</div>
         ) : (
-          policy.candidates.slice(0, 5).map((candidate) => (
-            <div key={candidate.id} className="flex items-center justify-between gap-3 rounded-lg bg-white/[0.04] px-2.5 py-2 font-mono text-xs text-slate-300">
-              <span className="min-w-0 truncate">{candidate.provider_id}/{candidate.model_binding_id}</span>
-              <span className={candidate.enabled ? "text-emerald-300" : "text-slate-500"}>{candidate.enabled ? "on" : "off"}</span>
-            </div>
-          ))
+          policy.candidates.slice(0, 5).map((candidate) => {
+            const imageBinding = findImageBinding(imageBindings, candidate.provider_id, candidate.model_binding_id)
+            return (
+              <div key={candidate.id} className="flex items-center justify-between gap-3 rounded-lg bg-white/[0.04] px-2.5 py-2 font-mono text-xs text-slate-300">
+                <span className="min-w-0 truncate">{candidate.provider_id}/{candidate.model_binding_id}</span>
+                <span className={candidate.enabled && imageBinding ? "text-emerald-300" : candidate.enabled ? "text-amber-300" : "text-slate-500"}>{candidate.enabled ? (imageBinding ? "image" : "missing") : "off"}</span>
+              </div>
+            )
+          })
         )}
         {policy.candidates.length > 5 ? <div className="text-xs text-slate-500">还有 {policy.candidates.length - 5} 个候选未显示。</div> : null}
       </div>
     </div>
-  )
-}
-
-function SettingsTextField({
-  label,
-  value,
-  onChange,
-  mono = false,
-  disabled = false,
-  placeholder,
-}: {
-  label: string
-  value: string
-  onChange: (value: string) => void
-  mono?: boolean
-  disabled?: boolean
-  placeholder?: string
-}) {
-  return (
-    <label className="block">
-      <span className="mb-1.5 block text-xs font-medium text-slate-500">{label}</span>
-      <input
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        disabled={disabled}
-        placeholder={placeholder}
-        className={[
-          "h-9 w-full rounded-lg border border-white/10 bg-black/30 px-3 text-sm text-slate-100 outline-none transition placeholder:text-slate-600 focus:border-blue-400/60 disabled:cursor-not-allowed disabled:text-slate-500 disabled:opacity-70",
-          mono ? "font-mono" : "",
-        ].join(" ")}
-      />
-    </label>
   )
 }
 
@@ -596,95 +574,66 @@ function collectImageBindings(providers: LlmProviderDefinition[]): ImageBindingI
   )
 }
 
-function inferImageGenerationConfig({
-  settings,
-  providers,
-  policies,
-}: {
-  settings: ImageGenerationSettings
-  providers: LlmProviderDefinition[]
-  policies: LlmExecutionPolicy[]
-}) {
-  const policy = settings.llm_policy_group_id ? policies.find((item) => item.policy_group_id === settings.llm_policy_group_id) : null
-  const candidate = policy?.candidates.find((item) => item.enabled) ?? policy?.candidates[0] ?? null
-  const provider = candidate ? providers.find((item) => item.provider_id === candidate.provider_id) ?? null : null
-  const binding = provider && candidate ? provider.models.find((item) => item.id === candidate.model_binding_id) ?? null : null
-  const fallbackImageBinding = collectImageBindings(providers)[0] ?? null
-  const inferredProvider = provider ?? fallbackImageBinding?.provider ?? null
-  const inferredBinding = binding ?? fallbackImageBinding?.binding ?? null
-  return {
-    providerId: inferredProvider?.provider_id ?? DEFAULT_IMAGE_PROVIDER_ID,
-    apiBaseUrl: inferredProvider?.api_base_url ?? DEFAULT_IMAGE_API_BASE_URL,
-    apiKey: inferredProvider?.api_keys[0]?.key ?? "",
-    bindingId: inferredBinding?.id ?? IMAGE_MODEL_ID,
-    modelAlias: inferredBinding?.model_alias ?? IMAGE_MODEL_ID,
-    policyId: settings.llm_policy_group_id ?? policy?.policy_group_id ?? DEFAULT_IMAGE_POLICY_GROUP_ID,
-  }
+function collectImagePolicies(policies: LlmExecutionPolicy[], imageBindings: ImageBindingInfo[]): ImagePolicyInfo[] {
+  return policies.map((policy) => ({
+    policy,
+    candidates: policy.candidates.map((candidate) => ({
+      candidate,
+      imageBinding: findImageBinding(imageBindings, candidate.provider_id, candidate.model_binding_id),
+    })),
+  }))
 }
 
-function buildImageProviderBody({
-  existingProvider,
-  apiBaseUrl,
-  apiKey,
-  bindingId,
-  modelAlias,
-}: {
-  existingProvider: LlmProviderDefinition | null
-  apiBaseUrl: string
-  apiKey: string
-  bindingId: string
-  modelAlias: string
-}): LlmProviderDefinitionBody {
-  const existingModels = existingProvider?.models.filter((binding) => binding.id !== bindingId) ?? []
-  return {
-    group: existingProvider?.group || "image_generation",
-    api_base_url: apiBaseUrl,
-    custom_headers: existingProvider?.custom_headers ?? {},
-    api_keys: [{ key: apiKey, name: "image_generation" }],
-    retry: existingProvider?.retry ?? DEFAULT_IMAGE_RETRY,
-    models: [
-      ...existingModels,
-      {
-        id: bindingId,
-        model_id: IMAGE_MODEL_ID,
-        model_alias: modelAlias,
-        api_format: IMAGE_API_FORMAT,
-        tool_choice: null,
-        thinking: null,
-        custom_request_params: null,
-        api_base_url: null,
-        custom_headers: {},
-        api_keys: [],
-      },
-    ],
-  }
+function findImageBinding(imageBindings: ImageBindingInfo[], providerId: string, bindingId: string) {
+  return imageBindings.find((item) => item.provider.provider_id === providerId && item.binding.id === bindingId) ?? null
 }
 
-function buildImagePolicyBody({
-  existingPolicy,
-  providerId,
-  bindingId,
-}: {
-  existingPolicy: LlmExecutionPolicy | null
-  providerId: string
-  bindingId: string
-}): LlmExecutionPolicyBody {
-  const candidateId = `${providerId}-${bindingId}`.replace(/[^A-Za-z0-9_.-]/g, "-").slice(0, 128)
-  return {
-    name: existingPolicy?.name ?? "图片生成",
-    description: existingPolicy?.description ?? "generate_image 工具使用的图片生成服务商策略。",
-    group: existingPolicy?.group || "image_generation",
-    enabled: true,
-    unsupported_input_modality_strategy: existingPolicy?.unsupported_input_modality_strategy || "degrade",
-    candidates: [
-      {
-        id: candidateId || "image-generation-candidate",
-        provider_id: providerId,
-        model_binding_id: bindingId,
-        enabled: true,
-      },
-    ],
+function ImageBindingList({ bindings }: { bindings: ImageBindingInfo[] }) {
+  if (!bindings.length) {
+    return <div className="mt-4 rounded-xl border border-dashed border-white/10 bg-black/20 p-4 text-sm text-slate-500">暂无图片生成模型接入项。请在“服务商”子 tab 中新增 provider，并添加 api_format 为 {IMAGE_API_FORMAT} 的模型接入项。</div>
   }
+  return (
+    <div className="mt-4 space-y-2">
+      {bindings.slice(0, 8).map(({ provider, binding }) => (
+        <div key={`${provider.provider_id}:${binding.id}`} className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-slate-200">
+            <span>{provider.provider_id}</span>
+            <span className="text-slate-600">/</span>
+            <span>{binding.id}</span>
+          </div>
+          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-slate-500">
+            <span>model_id {binding.model_id}</span>
+            <span>alias {binding.model_alias}</span>
+            <span>{provider.api_base_url}</span>
+          </div>
+        </div>
+      ))}
+      {bindings.length > 8 ? <div className="text-xs text-slate-500">还有 {bindings.length - 8} 个图片接入项未显示。</div> : null}
+    </div>
+  )
+}
+
+function ImagePolicyList({ policies }: { policies: ImagePolicyInfo[] }) {
+  if (!policies.length) {
+    return <div className="rounded-xl border border-dashed border-white/10 bg-black/20 p-4 text-sm text-slate-500">暂无执行策略。请在“服务商策略”子 tab 中创建策略，并选择图片生成服务商模型接入项作为候选。</div>
+  }
+  return (
+    <div className="space-y-2">
+      {policies.slice(0, 6).map((item) => {
+        const imageCandidateCount = item.candidates.filter((candidate) => candidate.imageBinding).length
+        return (
+          <div key={item.policy.policy_group_id} className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-xs text-slate-200">{item.policy.policy_group_id}</span>
+              <span className={imageCandidateCount ? "text-xs text-emerald-300" : "text-xs text-amber-300"}>{imageCandidateCount}/{item.candidates.length} image</span>
+            </div>
+            <div className="mt-1 text-xs text-slate-500">{item.policy.name || item.policy.description || "未填写名称/描述"}</div>
+          </div>
+        )
+      })}
+      {policies.length > 6 ? <div className="text-xs text-slate-500">还有 {policies.length - 6} 个策略未显示。</div> : null}
+    </div>
+  )
 }
 
 function errorToText(error: unknown): string {

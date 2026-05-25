@@ -23,6 +23,7 @@ import {
   type LlmExecutionPolicy,
   type LlmExecutionPolicyBody,
   type LlmExecutionPolicyCandidate,
+  type LlmRegistryMetadata,
   type LlmModelMetadata,
   type LlmModelMetadataBody,
   type LlmProviderDefinition,
@@ -45,11 +46,33 @@ import {
   matchesQuery,
 } from "@/shared/components/ResourceManagement"
 
-type ActiveResource = "providers" | "models" | "policies"
+export type ActiveResource = "providers" | "models" | "policies"
 type Editing =
   | { resource: "provider"; mode: "create" | "edit"; original?: LlmProviderDefinition }
   | { resource: "model"; mode: "create" | "edit"; original?: LlmModelMetadata }
   | { resource: "policy"; mode: "create" | "edit"; original?: LlmExecutionPolicy }
+
+export type LlmRegistryApi = {
+  queryKeyPrefix: readonly unknown[]
+  getMetadata: () => Promise<LlmRegistryMetadata>
+  listModels: () => Promise<LlmModelMetadata[]>
+  listProviders: () => Promise<LlmProviderDefinition[]>
+  listExecutionPolicies: () => Promise<LlmExecutionPolicy[]>
+  saveModel: (modelId: string, body: LlmModelMetadataBody) => Promise<LlmModelMetadata>
+  deleteModel: (modelId: string) => Promise<null>
+  saveProvider: (providerId: string, body: LlmProviderDefinitionBody) => Promise<LlmProviderDefinition>
+  deleteProvider: (providerId: string) => Promise<null>
+  saveExecutionPolicy: (policyGroupId: string, body: LlmExecutionPolicyBody) => Promise<LlmExecutionPolicy>
+  deleteExecutionPolicy: (policyGroupId: string) => Promise<null>
+  allowCodexOAuth?: boolean
+}
+
+type LlmRegistryQueryKeys = {
+  metadata: readonly unknown[]
+  models: readonly unknown[]
+  providers: readonly unknown[]
+  policies: readonly unknown[]
+}
 
 const DEFAULT_RETRY: LlmRetryPolicy = {
   max_retries_per_key: 3,
@@ -85,12 +108,37 @@ const BINDING_JSON_TEMPLATES: BindingJsonTemplate[] = [
   { id: "gemini_3_thinking_high", field: "thinking", apiFormats: ["gemini_generate_content"], label: "Gemini 3 generateContent · 开启最大推理", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingLevel: "high" } } }), note: "Gemini 3 推荐 thinkingLevel，取值 minimal / low / medium / high；high 是最高思考层级。不要与 thinkingBudget 同时设置。" },
 ]
 
+const DEFAULT_LLM_REGISTRY_API: LlmRegistryApi = {
+  queryKeyPrefix: ["llm"],
+  getMetadata: getLlmRegistryMetadata,
+  listModels: listLlmModels,
+  listProviders: listLlmProviders,
+  listExecutionPolicies: listLlmExecutionPolicies,
+  saveModel: saveLlmModel,
+  deleteModel: deleteLlmModel,
+  saveProvider: saveLlmProvider,
+  deleteProvider: deleteLlmProvider,
+  saveExecutionPolicy: saveLlmExecutionPolicy,
+  deleteExecutionPolicy: deleteLlmExecutionPolicy,
+  allowCodexOAuth: true,
+}
+
 export function LlmPage({ resource }: { resource: ActiveResource }) {
+  return <LlmRegistryManager resource={resource} registryApi={DEFAULT_LLM_REGISTRY_API} />
+}
+
+export function LlmRegistryManager({ resource, registryApi }: { resource: ActiveResource; registryApi: LlmRegistryApi }) {
   const qc = useQueryClient()
-  const metadataQuery = useQuery({ queryKey: ["llm", "metadata"], queryFn: getLlmRegistryMetadata })
-  const modelsQuery = useQuery({ queryKey: ["llm", "models"], queryFn: listLlmModels })
-  const providersQuery = useQuery({ queryKey: ["llm", "providers"], queryFn: listLlmProviders })
-  const policiesQuery = useQuery({ queryKey: ["llm", "execution-policies"], queryFn: listLlmExecutionPolicies })
+  const queryKeys = useMemo<LlmRegistryQueryKeys>(() => ({
+    metadata: [...registryApi.queryKeyPrefix, "metadata"],
+    models: [...registryApi.queryKeyPrefix, "models"],
+    providers: [...registryApi.queryKeyPrefix, "providers"],
+    policies: [...registryApi.queryKeyPrefix, "execution-policies"],
+  }), [registryApi.queryKeyPrefix])
+  const metadataQuery = useQuery({ queryKey: queryKeys.metadata, queryFn: registryApi.getMetadata })
+  const modelsQuery = useQuery({ queryKey: queryKeys.models, queryFn: registryApi.listModels })
+  const providersQuery = useQuery({ queryKey: queryKeys.providers, queryFn: registryApi.listProviders })
+  const policiesQuery = useQuery({ queryKey: queryKeys.policies, queryFn: registryApi.listExecutionPolicies })
   const [search, setSearch] = useState("")
   const [editing, setEditing] = useState<Editing | null>(null)
   const models = modelsQuery.data ?? []
@@ -150,19 +198,19 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
   )
 
   const deleteModelMut = useMutation({
-    mutationFn: deleteLlmModel,
+    mutationFn: registryApi.deleteModel,
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["llm", "models"] })
-      qc.invalidateQueries({ queryKey: ["llm", "providers"] })
+      qc.invalidateQueries({ queryKey: queryKeys.models })
+      qc.invalidateQueries({ queryKey: queryKeys.providers })
     },
   })
   const deleteProviderMut = useMutation({
-    mutationFn: deleteLlmProvider,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["llm", "providers"] }),
+    mutationFn: registryApi.deleteProvider,
+    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.providers }),
   })
   const deletePolicyMut = useMutation({
-    mutationFn: deleteLlmExecutionPolicy,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["llm", "execution-policies"] }),
+    mutationFn: registryApi.deleteExecutionPolicy,
+    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.policies }),
   })
 
   if (editing) {
@@ -204,11 +252,11 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
         }
         detail={
           editing.resource === "policy" ? (
-            <PolicyEditor key={selectedKey} editing={editing} providers={providers} unsupportedInputModalityStrategies={unsupportedInputModalityStrategies} onClose={() => setEditing(null)} />
+            <PolicyEditor key={selectedKey} editing={editing} providers={providers} unsupportedInputModalityStrategies={unsupportedInputModalityStrategies} registryApi={registryApi} queryKeys={queryKeys} onClose={() => setEditing(null)} />
           ) : editing.resource === "provider" ? (
-            <ProviderEditor key={selectedKey} editing={editing} models={models} modelById={modelById} apiFormats={apiFormats} onClose={() => setEditing(null)} />
+            <ProviderEditor key={selectedKey} editing={editing} models={models} modelById={modelById} apiFormats={apiFormats} registryApi={registryApi} queryKeys={queryKeys} onClose={() => setEditing(null)} />
           ) : (
-            <ModelEditor key={selectedKey} editing={editing} inputModalities={inputModalities} onClose={() => setEditing(null)} />
+            <ModelEditor key={selectedKey} editing={editing} inputModalities={inputModalities} registryApi={registryApi} queryKeys={queryKeys} onClose={() => setEditing(null)} />
           )
         }
       />
@@ -390,7 +438,19 @@ function ModelTable({ models, onEdit, onDelete }: { models: LlmModelMetadata[]; 
   )
 }
 
-function ModelEditor({ editing, inputModalities, onClose }: { editing: Extract<Editing, { resource: "model" }>; inputModalities: string[]; onClose: () => void }) {
+function ModelEditor({
+  editing,
+  inputModalities,
+  registryApi,
+  queryKeys,
+  onClose,
+}: {
+  editing: Extract<Editing, { resource: "model" }>
+  inputModalities: string[]
+  registryApi: LlmRegistryApi
+  queryKeys: LlmRegistryQueryKeys
+  onClose: () => void
+}) {
   const qc = useQueryClient()
   const original = editing.original
   const isCreate = editing.mode === "create"
@@ -405,10 +465,10 @@ function ModelEditor({ editing, inputModalities, onClose }: { editing: Extract<E
   const [localError, setLocalError] = useState("")
   const modelTitle = isCreate ? "新增模型定义" : modelId || original?.model_id
   const saveMut = useMutation({
-    mutationFn: ({ id, body }: { id: string; body: LlmModelMetadataBody }) => saveLlmModel(id, body),
+    mutationFn: ({ id, body }: { id: string; body: LlmModelMetadataBody }) => registryApi.saveModel(id, body),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["llm", "models"] })
-      qc.invalidateQueries({ queryKey: ["llm", "providers"] })
+      qc.invalidateQueries({ queryKey: queryKeys.models })
+      qc.invalidateQueries({ queryKey: queryKeys.providers })
       onClose()
     },
   })
@@ -470,11 +530,15 @@ function PolicyEditor({
   editing,
   providers,
   unsupportedInputModalityStrategies,
+  registryApi,
+  queryKeys,
   onClose,
 }: {
   editing: Extract<Editing, { resource: "policy" }>
   providers: LlmProviderDefinition[]
   unsupportedInputModalityStrategies: string[]
+  registryApi: LlmRegistryApi
+  queryKeys: LlmRegistryQueryKeys
   onClose: () => void
 }) {
   const qc = useQueryClient()
@@ -492,9 +556,9 @@ function PolicyEditor({
   const providerOptions = providers.map((provider) => ({ value: provider.provider_id, label: provider.provider_id }))
   const unsupportedInputModalityStrategyOptions = getUnsupportedInputModalityStrategyOptions(unsupportedInputModalityStrategies)
   const saveMut = useMutation({
-    mutationFn: ({ id, body }: { id: string; body: LlmExecutionPolicyBody }) => saveLlmExecutionPolicy(id, body),
+    mutationFn: ({ id, body }: { id: string; body: LlmExecutionPolicyBody }) => registryApi.saveExecutionPolicy(id, body),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["llm", "execution-policies"] })
+      qc.invalidateQueries({ queryKey: queryKeys.policies })
       onClose()
     },
   })
@@ -637,12 +701,16 @@ function ProviderEditor({
   models,
   modelById,
   apiFormats,
+  registryApi,
+  queryKeys,
   onClose,
 }: {
   editing: Extract<Editing, { resource: "provider" }>
   models: LlmModelMetadata[]
   modelById: Map<string, LlmModelMetadata>
   apiFormats: string[]
+  registryApi: LlmRegistryApi
+  queryKeys: LlmRegistryQueryKeys
   onClose: () => void
 }) {
   const qc = useQueryClient()
@@ -660,7 +728,8 @@ function ProviderEditor({
   const [codexNotice, setCodexNotice] = useState("")
   const [codexAuthorizationUrl, setCodexAuthorizationUrl] = useState("")
   const providerTitle = isCreate ? "新增服务商" : original?.provider_id
-  const isCodexProvider = providerId.trim() === CODEX_PROVIDER_ID || original?.provider_id === CODEX_PROVIDER_ID || Boolean(original && isManagedOAuthProvider(original))
+  const codexOAuthEnabled = registryApi.allowCodexOAuth !== false
+  const isCodexProvider = codexOAuthEnabled && (providerId.trim() === CODEX_PROVIDER_ID || original?.provider_id === CODEX_PROVIDER_ID || Boolean(original && isManagedOAuthProvider(original)))
   const providerIdError = providerId.trim() ? "" : "服务商 ID 必填"
   const groupError = group.trim() ? "" : "分组必填"
   const apiBaseUrlError = apiBaseUrl.trim() ? "" : "默认 API Base URL 必填"
@@ -671,9 +740,9 @@ function ProviderEditor({
     enabled: isCodexProvider,
   })
   const saveMut = useMutation({
-    mutationFn: ({ id, body }: { id: string; body: LlmProviderDefinitionBody }) => saveLlmProvider(id, body),
+    mutationFn: ({ id, body }: { id: string; body: LlmProviderDefinitionBody }) => registryApi.saveProvider(id, body),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["llm", "providers"] })
+      qc.invalidateQueries({ queryKey: queryKeys.providers })
       onClose()
     },
   })
@@ -688,7 +757,7 @@ function ProviderEditor({
     mutationFn: refreshCodexOAuthAccount,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["codex-oauth", "accounts"] })
-      qc.invalidateQueries({ queryKey: ["llm", "providers"] })
+      qc.invalidateQueries({ queryKey: queryKeys.providers })
       setCodexNotice("授权账号 token 已刷新。")
     },
   })
@@ -698,14 +767,14 @@ function ProviderEditor({
       const deletedRef = codexRefFromCredentialId(credentialId)
       setApiKeys((rows) => rows.filter((row) => row.key !== deletedRef))
       qc.invalidateQueries({ queryKey: ["codex-oauth", "accounts"] })
-      qc.invalidateQueries({ queryKey: ["llm", "providers"] })
+      qc.invalidateQueries({ queryKey: queryKeys.providers })
       setCodexNotice("授权账号已删除。")
     },
   })
   const ensureCodexProviderMut = useMutation({
     mutationFn: ensureCodexOAuthProvider,
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["llm", "providers"] })
+      qc.invalidateQueries({ queryKey: queryKeys.providers })
       setCodexNotice("Codex 官方服务商已同步。")
     },
   })

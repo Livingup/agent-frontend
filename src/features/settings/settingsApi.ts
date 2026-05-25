@@ -188,12 +188,24 @@ export function getLlmRegistryMetadata() {
   return requestJson<LlmRegistryMetadata>("/api/llm-registry/metadata")
 }
 
+export function getImageGenerationLlmRegistryMetadata() {
+  return requestJson<LlmRegistryMetadata>("/api/image-generation/llm-registry/metadata")
+}
+
 export function listLlmModels() {
   return requestJson<LlmModelMetadata[]>("/api/llm-registry/models")
 }
 
+export function listImageGenerationLlmModels() {
+  return requestJson<LlmModelMetadata[]>("/api/image-generation/llm-registry/models")
+}
+
 export function listLlmProviders() {
   return requestJson<LlmProviderDefinition[]>("/api/llm-registry/providers")
+}
+
+export function listImageGenerationLlmProviders() {
+  return requestJson<LlmProviderDefinition[]>("/api/image-generation/llm-registry/providers")
 }
 
 export function listCodexOAuthAccounts() {
@@ -229,8 +241,19 @@ export function listLlmExecutionPolicies() {
   return requestJson<LlmExecutionPolicy[]>("/api/llm-registry/execution-policies")
 }
 
+export function listImageGenerationLlmExecutionPolicies() {
+  return requestJson<LlmExecutionPolicy[]>("/api/image-generation/llm-registry/execution-policies")
+}
+
 export function saveLlmExecutionPolicy(policyGroupId: string, body: LlmExecutionPolicyBody) {
   return requestJson<LlmExecutionPolicy>(`/api/llm-registry/execution-policies/${encodeURIComponent(policyGroupId)}`, {
+    method: "PUT",
+    body,
+  })
+}
+
+export function saveImageGenerationLlmExecutionPolicy(policyGroupId: string, body: LlmExecutionPolicyBody) {
+  return requestJson<LlmExecutionPolicy>(`/api/image-generation/llm-registry/execution-policies/${encodeURIComponent(policyGroupId)}`, {
     method: "PUT",
     body,
   })
@@ -243,8 +266,19 @@ export function saveLlmModel(modelId: string, body: LlmModelMetadataBody) {
   })
 }
 
+export function saveImageGenerationLlmModel(modelId: string, body: LlmModelMetadataBody) {
+  return requestJson<LlmModelMetadata>(`/api/image-generation/llm-registry/models/${encodeURIComponent(modelId)}`, {
+    method: "PUT",
+    body,
+  })
+}
+
 export function deleteLlmModel(modelId: string) {
   return requestJson<null>(`/api/llm-registry/models/${encodeURIComponent(modelId)}`, { method: "DELETE" })
+}
+
+export function deleteImageGenerationLlmModel(modelId: string) {
+  return requestJson<null>(`/api/image-generation/llm-registry/models/${encodeURIComponent(modelId)}`, { method: "DELETE" })
 }
 
 export function saveLlmProvider(providerId: string, body: LlmProviderDefinitionBody) {
@@ -254,12 +288,27 @@ export function saveLlmProvider(providerId: string, body: LlmProviderDefinitionB
   })
 }
 
+export function saveImageGenerationLlmProvider(providerId: string, body: LlmProviderDefinitionBody) {
+  return requestJson<LlmProviderDefinition>(`/api/image-generation/llm-registry/providers/${encodeURIComponent(providerId)}`, {
+    method: "PUT",
+    body,
+  })
+}
+
 export function deleteLlmProvider(providerId: string) {
   return requestJson<null>(`/api/llm-registry/providers/${encodeURIComponent(providerId)}`, { method: "DELETE" })
 }
 
+export function deleteImageGenerationLlmProvider(providerId: string) {
+  return requestJson<null>(`/api/image-generation/llm-registry/providers/${encodeURIComponent(providerId)}`, { method: "DELETE" })
+}
+
 export function deleteLlmExecutionPolicy(policyGroupId: string) {
   return requestJson<null>(`/api/llm-registry/execution-policies/${encodeURIComponent(policyGroupId)}`, { method: "DELETE" })
+}
+
+export function deleteImageGenerationLlmExecutionPolicy(policyGroupId: string) {
+  return requestJson<null>(`/api/image-generation/llm-registry/execution-policies/${encodeURIComponent(policyGroupId)}`, { method: "DELETE" })
 }
 
 export function getImageGenerationSettings() {
