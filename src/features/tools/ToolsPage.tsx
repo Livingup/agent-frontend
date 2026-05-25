@@ -1,20 +1,12 @@
 ﻿import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
-import { LlmRegistryManager, type ActiveResource, type LlmRegistryApi } from "@/features/llm/LlmPage"
 import { getToolDetail, listTools, type ToolDetail, type ToolSummary } from "@/features/studio/studioApi"
+import { ImageGenerationLlmRegistryPanel, type ImageGenerationRegistryResource } from "@/features/tools/ImageGenerationLlmRegistryPanel"
 import {
-  deleteImageGenerationLlmExecutionPolicy,
-  deleteImageGenerationLlmModel,
-  deleteImageGenerationLlmProvider,
   getImageGenerationSettings,
-  getImageGenerationLlmRegistryMetadata,
   listImageGenerationLlmExecutionPolicies,
-  listImageGenerationLlmModels,
   listImageGenerationLlmProviders,
-  saveImageGenerationLlmExecutionPolicy,
-  saveImageGenerationLlmModel,
-  saveImageGenerationLlmProvider,
   updateImageGenerationSettings,
   type ImageGenerationSettings,
   type LlmExecutionPolicy,
@@ -41,37 +33,15 @@ const CATEGORY_META: Record<string, { label: string; tone: "blue" | "amber" | "p
 }
 
 type ToolsTab = "list" | "image_generation"
-type ImageGenerationSettingsSubTab = "runtime" | ActiveResource
+type ImageGenerationSettingsSubTab = "runtime" | ImageGenerationRegistryResource
 
 const IMAGE_GENERATION_SETTINGS_QUERY_KEY = ["tools", "image-generation-settings"] as const
 const IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX = ["image-generation", "llm-registry"] as const
 const IMAGE_GENERATION_LLM_PROVIDERS_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX, "providers"] as const
 const IMAGE_GENERATION_LLM_POLICIES_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX, "execution-policies"] as const
 const IMAGE_API_FORMAT = "openai_images_generations"
-const IMAGE_MODEL_ID = "gpt-image-2"
 const DEFAULT_IMAGE_REQUEST_PARAMS_TEXT = JSON.stringify({ size: "1024x1024", quality: "auto", output_format: "png" }, null, 2)
 const DISALLOWED_DEFAULT_REQUEST_PARAM_KEYS = ["prompt", "n", "model", "stream", "partial_images", "request_params"] as const
-
-const IMAGE_GENERATION_LLM_REGISTRY_API: LlmRegistryApi = {
-  queryKeyPrefix: IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX,
-  getMetadata: getImageGenerationLlmRegistryMetadata,
-  listModels: listImageGenerationLlmModels,
-  listProviders: listImageGenerationLlmProviders,
-  listExecutionPolicies: listImageGenerationLlmExecutionPolicies,
-  saveModel: saveImageGenerationLlmModel,
-  deleteModel: deleteImageGenerationLlmModel,
-  saveProvider: saveImageGenerationLlmProvider,
-  deleteProvider: deleteImageGenerationLlmProvider,
-  saveExecutionPolicy: saveImageGenerationLlmExecutionPolicy,
-  deleteExecutionPolicy: deleteImageGenerationLlmExecutionPolicy,
-  allowCodexOAuth: false,
-  readonlyModels: true,
-  unsupportedInputModalityStrategies: ["skip_candidate"],
-  defaultUnsupportedInputModalityStrategy: "skip_candidate",
-  unsupportedInputModalityStrategyLabels: {
-    skip_candidate: "不降级（不兼容则失败）",
-  },
-}
 
 type ImageBindingInfo = {
   provider: LlmProviderDefinition
@@ -231,7 +201,7 @@ function ImageGenerationSettingsPanel() {
         {activeSubTab === "runtime" ? (
           <ImageGenerationRuntimeSettingsPanel />
         ) : (
-          <LlmRegistryManager resource={activeSubTab} registryApi={IMAGE_GENERATION_LLM_REGISTRY_API} />
+          <ImageGenerationLlmRegistryPanel resource={activeSubTab} />
         )}
       </div>
     </div>
