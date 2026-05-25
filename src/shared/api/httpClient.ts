@@ -1,3 +1,10 @@
+import {
+  createNetworkTraceId,
+  networkOperationFromPath,
+  recordRendererNetworkEvent,
+  safeNetworkPath,
+} from "@/shared/network/networkTrace"
+
 export class HttpError extends Error {
   readonly status: number
   readonly body: unknown
@@ -34,11 +41,26 @@ export async function requestJson<TResponse>(
   } = {},
 ): Promise<TResponse> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
-  const { signal, dispose } = composeRequestSignal(options.signal, timeoutMs)
+  const traceId = createNetworkTraceId("rest")
+  const operation = networkOperationFromPath(path)
+  const safePath = safeNetworkPath(path)
+  const startedAt = performance.now()
+  const { signal, dispose, didTimeout } = composeRequestSignal(options.signal, timeoutMs)
+  recordRendererNetworkEvent({
+    trace_id: traceId,
+    type: "rest.start",
+    request_type: "rest",
+    operation,
+    method: options.method ?? "GET",
+    path: safePath,
+    timeout_ms: timeoutMs,
+  })
   try {
+    const headers: Record<string, string> = { "x-network-trace-id": traceId }
+    if (options.body !== undefined) headers["Content-Type"] = "application/json"
     const response = await fetch(path, {
       method: options.method ?? "GET",
-      headers: options.body === undefined ? undefined : { "Content-Type": "application/json" },
+      headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       signal,
     })
@@ -47,10 +69,52 @@ export async function requestJson<TResponse>(
     const body = parseResponseBody(text)
 
     if (!response.ok) {
-      throw new HttpError(errorMessageFromBody(body) ?? (response.statusText || "HTTP request failed"), response.status, body)
+      const message = errorMessageFromBody(body) ?? (response.statusText || "HTTP request failed")
+      recordRendererNetworkEvent({
+        trace_id: traceId,
+        type: "rest.http_error",
+        request_type: "rest",
+        operation,
+        method: options.method ?? "GET",
+        path: safePath,
+        status: response.status,
+        duration_ms: Math.round(performance.now() - startedAt),
+        timeout_ms: timeoutMs,
+        error_type: "http_error",
+        error_message: message,
+      })
+      throw new HttpError(message, response.status, body)
     }
 
+    recordRendererNetworkEvent({
+      trace_id: traceId,
+      type: "rest.success",
+      request_type: "rest",
+      operation,
+      method: options.method ?? "GET",
+      path: safePath,
+      status: response.status,
+      duration_ms: Math.round(performance.now() - startedAt),
+      timeout_ms: timeoutMs,
+    })
     return body as TResponse
+  } catch (error) {
+    if (!(error instanceof HttpError)) {
+      const timeout = didTimeout()
+      recordRendererNetworkEvent({
+        trace_id: traceId,
+        type: timeout ? "rest.timeout" : "rest.error",
+        request_type: "rest",
+        operation,
+        method: options.method ?? "GET",
+        path: safePath,
+        duration_ms: Math.round(performance.now() - startedAt),
+        timeout_ms: timeoutMs,
+        error_type: timeout ? "timeout" : errorName(error),
+        error_message: errorMessage(error),
+      })
+    }
+    throw error
   } finally {
     dispose()
   }
@@ -66,14 +130,16 @@ export async function requestJson<TResponse>(
 function composeRequestSignal(
   callerSignal: AbortSignal | undefined,
   timeoutMs: number,
-): { signal: AbortSignal | undefined; dispose: () => void } {
+): { signal: AbortSignal | undefined; dispose: () => void; didTimeout: () => boolean } {
   if (timeoutMs <= 0 && !callerSignal) {
-    return { signal: undefined, dispose: () => undefined }
+    return { signal: undefined, dispose: () => undefined, didTimeout: () => false }
   }
   const controller = new AbortController()
   let timeoutHandle: ReturnType<typeof setTimeout> | null = null
+  let timeoutAborted = false
   if (timeoutMs > 0) {
     timeoutHandle = setTimeout(() => {
+      timeoutAborted = true
       const reason = new DOMException(`Request timed out after ${timeoutMs}ms`, "TimeoutError")
       controller.abort(reason)
     }, timeoutMs)
@@ -95,7 +161,17 @@ function composeRequestSignal(
         callerSignal.removeEventListener("abort", abortListener)
       }
     },
+    didTimeout: () => timeoutAborted,
   }
+}
+
+function errorName(error: unknown): string {
+  return error instanceof Error && error.name ? error.name : "network_error"
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message
+  return String(error || "network error")
 }
 
 function parseResponseBody(text: string): unknown {

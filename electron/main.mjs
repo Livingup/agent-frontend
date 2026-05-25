@@ -73,6 +73,24 @@ const PACKAGED_BACKEND_START_TIMEOUT_MS = 60_000
 const PACKAGED_BACKEND_LOCK_STALE_MS = 90_000
 const PACKAGED_BACKEND_CLIENT_STALE_MS = 30_000
 const PACKAGED_BACKEND_CLIENT_HEARTBEAT_MS = 10_000
+const NETWORK_LOG_MAX_BYTES = 10 * 1024 * 1024
+const NETWORK_LOG_MAX_FILES = 5
+const NETWORK_LOG_BATCH_SIZE = 100
+const NETWORK_LOG_QUEUE_MAX_RECORDS = 2000
+const NETWORK_LOG_FLUSH_INTERVAL_MS = 1000
+const NETWORK_SNAPSHOT_INTERVAL_MS = 10_000
+const NETWORK_REST_WARN_MS = 1000
+const NETWORK_REST_ERROR_MS = 3000
+const NETWORK_SSE_OPEN_WARN_MS = 3000
+const NETWORK_MAX_STRING_LENGTH = 500
+
+let activeProxyRestRequests = 0
+let activeProxySseStreams = 0
+let networkLogQueue = []
+let networkLogFlushTimer = null
+let networkLogFlushInFlight = false
+let networkSnapshotTimer = null
+let droppedNetworkLogRecords = 0
 
 if (app.isPackaged && !devServerUrl) {
   const gotSingleInstanceLock = app.requestSingleInstanceLock()
@@ -101,6 +119,16 @@ function electronMainLogFilePath() {
   return path.join(userDataPath, "logs", "electron-main.log")
 }
 
+function networkLogFilePath() {
+  let userDataPath
+  try {
+    userDataPath = app.getPath("userData")
+  } catch {
+    userDataPath = path.join(process.env.APPDATA || process.cwd(), "spread-ai-web")
+  }
+  return path.join(userDataPath, "logs", "network-electron.jsonl")
+}
+
 function appendElectronMainLog(message, error = null) {
   try {
     const line = [
@@ -114,6 +142,127 @@ function appendElectronMainLog(message, error = null) {
     fsSync.appendFileSync(filePath, `${line}\n`, "utf8")
   } catch {
   }
+}
+
+function recordNetworkEvent(event) {
+  const record = sanitizeNetworkRecord({
+    ...event,
+    timestamp: new Date().toISOString(),
+    pid: process.pid,
+  })
+  if (networkLogQueue.length >= NETWORK_LOG_QUEUE_MAX_RECORDS) {
+    networkLogQueue.shift()
+    droppedNetworkLogRecords += 1
+  }
+  networkLogQueue.push(record)
+  if (networkLogQueue.length >= NETWORK_LOG_BATCH_SIZE) {
+    void flushNetworkLogQueue()
+    return
+  }
+  scheduleNetworkLogFlush()
+}
+
+function recordRendererNetworkEvents(records) {
+  if (!Array.isArray(records)) return { ok: false, error: "records must be array" }
+  for (const item of records.slice(0, NETWORK_LOG_BATCH_SIZE)) {
+    if (!item || typeof item !== "object") continue
+    recordNetworkEvent({ ...item, source: "renderer" })
+  }
+  return { ok: true }
+}
+
+function scheduleNetworkLogFlush() {
+  if (networkLogFlushTimer !== null) return
+  networkLogFlushTimer = setTimeout(() => {
+    networkLogFlushTimer = null
+    void flushNetworkLogQueue()
+  }, NETWORK_LOG_FLUSH_INTERVAL_MS)
+  networkLogFlushTimer.unref?.()
+}
+
+async function flushNetworkLogQueue() {
+  if (networkLogFlushInFlight || networkLogQueue.length === 0) return
+  networkLogFlushInFlight = true
+  const records = networkLogQueue.splice(0, NETWORK_LOG_BATCH_SIZE)
+  try {
+    const filePath = networkLogFilePath()
+    await fs.mkdir(path.dirname(filePath), { recursive: true })
+    await rotateNetworkLogIfNeeded(filePath)
+    await fs.appendFile(filePath, records.map((record) => JSON.stringify(record)).join("\n") + "\n", "utf8")
+  } catch (error) {
+    appendElectronMainLog("network log flush failed", error)
+  } finally {
+    networkLogFlushInFlight = false
+    if (networkLogQueue.length > 0) scheduleNetworkLogFlush()
+  }
+}
+
+async function rotateNetworkLogIfNeeded(filePath) {
+  let stat = null
+  try {
+    stat = await fs.stat(filePath)
+  } catch {
+    return
+  }
+  if (stat.size < NETWORK_LOG_MAX_BYTES) return
+  for (let index = NETWORK_LOG_MAX_FILES - 1; index >= 1; index -= 1) {
+    const from = `${filePath}.${index}`
+    const to = `${filePath}.${index + 1}`
+    if (index === NETWORK_LOG_MAX_FILES - 1) {
+      await removeFileIfExists(to)
+    }
+    if (fsSync.existsSync(from)) {
+      await fs.rename(from, to).catch(() => undefined)
+    }
+  }
+  await fs.rename(filePath, `${filePath}.1`).catch(() => undefined)
+}
+
+function sanitizeNetworkRecord(value) {
+  if (value === null || value === undefined) return value
+  if (Array.isArray(value)) return value.slice(0, 20).map(sanitizeNetworkRecord)
+  if (typeof value === "string") return sanitizeNetworkString(value)
+  if (typeof value !== "object") return value
+  const result = {}
+  for (const [key, rawValue] of Object.entries(value)) {
+    const lowerKey = key.toLowerCase()
+    if (lowerKey.includes("body") || lowerKey.includes("payload")) continue
+    if (lowerKey.includes("authorization") || lowerKey.includes("cookie")) continue
+    result[key] = sanitizeNetworkRecord(rawValue)
+  }
+  return result
+}
+
+function sanitizeNetworkString(value) {
+  const trimmed = value.length > NETWORK_MAX_STRING_LENGTH
+    ? `${value.slice(0, NETWORK_MAX_STRING_LENGTH)}…`
+    : value
+  return trimmed
+    .replace(/([?&](?:api[_-]?key|token|access_token|refresh_token|key)=)[^&]+/gi, "$1<redacted>")
+    .replace(/(authorization\s*[:=]\s*)[^,\s]+/gi, "$1<redacted>")
+}
+
+function startNetworkSnapshotTimer() {
+  if (networkSnapshotTimer !== null) return
+  networkSnapshotTimer = setInterval(() => {
+    recordNetworkEvent({
+      layer: "electron",
+      type: "network.snapshot",
+      active_rest: activeProxyRestRequests,
+      active_sse: activeProxySseStreams,
+      queued_records: networkLogQueue.length,
+      dropped_records: droppedNetworkLogRecords,
+      backend_base_url: packagedBackendBaseUrl,
+      backend_pid: packagedBackendProcess?.pid ?? null,
+    })
+  }, NETWORK_SNAPSHOT_INTERVAL_MS)
+  networkSnapshotTimer.unref?.()
+}
+
+function stopNetworkSnapshotTimer() {
+  if (networkSnapshotTimer === null) return
+  clearInterval(networkSnapshotTimer)
+  networkSnapshotTimer = null
 }
 
 protocol.registerSchemesAsPrivileged([
@@ -197,15 +346,46 @@ function desktopApiBaseUrl() {
 }
 
 async function proxyApiRequest(request, pathname, search) {
+  const startedAt = Date.now()
+  const traceId = networkTraceIdFromRequest(request, search)
+  const requestType = pathname.includes("/events") ? "sse" : "rest"
+  const method = request.method.toUpperCase()
   try {
     await ensurePackagedBackendStarted()
   } catch (error) {
+    recordNetworkEvent({
+      layer: "electron",
+      type: "proxy.backend_start_failed",
+      trace_id: traceId,
+      request_type: requestType,
+      method,
+      path: safeProxyPath(pathname, search),
+      duration_ms: Date.now() - startedAt,
+      error_type: error?.name || "backend_start_failed",
+      error_message: error?.message ?? String(error),
+    })
     return new Response(`Spread AI backend failed to start: ${error?.message ?? String(error)}`, {
       status: 503,
       headers: { "content-type": "text/plain; charset=utf-8" },
     })
   }
   const targetUrl = `${desktopApiBaseUrl()}${pathname}${search}`
+  if (requestType === "sse") activeProxySseStreams += 1
+  else activeProxyRestRequests += 1
+  const activeSnapshot = {
+    active_rest: activeProxyRestRequests,
+    active_sse: activeProxySseStreams,
+  }
+  recordNetworkEvent({
+    layer: "electron",
+    type: "proxy.request.start",
+    trace_id: traceId,
+    request_type: requestType,
+    method,
+    path: safeProxyPath(pathname, search),
+    target_url: safeProxyTargetUrl(targetUrl),
+    ...activeSnapshot,
+  })
   // 关键：把 renderer 端 fetch / EventSource 的 abort 信号转发给上游 net.fetch。
   // 不转发会导致 SSE 等长连接在 renderer 关闭后仍维持上游 TCP 连接，僵尸连接占满
   // Chromium per-origin 连接池 (HTTP/1.1 上限 6)，进而阻塞所有后续 API 请求 (attach /
@@ -219,7 +399,168 @@ async function proxyApiRequest(request, pathname, search) {
     init.body = request.body
     init.duplex = "half"
   }
-  return net.fetch(targetUrl, init)
+  let response
+  try {
+    response = await net.fetch(targetUrl, init)
+    const firstByteMs = Date.now() - startedAt
+    const recordType = requestType === "sse" ? "proxy.sse.open" : "proxy.response.headers"
+    recordNetworkEvent({
+      layer: "electron",
+      type: recordType,
+      trace_id: traceId,
+      request_type: requestType,
+      method,
+      path: safeProxyPath(pathname, search),
+      status: response.status,
+      first_byte_ms: firstByteMs,
+      duration_ms: firstByteMs,
+      active_rest: activeProxyRestRequests,
+      active_sse: activeProxySseStreams,
+    })
+    if (requestType === "sse" && firstByteMs >= NETWORK_SSE_OPEN_WARN_MS) {
+      recordNetworkEvent({
+        layer: "electron",
+        type: "proxy.sse.open_slow",
+        trace_id: traceId,
+        request_type: requestType,
+        method,
+        path: safeProxyPath(pathname, search),
+        status: response.status,
+        first_byte_ms: firstByteMs,
+        active_rest: activeProxyRestRequests,
+        active_sse: activeProxySseStreams,
+      })
+    }
+  } catch (error) {
+    if (requestType === "sse") activeProxySseStreams = Math.max(activeProxySseStreams - 1, 0)
+    else activeProxyRestRequests = Math.max(activeProxyRestRequests - 1, 0)
+    recordNetworkEvent({
+      layer: "electron",
+      type: request.signal.aborted ? "proxy.request.aborted" : "proxy.request.error",
+      trace_id: traceId,
+      request_type: requestType,
+      method,
+      path: safeProxyPath(pathname, search),
+      duration_ms: Date.now() - startedAt,
+      active_rest: activeProxyRestRequests,
+      active_sse: activeProxySseStreams,
+      error_type: error?.name || "proxy_error",
+      error_message: error?.message ?? String(error),
+    })
+    throw error
+  }
+  if (requestType === "rest") {
+    activeProxyRestRequests = Math.max(activeProxyRestRequests - 1, 0)
+    const durationMs = Date.now() - startedAt
+    recordNetworkEvent({
+      layer: "electron",
+      type: durationMs >= NETWORK_REST_ERROR_MS
+        ? "proxy.rest.error_slow"
+        : durationMs >= NETWORK_REST_WARN_MS
+          ? "proxy.rest.slow"
+          : "proxy.rest.complete",
+      trace_id: traceId,
+      request_type: requestType,
+      method,
+      path: safeProxyPath(pathname, search),
+      status: response.status,
+      duration_ms: durationMs,
+      active_rest: activeProxyRestRequests,
+      active_sse: activeProxySseStreams,
+    })
+    return response
+  }
+  const originalBody = response.body
+  if (!originalBody) {
+    activeProxySseStreams = Math.max(activeProxySseStreams - 1, 0)
+    return response
+  }
+  const reader = originalBody.getReader()
+  let bytes = 0
+  let sseFinished = false
+  const finish = (reason, error = null) => {
+    if (sseFinished) return
+    sseFinished = true
+    finishProxySse(traceId, method, pathname, search, response.status, startedAt, bytes, reason, error)
+  }
+  const monitoredBody = new ReadableStream({
+    async pull(controller) {
+      try {
+        const result = await reader.read()
+        if (result.done) {
+          controller.close()
+          finish("backend_end")
+          return
+        }
+        bytes += result.value?.byteLength ?? 0
+        controller.enqueue(result.value)
+      } catch (error) {
+        controller.error(error)
+        finish("read_error", error)
+      }
+    },
+    cancel(reason) {
+      reader.cancel(reason).catch(() => undefined)
+      finish("renderer_cancel")
+    },
+  })
+  return new Response(monitoredBody, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  })
+}
+
+function finishProxySse(traceId, method, pathname, search, status, startedAt, bytes, reason, error = null) {
+  activeProxySseStreams = Math.max(activeProxySseStreams - 1, 0)
+  recordNetworkEvent({
+    layer: "electron",
+    type: "proxy.sse.close",
+    trace_id: traceId,
+    request_type: "sse",
+    method,
+    path: safeProxyPath(pathname, search),
+    status,
+    duration_ms: Date.now() - startedAt,
+    bytes,
+    close_reason: reason,
+    active_rest: activeProxyRestRequests,
+    active_sse: activeProxySseStreams,
+    error_type: error?.name,
+    error_message: error?.message,
+  })
+}
+
+function networkTraceIdFromRequest(request, search) {
+  const headerValue = request.headers.get("x-network-trace-id")
+  if (headerValue) return headerValue
+  try {
+    const params = new URLSearchParams(search || "")
+    const queryValue = params.get("network_trace_id")
+    if (queryValue) return queryValue
+  } catch {
+  }
+  return `electron-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function safeProxyPath(pathname, search) {
+  const params = new URLSearchParams(search || "")
+  const allowed = new URLSearchParams()
+  for (const key of ["after_seq", "limit", "latest", "network_trace_id"]) {
+    const value = params.get(key)
+    if (value !== null) allowed.set(key, value)
+  }
+  const query = allowed.toString()
+  return query ? `${pathname}?${query}` : pathname
+}
+
+function safeProxyTargetUrl(targetUrl) {
+  try {
+    const parsed = new URL(targetUrl)
+    return `${parsed.origin}${safeProxyPath(parsed.pathname, parsed.search)}`
+  } catch {
+    return targetUrl.split("?")[0] || targetUrl
+  }
 }
 
 function findAvailablePort(host = "127.0.0.1") {
@@ -781,6 +1122,8 @@ app.whenReady().then(async () => {
     await fs.appendFile(filePath, `${line}\n`, "utf8")
     return { ok: true, filePath }
   })
+  ipcMain.handle("spread:append-network-log", (_event, records) => recordRendererNetworkEvents(records))
+  startNetworkSnapshotTimer()
   createRuntimeTray()
   createMainWindow("/", { primary: true })
   ensurePackagedBackendStarted().catch((error) => {
@@ -804,6 +1147,8 @@ app.whenReady().then(async () => {
 
 app.on("before-quit", (event) => {
   explicitQuitRequested = true
+  stopNetworkSnapshotTimer()
+  void flushNetworkLogQueue()
   if (packagedBackendCleanupStarted) return
   packagedBackendCleanupStarted = true
   event.preventDefault()

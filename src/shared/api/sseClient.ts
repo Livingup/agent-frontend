@@ -1,3 +1,12 @@
+import {
+  afterSeqFromUrl,
+  appendNetworkTraceQuery,
+  createNetworkTraceId,
+  networkOperationFromPath,
+  recordRendererNetworkEvent,
+  safeNetworkPath,
+} from "@/shared/network/networkTrace"
+
 export type SseEventHandler<TEvent> = (event: TEvent) => void
 
 export type SseClientOptions<TEvent> = {
@@ -31,6 +40,11 @@ export class SseClient<TEvent> {
   private readonly maxReconnectDelayMs: number
   private readonly autoReconnect: boolean
   private closedByUser = false
+  private connectAttempt = 0
+  private currentTraceId: string | null = null
+  private currentStartedAt = 0
+  private currentMessageCount = 0
+  private currentFirstEventRecorded = false
 
   constructor(options: SseClientOptions<TEvent>) {
     if (!options.url && !options.buildUrl) {
@@ -46,15 +60,64 @@ export class SseClient<TEvent> {
     this.cancelReconnect()
     this.closeSource()
     this.closedByUser = false
-    const url = this.options.buildUrl ? this.options.buildUrl() : this.options.url!
+    this.connectAttempt += 1
+    this.currentTraceId = createNetworkTraceId("sse")
+    this.currentStartedAt = performance.now()
+    this.currentMessageCount = 0
+    this.currentFirstEventRecorded = false
+    const rawUrl = this.options.buildUrl ? this.options.buildUrl() : this.options.url!
+    const url = appendNetworkTraceQuery(rawUrl, this.currentTraceId)
+    const safePath = safeNetworkPath(rawUrl)
+    const operation = networkOperationFromPath(rawUrl)
+    const afterSeq = afterSeqFromUrl(rawUrl)
+    recordRendererNetworkEvent({
+      trace_id: this.currentTraceId,
+      type: "sse.connect",
+      request_type: "sse",
+      operation,
+      method: "GET",
+      path: safePath,
+      attempt: this.connectAttempt,
+      after_seq: afterSeq,
+    })
     const source = new EventSource(url)
     this.source = source
 
     source.onopen = () => {
       this.currentReconnectDelayMs = this.options.initialReconnectDelayMs ?? 1000
+      if (this.currentTraceId) {
+        recordRendererNetworkEvent({
+          trace_id: this.currentTraceId,
+          type: "sse.open",
+          request_type: "sse",
+          operation,
+          method: "GET",
+          path: safePath,
+          duration_ms: Math.round(performance.now() - this.currentStartedAt),
+          attempt: this.connectAttempt,
+          ready_state: source.readyState,
+          after_seq: afterSeq,
+        })
+      }
       this.options.onOpen?.()
     }
     source.onerror = (error) => {
+      if (this.currentTraceId) {
+        recordRendererNetworkEvent({
+          trace_id: this.currentTraceId,
+          type: "sse.error",
+          request_type: "sse",
+          operation,
+          method: "GET",
+          path: safePath,
+          duration_ms: Math.round(performance.now() - this.currentStartedAt),
+          attempt: this.connectAttempt,
+          ready_state: source.readyState,
+          message_count: this.currentMessageCount,
+          after_seq: afterSeq,
+          error_type: eventErrorType(error),
+        })
+      }
       this.options.onError?.(error)
       if (this.closedByUser) return
       // EventSource 自带重连无法携带最新 after_seq；需手动重建。
@@ -70,18 +133,19 @@ export class SseClient<TEvent> {
     if (this.options.eventTypes?.length) {
       for (const eventType of this.options.eventTypes) {
         source.addEventListener(eventType, (message) => {
-          this.options.onEvent(JSON.parse((message as MessageEvent<string>).data) as TEvent)
+          this.handleMessage(message as MessageEvent<string>, operation, safePath, afterSeq)
         })
       }
     } else {
       source.onmessage = (message) => {
-        this.options.onEvent(JSON.parse(message.data) as TEvent)
+        this.handleMessage(message, operation, safePath, afterSeq)
       }
     }
   }
 
   close() {
     this.closedByUser = true
+    this.recordClose("user")
     this.cancelReconnect()
     this.closeSource()
   }
@@ -102,9 +166,59 @@ export class SseClient<TEvent> {
     if (!this.autoReconnect || this.closedByUser || this.reconnectTimer) return
     const delay = this.currentReconnectDelayMs
     this.currentReconnectDelayMs = Math.min(delay * 2, this.maxReconnectDelayMs)
+    if (this.currentTraceId) {
+      recordRendererNetworkEvent({
+        trace_id: this.currentTraceId,
+        type: "sse.reconnect_scheduled",
+        request_type: "sse",
+        duration_ms: Math.round(performance.now() - this.currentStartedAt),
+        attempt: this.connectAttempt,
+        reconnect_delay_ms: delay,
+        message_count: this.currentMessageCount,
+      })
+    }
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
+      this.recordClose("reconnect")
       this.connect()
     }, delay)
   }
+
+  private handleMessage(message: MessageEvent<string>, operation: string, path: string, afterSeq: number | undefined) {
+    this.currentMessageCount += 1
+    if (this.currentTraceId && !this.currentFirstEventRecorded) {
+      this.currentFirstEventRecorded = true
+      recordRendererNetworkEvent({
+        trace_id: this.currentTraceId,
+        type: "sse.first_event",
+        request_type: "sse",
+        operation,
+        method: "GET",
+        path,
+        duration_ms: Math.round(performance.now() - this.currentStartedAt),
+        attempt: this.connectAttempt,
+        message_count: this.currentMessageCount,
+        after_seq: afterSeq,
+      })
+    }
+    this.options.onEvent(JSON.parse(message.data) as TEvent)
+  }
+
+  private recordClose(reason: string) {
+    if (!this.currentTraceId) return
+    recordRendererNetworkEvent({
+      trace_id: this.currentTraceId,
+      type: "sse.close",
+      request_type: "sse",
+      duration_ms: Math.round(performance.now() - this.currentStartedAt),
+      attempt: this.connectAttempt,
+      message_count: this.currentMessageCount,
+      error_type: reason,
+    })
+    this.currentTraceId = null
+  }
+}
+
+function eventErrorType(error: Event): string {
+  return error.type || "sse_error"
 }

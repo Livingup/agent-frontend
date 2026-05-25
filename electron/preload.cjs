@@ -8,4 +8,5 @@ contextBridge.exposeInMainWorld("spreadDesktop", {
   openNewWindow: () => ipcRenderer.invoke("spread:open-new-window"),
   openPdfWindow: (targetUrl) => ipcRenderer.invoke("spread:open-pdf-window", targetUrl),
   appendLlmStreamLog: (line) => ipcRenderer.invoke("spread:append-llm-stream-log", line),
+  appendNetworkLog: (records) => ipcRenderer.invoke("spread:append-network-log", records),
 })
