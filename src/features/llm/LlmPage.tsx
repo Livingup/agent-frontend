@@ -335,6 +335,7 @@ function ModelTable({ models, onEdit, onDelete }: { models: LlmModelMetadata[]; 
           <tbody className="divide-y divide-white/10">
             {models.map((model) => {
               const builtin = isBuiltinModel(model)
+              const imageGenerationModel = isImageGenerationModel(model)
               return (
                 <tr key={model.model_id} onClick={() => { if (!builtin) onEdit(model) }} className={["text-slate-300 transition", builtin ? "" : "cursor-pointer hover:bg-white/[0.04]"].join(" ")}>
                   <td className="max-w-[260px] truncate px-4 py-3 font-mono text-sm text-slate-100">{model.model_id}</td>
@@ -345,8 +346,8 @@ function ModelTable({ models, onEdit, onDelete }: { models: LlmModelMetadata[]; 
                     <span className={["rounded border px-1.5 py-0.5 font-mono text-[11px]", builtin ? "border-cyan-500/30 bg-cyan-500/10 text-cyan-200" : "border-white/10 bg-white/[0.04] text-slate-300"].join(" ")}>{builtin ? "builtin" : "custom"}</span>
                   </td>
                   <td className="border-l border-white/10 px-4 py-3 font-mono text-[11px]">{fmt(model.context_window)}</td>
-                  <td className="px-4 py-3 font-mono text-[11px]">{fmt(model.max_output_tokens)}</td>
-                  <td className="px-4 py-3 font-mono text-[11px]">{fmtOptional(model.compression_threshold)}</td>
+                  <td className="px-4 py-3 font-mono text-[11px]">{imageGenerationModel ? "生图不适用" : fmt(model.max_output_tokens)}</td>
+                  <td className="px-4 py-3 font-mono text-[11px]">{imageGenerationModel ? "生图不适用" : fmtOptional(model.compression_threshold)}</td>
                   <td className="border-l border-white/10 px-4 py-3">
                     <BooleanStatus active={model.supported_input_modalities.includes("text")} />
                   </td>
@@ -1567,6 +1568,10 @@ function getUnsupportedInputModalityStrategyOptions(values: string[]) {
 
 function isBuiltinModel(model: LlmModelMetadata) {
   return model.source === "builtin"
+}
+
+function isImageGenerationModel(model: LlmModelMetadata) {
+  return model.group === "image_generation"
 }
 
 function isManagedOAuthProvider(provider: LlmProviderDefinition) {
