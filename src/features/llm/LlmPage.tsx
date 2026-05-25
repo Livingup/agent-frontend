@@ -65,6 +65,9 @@ export type LlmRegistryApi = {
   saveExecutionPolicy: (policyGroupId: string, body: LlmExecutionPolicyBody) => Promise<LlmExecutionPolicy>
   deleteExecutionPolicy: (policyGroupId: string) => Promise<null>
   allowCodexOAuth?: boolean
+  unsupportedInputModalityStrategies?: string[]
+  defaultUnsupportedInputModalityStrategy?: string
+  unsupportedInputModalityStrategyLabels?: Record<string, string>
 }
 
 type LlmRegistryQueryKeys = {
@@ -84,11 +87,12 @@ const DEFAULT_RETRY: LlmRetryPolicy = {
 const INPUT_MODALITY_LABELS: Record<string, string> = { text: "文本", image: "图片", pdf: "pdf" }
 const INPUT_MODALITY_ORDER = ["text", "image", "pdf"]
 const DEFAULT_UNSUPPORTED_INPUT_MODALITY_STRATEGY = "degrade"
+const UNSUPPORTED_INPUT_MODALITY_STRATEGY_SKIP_CANDIDATE = "skip_candidate"
 const CODEX_PROVIDER_ID = "openai_codex"
 const CODEX_API_KEY_REF_PREFIX = "codex-oauth-ref:"
 const UNSUPPORTED_INPUT_MODALITY_STRATEGY_LABELS: Record<string, string> = {
   degrade: "降级调用（继续调用当前候选）",
-  skip_candidate: "跳过候选（切换到下一个支持模态的候选）",
+  [UNSUPPORTED_INPUT_MODALITY_STRATEGY_SKIP_CANDIDATE]: "跳过候选（切换到下一个支持模态的候选）",
 }
 type BindingJsonTemplateField = "tool_choice" | "thinking"
 type BindingJsonTemplate = { id: string; field: BindingJsonTemplateField; apiFormats: string[]; label: string; value: string; note?: string }
@@ -146,7 +150,7 @@ export function LlmRegistryManager({ resource, registryApi }: { resource: Active
   const policies = policiesQuery.data ?? []
   const apiFormats = metadataQuery.data?.api_formats ?? []
   const inputModalities = metadataQuery.data?.input_modalities ?? []
-  const unsupportedInputModalityStrategies = metadataQuery.data?.unsupported_input_modality_strategies ?? []
+  const unsupportedInputModalityStrategies = registryApi.unsupportedInputModalityStrategies ?? metadataQuery.data?.unsupported_input_modality_strategies ?? []
   const modelById = useMemo(() => new Map(models.map((model) => [model.model_id, model])), [models])
 
   const providerFilters = useMemo(() => filterOptionsFromCounts(countBy(providers, (provider) => provider.group || "default"), providers.length), [providers])
@@ -330,7 +334,7 @@ export function LlmRegistryManager({ resource, registryApi }: { resource: Active
               <ResourceCard
                 key={policy.policy_group_id}
                 title={policy.name ?? policy.policy_group_id}
-                description={<PolicyCardSummary policy={policy} />}
+                description={<PolicyCardSummary policy={policy} registryApi={registryApi} unsupportedInputModalityStrategies={unsupportedInputModalityStrategies} />}
                 onClick={() => setEditing({ resource: "policy", mode: "edit", original: policy })}
                 actions={
                   <button
@@ -549,12 +553,24 @@ function PolicyEditor({
   const [description, setDescription] = useState(original?.description ?? "")
   const [group, setGroup] = useState(original?.group ?? "default")
   const [enabled, setEnabled] = useState(original?.enabled ?? true)
-  const [unsupportedInputModalityStrategy, setUnsupportedInputModalityStrategy] = useState(original?.unsupported_input_modality_strategy ?? DEFAULT_UNSUPPORTED_INPUT_MODALITY_STRATEGY)
+  const defaultUnsupportedInputModalityStrategy = registryApi.defaultUnsupportedInputModalityStrategy ?? DEFAULT_UNSUPPORTED_INPUT_MODALITY_STRATEGY
+  const [unsupportedInputModalityStrategy, setUnsupportedInputModalityStrategy] = useState(() =>
+    normalizeUnsupportedInputModalityStrategy(original?.unsupported_input_modality_strategy, unsupportedInputModalityStrategies, defaultUnsupportedInputModalityStrategy),
+  )
   const [candidates, setCandidates] = useState<PolicyCandidateRow[]>(() => policyCandidatesToRows(original?.candidates ?? []))
   const [draggingCandidateUiId, setDraggingCandidateUiId] = useState<string | null>(null)
   const [localError, setLocalError] = useState("")
   const providerOptions = providers.map((provider) => ({ value: provider.provider_id, label: provider.provider_id }))
-  const unsupportedInputModalityStrategyOptions = getUnsupportedInputModalityStrategyOptions(unsupportedInputModalityStrategies)
+  const unsupportedInputModalityStrategyOptions = getUnsupportedInputModalityStrategyOptions(
+    unsupportedInputModalityStrategies,
+    defaultUnsupportedInputModalityStrategy,
+    registryApi.unsupportedInputModalityStrategyLabels,
+  )
+  useEffect(() => {
+    setUnsupportedInputModalityStrategy((current) =>
+      normalizeUnsupportedInputModalityStrategy(current, unsupportedInputModalityStrategies, defaultUnsupportedInputModalityStrategy),
+    )
+  }, [defaultUnsupportedInputModalityStrategy, unsupportedInputModalityStrategies])
   const saveMut = useMutation({
     mutationFn: ({ id, body }: { id: string; body: LlmExecutionPolicyBody }) => registryApi.saveExecutionPolicy(id, body),
     onSuccess: () => {
@@ -601,7 +617,11 @@ function PolicyEditor({
         description: description.trim() || null,
         group: group.trim(),
         enabled,
-        unsupported_input_modality_strategy: unsupportedInputModalityStrategy || DEFAULT_UNSUPPORTED_INPUT_MODALITY_STRATEGY,
+        unsupported_input_modality_strategy: normalizeUnsupportedInputModalityStrategy(
+          unsupportedInputModalityStrategy,
+          unsupportedInputModalityStrategies,
+          defaultUnsupportedInputModalityStrategy,
+        ),
         candidates: normalizePolicyCandidates(candidates, providers),
       }
       saveMut.mutate({ id: policyGroupId.trim(), body })
@@ -1623,15 +1643,30 @@ function formatInputModality(value: string) {
   return INPUT_MODALITY_LABELS[value] ?? value
 }
 
-function formatUnsupportedInputModalityStrategy(value: string) {
-  return UNSUPPORTED_INPUT_MODALITY_STRATEGY_LABELS[value] ?? value
+function formatUnsupportedInputModalityStrategy(value: string, labels?: Record<string, string>) {
+  return labels?.[value] ?? UNSUPPORTED_INPUT_MODALITY_STRATEGY_LABELS[value] ?? value
 }
 
-function getUnsupportedInputModalityStrategyOptions(values: string[]) {
-  const options = values.length ? values : [DEFAULT_UNSUPPORTED_INPUT_MODALITY_STRATEGY, "skip_candidate"]
+function supportedUnsupportedInputModalityStrategies(values: string[], defaultValue: string) {
+  if (values.length) return values
+  return defaultValue === UNSUPPORTED_INPUT_MODALITY_STRATEGY_SKIP_CANDIDATE
+    ? [UNSUPPORTED_INPUT_MODALITY_STRATEGY_SKIP_CANDIDATE]
+    : [defaultValue, UNSUPPORTED_INPUT_MODALITY_STRATEGY_SKIP_CANDIDATE]
+}
+
+function normalizeUnsupportedInputModalityStrategy(value: string | null | undefined, values: string[], defaultValue: string) {
+  const options = supportedUnsupportedInputModalityStrategies(values, defaultValue)
+  const nextValue = value?.trim() || defaultValue
+  if (options.includes(nextValue)) return nextValue
+  if (options.includes(defaultValue)) return defaultValue
+  return options[0] ?? defaultValue
+}
+
+function getUnsupportedInputModalityStrategyOptions(values: string[], defaultValue: string, labels?: Record<string, string>) {
+  const options = supportedUnsupportedInputModalityStrategies(values, defaultValue)
   return Array.from(new Set(options)).map((value) => ({
     value,
-    label: formatUnsupportedInputModalityStrategy(value),
+    label: formatUnsupportedInputModalityStrategy(value, labels),
   }))
 }
 
@@ -1700,7 +1735,21 @@ function ProviderCardMeta({ provider }: { provider: LlmProviderDefinition }) {
   )
 }
 
-function PolicyCardSummary({ policy }: { policy: LlmExecutionPolicy }) {
+function PolicyCardSummary({
+  policy,
+  registryApi,
+  unsupportedInputModalityStrategies,
+}: {
+  policy: LlmExecutionPolicy
+  registryApi: LlmRegistryApi
+  unsupportedInputModalityStrategies: string[]
+}) {
+  const defaultStrategy = registryApi.defaultUnsupportedInputModalityStrategy ?? DEFAULT_UNSUPPORTED_INPUT_MODALITY_STRATEGY
+  const strategy = normalizeUnsupportedInputModalityStrategy(
+    policy.unsupported_input_modality_strategy,
+    unsupportedInputModalityStrategies,
+    defaultStrategy,
+  )
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
       <span className="font-mono">
@@ -1710,7 +1759,7 @@ function PolicyCardSummary({ policy }: { policy: LlmExecutionPolicy }) {
         <ModelInlineMetric label="分组" value={policy.group || "default"} />
       </span>
       <span>
-        <ModelInlineMetric label="模态不兼容" value={formatUnsupportedInputModalityStrategy(policy.unsupported_input_modality_strategy || DEFAULT_UNSUPPORTED_INPUT_MODALITY_STRATEGY)} />
+        <ModelInlineMetric label="模态不兼容" value={formatUnsupportedInputModalityStrategy(strategy, registryApi.unsupportedInputModalityStrategyLabels)} />
       </span>
       <span className={policy.enabled ? "text-emerald-300" : "text-slate-500"}>{policy.enabled ? "enabled" : "disabled"}</span>
     </div>

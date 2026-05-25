@@ -64,6 +64,11 @@ const IMAGE_GENERATION_LLM_REGISTRY_API: LlmRegistryApi = {
   saveExecutionPolicy: saveImageGenerationLlmExecutionPolicy,
   deleteExecutionPolicy: deleteImageGenerationLlmExecutionPolicy,
   allowCodexOAuth: false,
+  unsupportedInputModalityStrategies: ["skip_candidate"],
+  defaultUnsupportedInputModalityStrategy: "skip_candidate",
+  unsupportedInputModalityStrategyLabels: {
+    skip_candidate: "不降级（不兼容则失败）",
+  },
 }
 
 type ImageBindingInfo = {
