@@ -37,6 +37,12 @@ type ToolCallDisplay = {
   source?: string | null
 }
 
+type GeneratedImageResourcePreview = {
+  resourceId: string
+  mimeType?: string | null
+  revisedPrompt?: string | null
+}
+
 type MessageListScrollState = {
   isAtBottom: boolean
   topMessageId: string | null
@@ -1049,28 +1055,32 @@ function ToolCallBubble({ message }: { message: ChatMessage }) {
 function ToolCallRow({ tool }: { tool: ToolCallDisplay }) {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<ToolParameterTab>("request")
+  const generatedImages = getGeneratedImageResources(tool.resultPreview)
   return (
-    <div className="relative flex min-w-0 items-center justify-between gap-3 rounded-lg bg-stone-50/80 px-3 py-2 text-sm">
-      <div className="flex min-w-0 items-center gap-2">
-        {tool.status === "running" ? <Circle size={10} className="shrink-0 text-amber-500" /> : null}
-        {tool.status === "completed" ? <Check size={12} className="shrink-0 text-stone-400" /> : null}
-        {tool.status === "cancelled" ? <X size={12} className="shrink-0 text-stone-400" /> : null}
-        {tool.status === "failed" ? <X size={12} className="shrink-0 text-red-500" /> : null}
-        <div className="min-w-0">
-          <button
-            type="button"
-            onClick={() => setDetailsOpen((open) => !open)}
-            className="block max-w-full truncate rounded font-mono text-[13px] text-stone-900 underline-offset-2 transition hover:text-indigo-700 hover:underline focus:outline-none focus:ring-2 focus:ring-indigo-400"
-            title="查看工具请求和响应参数"
-            aria-expanded={detailsOpen}
-          >
-            {tool.toolName}
-          </button>
-          {tool.title !== tool.toolName ? <div className="truncate text-xs text-stone-500">{tool.title}</div> : null}
-          {tool.errorMessage ? <div className="truncate text-xs text-red-600">{tool.errorMessage}</div> : null}
+    <div className="relative min-w-0 rounded-lg bg-stone-50/80 px-3 py-2 text-sm">
+      <div className="flex min-w-0 items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2">
+          {tool.status === "running" ? <Circle size={10} className="shrink-0 text-amber-500" /> : null}
+          {tool.status === "completed" ? <Check size={12} className="shrink-0 text-stone-400" /> : null}
+          {tool.status === "cancelled" ? <X size={12} className="shrink-0 text-stone-400" /> : null}
+          {tool.status === "failed" ? <X size={12} className="shrink-0 text-red-500" /> : null}
+          <div className="min-w-0">
+            <button
+              type="button"
+              onClick={() => setDetailsOpen((open) => !open)}
+              className="block max-w-full truncate rounded font-mono text-[13px] text-stone-900 underline-offset-2 transition hover:text-indigo-700 hover:underline focus:outline-none focus:ring-2 focus:ring-indigo-400"
+              title="查看工具请求和响应参数"
+              aria-expanded={detailsOpen}
+            >
+              {tool.toolName}
+            </button>
+            {tool.title !== tool.toolName ? <div className="truncate text-xs text-stone-500">{tool.title}</div> : null}
+            {tool.errorMessage ? <div className="truncate text-xs text-red-600">{tool.errorMessage}</div> : null}
+          </div>
         </div>
+        <div className="shrink-0 text-xs text-stone-500">{toolDurationLabel(tool)}</div>
       </div>
-      <div className="shrink-0 text-xs text-stone-500">{toolDurationLabel(tool)}</div>
+      {generatedImages.length > 0 ? <GeneratedImageGrid images={generatedImages} /> : null}
       {detailsOpen ? (
         <ToolParametersPopover
           tool={tool}
@@ -1080,6 +1090,41 @@ function ToolCallRow({ tool }: { tool: ToolCallDisplay }) {
         />
       ) : null}
     </div>
+  )
+}
+
+function GeneratedImageGrid({ images }: { images: GeneratedImageResourcePreview[] }) {
+  return (
+    <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      {images.map((image, index) => (
+        <GeneratedImageCard key={`${image.resourceId}:${index}`} image={image} index={index} />
+      ))}
+    </div>
+  )
+}
+
+function GeneratedImageCard({ image, index }: { image: GeneratedImageResourcePreview; index: number }) {
+  const [previewOpen, setPreviewOpen] = useState(false)
+  const title = `生成图片 ${index + 1}`
+  const meta = image.mimeType ?? "image"
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setPreviewOpen(true)}
+        className="overflow-hidden rounded-xl border border-stone-200 bg-white text-left transition hover:border-stone-300 hover:bg-stone-50"
+      >
+        <img src={fileResourceContentUrl(image.resourceId)} alt={title} className="h-40 w-full object-cover" />
+        <div className="flex items-center gap-2 px-3 py-2 text-xs text-stone-700">
+          <ImageIcon size={14} />
+          <span className="min-w-0 flex-1 truncate">{image.revisedPrompt || title}</span>
+          <span className="shrink-0 opacity-75">{meta}</span>
+        </div>
+      </button>
+      {previewOpen ? (
+        <ImagePreviewDialog title={title} meta={meta} resourceId={image.resourceId} onClose={() => setPreviewOpen(false)} />
+      ) : null}
+    </>
   )
 }
 
@@ -1220,6 +1265,25 @@ function numberMetadata(value: unknown): number | undefined {
 
 function recordMetadata(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+}
+
+function getGeneratedImageResources(resultPreview: Record<string, unknown> | null | undefined): GeneratedImageResourcePreview[] {
+  if (!resultPreview) return []
+  const output = recordMetadata(resultPreview.output) ?? resultPreview
+  const uiKind = textMetadata(resultPreview.ui_kind) ?? textMetadata(output.ui_kind)
+  if (uiKind !== "image_generation") return []
+  const resources = Array.isArray(output.resources) ? output.resources : []
+  return resources.flatMap((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return []
+    const record = item as Record<string, unknown>
+    const resourceId = textMetadata(record.resource_id) ?? textMetadata(record.resourceId)
+    if (!resourceId) return []
+    return [{
+      resourceId,
+      mimeType: textMetadata(record.mime_type) ?? textMetadata(record.mimeType),
+      revisedPrompt: textMetadata(record.revised_prompt) ?? textMetadata(record.revisedPrompt),
+    }]
+  })
 }
 
 function toolDurationLabel(tool: Pick<ToolCallDisplay, "status" | "durationMs" | "source">): string {

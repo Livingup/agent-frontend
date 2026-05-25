@@ -194,7 +194,7 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
             <GroupedCompactResourceList
               items={filteredModels}
               selectedKey={selectedKey}
-              onSelect={(model) => setEditing({ resource: "model", mode: "edit", original: model })}
+              onSelect={(model) => { if (!isBuiltinModel(model)) setEditing({ resource: "model", mode: "edit", original: model }) }}
               getKey={(model) => model.model_id}
               getTitle={(model) => model.model_id}
               getGroup={(model) => model.group || "default"}
@@ -267,7 +267,7 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
           {filteredModels.length > 0 && (
             <ModelTable
               models={filteredModels}
-              onEdit={(model) => setEditing({ resource: "model", mode: "edit", original: model })}
+              onEdit={(model) => { if (!isBuiltinModel(model)) setEditing({ resource: "model", mode: "edit", original: model }) }}
               onDelete={(model) => {
                 if (confirm(`确认删除模型「${model.model_id}」？`)) deleteModelMut.mutate(model.model_id)
               }}
@@ -316,6 +316,7 @@ function ModelTable({ models, onEdit, onDelete }: { models: LlmModelMetadata[]; 
             <tr>
               <th rowSpan={2} className="px-4 py-3 font-medium">id</th>
               <th rowSpan={2} className="px-4 py-3 font-medium">分组</th>
+              <th rowSpan={2} className="px-4 py-3 font-medium">来源</th>
               <th colSpan={3} className="border-l border-white/10 px-4 py-2 text-center font-medium">上下文</th>
               <th colSpan={3} className="border-l border-white/10 px-4 py-2 text-center font-medium">多模态</th>
               <th rowSpan={2} className="border-l border-white/10 px-4 py-3 font-medium">工具调用</th>
@@ -332,45 +333,55 @@ function ModelTable({ models, onEdit, onDelete }: { models: LlmModelMetadata[]; 
             </tr>
           </thead>
           <tbody className="divide-y divide-white/10">
-            {models.map((model) => (
-              <tr key={model.model_id} onClick={() => onEdit(model)} className="cursor-pointer text-slate-300 transition hover:bg-white/[0.04]">
-                <td className="max-w-[260px] truncate px-4 py-3 font-mono text-sm text-slate-100">{model.model_id}</td>
-                <td className="px-4 py-3">
-                  <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[11px] text-slate-300">{model.group || "default"}</span>
-                </td>
-                <td className="border-l border-white/10 px-4 py-3 font-mono text-[11px]">{fmt(model.context_window)}</td>
-                <td className="px-4 py-3 font-mono text-[11px]">{fmt(model.max_output_tokens)}</td>
-                <td className="px-4 py-3 font-mono text-[11px]">{fmtOptional(model.compression_threshold)}</td>
-                <td className="border-l border-white/10 px-4 py-3">
-                  <BooleanStatus active={model.supported_input_modalities.includes("text")} />
-                </td>
-                <td className="px-4 py-3">
-                  <BooleanStatus active={model.supported_input_modalities.includes("image")} />
-                </td>
-                <td className="px-4 py-3">
-                  <BooleanStatus active={model.supported_input_modalities.includes("pdf")} />
-                </td>
-                <td className="border-l border-white/10 px-4 py-3">
-                  <BooleanStatus active={model.supports_tool_calling} />
-                </td>
-                <td className="px-4 py-3">
-                  <BooleanStatus active={model.supports_structured_output} />
-                </td>
-                <td className="px-4 py-3 text-right">
-                  <button
-                    type="button"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      onDelete(model)
-                    }}
-                    className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300"
-                  >
-                    <Trash2 size={12} />
-                    删除
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {models.map((model) => {
+              const builtin = isBuiltinModel(model)
+              return (
+                <tr key={model.model_id} onClick={() => { if (!builtin) onEdit(model) }} className={["text-slate-300 transition", builtin ? "" : "cursor-pointer hover:bg-white/[0.04]"].join(" ")}>
+                  <td className="max-w-[260px] truncate px-4 py-3 font-mono text-sm text-slate-100">{model.model_id}</td>
+                  <td className="px-4 py-3">
+                    <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[11px] text-slate-300">{model.group || "default"}</span>
+                  </td>
+                  <td className="px-4 py-3">
+                    <span className={["rounded border px-1.5 py-0.5 font-mono text-[11px]", builtin ? "border-cyan-500/30 bg-cyan-500/10 text-cyan-200" : "border-white/10 bg-white/[0.04] text-slate-300"].join(" ")}>{builtin ? "builtin" : "custom"}</span>
+                  </td>
+                  <td className="border-l border-white/10 px-4 py-3 font-mono text-[11px]">{fmt(model.context_window)}</td>
+                  <td className="px-4 py-3 font-mono text-[11px]">{fmt(model.max_output_tokens)}</td>
+                  <td className="px-4 py-3 font-mono text-[11px]">{fmtOptional(model.compression_threshold)}</td>
+                  <td className="border-l border-white/10 px-4 py-3">
+                    <BooleanStatus active={model.supported_input_modalities.includes("text")} />
+                  </td>
+                  <td className="px-4 py-3">
+                    <BooleanStatus active={model.supported_input_modalities.includes("image")} />
+                  </td>
+                  <td className="px-4 py-3">
+                    <BooleanStatus active={model.supported_input_modalities.includes("pdf")} />
+                  </td>
+                  <td className="border-l border-white/10 px-4 py-3">
+                    <BooleanStatus active={model.supports_tool_calling} />
+                  </td>
+                  <td className="px-4 py-3">
+                    <BooleanStatus active={model.supports_structured_output} />
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    {builtin ? (
+                      <span className="text-xs text-slate-500">只读</span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          onDelete(model)
+                        }}
+                        className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300"
+                      >
+                        <Trash2 size={12} />
+                        删除
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>
@@ -1552,6 +1563,10 @@ function getUnsupportedInputModalityStrategyOptions(values: string[]) {
     value,
     label: formatUnsupportedInputModalityStrategy(value),
   }))
+}
+
+function isBuiltinModel(model: LlmModelMetadata) {
+  return model.source === "builtin"
 }
 
 function isManagedOAuthProvider(provider: LlmProviderDefinition) {

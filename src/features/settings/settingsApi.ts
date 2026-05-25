@@ -3,6 +3,7 @@ import { requestJson } from "@/shared/api/httpClient"
 export type LlmModelMetadata = {
   model_id: string
   group: string
+  source: string
   context_window: number
   max_output_tokens: number
   compression_threshold: number | null
@@ -67,7 +68,7 @@ export type LlmExecutionPolicy = {
   candidates: LlmExecutionPolicyCandidate[]
 }
 
-export type LlmModelMetadataBody = Omit<LlmModelMetadata, "model_id">
+export type LlmModelMetadataBody = Omit<LlmModelMetadata, "model_id" | "source">
 export type LlmProviderDefinitionBody = Omit<LlmProviderDefinition, "provider_id" | "provider_type" | "auth_type" | "builtin" | "managed">
 export type LlmExecutionPolicyBody = Omit<LlmExecutionPolicy, "policy_group_id">
 
@@ -142,6 +143,19 @@ export type SkillSettings = {
   skills_dir: string
   db_path: string
   updated_at: string | null
+}
+
+export type ImageGenerationSettings = {
+  llm_policy_group_id: string | null
+  llm_policy_group_status: string
+  llm_policy_group_status_message: string | null
+  default_request_params: Record<string, unknown>
+  updated_at: string | null
+}
+
+export type ImageGenerationSettingsBody = {
+  llm_policy_group_id?: string | null
+  default_request_params: Record<string, unknown>
 }
 
 export function getSystemSettings() {
@@ -246,4 +260,15 @@ export function deleteLlmProvider(providerId: string) {
 
 export function deleteLlmExecutionPolicy(policyGroupId: string) {
   return requestJson<null>(`/api/llm-registry/execution-policies/${encodeURIComponent(policyGroupId)}`, { method: "DELETE" })
+}
+
+export function getImageGenerationSettings() {
+  return requestJson<ImageGenerationSettings>("/api/image-generation/settings")
+}
+
+export function updateImageGenerationSettings(body: ImageGenerationSettingsBody) {
+  return requestJson<ImageGenerationSettings>("/api/image-generation/settings", {
+    method: "PUT",
+    body,
+  })
 }

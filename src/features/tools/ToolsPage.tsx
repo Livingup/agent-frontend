@@ -1,8 +1,15 @@
-﻿import { useMemo, useState } from "react"
-import { useQuery } from "@tanstack/react-query"
+﻿import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { getToolDetail, listTools, type ToolDetail, type ToolSummary } from "@/features/studio/studioApi"
+import {
+  getImageGenerationSettings,
+  listLlmExecutionPolicies,
+  updateImageGenerationSettings,
+  type ImageGenerationSettings,
+} from "@/features/settings/settingsApi"
 import { Badge } from "@/shared/components/Badge"
+import { DarkSelect } from "@/shared/components/DarkSelect"
 import {
   AdaptiveResourceLayout,
   DetailLayout,
@@ -22,7 +29,41 @@ const CATEGORY_META: Record<string, { label: string; tone: "blue" | "amber" | "p
   system: { label: "系统工具", tone: "purple" },
 }
 
+type ToolsTab = "list" | "image_generation"
+
 export function ToolsPage() {
+  const [activeTab, setActiveTab] = useState<ToolsTab>("list")
+  return (
+    <div className="h-full bg-[#101112]">
+      <div className="border-b border-white/10 px-6 pt-4">
+        <div className="flex gap-2">
+          <ToolsTabButton active={activeTab === "list"} onClick={() => setActiveTab("list")}>工具列表</ToolsTabButton>
+          <ToolsTabButton active={activeTab === "image_generation"} onClick={() => setActiveTab("image_generation")}>图片生成设置</ToolsTabButton>
+        </div>
+      </div>
+      <div className="h-[calc(100%-3.25rem)] min-h-0">
+        {activeTab === "list" ? <ToolListPanel /> : <ImageGenerationSettingsPanel />}
+      </div>
+    </div>
+  )
+}
+
+function ToolsTabButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={[
+        "rounded-t-lg border px-4 py-2 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-blue-400",
+        active ? "border-white/10 border-b-[#101112] bg-[#101112] text-slate-100" : "border-transparent text-slate-500 hover:bg-white/[0.04] hover:text-slate-300",
+      ].join(" ")}
+    >
+      {children}
+    </button>
+  )
+}
+
+function ToolListPanel() {
   const { data, isLoading, error } = useQuery({ queryKey: ["tools"], queryFn: listTools })
   const tools = data ?? []
   const [selected, setSelected] = useState<string | null>(null)
@@ -104,6 +145,103 @@ export function ToolsPage() {
         ))}
       </ResourceGrid>
     </ResourceManagementLayout>
+  )
+}
+
+function ImageGenerationSettingsPanel() {
+  const queryClient = useQueryClient()
+  const settingsQuery = useQuery({ queryKey: ["tools", "image-generation-settings"], queryFn: getImageGenerationSettings })
+  const policiesQuery = useQuery({ queryKey: ["llm-registry", "execution-policies"], queryFn: listLlmExecutionPolicies })
+  const [policyId, setPolicyId] = useState("")
+  const [paramsText, setParamsText] = useState("{}")
+  const [jsonError, setJsonError] = useState<string | null>(null)
+  const mutation = useMutation({
+    mutationFn: updateImageGenerationSettings,
+    onSuccess: (next) => {
+      queryClient.setQueryData(["tools", "image-generation-settings"], next)
+    },
+  })
+
+  useEffect(() => {
+    if (!settingsQuery.data) return
+    setPolicyId(settingsQuery.data.llm_policy_group_id ?? "")
+    setParamsText(JSON.stringify(settingsQuery.data.default_request_params ?? {}, null, 2))
+    setJsonError(null)
+  }, [settingsQuery.data])
+
+  const policyOptions = useMemo(() => {
+    return [
+      { value: "", label: "未选择" },
+      ...(policiesQuery.data ?? []).map((policy) => ({
+        value: policy.policy_group_id,
+        label: `${policy.policy_group_id}${policy.enabled ? "" : " · disabled"}`,
+      })),
+    ]
+  }, [policiesQuery.data])
+
+  const handleSave = () => {
+    let params: Record<string, unknown>
+    try {
+      const parsed = JSON.parse(paramsText || "{}")
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("默认请求参数必须是 JSON 对象")
+      }
+      params = parsed as Record<string, unknown>
+    } catch (error) {
+      setJsonError(error instanceof Error ? error.message : "JSON 格式错误")
+      return
+    }
+    setJsonError(null)
+    mutation.mutate({ llm_policy_group_id: policyId || null, default_request_params: params })
+  }
+
+  return (
+    <div className="h-full overflow-auto px-6 py-5 text-slate-100">
+      <div className="mx-auto max-w-5xl space-y-5">
+        <section className="rounded-xl border border-white/10 bg-white/[0.03] p-5">
+          <div className="mb-4">
+            <h2 className="text-lg font-semibold">图片生成工具设置</h2>
+            <p className="mt-1 text-sm text-slate-500">选择用于 `generate_image` 工具的 LLM 执行策略。服务商 base URL、API Key、模型接入项和负载候选继续在 LLM Registry 中维护。</p>
+          </div>
+          <StatusText isLoading={settingsQuery.isLoading || policiesQuery.isLoading} error={settingsQuery.error || policiesQuery.error} empty={false} />
+          {settingsQuery.data ? <ImageGenerationStatus data={settingsQuery.data} /> : null}
+          <div className="mt-5 grid gap-4 lg:grid-cols-[minmax(0,22rem)_1fr]">
+            <label className="block">
+              <span className="mb-2 block text-xs font-medium text-slate-500">LLM 执行策略</span>
+              <DarkSelect value={policyId} options={policyOptions} onChange={setPolicyId} mono />
+            </label>
+            <label className="block">
+              <span className="mb-2 block text-xs font-medium text-slate-500">默认 OpenAI Images 请求参数 JSON</span>
+              <textarea
+                value={paramsText}
+                onChange={(event) => setParamsText(event.target.value)}
+                spellCheck={false}
+                className="min-h-40 w-full rounded-lg border border-white/10 bg-black/30 p-3 font-mono text-xs leading-relaxed text-slate-200 outline-none focus:border-white/25"
+              />
+              <div className="mt-2 text-xs text-slate-500">例如：{"{ \"size\": \"1024x1024\", \"quality\": \"auto\", \"output_format\": \"png\" }"}</div>
+              {jsonError ? <div className="mt-2 text-xs text-red-400">{jsonError}</div> : null}
+            </label>
+          </div>
+          <div className="mt-5 flex items-center gap-3">
+            <button type="button" onClick={handleSave} disabled={mutation.isPending} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-60">
+              {mutation.isPending ? "保存中..." : "保存设置"}
+            </button>
+            {mutation.error ? <span className="text-xs text-red-400">{mutation.error instanceof Error ? mutation.error.message : "保存失败"}</span> : null}
+          </div>
+        </section>
+      </div>
+    </div>
+  )
+}
+
+function ImageGenerationStatus({ data }: { data: ImageGenerationSettings }) {
+  const ok = data.llm_policy_group_status === "ok"
+  return (
+    <div className={["rounded-lg border px-3 py-2 text-sm", ok ? "border-emerald-400/20 bg-emerald-500/10 text-emerald-200" : "border-amber-400/20 bg-amber-500/10 text-amber-100"].join(" ")}>
+      <div className="font-medium">状态：{ok ? "可用" : data.llm_policy_group_status}</div>
+      {data.llm_policy_group_status_message ? <div className="mt-1 text-xs opacity-80">{data.llm_policy_group_status_message}</div> : null}
+      {data.updated_at ? <div className="mt-1 text-xs opacity-60">更新于：{new Date(data.updated_at).toLocaleString()}</div> : null}
+    </div>
   )
 }
 
@@ -215,7 +353,7 @@ function ToolSchemaTabs({ schemas }: { schemas: NonNullable<ToolDetail["schemas"
   )
 }
 
-function InfoSection({ title, children }: { title: string; children: React.ReactNode }) {
+function InfoSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section>
       <div className="mb-1 text-xs font-medium text-slate-500">{title}</div>
