@@ -125,7 +125,7 @@ const DEFAULT_LLM_REGISTRY_API: LlmRegistryApi = {
 }
 
 export function LlmPage({ resource }: { resource: ActiveResource }) {
-  return <LlmRegistryManager resource={resource} registryApi={DEFAULT_LLM_REGISTRY_API} />
+  return <LlmRegistryManager key={resource} resource={resource} registryApi={DEFAULT_LLM_REGISTRY_API} />
 }
 
 export function LlmRegistryManager({ resource, registryApi }: { resource: ActiveResource; registryApi: LlmRegistryApi }) {
@@ -156,6 +156,11 @@ export function LlmRegistryManager({ resource, registryApi }: { resource: Active
   const [activeProviderGroup, setActiveProviderGroup] = useState<string | null>(null)
   const [activeModelGroup, setActiveModelGroup] = useState<string | null>(null)
   const [activePolicyGroup, setActivePolicyGroup] = useState<string | null>(null)
+
+  useEffect(() => {
+    setEditing(null)
+  }, [resource])
+
   const filteredProviders = useMemo(
     () =>
       providers.filter((provider) => {
