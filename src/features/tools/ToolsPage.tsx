@@ -279,8 +279,6 @@ function ImageGenerationRuntimeSettingsPanel() {
 
         <ImageGenerationStatusCard data={settingsQuery.data ?? null} loading={isLoading} />
 
-        <ImageGenerationRuntimeScopeNote />
-
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
             <div className="flex items-start justify-between gap-3">
@@ -430,14 +428,6 @@ function ImageGenerationStatusCard({ data, loading }: { data: ImageGenerationSet
         <div>请求参数：工具调用生成 + 运行时固定值</div>
         <div>更新时间：{data.updated_at ? new Date(data.updated_at).toLocaleString() : "从未保存"}</div>
       </div>
-    </section>
-  )
-}
-
-function ImageGenerationRuntimeScopeNote() {
-  return (
-    <section className="rounded-2xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-sm leading-6 text-blue-100/85">
-      本页只配置 generate_image 工具使用哪个图片生成执行策略。生图请求参数由 Agent 调用工具时生成；质量固定 high，模型来自所选策略的服务商模型接入。
     </section>
   )
 }
