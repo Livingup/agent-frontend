@@ -65,6 +65,7 @@ export type LlmRegistryApi = {
   saveExecutionPolicy: (policyGroupId: string, body: LlmExecutionPolicyBody) => Promise<LlmExecutionPolicy>
   deleteExecutionPolicy: (policyGroupId: string) => Promise<null>
   allowCodexOAuth?: boolean
+  readonlyModels?: boolean
   unsupportedInputModalityStrategies?: string[]
   defaultUnsupportedInputModalityStrategy?: string
   unsupportedInputModalityStrategyLabels?: Record<string, string>
@@ -151,6 +152,7 @@ export function LlmRegistryManager({ resource, registryApi }: { resource: Active
   const apiFormats = metadataQuery.data?.api_formats ?? []
   const inputModalities = metadataQuery.data?.input_modalities ?? []
   const unsupportedInputModalityStrategies = registryApi.unsupportedInputModalityStrategies ?? metadataQuery.data?.unsupported_input_modality_strategies ?? []
+  const readonlyModels = registryApi.readonlyModels === true
   const modelById = useMemo(() => new Map(models.map((model) => [model.model_id, model])), [models])
 
   const providerFilters = useMemo(() => filterOptionsFromCounts(countBy(providers, (provider) => provider.group || "default"), providers.length), [providers])
@@ -276,6 +278,7 @@ export function LlmRegistryManager({ resource, registryApi }: { resource: Active
       activePrimary={resource === "models" ? activeModelGroup : resource === "policies" ? activePolicyGroup : activeProviderGroup}
       onPrimaryChange={resource === "models" ? setActiveModelGroup : resource === "policies" ? setActivePolicyGroup : setActiveProviderGroup}
       action={
+        resource === "models" && readonlyModels ? null : (
         <button
           type="button"
           onClick={() => setEditing(resource === "providers" ? { resource: "provider", mode: "create" } : resource === "models" ? { resource: "model", mode: "create" } : { resource: "policy", mode: "create" })}
@@ -284,6 +287,7 @@ export function LlmRegistryManager({ resource, registryApi }: { resource: Active
           <Plus size={13} />
           新建
         </button>
+        )
       }
     >
       {resource === "providers" ? (
@@ -319,7 +323,8 @@ export function LlmRegistryManager({ resource, registryApi }: { resource: Active
           {filteredModels.length > 0 && (
             <ModelTable
               models={filteredModels}
-              onEdit={(model) => { if (!isBuiltinModel(model)) setEditing({ resource: "model", mode: "edit", original: model }) }}
+              readonly={readonlyModels}
+              onEdit={(model) => { if (!readonlyModels && !isBuiltinModel(model)) setEditing({ resource: "model", mode: "edit", original: model }) }}
               onDelete={(model) => {
                 if (confirm(`确认删除模型「${model.model_id}」？`)) deleteModelMut.mutate(model.model_id)
               }}
@@ -359,7 +364,7 @@ export function LlmRegistryManager({ resource, registryApi }: { resource: Active
   )
 }
 
-function ModelTable({ models, onEdit, onDelete }: { models: LlmModelMetadata[]; onEdit: (model: LlmModelMetadata) => void; onDelete: (model: LlmModelMetadata) => void }) {
+function ModelTable({ models, readonly, onEdit, onDelete }: { models: LlmModelMetadata[]; readonly?: boolean; onEdit: (model: LlmModelMetadata) => void; onDelete: (model: LlmModelMetadata) => void }) {
   return (
     <div className="overflow-hidden rounded-lg border border-white/10 bg-white/[0.02]">
       <div className="overflow-x-auto">
@@ -388,8 +393,9 @@ function ModelTable({ models, onEdit, onDelete }: { models: LlmModelMetadata[]; 
             {models.map((model) => {
               const builtin = isBuiltinModel(model)
               const imageGenerationModel = isImageGenerationModel(model)
+              const readonlyRow = readonly || builtin
               return (
-                <tr key={model.model_id} onClick={() => { if (!builtin) onEdit(model) }} className={["text-slate-300 transition", builtin ? "" : "cursor-pointer hover:bg-white/[0.04]"].join(" ")}>
+                <tr key={model.model_id} onClick={() => { if (!readonlyRow) onEdit(model) }} className={["text-slate-300 transition", readonlyRow ? "" : "cursor-pointer hover:bg-white/[0.04]"].join(" ")}>
                   <td className="max-w-[260px] truncate px-4 py-3 font-mono text-sm text-slate-100">{model.model_id}</td>
                   <td className="px-4 py-3">
                     <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[11px] text-slate-300">{model.group || "default"}</span>
@@ -416,7 +422,7 @@ function ModelTable({ models, onEdit, onDelete }: { models: LlmModelMetadata[]; 
                     <BooleanStatus active={model.supports_structured_output} />
                   </td>
                   <td className="px-4 py-3 text-right">
-                    {builtin ? (
+                    {readonlyRow ? (
                       <span className="text-xs text-slate-500">只读</span>
                     ) : (
                       <button

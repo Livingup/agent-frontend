@@ -65,6 +65,7 @@ const IMAGE_GENERATION_LLM_REGISTRY_API: LlmRegistryApi = {
   saveExecutionPolicy: saveImageGenerationLlmExecutionPolicy,
   deleteExecutionPolicy: deleteImageGenerationLlmExecutionPolicy,
   allowCodexOAuth: false,
+  readonlyModels: true,
   unsupportedInputModalityStrategies: ["skip_candidate"],
   defaultUnsupportedInputModalityStrategy: "skip_candidate",
   unsupportedInputModalityStrategyLabels: {
