@@ -87,7 +87,7 @@ function contextCompressionLabel(status: ExecutionProcessContextCompressionMetad
 function contextCompressionStageLabel(stage: string): string {
   if (stage === "started") return "准备上下文压缩"
   if (stage === "range_planned") return "规划压缩范围"
-  if (stage === "workers") return "Worker 并发压缩"
+  if (stage === "workers") return "并发压缩"
   if (stage === "assembly") return "组装压缩摘要"
   if (stage === "verification") return "校验压缩结果"
   if (stage === "conversation_rebind") return "切换压缩后会话"
@@ -98,12 +98,69 @@ function contextCompressionStageLabel(stage: string): string {
   return "准备上下文压缩"
 }
 
+const CONTEXT_COMPRESSION_SECTION_WORKER_NAMES: Record<string, string> = {
+  requirements_constraints: "RequirementConstraintWorker",
+  progress_plan: "ProgressPlanWorker",
+  code_architecture: "CodeArchitectureWorker",
+  observations_evidence: "ObservationEvidenceWorker",
+  decisions_rationale: "DecisionRationaleWorker",
+  todos_risks: "TodoRiskWorker",
+}
+
+const CONTEXT_COMPRESSION_WORKER_TITLES: Record<string, string> = {
+  RequirementConstraintWorker: "用户需求与硬约束",
+  ProgressPlanWorker: "任务计划与执行进度",
+  CodeArchitectureWorker: "代码结构与架构事实",
+  ObservationEvidenceWorker: "工具观察与外部事实",
+  DecisionRationaleWorker: "决策与理由",
+  TodoRiskWorker: "待办与风险",
+  requirements_constraints: "用户需求与硬约束",
+  progress_plan: "任务计划与执行进度",
+  code_architecture: "代码结构与架构事实",
+  observations_evidence: "工具观察与外部事实",
+  decisions_rationale: "决策与理由",
+  todos_risks: "待办与风险",
+  FinalAssemblerWorker: "最终 Markdown 汇编",
+  FinalVerifierWorker: "压缩结果校验",
+}
+
+const CONTEXT_COMPRESSION_TRANSLATED_WORKER_TITLES = new Set(Object.values(CONTEXT_COMPRESSION_WORKER_TITLES))
+
+function contextCompressionCanonicalWorkerId(worker: Record<string, unknown>, fallback: string): string {
+  const name = textValue(worker.name)
+  if (name && !CONTEXT_COMPRESSION_TRANSLATED_WORKER_TITLES.has(name)) return name
+  const outputSection = textValue(worker.output_section)
+  if (outputSection && CONTEXT_COMPRESSION_SECTION_WORKER_NAMES[outputSection]) {
+    return CONTEXT_COMPRESSION_SECTION_WORKER_NAMES[outputSection]
+  }
+  const workerId = textValue(worker.worker_id) ?? textValue(worker.id)
+  if (workerId) return CONTEXT_COMPRESSION_SECTION_WORKER_NAMES[workerId] ?? workerId
+  if (name) return name
+  return fallback
+}
+
+function contextCompressionWorkerDisplayName(worker: Record<string, unknown>, fallback: string): string {
+  const title = textValue(worker.title)
+  if (title) return title
+  const name = textValue(worker.name)
+  if (name) {
+    if (CONTEXT_COMPRESSION_WORKER_TITLES[name]) return CONTEXT_COMPRESSION_WORKER_TITLES[name]
+    if (CONTEXT_COMPRESSION_TRANSLATED_WORKER_TITLES.has(name)) return name
+  }
+  const outputSection = textValue(worker.output_section)
+  if (outputSection && CONTEXT_COMPRESSION_WORKER_TITLES[outputSection]) {
+    return CONTEXT_COMPRESSION_WORKER_TITLES[outputSection]
+  }
+  const workerId = textValue(worker.worker_id) ?? textValue(worker.id)
+  if (workerId && CONTEXT_COMPRESSION_WORKER_TITLES[workerId]) {
+    return CONTEXT_COMPRESSION_WORKER_TITLES[workerId]
+  }
+  return name ?? outputSection ?? workerId ?? fallback
+}
+
 function contextCompressionWorkerId(event: AgentEvent, payload: ContextCompressionPayload): string {
   const worker = recordValue(payload.worker)
-  return textValue(worker?.worker_id) ??
-    textValue(worker?.id) ??
-    textValue(worker?.name) ??
-    `worker-${event.message_id}`
+  return worker ? contextCompressionCanonicalWorkerId(worker, `worker-${event.message_id}`) : `worker-${event.message_id}`
 }
 
 function llmAttemptLabel(
@@ -610,7 +667,7 @@ function normalizeExecutionProcessContextCompression(value: unknown): ExecutionP
     assembly_status: compression.assembly_status === "completed" ? "completed" : compression.assembly_status === "running" ? "running" : undefined,
     verification_status: compression.verification_status === "completed" ? "completed" : compression.verification_status === "running" ? "running" : undefined,
     rebind_completed: compression.rebind_completed === true,
-    workers: rawWorkers.flatMap((worker) => normalizeExecutionProcessContextCompressionWorker(worker)),
+    workers: normalizeContextCompressionWorkers(rawWorkers.flatMap((worker) => normalizeExecutionProcessContextCompressionWorker(worker))),
     summary_message_id: textValue(compression.summary_message_id),
     summary_message_index: numberValue(compression.summary_message_index) ?? null,
     archive_job_id: textValue(compression.archive_job_id),
@@ -633,10 +690,11 @@ function normalizeExecutionProcessContextCompression(value: unknown): ExecutionP
 function normalizeExecutionProcessContextCompressionWorker(value: unknown): ExecutionProcessContextCompressionWorkerMetadata[] {
   const worker = recordValue(value)
   if (!worker) return []
-  const id = textValue(worker.id)
+  const rawId = textValue(worker.id) ?? textValue(worker.name) ?? textValue(worker.output_section)
   const communicationMessageId = textValue(worker.communication_message_id)
   const communicationSeq = numberValue(worker.communication_seq)
-  if (!id || !communicationMessageId || communicationSeq === undefined) return []
+  if (!rawId || !communicationMessageId || communicationSeq === undefined) return []
+  const id = contextCompressionCanonicalWorkerId(worker, rawId)
   const status = worker.status === "completed"
     ? "completed"
     : worker.status === "failed"
@@ -648,7 +706,7 @@ function normalizeExecutionProcessContextCompressionWorker(value: unknown): Exec
           : "queued"
   return [{
     id,
-    name: textValue(worker.name) ?? id,
+    name: contextCompressionWorkerDisplayName(worker, id),
     status,
     role: textValue(worker.role),
     output_section: textValue(worker.output_section),
@@ -1163,9 +1221,10 @@ export function reduceContextCompressionBubbleMetadata(
 
   const compressedRange = recordValue(payload.compressed_range)
   const retainedTailRange = recordValue(payload.retained_tail_range)
+  const currentWorkers = normalizeContextCompressionWorkers(current.workers)
   const incomingWorkers = workerPatch
-    ? upsertContextCompressionWorker(current.workers, workerPatch)
-    : current.workers
+    ? upsertContextCompressionWorker(currentWorkers, workerPatch)
+    : currentWorkers
   const patch: ExecutionProcessContextCompressionMetadata = {
     id,
     job_id: jobId,
@@ -1241,7 +1300,7 @@ function contextCompressionWorkerPatch(
   const terminalWorkerEvent = status === "completed" || status === "cancelled" || status === "failed"
   return {
     id,
-    name: worker.title ?? worker.name ?? worker.output_section ?? id,
+    name: contextCompressionWorkerDisplayName(worker as unknown as Record<string, unknown>, id),
     status,
     role: worker.role ?? null,
     output_section: worker.output_section ?? null,
@@ -1452,36 +1511,80 @@ function upsertContextCompressionWorker(
   workers: ExecutionProcessContextCompressionWorkerMetadata[],
   patch: ExecutionProcessContextCompressionWorkerMetadata,
 ): ExecutionProcessContextCompressionWorkerMetadata[] {
+  const normalizedWorkers = normalizeContextCompressionWorkers(workers)
+  const normalizedPatch = normalizeContextCompressionWorker(patch)
   let updated = false
-  const next = workers.map((worker) => {
-    if (worker.id !== patch.id) return worker
+  const next = normalizedWorkers.map((worker) => {
+    if (worker.id !== normalizedPatch.id) return worker
     updated = true
-    const mergedStatus = mergeContextCompressionWorkerStatus(worker.status, patch.status)
-    const staleRunningPatch = worker.status !== "running" && patch.status === "running"
-    const terminalPatch = patch.status === "completed" || patch.status === "cancelled" || patch.status === "failed"
-    return {
-      ...worker,
-      ...patch,
-      status: mergedStatus,
-      name: patch.name ?? worker.name,
-      role: patch.role ?? worker.role,
-      output_section: patch.output_section ?? worker.output_section,
-      input_mode: patch.input_mode ?? worker.input_mode,
-      round_index: patch.round_index ?? worker.round_index,
-      max_rounds: patch.max_rounds ?? worker.max_rounds,
-      provider_id: patch.provider_id ?? worker.provider_id,
-      model_binding_id: patch.model_binding_id ?? worker.model_binding_id,
-      reason: patch.reason === undefined ? worker.reason : patch.reason,
-      waited_ms: patch.waited_ms ?? worker.waited_ms,
-      duration_ms: terminalPatch && !staleRunningPatch ? patch.duration_ms ?? worker.duration_ms : worker.duration_ms,
-      error_message: staleRunningPatch ? worker.error_message : patch.error_message ?? worker.error_message,
-      activity: mergedStatus === "running" ? patch.activity ?? worker.activity : null,
-      communication_message_id: patch.communication_message_id,
-      communication_seq: patch.communication_seq,
-    }
+    return mergeContextCompressionWorker(worker, normalizedPatch)
   })
-  if (!updated) next.push(patch)
+  if (!updated) next.push(normalizedPatch)
   return next
+}
+
+function normalizeContextCompressionWorkers(
+  workers: ExecutionProcessContextCompressionWorkerMetadata[],
+): ExecutionProcessContextCompressionWorkerMetadata[] {
+  const sorted = workers
+    .map((worker) => normalizeContextCompressionWorker(worker))
+    .sort((left, right) => left.communication_seq - right.communication_seq)
+  const merged: ExecutionProcessContextCompressionWorkerMetadata[] = []
+  for (const worker of sorted) {
+    const index = merged.findIndex((item) => item.id === worker.id)
+    if (index < 0) {
+      merged.push(worker)
+    } else {
+      merged[index] = mergeContextCompressionWorker(merged[index], worker)
+    }
+  }
+  return merged
+}
+
+function normalizeContextCompressionWorker(
+  worker: ExecutionProcessContextCompressionWorkerMetadata,
+): ExecutionProcessContextCompressionWorkerMetadata {
+  const record: Record<string, unknown> = {
+    id: worker.id,
+    name: worker.name,
+    role: worker.role,
+    output_section: worker.output_section,
+  }
+  const id = contextCompressionCanonicalWorkerId(record, worker.id)
+  return {
+    ...worker,
+    id,
+    name: contextCompressionWorkerDisplayName(record, id),
+  }
+}
+
+function mergeContextCompressionWorker(
+  worker: ExecutionProcessContextCompressionWorkerMetadata,
+  patch: ExecutionProcessContextCompressionWorkerMetadata,
+): ExecutionProcessContextCompressionWorkerMetadata {
+  const mergedStatus = mergeContextCompressionWorkerStatus(worker.status, patch.status)
+  const staleRunningPatch = worker.status !== "running" && patch.status === "running"
+  const terminalPatch = patch.status === "completed" || patch.status === "cancelled" || patch.status === "failed"
+  return {
+    ...worker,
+    ...patch,
+    status: mergedStatus,
+    name: patch.name ?? worker.name,
+    role: patch.role ?? worker.role,
+    output_section: patch.output_section ?? worker.output_section,
+    input_mode: patch.input_mode ?? worker.input_mode,
+    round_index: patch.round_index ?? worker.round_index,
+    max_rounds: patch.max_rounds ?? worker.max_rounds,
+    provider_id: patch.provider_id ?? worker.provider_id,
+    model_binding_id: patch.model_binding_id ?? worker.model_binding_id,
+    reason: patch.reason === undefined ? worker.reason : patch.reason,
+    waited_ms: patch.waited_ms ?? worker.waited_ms,
+    duration_ms: terminalPatch && !staleRunningPatch ? patch.duration_ms ?? worker.duration_ms : worker.duration_ms,
+    error_message: staleRunningPatch ? worker.error_message : patch.error_message ?? worker.error_message,
+    activity: mergedStatus === "running" ? patch.activity ?? worker.activity : null,
+    communication_message_id: patch.communication_message_id,
+    communication_seq: patch.communication_seq,
+  }
 }
 
 function mergeContextCompressionWorkerStatus(
@@ -1599,7 +1702,7 @@ function parseContextCompressionFromRecord(rawCompression: unknown): ExecutionPr
       assemblyStatus: compression.assembly_status === "completed" ? "completed" : compression.assembly_status === "running" ? "running" : undefined,
       verificationStatus: compression.verification_status === "completed" ? "completed" : compression.verification_status === "running" ? "running" : undefined,
       rebindCompleted: compression.rebind_completed === true,
-      workers: rawWorkers.flatMap((worker) => parseExecutionProcessContextCompressionWorker(worker)),
+      workers: normalizeContextCompressionWorkerViews(rawWorkers.flatMap((worker) => parseExecutionProcessContextCompressionWorker(worker))),
       summaryMessageId: textValue(compression.summary_message_id),
       summaryMessageIndex: numberValue(compression.summary_message_index) ?? null,
       archiveJobId: textValue(compression.archive_job_id),
@@ -1619,8 +1722,9 @@ function parseContextCompressionFromRecord(rawCompression: unknown): ExecutionPr
 function parseExecutionProcessContextCompressionWorker(value: unknown): ExecutionProcessContextCompressionWorkerView[] {
   const worker = recordValue(value)
   if (!worker) return []
-  const id = textValue(worker.id)
-  if (!id) return []
+  const rawId = textValue(worker.id) ?? textValue(worker.name) ?? textValue(worker.output_section)
+  if (!rawId) return []
+  const id = contextCompressionCanonicalWorkerId(worker, rawId)
   const status = worker.status === "completed"
     ? "completed"
     : worker.status === "failed"
@@ -1632,7 +1736,7 @@ function parseExecutionProcessContextCompressionWorker(value: unknown): Executio
           : "queued"
   return [{
     id,
-    name: textValue(worker.name) ?? id,
+    name: contextCompressionWorkerDisplayName(worker, id),
     status,
     role: textValue(worker.role),
     outputSection: textValue(worker.output_section),
@@ -1645,6 +1749,55 @@ function parseExecutionProcessContextCompressionWorker(value: unknown): Executio
     errorMessage: textValue(worker.error_message),
     activityText: status === "running" ? textValue(recordValue(worker.activity)?.text) : null,
   }]
+}
+
+function normalizeContextCompressionWorkerViews(
+  workers: ExecutionProcessContextCompressionWorkerView[],
+): ExecutionProcessContextCompressionWorkerView[] {
+  const merged: ExecutionProcessContextCompressionWorkerView[] = []
+  for (const worker of workers) {
+    const record: Record<string, unknown> = {
+      id: worker.id,
+      name: worker.name,
+      role: worker.role,
+      output_section: worker.outputSection,
+    }
+    const normalizedWorker: ExecutionProcessContextCompressionWorkerView = {
+      ...worker,
+      id: contextCompressionCanonicalWorkerId(record, worker.id),
+      name: contextCompressionWorkerDisplayName(record, worker.id),
+    }
+    const index = merged.findIndex((item) => item.id === normalizedWorker.id)
+    if (index < 0) {
+      merged.push(normalizedWorker)
+      continue
+    }
+    merged[index] = mergeContextCompressionWorkerView(merged[index], normalizedWorker)
+  }
+  return merged
+}
+
+function mergeContextCompressionWorkerView(
+  worker: ExecutionProcessContextCompressionWorkerView,
+  patch: ExecutionProcessContextCompressionWorkerView,
+): ExecutionProcessContextCompressionWorkerView {
+  const status = mergeContextCompressionWorkerStatus(worker.status, patch.status)
+  return {
+    ...worker,
+    ...patch,
+    status,
+    name: patch.name ?? worker.name,
+    role: patch.role ?? worker.role,
+    outputSection: patch.outputSection ?? worker.outputSection,
+    inputMode: patch.inputMode ?? worker.inputMode,
+    providerId: patch.providerId ?? worker.providerId,
+    modelBindingId: patch.modelBindingId ?? worker.modelBindingId,
+    reason: patch.reason ?? worker.reason,
+    waitedMs: patch.waitedMs ?? worker.waitedMs,
+    durationMs: patch.durationMs ?? worker.durationMs,
+    errorMessage: patch.errorMessage ?? worker.errorMessage,
+    activityText: status === "running" ? patch.activityText ?? worker.activityText : null,
+  }
 }
 
 function parseExecutionProcessLlm(value: unknown): ExecutionProcessLlmView | undefined {

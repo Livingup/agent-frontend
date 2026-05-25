@@ -613,8 +613,8 @@ function contextCompressionWorkerSummary(workers: ExecutionProcessContextCompres
   const completed = workers.filter((worker) => worker.status === "completed").length
   const failed = workers.filter((worker) => worker.status === "failed").length
   const cancelled = workers.filter((worker) => worker.status === "cancelled").length
-  const parts = [`Worker ${completed}/${workers.length} 完成`]
-  if (running > 0) parts.push(`${running} 运行中`)
+  const parts = [`分工 ${completed}/${workers.length} 完成`]
+  if (running > 0) parts.push(`${running} 个运行中`)
   if (failed > 0) parts.push(`${failed} 失败`)
   if (cancelled > 0) parts.push(`${cancelled} 已取消`)
   return parts.join(" · ")
