@@ -10,6 +10,7 @@ import {
   deleteSceneTerminal,
   diagnoseScene,
   getLacpClientStatus,
+  healthCheck,
   interruptAgentInstance,
   listSceneChatBubbles,
   listSceneTerminals,
@@ -228,6 +229,13 @@ function buildFrontendDiagnosticsSnapshot(
       visibility_state: typeof document === "undefined" ? null : document.visibilityState,
     },
   }
+}
+
+function backendControlPlaneErrorMessage(error: unknown): string {
+  const detail = error instanceof Error ? error.message : String(error || "")
+  return detail
+    ? `后端控制面无响应或健康检查失败：${detail}`
+    : "后端控制面无响应或健康检查失败。"
 }
 
 function textValue(value: unknown): string | null {
@@ -515,6 +523,33 @@ export function ChatPage() {
     })
   }, [])
 
+  const markBackendUnhealthy = useCallback((sceneId: string, error: unknown) => {
+    const message = backendControlPlaneErrorMessage(error)
+    updateCommunicationHealthState(sceneId, (current) => ({
+      ...current,
+      backendStatus: "unhealthy",
+      sseStatus: "error",
+      heartbeatStatus: "error",
+      restoreStatus: current.restoreStatus === "reattaching" ? "failed" : current.restoreStatus,
+      lastErrorAt: new Date().toISOString(),
+      errorMessage: message,
+    }))
+    return message
+  }, [updateCommunicationHealthState])
+
+  const ensureBackendHealthy = useCallback(async (sceneId: string) => {
+    try {
+      await healthCheck()
+      updateCommunicationHealthState(sceneId, (current) => ({
+        ...current,
+        backendStatus: "ok",
+        errorMessage: current.backendStatus === "unhealthy" ? undefined : current.errorMessage,
+      }))
+    } catch (error) {
+      throw new Error(markBackendUnhealthy(sceneId, error))
+    }
+  }, [markBackendUnhealthy, updateCommunicationHealthState])
+
   // 通信运行时（SSE + heartbeat + gap replay + re-attach）由 useSceneCommunication 抽取的 manager 统一管理。
   // 该 hook 提供稳定的 manager 引用；unmount 时自动释放所有 SseClient / setInterval / setTimeout / buffer / cursor / workspace 映射。
   // 注意：persistEvent / requestReattach 通过 *Ref.current 延迟绑定，因为对应函数定义在文件下方。
@@ -618,6 +653,7 @@ export function ChatPage() {
       fallbackLlm: SceneFallbackLlm | null
       restoreReason?: SceneRestoreReason
     }) => {
+      await ensureBackendHealthy(args.sceneId)
       const response = await attachScene(args.sceneId, {
         workspace_path: args.workspacePath,
         llm_policy_group_id: args.fallbackLlm?.llm_policy_group_id ?? null,
@@ -685,6 +721,7 @@ export function ChatPage() {
       updateCommunicationHealthState(args.sceneId, (current) => ({
         ...current,
         sseStatus: "connecting",
+        backendStatus: "unknown",
         restoreStatus: isRestoring ? "reattaching" : "idle",
         // 重连开始则重置连续错误计数，避免累计旧值干扰后续判定。
         consecutiveHeartbeatErrors: 0,
@@ -702,6 +739,7 @@ export function ChatPage() {
       updateCommunicationHealthState(sceneId, (current) => ({
         ...current,
         sseStatus: "connecting",
+        backendStatus: "ok",
         heartbeatStatus: current.heartbeatStatus === "expired" || current.heartbeatStatus === "error" ? "idle" : current.heartbeatStatus,
         restoreStatus: "idle",
         // attach 成功不等于 heartbeat 成功；setting attachedAt 给 stale watchdog 做 fallback，
@@ -735,26 +773,30 @@ export function ChatPage() {
     },
     onError: (error, variables) => {
       const errorMessage = error instanceof Error ? error.message : "前后端通信连接失败"
+      const backendUnhealthy = errorMessage.startsWith("后端控制面无响应")
       markSceneRestoring(variables.sceneId, false)
       // 仅 heartbeat_expired 路径才自动重试：handleHeartbeatExpired 调起的 re-attach 采用 scheduleCommunicationRecoveryRetry
       // 取退避。初始 attach 和用户手动 retry 都走 failed 终态，由用户下一次点击决定。
       const shouldAutoRetry = variables.restoreReason === "heartbeat_expired"
       updateCommunicationHealthState(variables.sceneId, (current) => ({
         ...current,
-        sseStatus: "error",
+        backendStatus: backendUnhealthy ? "unhealthy" : current.backendStatus,
+        sseStatus: backendUnhealthy || current.backendStatus === "unhealthy" ? current.sseStatus : "error",
         // attach 失败时把 heartbeat 的过渡态（expired/ok）折叠为明确的 error，
         // 避免同时命中 expired/error/failed 多个分支造成多浮层。
         heartbeatStatus: current.heartbeatStatus === "expired" || current.heartbeatStatus === "ok"
           ? "error"
           : current.heartbeatStatus,
         // 自动重试路径保持 "reattaching"，让 scheduleCommunicationRecoveryRetry 决定下一步（重试 / failed）。
-        restoreStatus: shouldAutoRetry
-          ? "reattaching"
-          : current.restoreStatus === "reattaching" ? "failed" : current.restoreStatus,
+        restoreStatus: backendUnhealthy || current.backendStatus === "unhealthy"
+          ? "failed"
+          : shouldAutoRetry
+            ? "reattaching"
+            : current.restoreStatus === "reattaching" ? "failed" : current.restoreStatus,
         lastErrorAt: new Date().toISOString(),
         errorMessage,
       }))
-      if (shouldAutoRetry) {
+      if (shouldAutoRetry && !backendUnhealthy) {
         sceneCommunication.scheduleRecoveryRetry(variables.sceneId)
       }
     },
@@ -868,13 +910,13 @@ export function ChatPage() {
       taskId: string | null
       streamId: string | null
       frontendSnapshot: Record<string, unknown>
-    }) => diagnoseScene(args.sceneId, {
+    }) => ensureBackendHealthy(args.sceneId).then(() => diagnoseScene(args.sceneId, {
       workspace_path: args.workspacePath,
       agent_instance_id: args.instanceId,
       task_id: args.taskId,
       communication_stream_id: args.streamId,
       frontend_snapshot: args.frontendSnapshot,
-    }),
+    })),
     onSuccess: (report) => {
       setDiagnosticsError(null)
       setDiagnosticsReport(report)

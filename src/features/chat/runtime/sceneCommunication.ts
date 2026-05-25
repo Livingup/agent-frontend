@@ -226,6 +226,7 @@ export function createSceneCommunicationManager(
     callbacks.updateCommunicationHealth(sceneId, (current) => ({
       ...current,
       sseStatus: "connecting",
+      backendStatus: current.backendStatus === "unhealthy" ? "unknown" : current.backendStatus,
       errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
     }))
     const client = createAgentCommunicationClient(
@@ -235,6 +236,7 @@ export function createSceneCommunicationManager(
         const hasSeqGap = previousSeq > 0 && event.seq > previousSeq + 1
         callbacks.updateCommunicationHealth(sceneId, (current) => ({
           ...current,
+          backendStatus: "ok",
           sseStatus: hasSeqGap ? "reconnecting" : "connected",
           lastEventAt: event.created_at,
           reconnectAttempt: hasSeqGap ? current.reconnectAttempt + 1 : 0,
@@ -260,6 +262,7 @@ export function createSceneCommunicationManager(
         onOpen: () => {
           callbacks.updateCommunicationHealth(sceneId, (current) => ({
             ...current,
+            backendStatus: "ok",
             sseStatus: "connected",
             reconnectAttempt: 0,
             errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
@@ -536,6 +539,7 @@ export function createSceneCommunicationManager(
       callbacks.markSceneDirty(sceneId, false)
       callbacks.updateCommunicationHealth(sceneId, (current) => ({
         ...current,
+        backendStatus: "ok",
         sseStatus: "connected",
         errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
       }))
@@ -601,6 +605,7 @@ export function createSceneCommunicationManager(
       clearHeartbeatQuickRetry(sceneId)
       callbacks.updateCommunicationHealth(sceneId, (current) => ({
         ...current,
+        backendStatus: "ok",
         sseStatus: current.sseStatus === "stale" || (current.sseStatus === "error" && current.heartbeatStatus === "error")
           ? "connected"
           : current.sseStatus,

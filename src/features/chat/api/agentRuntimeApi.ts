@@ -3,6 +3,15 @@ import { SseClient } from "@/shared/api/sseClient"
 import { COMMUNICATION_SSE_EVENT_TYPE, type AgentEvent } from "@/features/chat/model/agentEvents"
 import type { TokenUsage } from "@/features/chat/model/agentEvents"
 
+const BACKEND_HEALTH_TIMEOUT_MS = 3000
+const SCENE_ATTACH_TIMEOUT_MS = 15000
+const SCENE_DIAGNOSTICS_TIMEOUT_MS = 15000
+
+export type BackendHealthResponse = {
+  status: string
+  event_loop?: Record<string, unknown>
+}
+
 export type AgentRuntimeTask = {
   task_id: string
   root_agent_instance_id: string
@@ -328,6 +337,7 @@ export function attachScene(sceneId: string, body: AttachSceneRequest) {
   return requestJson<AttachSceneResponse>(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/attach`, {
     method: "POST",
     body,
+    timeoutMs: SCENE_ATTACH_TIMEOUT_MS,
   })
 }
 
@@ -335,6 +345,13 @@ export function diagnoseScene(sceneId: string, body: SceneDiagnosticsRequest) {
   return requestJson<SceneDiagnosticsResponse>(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/diagnostics`, {
     method: "POST",
     body,
+    timeoutMs: SCENE_DIAGNOSTICS_TIMEOUT_MS,
+  })
+}
+
+export function healthCheck() {
+  return requestJson<BackendHealthResponse>("/api/health", {
+    timeoutMs: BACKEND_HEALTH_TIMEOUT_MS,
   })
 }
 

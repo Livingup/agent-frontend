@@ -29,10 +29,13 @@ export type CommunicationHeartbeatStatus = "idle" | "ok" | "error" | "expired"
 
 export type CommunicationRestoreStatus = "idle" | "reattaching" | "failed"
 
+export type CommunicationBackendStatus = "unknown" | "ok" | "unhealthy"
+
 export type CommunicationHealthState = {
   sseStatus: CommunicationSseStatus
   heartbeatStatus: CommunicationHeartbeatStatus
   restoreStatus: CommunicationRestoreStatus
+  backendStatus: CommunicationBackendStatus
   lastEventAt?: string
   lastHeartbeatAt?: string
   lastErrorAt?: string
@@ -59,6 +62,7 @@ export const IDLE_COMMUNICATION_HEALTH_STATE: CommunicationHealthState = {
   sseStatus: "idle",
   heartbeatStatus: "idle",
   restoreStatus: "idle",
+  backendStatus: "unknown",
   reconnectAttempt: 0,
   consecutiveHeartbeatErrors: 0,
 }
@@ -73,6 +77,15 @@ export const IDLE_COMMUNICATION_HEALTH_STATE: CommunicationHealthState = {
  * 重叠的状态浮层。
  */
 export function getCommunicationView(state: CommunicationHealthState): StatusViewModel {
+  if (state.backendStatus === "unhealthy") {
+    return {
+      label: "后端无响应",
+      detail: state.errorMessage ?? "后端控制面无响应，诊断、重连和心跳请求暂时无法处理。",
+      tone: "danger",
+      bannerText: state.errorMessage ?? "后端控制面无响应，请等待后端恢复或重启运行时。",
+      canRetry: true,
+    }
+  }
   // 1. 自动恢复失败：需要用户介入手动「重新连接」
   if (state.restoreStatus === "failed") {
     return {
