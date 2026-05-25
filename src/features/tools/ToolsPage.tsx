@@ -50,6 +50,7 @@ const IMAGE_GENERATION_LLM_POLICIES_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_K
 const IMAGE_API_FORMAT = "openai_images_generations"
 const IMAGE_MODEL_ID = "gpt-image-2"
 const DEFAULT_IMAGE_REQUEST_PARAMS_TEXT = JSON.stringify({ size: "1024x1024", quality: "auto", output_format: "png" }, null, 2)
+const DISALLOWED_DEFAULT_REQUEST_PARAM_KEYS = ["prompt", "n", "model", "stream", "partial_images", "request_params"] as const
 
 const IMAGE_GENERATION_LLM_REGISTRY_API: LlmRegistryApi = {
   queryKeyPrefix: IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX,
@@ -320,18 +321,7 @@ function ImageGenerationRuntimeSettingsPanel() {
           }}
         />
 
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,24rem)]">
-          <ImageGenerationStatusCard data={settingsQuery.data ?? null} loading={isLoading} />
-          <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-            <div className="text-xs font-medium text-slate-500">调用链路</div>
-            <div className="mt-3 space-y-2 font-mono text-xs text-slate-300">
-              <div className="rounded-lg bg-black/25 px-3 py-2">Agent tool: generate_image</div>
-              <div className="rounded-lg bg-black/25 px-3 py-2">Registry: image-generation dedicated LLM registry</div>
-              <div className="rounded-lg bg-black/25 px-3 py-2">Policy: {policyId || "未设置"}</div>
-              <div className="rounded-lg bg-black/25 px-3 py-2">Output: file resource image cards</div>
-            </div>
-          </section>
-        </div>
+        <ImageGenerationStatusCard data={settingsQuery.data ?? null} loading={isLoading} />
 
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
@@ -399,9 +389,12 @@ function ImageGenerationRuntimeSettingsPanel() {
             </div>
           </div>
           <p className="mt-2 text-sm leading-6 text-slate-500">
-            这些参数会和单次工具调用参数合并。工具会忽略 model、stream、partial_images，模型只来自上面的模型接入项。
+            这里只保存配置层默认值。Agent 调用 generate_image 时显式传入的同名参数优先。
           </p>
-          <div className="grid gap-4 lg:grid-cols-[1fr_minmax(16rem,22rem)]">
+          <div className="mt-2 text-xs leading-6 text-slate-500">
+            常用默认字段：size、quality、background、output_format、output_compression、moderation、user，以及 OpenAI Images 兼容扩展字段。
+          </div>
+          <div>
             <textarea
               value={paramsText}
               onChange={(event) => {
@@ -415,11 +408,6 @@ function ImageGenerationRuntimeSettingsPanel() {
                 jsonError ? "border-red-400/70" : "border-white/10",
               ].join(" ")}
             />
-            <div className="mt-4 space-y-2 text-xs text-slate-500">
-              <div className="rounded-lg bg-black/20 px-3 py-2">prompt 最大 32000 字符</div>
-              <div className="rounded-lg bg-black/20 px-3 py-2">gpt-image-2 支持任意 WIDTHxHEIGHT，宽高需可被 16 整除</div>
-              <div className="rounded-lg bg-black/20 px-3 py-2">建议默认：size 1024x1024、quality auto、output_format png</div>
-            </div>
           </div>
           {jsonError ? <div className="mt-3 rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">{jsonError}</div> : null}
         </section>
@@ -567,6 +555,10 @@ function parseRequestParams(text: string): Record<string, unknown> {
   const parsed = JSON.parse(text || "{}")
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("默认请求参数必须是 JSON 对象")
+  }
+  const disallowedKeys = DISALLOWED_DEFAULT_REQUEST_PARAM_KEYS.filter((key) => Object.prototype.hasOwnProperty.call(parsed, key))
+  if (disallowedKeys.length) {
+    throw new Error(`默认请求参数不能包含这些由 Agent 调用或服务商策略控制的字段: ${disallowedKeys.join(", ")}`)
   }
   return parsed as Record<string, unknown>
 }
