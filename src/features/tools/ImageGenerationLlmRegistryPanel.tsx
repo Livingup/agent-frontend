@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react"
 
@@ -90,6 +90,10 @@ export function ImageGenerationLlmRegistryPanel({ resource }: { resource: ImageG
   const [activeProviderGroup, setActiveProviderGroup] = useState<string | null>(null)
   const [activeModelGroup, setActiveModelGroup] = useState<string | null>(null)
   const [activePolicyGroup, setActivePolicyGroup] = useState<string | null>(null)
+
+  useEffect(() => {
+    setEditing(null)
+  }, [resource])
 
   const models = modelsQuery.data ?? []
   const providers = providersQuery.data ?? []

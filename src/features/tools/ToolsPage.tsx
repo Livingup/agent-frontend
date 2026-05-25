@@ -201,7 +201,7 @@ function ImageGenerationSettingsPanel() {
         {activeSubTab === "runtime" ? (
           <ImageGenerationRuntimeSettingsPanel />
         ) : (
-          <ImageGenerationLlmRegistryPanel resource={activeSubTab} />
+          <ImageGenerationLlmRegistryPanel key={activeSubTab} resource={activeSubTab} />
         )}
       </div>
     </div>
