@@ -40,8 +40,6 @@ const IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX = ["image-generation", "llm-registry
 const IMAGE_GENERATION_LLM_PROVIDERS_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX, "providers"] as const
 const IMAGE_GENERATION_LLM_POLICIES_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX, "execution-policies"] as const
 const IMAGE_API_FORMAT = "openai_images_generations"
-const DEFAULT_IMAGE_REQUEST_PARAMS_TEXT = JSON.stringify({ size: "1024x1024", quality: "auto", output_format: "png" }, null, 2)
-const DISALLOWED_DEFAULT_REQUEST_PARAM_KEYS = ["prompt", "n", "model", "stream", "partial_images", "request_params"] as const
 
 type ImageBindingInfo = {
   provider: LlmProviderDefinition
@@ -229,18 +227,14 @@ function ImageGenerationRuntimeSettingsPanel() {
   const providersQuery = useQuery({ queryKey: IMAGE_GENERATION_LLM_PROVIDERS_QUERY_KEY, queryFn: listImageGenerationLlmProviders })
   const policiesQuery = useQuery({ queryKey: IMAGE_GENERATION_LLM_POLICIES_QUERY_KEY, queryFn: listImageGenerationLlmExecutionPolicies })
   const [policyId, setPolicyId] = useState("")
-  const [paramsText, setParamsText] = useState("{}")
-  const [jsonError, setJsonError] = useState<string | null>(null)
   const [localError, setLocalError] = useState<string | null>(null)
   const [savedAt, setSavedAt] = useState<string | null>(null)
   const mutation = useMutation({
     mutationFn: async () => {
-      const params = parseRequestParams(paramsText)
       const normalizedPolicyId = policyId.trim()
       if (!normalizedPolicyId) throw new Error("执行策略 ID 不能为空")
       return updateImageGenerationSettings({
         llm_policy_group_id: normalizedPolicyId,
-        default_request_params: params,
       })
     },
     onSuccess: (next) => {
@@ -252,8 +246,6 @@ function ImageGenerationRuntimeSettingsPanel() {
   useEffect(() => {
     if (!settingsQuery.data) return
     setPolicyId(settingsQuery.data.llm_policy_group_id ?? "")
-    setParamsText(JSON.stringify(settingsQuery.data.default_request_params ?? {}, null, 2))
-    setJsonError(null)
     setLocalError(null)
   }, [settingsQuery.data])
 
@@ -265,13 +257,6 @@ function ImageGenerationRuntimeSettingsPanel() {
   const canSave = !isLoading && !hasQueryError && !mutation.isPending
 
   const handleSave = () => {
-    try {
-      parseRequestParams(paramsText)
-    } catch (error) {
-      setJsonError(error instanceof Error ? error.message : "JSON 格式错误")
-      return
-    }
-    setJsonError(null)
     setLocalError(null)
     mutation.mutate(undefined, {
       onError: (error) => setLocalError(errorToText(error)),
@@ -344,49 +329,12 @@ function ImageGenerationRuntimeSettingsPanel() {
           </section>
         </div>
 
-        <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <div className="text-xs font-medium text-blue-300">默认请求参数</div>
-              <h3 className="mt-1 text-lg font-semibold">OpenAI Images 参数 JSON</h3>
-            </div>
-            <div className="flex gap-2">
-              <button type="button" onClick={() => setParamsText(DEFAULT_IMAGE_REQUEST_PARAMS_TEXT)} className="rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-white/[0.06]">
-                填入常用默认值
-              </button>
-              <button type="button" onClick={() => setParamsText("{}")} className="rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-white/[0.06]">
-                清空为 {"{}"}
-              </button>
-            </div>
-          </div>
-          <p className="mt-2 text-sm leading-6 text-slate-500">
-            这里只保存配置层默认值。Agent 调用 generate_image 时显式传入的同名参数优先。
-          </p>
-          <div className="mt-2 text-xs leading-6 text-slate-500">
-            常用默认字段：size、quality、background、output_format、output_compression、moderation、user，以及 OpenAI Images 兼容扩展字段。
-          </div>
-          <div>
-            <textarea
-              value={paramsText}
-              onChange={(event) => {
-                setParamsText(event.target.value)
-                setJsonError(null)
-                setSavedAt(null)
-              }}
-              spellCheck={false}
-              className={[
-                "mt-4 min-h-56 w-full resize-y rounded-xl border bg-black/35 p-4 font-mono text-xs leading-relaxed text-slate-200 outline-none transition focus:border-blue-400/60",
-                jsonError ? "border-red-400/70" : "border-white/10",
-              ].join(" ")}
-            />
-          </div>
-          {jsonError ? <div className="mt-3 rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">{jsonError}</div> : null}
-        </section>
+        <ImageGenerationParameterOwnershipCard />
 
         <section className="sticky bottom-0 rounded-2xl border border-white/10 bg-[#111416]/95 p-4 shadow-2xl shadow-black/30 backdrop-blur">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="text-sm text-slate-400">
-              {savedAt ? <span className="text-emerald-300">已保存工具运行设置，时间 {savedAt}</span> : "保存后立即影响后续 generate_image 工具调用。"}
+              {savedAt ? <span className="text-emerald-300">已保存工具运行设置，时间 {savedAt}</span> : "保存后立即影响后续 generate_image 使用的服务商策略。"}
               {localError || mutation.error ? <span className="ml-0 block text-red-300 sm:ml-3 sm:inline">{localError || errorToText(mutation.error)}</span> : null}
             </div>
             <button
@@ -479,8 +427,73 @@ function ImageGenerationStatusCard({ data, loading }: { data: ImageGenerationSet
       </div>
       {data.llm_policy_group_status_message ? <div className="mt-2 text-sm leading-6 opacity-80">{data.llm_policy_group_status_message}</div> : null}
       <div className="mt-3 grid gap-2 text-xs opacity-70 sm:grid-cols-2">
-        <div>默认参数：{Object.keys(data.default_request_params ?? {}).length} 项</div>
+        <div>参数来源：Agent 调用 + 运行时固定默认值</div>
         <div>更新时间：{data.updated_at ? new Date(data.updated_at).toLocaleString() : "从未保存"}</div>
+      </div>
+    </section>
+  )
+}
+
+function ImageGenerationParameterOwnershipCard() {
+  const agentParams = [
+    ["prompt", "必填，由 Agent 按用户的画面需求生成。"],
+    ["n", "可选，由 Agent 按用户要几张图决定；不传时运行时用 1。"],
+    ["size", "可选，由 Agent 按横图/竖图/方图需求决定；允许 1024x1024、1536x1024、1024x1536；不传时用 1024x1024。"],
+    ["quality", "可选，由 Agent 按质量/速度取舍决定；允许 auto、high、medium、low；不传时用 auto。"],
+    ["background", "可选，仅当用户要求透明或不透明背景时由 Agent 指定；允许 auto、transparent、opaque。"],
+    ["output_format", "可选，由 Agent 按用户要 png/jpeg/webp 决定；不传时用 png。"],
+    ["output_compression", "可选，仅 jpeg/webp 需要压缩率时由 Agent 指定；允许 0-100，png 不设置。"],
+  ] as const
+  const fixedItems = [
+    ["model", "不由 Agent 传。实际请求模型来自图片生成服务商的模型接入项 model_alias。"],
+    ["api_format", `固定为 ${IMAGE_API_FORMAT}。`],
+    ["stream", "运行时固定 false，图片生成工具不走流式 partial image。"],
+    ["provider / api_base_url / api_key / headers / retry", "属于服务商接入配置，在“服务商”子 tab 维护。"],
+    ["policy_group_id / candidates", "属于工具路由策略，在本页选择当前策略，在“服务商策略”子 tab 维护候选顺序。"],
+  ] as const
+  const blockedItems = [
+    "不提供 request_params 任意 JSON 透传。",
+    "不让 Agent 或前端配置页传 moderation/user 这类服务商治理字段。",
+    "不允许在运行设置里覆盖 prompt/model/n/stream/partial_images。",
+  ]
+  return (
+    <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+      <div className="text-xs font-medium text-blue-300">gpt-image-2 参数归属</div>
+      <h3 className="mt-1 text-lg font-semibold">这里不配置请求参数 JSON</h3>
+      <p className="mt-2 text-sm leading-6 text-slate-500">
+        gpt-image-2 的画面相关参数应该由 Agent 在每次调用 generate_image 时根据用户需求决定；基础设施参数由服务商接入和策略配置固定，不能混在一个任意 JSON 里。
+      </p>
+      <div className="mt-5 grid gap-4 xl:grid-cols-2">
+        <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+          <div className="text-sm font-semibold text-slate-200">Agent 每次调用决定</div>
+          <div className="mt-3 space-y-2">
+            {agentParams.map(([name, detail]) => (
+              <div key={name} className="rounded-lg bg-white/[0.04] px-3 py-2">
+                <div className="font-mono text-xs text-blue-200">{name}</div>
+                <div className="mt-1 text-xs leading-5 text-slate-500">{detail}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+          <div className="text-sm font-semibold text-slate-200">固定配置 / 运行时控制</div>
+          <div className="mt-3 space-y-2">
+            {fixedItems.map(([name, detail]) => (
+              <div key={name} className="rounded-lg bg-white/[0.04] px-3 py-2">
+                <div className="font-mono text-xs text-emerald-200">{name}</div>
+                <div className="mt-1 text-xs leading-5 text-slate-500">{detail}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="mt-4 rounded-xl border border-amber-400/20 bg-amber-500/10 p-4">
+        <div className="text-sm font-semibold text-amber-100">明确不开放</div>
+        <div className="mt-2 grid gap-2 text-xs leading-5 text-amber-100/75 md:grid-cols-3">
+          {blockedItems.map((item) => (
+            <div key={item} className="rounded-lg bg-black/20 px-3 py-2">{item}</div>
+          ))}
+        </div>
       </div>
     </section>
   )
@@ -520,18 +533,6 @@ function SelectedPolicyPreview({ policy, imageBindings }: { policy: LlmExecution
       </div>
     </div>
   )
-}
-
-function parseRequestParams(text: string): Record<string, unknown> {
-  const parsed = JSON.parse(text || "{}")
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("默认请求参数必须是 JSON 对象")
-  }
-  const disallowedKeys = DISALLOWED_DEFAULT_REQUEST_PARAM_KEYS.filter((key) => Object.prototype.hasOwnProperty.call(parsed, key))
-  if (disallowedKeys.length) {
-    throw new Error(`默认请求参数不能包含这些由 Agent 调用或服务商策略控制的字段: ${disallowedKeys.join(", ")}`)
-  }
-  return parsed as Record<string, unknown>
 }
 
 function collectImageBindings(providers: LlmProviderDefinition[]): ImageBindingInfo[] {

@@ -149,13 +149,11 @@ export type ImageGenerationSettings = {
   llm_policy_group_id: string | null
   llm_policy_group_status: string
   llm_policy_group_status_message: string | null
-  default_request_params: Record<string, unknown>
   updated_at: string | null
 }
 
 export type ImageGenerationSettingsBody = {
   llm_policy_group_id?: string | null
-  default_request_params: Record<string, unknown>
 }
 
 export function getSystemSettings() {
