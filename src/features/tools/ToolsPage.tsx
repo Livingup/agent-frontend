@@ -46,14 +46,6 @@ type ImageBindingInfo = {
   binding: LlmProviderDefinition["models"][number]
 }
 
-type ImagePolicyInfo = {
-  policy: LlmExecutionPolicy
-  candidates: Array<{
-    candidate: LlmExecutionPolicy["candidates"][number]
-    imageBinding: ImageBindingInfo | null
-  }>
-}
-
 export function ToolsPage() {
   const [activeTab, setActiveTab] = useState<ToolsTab>("list")
   return (
@@ -250,8 +242,6 @@ function ImageGenerationRuntimeSettingsPanel() {
   }, [settingsQuery.data])
 
   const imageBindings = useMemo(() => collectImageBindings(providersQuery.data ?? []), [providersQuery.data])
-  const selectedPolicy = useMemo(() => (policiesQuery.data ?? []).find((policy) => policy.policy_group_id === policyId) ?? null, [policiesQuery.data, policyId])
-  const imagePolicies = useMemo(() => collectImagePolicies(policiesQuery.data ?? [], imageBindings), [imageBindings, policiesQuery.data])
   const hasQueryError = Boolean(settingsQuery.error || providersQuery.error || policiesQuery.error)
   const isLoading = settingsQuery.isLoading || providersQuery.isLoading || policiesQuery.isLoading
   const canSave = !isLoading && !hasQueryError && !mutation.isPending
@@ -323,8 +313,6 @@ function ImageGenerationRuntimeSettingsPanel() {
                   ))}
                 </select>
               </label>
-              <SelectedPolicyPreview policy={selectedPolicy} imageBindings={imageBindings} />
-              <ImagePolicyList policies={imagePolicies} />
             </div>
           </section>
         </div>
@@ -432,62 +420,12 @@ function ImageGenerationStatusCard({ data, loading }: { data: ImageGenerationSet
   )
 }
 
-function SelectedPolicyPreview({ policy, imageBindings }: { policy: LlmExecutionPolicy | null; imageBindings: ImageBindingInfo[] }) {
-  if (!policy) {
-    return (
-      <div className="mt-4 rounded-xl border border-dashed border-white/10 bg-black/20 p-4 text-sm text-slate-500">
-        尚未选择图片生成执行策略。请先在“服务商策略”子 tab 中创建策略，再回到这里绑定给 generate_image。
-      </div>
-    )
-  }
-  return (
-    <div className="mt-4 rounded-xl border border-white/10 bg-black/20 p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="font-mono text-sm text-slate-100">{policy.policy_group_id}</span>
-        <span className="rounded-full border border-white/10 px-2 py-0.5 text-xs text-slate-400">{policy.group || "default"}</span>
-        <span className={policy.enabled ? "text-xs text-emerald-300" : "text-xs text-red-300"}>{policy.enabled ? "enabled" : "disabled"}</span>
-      </div>
-      {policy.name ? <div className="mt-2 text-sm text-slate-300">{policy.name}</div> : null}
-      <div className="mt-3 space-y-1.5">
-        {policy.candidates.length === 0 ? (
-          <div className="text-xs text-amber-300">该策略没有候选模型。</div>
-        ) : (
-          policy.candidates.slice(0, 5).map((candidate) => {
-            const imageBinding = findImageBinding(imageBindings, candidate.provider_id, candidate.model_binding_id)
-            return (
-              <div key={candidate.id} className="flex items-center justify-between gap-3 rounded-lg bg-white/[0.04] px-2.5 py-2 font-mono text-xs text-slate-300">
-                <span className="min-w-0 truncate">{candidate.provider_id}/{candidate.model_binding_id}</span>
-                <span className={candidate.enabled && imageBinding ? "text-emerald-300" : candidate.enabled ? "text-amber-300" : "text-slate-500"}>{candidate.enabled ? (imageBinding ? "image" : "missing") : "off"}</span>
-              </div>
-            )
-          })
-        )}
-        {policy.candidates.length > 5 ? <div className="text-xs text-slate-500">还有 {policy.candidates.length - 5} 个候选未显示。</div> : null}
-      </div>
-    </div>
-  )
-}
-
 function collectImageBindings(providers: LlmProviderDefinition[]): ImageBindingInfo[] {
   return providers.flatMap((provider) =>
     provider.models
       .filter((binding) => binding.api_format === IMAGE_API_FORMAT)
       .map((binding) => ({ provider, binding })),
   )
-}
-
-function collectImagePolicies(policies: LlmExecutionPolicy[], imageBindings: ImageBindingInfo[]): ImagePolicyInfo[] {
-  return policies.map((policy) => ({
-    policy,
-    candidates: policy.candidates.map((candidate) => ({
-      candidate,
-      imageBinding: findImageBinding(imageBindings, candidate.provider_id, candidate.model_binding_id),
-    })),
-  }))
-}
-
-function findImageBinding(imageBindings: ImageBindingInfo[], providerId: string, bindingId: string) {
-  return imageBindings.find((item) => item.provider.provider_id === providerId && item.binding.id === bindingId) ?? null
 }
 
 function ImageBindingList({ bindings }: { bindings: ImageBindingInfo[] }) {
@@ -511,29 +449,6 @@ function ImageBindingList({ bindings }: { bindings: ImageBindingInfo[] }) {
         </div>
       ))}
       {bindings.length > 8 ? <div className="text-xs text-slate-500">还有 {bindings.length - 8} 个图片接入项未显示。</div> : null}
-    </div>
-  )
-}
-
-function ImagePolicyList({ policies }: { policies: ImagePolicyInfo[] }) {
-  if (!policies.length) {
-    return <div className="rounded-xl border border-dashed border-white/10 bg-black/20 p-4 text-sm text-slate-500">暂无执行策略。请在“服务商策略”子 tab 中创建策略，并选择图片生成服务商模型接入项作为候选。</div>
-  }
-  return (
-    <div className="space-y-2">
-      {policies.slice(0, 6).map((item) => {
-        const imageCandidateCount = item.candidates.filter((candidate) => candidate.imageBinding).length
-        return (
-          <div key={item.policy.policy_group_id} className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-mono text-xs text-slate-200">{item.policy.policy_group_id}</span>
-              <span className={imageCandidateCount ? "text-xs text-emerald-300" : "text-xs text-amber-300"}>{imageCandidateCount}/{item.candidates.length} image</span>
-            </div>
-            <div className="mt-1 text-xs text-slate-500">{item.policy.name || item.policy.description || "未填写名称/描述"}</div>
-          </div>
-        )
-      })}
-      {policies.length > 6 ? <div className="text-xs text-slate-500">还有 {policies.length - 6} 个策略未显示。</div> : null}
     </div>
   )
 }
