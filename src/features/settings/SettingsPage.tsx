@@ -356,11 +356,11 @@ function ObjectStorageSettingsCard({
         <div className="md:col-span-2">
           <ReadonlySettingsValue label="公共访问 URL 前缀" value={settings.object_storage_public_base_url} />
         </div>
-        <SettingsField label="AccessKey ID" hint={settings.object_storage_access_key_id_configured ? "已配置，可直接编辑覆盖。" : "尚未配置。"}>
-          <input value={accessKeyId} onChange={(event) => setAccessKeyId(event.target.value)} className={inputClassName} />
+        <SettingsField label="AccessKey ID" hint={settings.object_storage_access_key_id_configured ? "已配置；留空表示不覆盖。" : "尚未配置。"}>
+          <input value={accessKeyId} onChange={(event) => setAccessKeyId(event.target.value)} placeholder={settings.object_storage_access_key_id_configured ? "已配置，输入新值可覆盖" : ""} className={inputClassName} />
         </SettingsField>
-        <SettingsField label="AccessKey Secret" hint={settings.object_storage_access_key_secret_configured ? "已配置，可直接编辑覆盖。" : "尚未配置。"}>
-          <input value={accessKeySecret} onChange={(event) => setAccessKeySecret(event.target.value)} className={inputClassName} />
+        <SettingsField label="AccessKey Secret" hint={settings.object_storage_access_key_secret_configured ? "已配置；留空表示不覆盖。" : "尚未配置。"}>
+          <input value={accessKeySecret} onChange={(event) => setAccessKeySecret(event.target.value)} placeholder={settings.object_storage_access_key_secret_configured ? "已配置，输入新值可覆盖" : ""} className={inputClassName} />
         </SettingsField>
       </div>
       <SettingsFooter
@@ -376,8 +376,8 @@ function ObjectStorageSettingsCard({
           object_storage_bucket_name: settings.object_storage_bucket_name,
           object_storage_public_base_url: settings.object_storage_public_base_url,
           object_storage_object_key_prefix: settings.object_storage_object_key_prefix,
-          object_storage_access_key_id: accessKeyId,
-          object_storage_access_key_secret: accessKeySecret,
+          object_storage_access_key_id: accessKeyId.trim() ? accessKeyId : undefined,
+          object_storage_access_key_secret: accessKeySecret.trim() ? accessKeySecret : undefined,
           connect_timeout_seconds: settings.connect_timeout_seconds,
         })}
       />

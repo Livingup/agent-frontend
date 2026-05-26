@@ -37,6 +37,7 @@ export function createFileResources(resources: CreateFileResourceItem[]) {
   return requestJson<CreateFileResourcesResponse>("/api/file-resources", {
     method: "POST",
     body: { resources },
+    timeoutMs: 5 * 60 * 1000,
   })
 }
 
