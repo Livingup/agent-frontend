@@ -381,7 +381,8 @@ export type ToolCallCompletedPayload = {
   execution_status: string
   loop_decision: LoopDecision
   duration_ms?: number
-  result_preview?: Record<string, unknown> | null
+  result_preview?: unknown
+  ui_preview?: Record<string, unknown> | null
   error_code?: string | null
   error_message?: string | null
 }
@@ -394,7 +395,7 @@ export type ToolCallFailedPayload = {
   error_type: string
   error_message: string
   duration_ms?: number
-  result_preview?: Record<string, unknown> | null
+  result_preview?: unknown
 }
 
 export type ToolCallCancelledPayload = {
@@ -405,7 +406,7 @@ export type ToolCallCancelledPayload = {
   cancelled_by?: string
   phase?: string
   reason?: string
-  result_preview?: Record<string, unknown> | null
+  result_preview?: unknown
 }
 
 export type LifecycleFrontendMessagePayload = {

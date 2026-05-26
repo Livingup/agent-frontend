@@ -257,7 +257,8 @@ export type ExecutionProcessToolMetadata = {
   duration_ms?: number
   error_message?: string | null
   arguments_preview?: Record<string, unknown> | null
-  result_preview?: Record<string, unknown> | null
+  result_preview?: unknown
+  ui_preview?: Record<string, unknown> | null
   terminal_session_id?: string | null
   source?: string | null
   communication_message_id?: string
@@ -388,7 +389,8 @@ export type ExecutionProcessToolView = {
   durationMs?: number
   errorMessage?: string
   argumentsPreview?: Record<string, unknown> | null
-  resultPreview?: Record<string, unknown> | null
+  resultPreview?: unknown
+  uiPreview?: Record<string, unknown> | null
   source?: string | null
 }
 
@@ -618,7 +620,8 @@ function normalizeExecutionProcessTool(value: unknown): ExecutionProcessToolMeta
     duration_ms: numberValue(tool.duration_ms),
     error_message: textValue(tool.error_message),
     arguments_preview: recordValue(tool.arguments_preview) ?? null,
-    result_preview: recordValue(tool.result_preview) ?? null,
+    result_preview: tool.result_preview ?? null,
+    ui_preview: recordValue(tool.ui_preview) ?? null,
     terminal_session_id: textValue(tool.terminal_session_id),
     source: textValue(tool.source),
     communication_message_id: textValue(tool.communication_message_id) ?? undefined,
@@ -1080,6 +1083,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       completed_at: event.created_at,
       duration_ms: payload.duration_ms,
       result_preview: payload.result_preview ?? null,
+      ui_preview: payload.ui_preview ?? null,
       error_message: payload.error_message ?? null,
       source: payload.source ?? payload.tool_source ?? null,
       communication_message_id: event.message_id,
@@ -1112,8 +1116,6 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       duration_ms: payload.duration_ms,
       error_message: payload.error_message,
       result_preview: payload.result_preview ?? {
-        success: false,
-        execution_status: "failed",
         error_type: payload.error_type,
         error_message: payload.error_message,
       },
@@ -1449,6 +1451,7 @@ function upsertExecutionProcessTool(
       started_at: patch.started_at ?? current.started_at,
       arguments_preview: patch.arguments_preview ?? current.arguments_preview,
       result_preview: patch.result_preview ?? current.result_preview,
+      ui_preview: patch.ui_preview ?? current.ui_preview,
       terminal_session_id: patch.terminal_session_id ?? current.terminal_session_id,
       source: patch.source ?? current.source,
     }
@@ -1861,7 +1864,8 @@ function parseExecutionProcessTool(value: unknown): ExecutionProcessToolView[] {
     durationMs: numberValue(tool.duration_ms),
     errorMessage: textValue(tool.error_message) ?? undefined,
     argumentsPreview: recordValue(tool.arguments_preview) ?? null,
-    resultPreview: recordValue(tool.result_preview) ?? null,
+    resultPreview: tool.result_preview ?? null,
+    uiPreview: recordValue(tool.ui_preview) ?? null,
     source: textValue(tool.source),
   }]
 }

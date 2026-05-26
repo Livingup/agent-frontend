@@ -33,7 +33,8 @@ type ToolCallDisplay = {
   durationMs?: number
   errorMessage?: string
   argumentsPreview?: Record<string, unknown> | null
-  resultPreview?: Record<string, unknown> | null
+  resultPreview?: unknown
+  uiPreview?: Record<string, unknown> | null
   source?: string | null
 }
 
@@ -1034,7 +1035,8 @@ function ToolCallBubble({ message }: { message: ChatMessage }) {
     durationMs,
     errorMessage: errorMessage ?? undefined,
     argumentsPreview: recordMetadata(metadata.arguments_preview) ?? null,
-    resultPreview: recordMetadata(metadata.result_preview) ?? null,
+    resultPreview: metadata.result_preview ?? null,
+    uiPreview: recordMetadata(metadata.ui_preview) ?? null,
     source: textMetadata(metadata.source),
   }
   return (
@@ -1055,7 +1057,7 @@ function ToolCallBubble({ message }: { message: ChatMessage }) {
 function ToolCallRow({ tool }: { tool: ToolCallDisplay }) {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<ToolParameterTab>("request")
-  const generatedImages = getGeneratedImageResources(tool.resultPreview)
+  const generatedImages = getGeneratedImageResources(tool.uiPreview)
   return (
     <div className="relative min-w-0 rounded-lg bg-stone-50/80 px-3 py-2 text-sm">
       <div className="flex min-w-0 items-center justify-between gap-3">
@@ -1267,10 +1269,10 @@ function recordMetadata(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
-function getGeneratedImageResources(resultPreview: Record<string, unknown> | null | undefined): GeneratedImageResourcePreview[] {
-  if (!resultPreview) return []
-  const output = recordMetadata(resultPreview.output) ?? resultPreview
-  const uiKind = textMetadata(resultPreview.ui_kind) ?? textMetadata(output.ui_kind)
+function getGeneratedImageResources(uiPreview: Record<string, unknown> | null | undefined): GeneratedImageResourcePreview[] {
+  if (!uiPreview) return []
+  const output = recordMetadata(uiPreview.output) ?? uiPreview
+  const uiKind = textMetadata(uiPreview.ui_kind) ?? textMetadata(output.ui_kind)
   if (uiKind !== "image_generation") return []
   const resources = Array.isArray(output.resources) ? output.resources : []
   return resources.flatMap((item) => {
@@ -1293,8 +1295,8 @@ function toolDurationLabel(tool: Pick<ToolCallDisplay, "status" | "durationMs" |
   return tool.durationMs !== undefined ? formatDuration(tool.durationMs) : "完成"
 }
 
-function formatToolParameters(value: Record<string, unknown> | null | undefined, tab: ToolParameterTab) {
-  if (!value || Object.keys(value).length === 0) {
+function formatToolParameters(value: unknown, tab: ToolParameterTab) {
+  if (value === undefined || value === null || (typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0)) {
     return tab === "request" ? "暂无请求参数" : "暂无响应参数"
   }
   try {
