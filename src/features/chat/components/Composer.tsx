@@ -1,16 +1,27 @@
 import { AtSign, FileText, ImageIcon, Loader2, Paperclip, Send, X, XCircle } from "lucide-react"
 import { memo, useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react"
 
-import { createFileResources, fileResourceContentUrl, fileResourceToAttachment, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
+import {
+  cancelFileResourceUploadTask,
+  createFileResourceUploadTask,
+  fileResourceContentUrl,
+  fileResourceToAttachment,
+  subscribeFileResourceUploadTaskEvents,
+  type FileResourceUploadTaskEvent,
+  type UserMessageAttachment,
+} from "@/features/chat/api/fileResourceApi"
 import { useChatStore } from "@/features/chat/model/chatStore"
 
 const SUPPORTED_ATTACHMENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"])
 
 type ComposerAttachment = UserMessageAttachment & {
   localId: string
-  status: "uploading" | "ready" | "failed"
+  status: "uploading" | "cancelling" | "ready" | "failed" | "cancelled"
   previewUrl?: string
   errorMessage?: string
+  uploadTaskId?: string
+  uploadMessage?: string
+  uploadProgressPercent?: number
 }
 
 export const Composer = memo(function Composer({
@@ -37,7 +48,9 @@ export const Composer = memo(function Composer({
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([])
   const [notice, setNotice] = useState<string | null>(null)
   const [imagePreview, setImagePreview] = useState<{ title: string; url: string } | null>(null)
-  const isUploading = attachments.some((attachment) => attachment.status === "uploading")
+  const uploadCleanupByLocalIdRef = useRef<Map<string, () => void>>(new Map())
+  const locallyCancelledUploadIdsRef = useRef<Set<string>>(new Set())
+  const isUploading = attachments.some((attachment) => attachment.status === "uploading" || attachment.status === "cancelling")
   const readyAttachments = attachments.filter((attachment) => attachment.status === "ready")
 
   useEffect(() => {
@@ -46,6 +59,10 @@ export const Composer = memo(function Composer({
       for (const attachment of attachments) {
         if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl)
       }
+      for (const cleanup of uploadCleanupByLocalIdRef.current.values()) {
+        cleanup()
+      }
+      uploadCleanupByLocalIdRef.current.clear()
     }
   }, [])
 
@@ -99,18 +116,73 @@ export const Composer = memo(function Composer({
       mimeType: file.type,
       sizeInBytes: file.size,
       previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined,
+      uploadMessage: "读取文件中…",
+      uploadProgressPercent: 0,
     }))
     setAttachments((current) => [...current, ...drafts])
+    files.forEach((file, index) => {
+      void uploadSingleFile(file, drafts[index])
+    })
+  }
+
+  const uploadSingleFile = async (file: File, draft: ComposerAttachment) => {
     try {
-      const resources = await createFileResources(await Promise.all(files.map(async (file) => ({
+      const base64Content = await fileToBase64Content(file)
+      if (locallyCancelledUploadIdsRef.current.delete(draft.localId)) return
+      const task = await createFileResourceUploadTask([{
         name: file.name,
         mime_type: file.type,
-        base64_content: await fileToBase64Content(file),
-      }))))
-      setAttachments((current) => current.map((attachment) => {
-        const draftIndex = drafts.findIndex((draft) => draft.localId === attachment.localId)
-        if (draftIndex < 0) return attachment
-        const resource = resources.resources[draftIndex]
+        base64_content: base64Content,
+      }])
+      if (locallyCancelledUploadIdsRef.current.delete(draft.localId)) {
+        void cancelFileResourceUploadTask(task.task_id)
+        return
+      }
+      setAttachments((current) => current.map((attachment) =>
+        attachment.localId === draft.localId
+          ? {
+              ...attachment,
+              uploadTaskId: task.task_id,
+              uploadMessage: task.message,
+              uploadProgressPercent: task.progress_percent,
+            }
+          : attachment,
+      ))
+      const cleanup = subscribeFileResourceUploadTaskEvents(
+        task.events_url,
+        (event) => applyUploadTaskEvent([draft], event),
+        () => {
+          setAttachments((current) => current.map((attachment) =>
+            attachment.localId === draft.localId && attachment.status === "uploading"
+              ? { ...attachment, status: "failed", errorMessage: "上传进度连接中断。", uploadMessage: "上传进度连接中断。" }
+              : attachment,
+          ))
+        },
+      )
+      uploadCleanupByLocalIdRef.current.set(draft.localId, cleanup)
+    } catch (error) {
+      if (locallyCancelledUploadIdsRef.current.delete(draft.localId)) return
+      const errorMessage = error instanceof Error ? error.message : "上传失败"
+      setAttachments((current) => current.map((attachment) =>
+        attachment.localId === draft.localId
+          ? { ...attachment, status: "failed", errorMessage }
+          : attachment,
+      ))
+    }
+  }
+
+  const applyUploadTaskEvent = (drafts: ComposerAttachment[], event: FileResourceUploadTaskEvent) => {
+    if (event.status === "completed") {
+      for (const draft of drafts) cleanupUploadSubscription(draft.localId)
+    }
+    if (event.status === "failed" || event.status === "cancelled") {
+      for (const draft of drafts) cleanupUploadSubscription(draft.localId)
+    }
+    setAttachments((current) => current.map((attachment) => {
+      const draftIndex = drafts.findIndex((draft) => draft.localId === attachment.localId)
+      if (draftIndex < 0) return attachment
+      if (event.status === "completed") {
+        const resource = event.resources?.[draftIndex]
         if (!resource) return { ...attachment, status: "failed", errorMessage: "上传响应缺少资源信息。" }
         return {
           ...attachment,
@@ -118,24 +190,77 @@ export const Composer = memo(function Composer({
           localId: attachment.localId,
           status: "ready",
           previewUrl: attachment.previewUrl,
+          uploadMessage: event.message,
+          uploadProgressPercent: 100,
         }
-      }))
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "上传失败"
-      setAttachments((current) => current.map((attachment) =>
-        drafts.some((draft) => draft.localId === attachment.localId)
-          ? { ...attachment, status: "failed", errorMessage }
-          : attachment,
-      ))
-    }
+      }
+      if (event.status === "failed") {
+        return {
+          ...attachment,
+          status: "failed",
+          errorMessage: event.error_message ?? event.message ?? "上传失败",
+          uploadMessage: event.error_message ?? event.message ?? "上传失败",
+          uploadProgressPercent: event.progress_percent,
+        }
+      }
+      if (event.status === "cancelled") {
+        return {
+          ...attachment,
+          status: "cancelled",
+          errorMessage: "已取消上传",
+          uploadMessage: "已取消上传",
+          uploadProgressPercent: event.progress_percent,
+        }
+      }
+      return {
+        ...attachment,
+        status: event.status === "cancelling" ? "cancelling" : "uploading",
+        uploadMessage: event.message,
+        uploadProgressPercent: event.progress_percent,
+      }
+    }))
   }
 
   const removeAttachment = (localId: string) => {
+    const target = attachments.find((attachment) => attachment.localId === localId)
+    if ((target?.status === "uploading" || target?.status === "cancelling") && !target.uploadTaskId) {
+      locallyCancelledUploadIdsRef.current.add(localId)
+      setAttachments((current) => {
+        const removed = current.find((attachment) => attachment.localId === localId)
+        if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl)
+        cleanupUploadSubscription(localId)
+        return current.filter((attachment) => attachment.localId !== localId)
+      })
+      return
+    }
+    if ((target?.status === "uploading" || target?.status === "cancelling") && target.uploadTaskId) {
+      setAttachments((current) => current.map((attachment) =>
+        attachment.localId === localId
+          ? { ...attachment, status: "cancelling", uploadMessage: "正在取消上传…" }
+          : attachment,
+      ))
+      void cancelFileResourceUploadTask(target.uploadTaskId).catch((error) => {
+        const errorMessage = error instanceof Error ? error.message : "取消上传失败"
+        setAttachments((current) => current.map((attachment) =>
+          attachment.localId === localId
+            ? { ...attachment, status: "failed", errorMessage, uploadMessage: errorMessage }
+            : attachment,
+        ))
+      })
+      return
+    }
     setAttachments((current) => {
       const removed = current.find((attachment) => attachment.localId === localId)
       if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl)
+      cleanupUploadSubscription(localId)
       return current.filter((attachment) => attachment.localId !== localId)
     })
+  }
+
+  const cleanupUploadSubscription = (localId: string) => {
+    const cleanup = uploadCleanupByLocalIdRef.current.get(localId)
+    cleanup?.()
+    uploadCleanupByLocalIdRef.current.delete(localId)
   }
 
   const openAttachment = (attachment: ComposerAttachment) => {
@@ -155,6 +280,7 @@ export const Composer = memo(function Composer({
     setAttachments((current) => {
       for (const attachment of current) {
         if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl)
+        cleanupUploadSubscription(attachment.localId)
       }
       return []
     })
@@ -290,7 +416,10 @@ function AttachmentPreviewCard({
   onRemove: () => void
 }) {
   const failed = attachment.status === "failed"
-  const canOpen = !failed && (attachment.kind === "image" ? Boolean(attachment.previewUrl || attachment.resourceId) : attachment.status === "ready" && Boolean(attachment.resourceId))
+  const cancelled = attachment.status === "cancelled"
+  const active = attachment.status === "uploading" || attachment.status === "cancelling"
+  const progress = Math.max(0, Math.min(100, attachment.uploadProgressPercent ?? 0))
+  const canOpen = !failed && !cancelled && (attachment.kind === "image" ? Boolean(attachment.previewUrl || attachment.resourceId) : attachment.status === "ready" && Boolean(attachment.resourceId))
   return (
     <div
       role={canOpen ? "button" : undefined}
@@ -302,7 +431,7 @@ function AttachmentPreviewCard({
         onOpen()
       }}
       className={`relative flex max-w-[220px] items-center gap-2 rounded-xl border px-2.5 py-2 text-xs ${
-      failed ? "border-red-200 bg-red-50 text-red-900" : "border-stone-200 bg-stone-50 text-stone-800"
+      failed || cancelled ? "border-red-200 bg-red-50 text-red-900" : "border-stone-200 bg-stone-50 text-stone-800"
     } ${canOpen ? "cursor-pointer transition hover:border-stone-300 hover:bg-stone-100" : ""}`}
     >
       {attachment.kind === "image" && attachment.previewUrl ? (
@@ -312,14 +441,25 @@ function AttachmentPreviewCard({
           {attachment.kind === "pdf" ? <FileText size={18} /> : <ImageIcon size={18} />}
         </div>
       )}
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <div className="truncate font-medium">{attachment.name ?? (attachment.kind === "pdf" ? "PDF 文件" : "图片")}</div>
-        <div className={failed ? "truncate text-red-700" : "truncate text-stone-500"}>
-          {attachment.status === "uploading" ? "上传中…" : failed ? attachment.errorMessage ?? "上传失败" : formatAttachmentMeta(attachment)}
+        <div className={failed || cancelled ? "truncate text-red-700" : "truncate text-stone-500"}>
+          {active
+            ? `${attachment.uploadMessage ?? "上传中…"} ${progress}%`
+            : failed
+              ? attachment.errorMessage ?? "上传失败"
+              : cancelled
+                ? "已取消上传"
+                : formatAttachmentMeta(attachment)}
         </div>
+        {active ? (
+          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-stone-200">
+            <div className="h-full rounded-full bg-stone-900 transition-all" style={{ width: `${progress}%` }} />
+          </div>
+        ) : null}
       </div>
-      {attachment.status === "uploading" ? <Loader2 size={14} className="shrink-0 animate-spin text-stone-500" /> : null}
-      {failed ? <XCircle size={14} className="shrink-0 text-red-600" /> : null}
+      {active ? <Loader2 size={14} className="shrink-0 animate-spin text-stone-500" /> : null}
+      {failed || cancelled ? <XCircle size={14} className="shrink-0 text-red-600" /> : null}
       <button
         type="button"
         onClick={(event) => {

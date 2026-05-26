@@ -33,12 +33,67 @@ export type CreateFileResourcesResponse = {
   resources: FileResourceDto[]
 }
 
+export type FileResourceUploadTaskResponse = {
+  task_id: string
+  status: string
+  phase: string
+  message: string
+  progress_percent: number
+  resources?: FileResourceDto[] | null
+  error_message?: string | null
+  latest_seq: number
+  events_url: string
+}
+
+export type FileResourceUploadTaskEvent = {
+  task_id: string
+  seq: number
+  status: string
+  phase: string
+  message: string
+  progress_percent: number
+  uploaded_bytes?: number | null
+  total_bytes?: number | null
+  resources?: FileResourceDto[] | null
+  error_message?: string | null
+  created_at: string
+}
+
 export function createFileResources(resources: CreateFileResourceItem[]) {
   return requestJson<CreateFileResourcesResponse>("/api/file-resources", {
     method: "POST",
     body: { resources },
     timeoutMs: 5 * 60 * 1000,
   })
+}
+
+export function createFileResourceUploadTask(resources: CreateFileResourceItem[]) {
+  return requestJson<FileResourceUploadTaskResponse>("/api/file-resources/upload-tasks", {
+    method: "POST",
+    body: { resources },
+    timeoutMs: 0,
+  })
+}
+
+export function cancelFileResourceUploadTask(taskId: string) {
+  return requestJson<FileResourceUploadTaskResponse>(`/api/file-resources/upload-tasks/${encodeURIComponent(taskId)}/cancel`, {
+    method: "POST",
+  })
+}
+
+export function subscribeFileResourceUploadTaskEvents(
+  eventsUrl: string,
+  onEvent: (event: FileResourceUploadTaskEvent) => void,
+  onError: () => void,
+): () => void {
+  const source = new EventSource(eventsUrl)
+  source.addEventListener("file_resource_upload_task", (event) => {
+    onEvent(JSON.parse((event as MessageEvent<string>).data) as FileResourceUploadTaskEvent)
+  })
+  source.onerror = () => {
+    onError()
+  }
+  return () => source.close()
 }
 
 export function fileResourceContentUrl(resourceId: string): string {
