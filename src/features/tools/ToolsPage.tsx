@@ -5,12 +5,17 @@ import { getToolDetail, listTools, type ToolDetail, type ToolSummary } from "@/f
 import { ImageGenerationLlmRegistryPanel, type ImageGenerationRegistryResource } from "@/features/tools/ImageGenerationLlmRegistryPanel"
 import {
   getImageGenerationSettings,
+  getWebToolsSettings,
   listImageGenerationLlmExecutionPolicies,
   listImageGenerationLlmProviders,
+  listLlmProviders,
   updateImageGenerationSettings,
+  updateWebToolsSettings,
   type ImageGenerationSettings,
   type LlmExecutionPolicy,
   type LlmProviderDefinition,
+  type WebToolPolicyCandidate,
+  type WebToolsSettings,
 } from "@/features/settings/settingsApi"
 import { Badge } from "@/shared/components/Badge"
 import {
@@ -32,7 +37,7 @@ const CATEGORY_META: Record<string, { label: string; tone: "blue" | "amber" | "p
   system: { label: "系统工具", tone: "purple" },
 }
 
-type ToolsTab = "list" | "image_generation"
+type ToolsTab = "list" | "image_generation" | "web_tools"
 type ImageGenerationSettingsSubTab = "runtime" | ImageGenerationRegistryResource
 
 const IMAGE_GENERATION_SETTINGS_QUERY_KEY = ["tools", "image-generation-settings"] as const
@@ -40,10 +45,22 @@ const IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX = ["image-generation", "llm-registry
 const IMAGE_GENERATION_LLM_PROVIDERS_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX, "providers"] as const
 const IMAGE_GENERATION_LLM_POLICIES_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX, "execution-policies"] as const
 const IMAGE_API_FORMAT = "openai_images_generations"
+const WEB_TOOLS_SETTINGS_QUERY_KEY = ["tools", "web-tools-settings"] as const
+const WEB_TOOLS_LLM_PROVIDERS_QUERY_KEY = ["llm", "providers"] as const
+const DEFAULT_WEB_API_FORMATS = ["openai_responses", "anthropic_messages", "gemini_generate_content", "zhipu_chat_completions"]
 
 type ImageBindingInfo = {
   provider: LlmProviderDefinition
   binding: LlmProviderDefinition["models"][number]
+}
+
+type WebBindingInfo = {
+  provider: LlmProviderDefinition
+  binding: LlmProviderDefinition["models"][number]
+}
+
+type WebCandidateRow = WebToolPolicyCandidate & {
+  uiId: string
 }
 
 export function ToolsPage() {
@@ -54,10 +71,11 @@ export function ToolsPage() {
         <div className="flex gap-2">
           <ToolsTabButton active={activeTab === "list"} onClick={() => setActiveTab("list")}>工具列表</ToolsTabButton>
           <ToolsTabButton active={activeTab === "image_generation"} onClick={() => setActiveTab("image_generation")}>图片生成设置</ToolsTabButton>
+          <ToolsTabButton active={activeTab === "web_tools"} onClick={() => setActiveTab("web_tools")}>网络工具设置</ToolsTabButton>
         </div>
       </div>
       <div className="h-[calc(100%-3.25rem)] min-h-0">
-        {activeTab === "list" ? <ToolListPanel /> : <ImageGenerationSettingsPanel />}
+        {activeTab === "list" ? <ToolListPanel /> : activeTab === "image_generation" ? <ImageGenerationSettingsPanel /> : <WebToolsSettingsPanel />}
       </div>
     </div>
   )
@@ -338,6 +356,153 @@ function ImageGenerationRuntimeSettingsPanel() {
   )
 }
 
+function WebToolsSettingsPanel() {
+  const queryClient = useQueryClient()
+  const settingsQuery = useQuery({ queryKey: WEB_TOOLS_SETTINGS_QUERY_KEY, queryFn: getWebToolsSettings })
+  const providersQuery = useQuery({ queryKey: WEB_TOOLS_LLM_PROVIDERS_QUERY_KEY, queryFn: listLlmProviders })
+  const [candidates, setCandidates] = useState<WebCandidateRow[]>([])
+  const [localError, setLocalError] = useState<string | null>(null)
+  const [savedAt, setSavedAt] = useState<string | null>(null)
+  const supportedApiFormats = settingsQuery.data?.supported_api_formats?.length ? settingsQuery.data.supported_api_formats : DEFAULT_WEB_API_FORMATS
+  const webBindings = useMemo(() => collectWebBindings(providersQuery.data ?? [], supportedApiFormats), [providersQuery.data, supportedApiFormats])
+  const mutation = useMutation({
+    mutationFn: async () => updateWebToolsSettings({ candidates: normalizeWebCandidates(candidates, webBindings) }),
+    onSuccess: (next) => {
+      queryClient.setQueryData(WEB_TOOLS_SETTINGS_QUERY_KEY, next)
+      setSavedAt(new Date().toLocaleTimeString())
+    },
+  })
+
+  useEffect(() => {
+    if (!settingsQuery.data) return
+    setCandidates(settingsQuery.data.candidates.map(webCandidateToRow))
+    setLocalError(null)
+  }, [settingsQuery.data])
+
+  const hasQueryError = Boolean(settingsQuery.error || providersQuery.error)
+  const isLoading = settingsQuery.isLoading || providersQuery.isLoading
+  const canSave = !isLoading && !hasQueryError && !mutation.isPending
+
+  const handleAddCandidate = () => {
+    const firstBinding = webBindings[0]
+    const providerId = firstBinding?.provider.provider_id ?? ""
+    const bindingId = firstBinding?.binding.id ?? ""
+    setCandidates((current) => [
+      ...current,
+      {
+        uiId: crypto.randomUUID(),
+        id: createUniqueWebCandidateId(providerId || "provider", bindingId || "model", current),
+        provider_id: providerId,
+        model_binding_id: bindingId,
+        enabled: true,
+      },
+    ])
+    setSavedAt(null)
+  }
+
+  const handleSave = () => {
+    setLocalError(null)
+    mutation.mutate(undefined, {
+      onError: (error) => setLocalError(errorToText(error)),
+    })
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-[#0f1115] text-slate-100">
+      <div className="border-b border-white/10 px-6 py-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+          <div className="min-w-0">
+            <div className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-blue-300">web_search / read_url_context</div>
+            <h2 className="text-2xl font-semibold tracking-tight">网络工具配置</h2>
+            <p className="mt-1 max-w-4xl text-sm leading-6 text-slate-400">
+              网络搜索和 URL 上下文读取工具复用主 LLM 服务商配置；每次工具调用都是独立底层对话，完整调用失败后按候选顺序切换下一个服务商模型。
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {supportedApiFormats.map((format) => (
+              <span key={format} className="rounded-lg border border-white/10 bg-black/20 px-2 py-1 font-mono text-[11px] text-slate-400">{format}</span>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto px-6 py-6">
+        <div className="mx-auto max-w-6xl space-y-5">
+          <WebToolsErrorPanel
+            settingsError={settingsQuery.error}
+            providersError={providersQuery.error}
+            onRetry={() => {
+              void settingsQuery.refetch()
+              void providersQuery.refetch()
+            }}
+          />
+          <WebToolsStatusCard data={settingsQuery.data ?? null} loading={isLoading} webBindingCount={webBindings.length} />
+          <div className="grid gap-5 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+            <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-xs font-medium text-blue-300">支持联网的 LLM 接入</div>
+                  <h3 className="mt-1 text-lg font-semibold">可选服务商模型</h3>
+                </div>
+                <span className="rounded-full border border-white/10 bg-black/30 px-2 py-1 text-xs text-slate-400">{webBindings.length} 个接入</span>
+              </div>
+              <p className="mt-2 text-sm leading-6 text-slate-500">
+                这里只展示主 LLM Registry 中 api_format 属于网络工具支持范围的模型接入项。服务商、API Key、重试策略仍在 LLM 菜单维护。
+              </p>
+              <WebBindingList bindings={webBindings} />
+            </section>
+            <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-xs font-medium text-blue-300">网络工具服务商策略</div>
+                  <h3 className="mt-1 text-lg font-semibold">有序候选列表</h3>
+                </div>
+                <button type="button" onClick={handleAddCandidate} disabled={!webBindings.length} className="rounded-lg px-3 py-1.5 text-xs font-medium text-blue-300 hover:bg-blue-500/10 disabled:cursor-not-allowed disabled:text-slate-600">
+                  新增候选
+                </button>
+              </div>
+              <p className="mt-2 text-sm leading-6 text-slate-500">
+                调用 web_search 或 read_url_context 时，从第一个启用候选开始执行；一次完整工具调用失败后才切换到下一个候选。
+              </p>
+              <div className="mt-4 space-y-3">
+                {candidates.map((candidate, index) => (
+                  <WebCandidateEditorCard
+                    key={candidate.uiId}
+                    candidate={candidate}
+                    index={index}
+                    rows={candidates}
+                    webBindings={webBindings}
+                    onChange={(rows) => {
+                      setCandidates(rows)
+                      setSavedAt(null)
+                    }}
+                  />
+                ))}
+                {!candidates.length ? <div className="rounded-xl border border-dashed border-white/10 bg-black/20 p-4 text-sm text-slate-500">还没有网络工具服务商候选。</div> : null}
+              </div>
+            </section>
+          </div>
+          <section className="sticky bottom-0 rounded-2xl border border-white/10 bg-[#111416]/95 p-4 shadow-2xl shadow-black/30 backdrop-blur">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="text-sm text-slate-400">
+                {savedAt ? <span className="text-emerald-300">已保存网络工具策略，时间 {savedAt}</span> : "保存后，后续 web_search / read_url_context 调用会使用该候选顺序。"}
+                {localError || mutation.error ? <span className="ml-0 block text-red-300 sm:ml-3 sm:inline">{localError || errorToText(mutation.error)}</span> : null}
+              </div>
+              <button
+                type="button"
+                onClick={handleSave}
+                disabled={!canSave}
+                className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {mutation.isPending ? "保存中..." : "保存网络工具策略"}
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function ImageGenerationErrorPanel({
   settingsError,
   providersError,
@@ -420,10 +585,99 @@ function ImageGenerationStatusCard({ data, loading }: { data: ImageGenerationSet
   )
 }
 
+function WebToolsErrorPanel({
+  settingsError,
+  providersError,
+  onRetry,
+}: {
+  settingsError: unknown
+  providersError: unknown
+  onRetry: () => void
+}) {
+  const errors = [
+    settingsError ? { label: "网络工具设置接口", endpoint: "/api/web-tools/settings", error: settingsError } : null,
+    providersError ? { label: "主 LLM 服务商接口", endpoint: "/api/llm-registry/providers", error: providersError } : null,
+  ].filter(Boolean) as Array<{ label: string; endpoint: string; error: unknown }>
+  if (!errors.length) return null
+  return (
+    <section className="rounded-2xl border border-red-400/30 bg-red-500/10 p-4 text-red-100">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <div className="font-semibold">加载网络工具配置失败</div>
+          <div className="mt-1 text-sm text-red-100/80">请检查后端接口和主 LLM Registry 配置。</div>
+        </div>
+        <button type="button" onClick={onRetry} className="rounded-lg border border-red-300/30 px-3 py-1.5 text-xs font-medium text-red-50 hover:bg-red-400/10">
+          重试
+        </button>
+      </div>
+      <div className="mt-3 space-y-2">
+        {errors.map((item) => (
+          <div key={item.endpoint} className="rounded-lg bg-black/25 px-3 py-2">
+            <div className="text-xs font-medium text-red-100">{item.label}</div>
+            <div className="mt-1 font-mono text-xs text-red-100/80">{item.endpoint}</div>
+            <div className="mt-1 text-sm text-red-50">{errorToText(item.error)}</div>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function WebToolsStatusCard({ data, loading, webBindingCount }: { data: WebToolsSettings | null; loading: boolean; webBindingCount: number }) {
+  if (loading) {
+    return (
+      <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+        <div className="text-xs font-medium text-slate-500">当前状态</div>
+        <div className="mt-3 text-sm text-slate-400">正在读取网络工具配置...</div>
+      </section>
+    )
+  }
+  if (!data) {
+    return (
+      <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+        <div className="text-xs font-medium text-slate-500">当前状态</div>
+        <div className="mt-3 text-sm text-slate-400">暂无配置数据。</div>
+      </section>
+    )
+  }
+  const ok = data.status === "ok"
+  const unset = data.status === "unset"
+  const toneClass = ok
+    ? "border-emerald-400/25 bg-emerald-500/10 text-emerald-100"
+    : unset
+      ? "border-amber-400/25 bg-amber-500/10 text-amber-100"
+      : "border-red-400/25 bg-red-500/10 text-red-100"
+  const statusLabel = ok ? "可用" : unset ? "未配置" : data.status
+  return (
+    <section className={["rounded-2xl border p-4", toneClass].join(" ")}>
+      <div className="text-xs font-medium opacity-75">当前状态</div>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <span className="text-lg font-semibold">{statusLabel}</span>
+        <span className="rounded-full bg-black/20 px-2 py-0.5 text-xs">{data.candidates.filter((item) => item.enabled).length} 个启用候选</span>
+      </div>
+      {data.status_message ? <div className="mt-2 text-sm leading-6 opacity-80">{data.status_message}</div> : null}
+      <div className="mt-3 grid gap-2 text-xs opacity-70 sm:grid-cols-3">
+        <div>可选联网接入：{webBindingCount}</div>
+        <div>失败切换：完整工具调用失败后切换</div>
+        <div>更新时间：{data.updated_at ? new Date(data.updated_at).toLocaleString() : "从未保存"}</div>
+      </div>
+    </section>
+  )
+}
+
 function collectImageBindings(providers: LlmProviderDefinition[]): ImageBindingInfo[] {
   return providers.flatMap((provider) =>
     provider.models
       .filter((binding) => binding.api_format === IMAGE_API_FORMAT)
+      .map((binding) => ({ provider, binding })),
+  )
+}
+
+function collectWebBindings(providers: LlmProviderDefinition[], supportedApiFormats: string[]): WebBindingInfo[] {
+  const supported = new Set(supportedApiFormats)
+  return providers.flatMap((provider) =>
+    provider.models
+      .filter((binding) => supported.has(binding.api_format))
       .map((binding) => ({ provider, binding })),
   )
 }
@@ -451,6 +705,140 @@ function ImageBindingList({ bindings }: { bindings: ImageBindingInfo[] }) {
       {bindings.length > 8 ? <div className="text-xs text-slate-500">还有 {bindings.length - 8} 个图片接入项未显示。</div> : null}
     </div>
   )
+}
+
+function WebBindingList({ bindings }: { bindings: WebBindingInfo[] }) {
+  if (!bindings.length) {
+    return <div className="mt-4 rounded-xl border border-dashed border-white/10 bg-black/20 p-4 text-sm text-slate-500">暂无支持网络工具的模型接入项。请在 LLM 菜单中添加 OpenAI Responses、Claude Messages、Gemini Generate Content 或 Zhipu Chat Completions 接入项。</div>
+  }
+  return (
+    <div className="mt-4 space-y-2">
+      {bindings.slice(0, 10).map(({ provider, binding }) => (
+        <div key={`${provider.provider_id}:${binding.id}`} className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-slate-200">
+            <span>{provider.provider_id}</span>
+            <span className="text-slate-600">/</span>
+            <span>{binding.id}</span>
+          </div>
+          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-slate-500">
+            <span>{binding.api_format}</span>
+            <span>model_id {binding.model_id}</span>
+            <span>alias {binding.model_alias}</span>
+          </div>
+        </div>
+      ))}
+      {bindings.length > 10 ? <div className="text-xs text-slate-500">还有 {bindings.length - 10} 个网络工具接入项未显示。</div> : null}
+    </div>
+  )
+}
+
+function WebCandidateEditorCard({
+  candidate,
+  index,
+  rows,
+  webBindings,
+  onChange,
+}: {
+  candidate: WebCandidateRow
+  index: number
+  rows: WebCandidateRow[]
+  webBindings: WebBindingInfo[]
+  onChange: (rows: WebCandidateRow[]) => void
+}) {
+  const selectedValue = `${candidate.provider_id}:${candidate.model_binding_id}`
+  const selectedBinding = webBindings.find((item) => `${item.provider.provider_id}:${item.binding.id}` === selectedValue)
+  const updateRow = (patch: Partial<WebCandidateRow>) => onChange(rows.map((row) => (row.uiId === candidate.uiId ? { ...row, ...patch } : row)))
+  const move = (direction: -1 | 1) => {
+    const next = [...rows]
+    const targetIndex = index + direction
+    if (targetIndex < 0 || targetIndex >= next.length) return
+    const current = next[index]
+    next[index] = next[targetIndex]
+    next[targetIndex] = current
+    onChange(next)
+  }
+  return (
+    <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <span className="rounded-full bg-white/10 px-2 py-0.5 font-mono text-xs text-slate-300">#{index + 1}</span>
+        <input
+          value={candidate.id}
+          onChange={(event) => updateRow({ id: event.target.value })}
+          className="h-8 min-w-[12rem] flex-1 rounded-lg border border-white/10 bg-black/30 px-3 font-mono text-xs text-slate-100 outline-none focus:border-blue-400/60"
+        />
+        <label className="inline-flex items-center gap-2 text-xs text-slate-400">
+          <input type="checkbox" checked={candidate.enabled} onChange={(event) => updateRow({ enabled: event.target.checked })} />
+          启用
+        </label>
+      </div>
+      <select
+        value={selectedValue}
+        onChange={(event) => {
+          const [providerId, bindingId] = event.target.value.split(":")
+          updateRow({
+            provider_id: providerId,
+            model_binding_id: bindingId,
+            id: createUniqueWebCandidateId(providerId, bindingId, rows.filter((row) => row.uiId !== candidate.uiId)),
+          })
+        }}
+        className="h-9 w-full rounded-lg border border-white/10 bg-black/30 px-3 font-mono text-sm text-slate-100 outline-none transition focus:border-blue-400/60"
+      >
+        {webBindings.map(({ provider, binding }) => (
+          <option key={`${provider.provider_id}:${binding.id}`} value={`${provider.provider_id}:${binding.id}`}>
+            {provider.provider_id} / {binding.id} · {binding.api_format}
+          </option>
+        ))}
+      </select>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+        <div className="font-mono">
+          {selectedBinding ? `${selectedBinding.binding.model_alias} · ${selectedBinding.binding.api_format}` : "当前候选未匹配到可用模型接入项"}
+        </div>
+        <div className="flex gap-1">
+          <button type="button" onClick={() => move(-1)} disabled={index === 0} className="rounded-md px-2 py-1 text-slate-400 hover:bg-white/10 disabled:cursor-not-allowed disabled:text-slate-700">上移</button>
+          <button type="button" onClick={() => move(1)} disabled={index >= rows.length - 1} className="rounded-md px-2 py-1 text-slate-400 hover:bg-white/10 disabled:cursor-not-allowed disabled:text-slate-700">下移</button>
+          <button type="button" onClick={() => onChange(rows.filter((row) => row.uiId !== candidate.uiId))} className="rounded-md px-2 py-1 text-red-300 hover:bg-red-500/10">删除</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function webCandidateToRow(candidate: WebToolPolicyCandidate): WebCandidateRow {
+  return { ...candidate, uiId: crypto.randomUUID() }
+}
+
+function normalizeWebCandidates(rows: WebCandidateRow[], webBindings: WebBindingInfo[]): WebToolPolicyCandidate[] {
+  const available = new Set(webBindings.map(({ provider, binding }) => `${provider.provider_id}:${binding.id}`))
+  return rows.map((row) => {
+    const id = row.id.trim()
+    const providerId = row.provider_id.trim()
+    const bindingId = row.model_binding_id.trim()
+    if (!id) throw new Error("候选 ID 不能为空")
+    if (!providerId || !bindingId) throw new Error("候选服务商和模型接入项不能为空")
+    if (!available.has(`${providerId}:${bindingId}`)) throw new Error(`候选 ${id} 指向的服务商模型不存在或不支持网络工具`)
+    return {
+      id,
+      provider_id: providerId,
+      model_binding_id: bindingId,
+      enabled: row.enabled,
+    }
+  })
+}
+
+function createUniqueWebCandidateId(providerId: string, bindingId: string, rows: WebCandidateRow[]): string {
+  const base = normalizeId(`web_${providerId}_${bindingId}`)
+  const existing = new Set(rows.map((row) => row.id))
+  if (!existing.has(base)) return base
+  for (let index = 2; index < 1000; index += 1) {
+    const candidate = `${base}_${index}`
+    if (!existing.has(candidate)) return candidate
+  }
+  return `${base}_${Date.now()}`
+}
+
+function normalizeId(value: string): string {
+  const normalized = value.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "")
+  return normalized || "candidate"
 }
 
 function errorToText(error: unknown): string {

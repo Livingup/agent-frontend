@@ -156,6 +156,25 @@ export type ImageGenerationSettingsBody = {
   llm_policy_group_id?: string | null
 }
 
+export type WebToolPolicyCandidate = {
+  id: string
+  provider_id: string
+  model_binding_id: string
+  enabled: boolean
+}
+
+export type WebToolsSettings = {
+  candidates: WebToolPolicyCandidate[]
+  status: string
+  status_message: string | null
+  supported_api_formats: string[]
+  updated_at: string | null
+}
+
+export type WebToolsSettingsBody = {
+  candidates: WebToolPolicyCandidate[]
+}
+
 export function getSystemSettings() {
   return requestJson<SystemSettingsSnapshot>("/api/system-settings")
 }
@@ -315,6 +334,17 @@ export function getImageGenerationSettings() {
 
 export function updateImageGenerationSettings(body: ImageGenerationSettingsBody) {
   return requestJson<ImageGenerationSettings>("/api/image-generation/settings", {
+    method: "PUT",
+    body,
+  })
+}
+
+export function getWebToolsSettings() {
+  return requestJson<WebToolsSettings>("/api/web-tools/settings")
+}
+
+export function updateWebToolsSettings(body: WebToolsSettingsBody) {
+  return requestJson<WebToolsSettings>("/api/web-tools/settings", {
     method: "PUT",
     body,
   })
