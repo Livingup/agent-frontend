@@ -260,8 +260,8 @@ export const MessageList = memo(function MessageList({
 function QueuedUserMessagePanel({ messages, onRecall }: { messages: QueuedUserMessage[]; onRecall: (message: QueuedUserMessage) => void }) {
   if (messages.length === 0) return null
   return (
-    <aside className="absolute bottom-4 right-4 z-20 w-80 max-w-[calc(100%-2rem)] rounded-2xl border border-amber-200 bg-amber-50/95 p-3 shadow-xl backdrop-blur">
-      <div className="mb-2 flex items-center justify-between gap-3">
+    <aside className="absolute bottom-4 right-4 z-20 flex max-h-[min(28rem,calc(100%-2rem))] w-80 max-w-[calc(100%-2rem)] flex-col overflow-hidden rounded-2xl border border-amber-200 bg-amber-50/95 p-3 shadow-xl backdrop-blur">
+      <div className="mb-2 flex shrink-0 items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-sm font-semibold text-amber-900">
           <Clock3 size={15} className="text-amber-700" />
           <span>待发送队列</span>
@@ -270,8 +270,8 @@ function QueuedUserMessagePanel({ messages, onRecall }: { messages: QueuedUserMe
           {messages.length} 条
         </span>
       </div>
-      <div className="space-y-2">
-        {messages.slice(-3).map((message) => (
+      <div className="min-h-0 space-y-2 overflow-y-auto pr-1">
+        {messages.map((message) => (
           <div key={message.id} className="rounded-xl border border-amber-200 bg-white/80 px-3 py-2">
             <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-amber-700">
               <span className="flex items-center gap-1">
@@ -298,9 +298,6 @@ function QueuedUserMessagePanel({ messages, onRecall }: { messages: QueuedUserMe
             ) : null}
           </div>
         ))}
-        {messages.length > 3 ? (
-          <div className="text-center text-xs text-amber-700">还有 {messages.length - 3} 条待发送消息</div>
-        ) : null}
       </div>
     </aside>
   )
