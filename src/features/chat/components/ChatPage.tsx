@@ -1669,6 +1669,7 @@ export function ChatPage() {
               />
               <Composer
                 sceneId={activeSceneId}
+                agentInstanceId={agentInstance.instance_id}
                 disabled={sendMessageMutation.isPending}
                 placeholder={`Send to ${agentInstance.agent_definition_id}, instance ${agentInstance.instance_id}`}
                 isRunning={runStatus === "running"}

@@ -1,6 +1,9 @@
 import { AtSign, FileText, ImageIcon, Loader2, Paperclip, Send, X, XCircle } from "lucide-react"
 import { memo, useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react"
+import { getDocument, GlobalWorkerOptions } from "pdfjs-dist"
+import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url"
 
+import { getAgentInstanceFileInputState, type FileInputLimits, type FileInputStats } from "@/features/chat/api/agentRuntimeApi"
 import {
   cancelFileResourceUploadTask,
   createFileResourceUploadTask,
@@ -13,6 +16,7 @@ import {
 import { useChatStore } from "@/features/chat/model/chatStore"
 
 const SUPPORTED_ATTACHMENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"])
+GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
 type ComposerAttachment = UserMessageAttachment & {
   localId: string
@@ -24,8 +28,16 @@ type ComposerAttachment = UserMessageAttachment & {
   uploadProgressPercent?: number
 }
 
+type CandidateFileInput = {
+  kind: "image" | "pdf"
+  name: string
+  sizeInBytes: number
+  pageCount: number | null
+}
+
 export const Composer = memo(function Composer({
   sceneId,
+  agentInstanceId,
   disabled,
   placeholder = "输入消息，或使用 / 触发指令",
   isRunning = false,
@@ -34,6 +46,7 @@ export const Composer = memo(function Composer({
   onSubmit,
 }: {
   sceneId: string
+  agentInstanceId?: string | null
   disabled?: boolean
   placeholder?: string
   isRunning?: boolean
@@ -46,6 +59,8 @@ export const Composer = memo(function Composer({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const noticeTimerRef = useRef<number | null>(null)
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([])
+  const attachmentsRef = useRef<ComposerAttachment[]>([])
+  const fileValidationChainRef = useRef<Promise<void>>(Promise.resolve())
   const [notice, setNotice] = useState<string | null>(null)
   const [imagePreview, setImagePreview] = useState<{ title: string; url: string } | null>(null)
   const uploadCleanupByLocalIdRef = useRef<Map<string, () => void>>(new Map())
@@ -53,10 +68,22 @@ export const Composer = memo(function Composer({
   const isUploading = attachments.some((attachment) => attachment.status === "uploading" || attachment.status === "cancelling")
   const readyAttachments = attachments.filter((attachment) => attachment.status === "ready")
 
+  const applyAttachments = (updater: (current: ComposerAttachment[]) => ComposerAttachment[]) => {
+    setAttachments((current) => {
+      const next = updater(current)
+      attachmentsRef.current = next
+      return next
+    })
+  }
+
+  useEffect(() => {
+    attachmentsRef.current = attachments
+  }, [attachments])
+
   useEffect(() => {
     return () => {
       if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
-      for (const attachment of attachments) {
+      for (const attachment of attachmentsRef.current) {
         if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl)
       }
       for (const cleanup of uploadCleanupByLocalIdRef.current.values()) {
@@ -103,11 +130,61 @@ export const Composer = memo(function Composer({
       showNotice(`已过滤 ${unsupportedCount} 个不支持的文件，仅支持 JPG/PNG/WebP 图片和 PDF。`)
     }
     if (supported.length === 0) return
-    void uploadFiles(supported)
+    fileValidationChainRef.current = fileValidationChainRef.current.then(
+      () => validateAndUploadFiles(supported),
+      () => validateAndUploadFiles(supported),
+    )
+    void fileValidationChainRef.current
   }
 
-  const uploadFiles = async (files: File[]) => {
-    const drafts: ComposerAttachment[] = files.map((file) => ({
+  const validateAndUploadFiles = async (files: File[]) => {
+    if (!agentInstanceId) {
+      showNotice("当前 Agent 实例未就绪，无法上传文件。")
+      return
+    }
+    try {
+      const inputState = await getAgentInstanceFileInputState(agentInstanceId)
+      const basicCandidates = files.map(toBasicCandidateFileInput)
+      const composerStats = statsFromAttachments(attachmentsRef.current)
+      const basicCandidateStats = statsFromCandidates(basicCandidates)
+      const basicPredictedStats = mergeFileInputStats(
+        inputState.next_request_file_stats,
+        composerStats,
+        basicCandidateStats,
+      )
+      const basicRejection = validatePredictedFileInput(
+        inputState.limits,
+        basicPredictedStats,
+        basicCandidates,
+      )
+      if (basicRejection) {
+        showNotice(basicRejection)
+        return
+      }
+      const candidates = await Promise.all(files.map(toCandidateFileInput))
+      const candidateStats = statsFromCandidates(candidates)
+      const predictedStats = mergeFileInputStats(
+        inputState.next_request_file_stats,
+        composerStats,
+        candidateStats,
+      )
+      const rejection = validatePredictedFileInput(
+        inputState.limits,
+        predictedStats,
+        candidates,
+      )
+      if (rejection) {
+        showNotice(rejection)
+        return
+      }
+      void uploadFiles(files, candidates)
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : "文件限制检测失败，已取消上传。")
+    }
+  }
+
+  const uploadFiles = async (files: File[], candidates: CandidateFileInput[]) => {
+    const drafts: ComposerAttachment[] = files.map((file, index) => ({
       localId: `local-${crypto.randomUUID()}`,
       status: "uploading",
       kind: file.type === "application/pdf" ? "pdf" : "image",
@@ -115,11 +192,12 @@ export const Composer = memo(function Composer({
       name: file.name,
       mimeType: file.type,
       sizeInBytes: file.size,
+      pageCount: candidates[index]?.pageCount ?? null,
       previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined,
       uploadMessage: "读取文件中…",
       uploadProgressPercent: 0,
     }))
-    setAttachments((current) => [...current, ...drafts])
+    applyAttachments((current) => [...current, ...drafts])
     files.forEach((file, index) => {
       void uploadSingleFile(file, drafts[index])
     })
@@ -138,7 +216,7 @@ export const Composer = memo(function Composer({
         void cancelFileResourceUploadTask(task.task_id)
         return
       }
-      setAttachments((current) => current.map((attachment) =>
+      applyAttachments((current) => current.map((attachment) =>
         attachment.localId === draft.localId
           ? {
               ...attachment,
@@ -152,7 +230,7 @@ export const Composer = memo(function Composer({
         task.events_url,
         (event) => applyUploadTaskEvent([draft], event),
         () => {
-          setAttachments((current) => current.map((attachment) =>
+          applyAttachments((current) => current.map((attachment) =>
             attachment.localId === draft.localId && attachment.status === "uploading"
               ? { ...attachment, status: "failed", errorMessage: "上传进度连接中断。", uploadMessage: "上传进度连接中断。" }
               : attachment,
@@ -163,7 +241,7 @@ export const Composer = memo(function Composer({
     } catch (error) {
       if (locallyCancelledUploadIdsRef.current.delete(draft.localId)) return
       const errorMessage = error instanceof Error ? error.message : "上传失败"
-      setAttachments((current) => current.map((attachment) =>
+      applyAttachments((current) => current.map((attachment) =>
         attachment.localId === draft.localId
           ? { ...attachment, status: "failed", errorMessage }
           : attachment,
@@ -178,7 +256,7 @@ export const Composer = memo(function Composer({
     if (event.status === "failed" || event.status === "cancelled") {
       for (const draft of drafts) cleanupUploadSubscription(draft.localId)
     }
-    setAttachments((current) => current.map((attachment) => {
+    applyAttachments((current) => current.map((attachment) => {
       const draftIndex = drafts.findIndex((draft) => draft.localId === attachment.localId)
       if (draftIndex < 0) return attachment
       if (event.status === "completed") {
@@ -225,7 +303,7 @@ export const Composer = memo(function Composer({
     const target = attachments.find((attachment) => attachment.localId === localId)
     if ((target?.status === "uploading" || target?.status === "cancelling") && !target.uploadTaskId) {
       locallyCancelledUploadIdsRef.current.add(localId)
-      setAttachments((current) => {
+      applyAttachments((current) => {
         const removed = current.find((attachment) => attachment.localId === localId)
         if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl)
         cleanupUploadSubscription(localId)
@@ -234,14 +312,14 @@ export const Composer = memo(function Composer({
       return
     }
     if ((target?.status === "uploading" || target?.status === "cancelling") && target.uploadTaskId) {
-      setAttachments((current) => current.map((attachment) =>
+      applyAttachments((current) => current.map((attachment) =>
         attachment.localId === localId
           ? { ...attachment, status: "cancelling", uploadMessage: "正在取消上传…" }
           : attachment,
       ))
       void cancelFileResourceUploadTask(target.uploadTaskId).catch((error) => {
         const errorMessage = error instanceof Error ? error.message : "取消上传失败"
-        setAttachments((current) => current.map((attachment) =>
+        applyAttachments((current) => current.map((attachment) =>
           attachment.localId === localId
             ? { ...attachment, status: "failed", errorMessage, uploadMessage: errorMessage }
             : attachment,
@@ -249,7 +327,7 @@ export const Composer = memo(function Composer({
       })
       return
     }
-    setAttachments((current) => {
+    applyAttachments((current) => {
       const removed = current.find((attachment) => attachment.localId === localId)
       if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl)
       cleanupUploadSubscription(localId)
@@ -277,7 +355,7 @@ export const Composer = memo(function Composer({
   }
 
   const clearAttachments = () => {
-    setAttachments((current) => {
+    applyAttachments((current) => {
       for (const attachment of current) {
         if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl)
         cleanupUploadSubscription(attachment.localId)
@@ -485,6 +563,118 @@ function formatBytes(value?: number | null): string {
   if (value < 1024) return `${value} B`
   if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
   return `${(value / 1024 / 1024).toFixed(1)} MB`
+}
+
+async function toCandidateFileInput(file: File): Promise<CandidateFileInput> {
+  const kind = file.type === "application/pdf" ? "pdf" : "image"
+  return {
+    kind,
+    name: file.name,
+    sizeInBytes: file.size,
+    pageCount: kind === "pdf" ? await readPdfPageCount(file) : null,
+  }
+}
+
+function toBasicCandidateFileInput(file: File): CandidateFileInput {
+  return {
+    kind: file.type === "application/pdf" ? "pdf" : "image",
+    name: file.name,
+    sizeInBytes: file.size,
+    pageCount: null,
+  }
+}
+
+async function readPdfPageCount(file: File): Promise<number> {
+  const task = getDocument({ data: await file.arrayBuffer() })
+  try {
+    const pdf = await task.promise
+    try {
+      return pdf.numPages
+    } finally {
+      await pdf.destroy()
+    }
+  } catch (error) {
+    task.destroy()
+    throw new Error(`无法读取 PDF 页数：${file.name}。`)
+  }
+}
+
+function statsFromAttachments(attachments: ComposerAttachment[]): FileInputStats {
+  const stats = emptyFileInputStats()
+  for (const attachment of attachments) {
+    if (attachment.status === "failed" || attachment.status === "cancelled") continue
+    addFileInputStats(stats, attachment.kind, attachment.sizeInBytes ?? 0, attachment.pageCount ?? 0)
+  }
+  return stats
+}
+
+function statsFromCandidates(candidates: CandidateFileInput[]): FileInputStats {
+  const stats = emptyFileInputStats()
+  for (const candidate of candidates) {
+    addFileInputStats(stats, candidate.kind, candidate.sizeInBytes, candidate.pageCount ?? 0)
+  }
+  return stats
+}
+
+function emptyFileInputStats(): FileInputStats {
+  return {
+    file_count: 0,
+    total_file_bytes: 0,
+    pdf_file_count: 0,
+    image_file_count: 0,
+    total_pdf_pages: 0,
+  }
+}
+
+function addFileInputStats(
+  stats: FileInputStats,
+  kind: "image" | "pdf",
+  sizeInBytes: number,
+  pageCount: number,
+) {
+  stats.file_count += 1
+  stats.total_file_bytes += Math.max(0, sizeInBytes)
+  if (kind === "pdf") {
+    stats.pdf_file_count += 1
+    stats.total_pdf_pages += Math.max(0, pageCount)
+    return
+  }
+  stats.image_file_count += 1
+}
+
+function mergeFileInputStats(...items: FileInputStats[]): FileInputStats {
+  return items.reduce((merged, item) => ({
+    file_count: merged.file_count + item.file_count,
+    total_file_bytes: merged.total_file_bytes + item.total_file_bytes,
+    pdf_file_count: merged.pdf_file_count + item.pdf_file_count,
+    image_file_count: merged.image_file_count + item.image_file_count,
+    total_pdf_pages: merged.total_pdf_pages + item.total_pdf_pages,
+  }), emptyFileInputStats())
+}
+
+function validatePredictedFileInput(
+  limits: FileInputLimits,
+  predictedStats: FileInputStats,
+  candidates: CandidateFileInput[],
+): string | null {
+  for (const candidate of candidates) {
+    if (candidate.sizeInBytes > limits.max_single_file_bytes) {
+      return `无法上传：${candidate.name} 大小为 ${formatBytes(candidate.sizeInBytes)}，超过单文件上限 ${formatBytes(limits.max_single_file_bytes)}。`
+    }
+    if (candidate.kind === "pdf" && (candidate.pageCount ?? 0) > limits.max_single_pdf_pages) {
+      return `无法上传：${candidate.name} 共 ${candidate.pageCount} 页，超过单个 PDF 上限 ${limits.max_single_pdf_pages} 页。`
+    }
+  }
+  if (predictedStats.file_count > limits.max_files_per_request) {
+    return `无法上传：当前请求将包含 ${predictedStats.file_count} 个文件，超过上限 ${limits.max_files_per_request} 个。`
+  }
+  if (predictedStats.total_file_bytes > limits.max_total_file_bytes_per_request) {
+    return `无法上传：当前请求文件总大小 ${formatBytes(predictedStats.total_file_bytes)}，超过上限 ${formatBytes(limits.max_total_file_bytes_per_request)}。`
+  }
+  if (predictedStats.total_pdf_pages > limits.max_total_pdf_pages_per_request) {
+    return `无法上传：当前请求 PDF 总页数 ${predictedStats.total_pdf_pages} 页，超过上限 ${limits.max_total_pdf_pages_per_request} 页。`
+  }
+  return null
 }
 
 function fileToBase64Content(file: File): Promise<string> {

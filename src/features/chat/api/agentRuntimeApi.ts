@@ -51,6 +51,27 @@ export type AgentContextUsage = {
   model_alias?: string | null
 }
 
+export type FileInputLimits = {
+  max_files_per_request: number
+  max_total_file_bytes_per_request: number
+  max_single_file_bytes: number
+  max_total_pdf_pages_per_request: number
+  max_single_pdf_pages: number
+}
+
+export type FileInputStats = {
+  file_count: number
+  total_file_bytes: number
+  pdf_file_count: number
+  image_file_count: number
+  total_pdf_pages: number
+}
+
+export type AgentFileInputState = {
+  limits: FileInputLimits
+  next_request_file_stats: FileInputStats
+}
+
 export type AgentRuntimeInstance = {
   instance_id: string
   task_id: string
@@ -449,6 +470,10 @@ export function sendAgentInstanceMessage(instanceId: string, body: SendAgentInst
     method: "POST",
     body,
   })
+}
+
+export function getAgentInstanceFileInputState(instanceId: string) {
+  return requestJson<AgentFileInputState>(`/api/agent-runtime/instances/${encodeURIComponent(instanceId)}/file-input-state`)
 }
 
 export function removeAgentInstancePendingUserMessage(instanceId: string, pendingMessageId: string) {
