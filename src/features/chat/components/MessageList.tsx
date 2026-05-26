@@ -1099,7 +1099,7 @@ function ToolCallRow({ tool }: { tool: ToolCallDisplay }) {
 function HtmlDocumentResult({ htmlContent }: { htmlContent: string }) {
   return (
     <div
-      className="html-document mt-3 overflow-auto rounded-2xl border border-indigo-100 bg-white shadow-sm"
+      className="html-document mt-3 min-w-0 overflow-auto"
       dangerouslySetInnerHTML={{ __html: htmlContent }}
     />
   )
