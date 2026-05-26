@@ -1056,7 +1056,7 @@ function ToolCallRow({ tool }: { tool: ToolCallDisplay }) {
   const [activeTab, setActiveTab] = useState<ToolParameterTab>("request")
   const generatedImages = getGeneratedImageResources(tool.uiPreview)
   const generatedImageResultText = generatedImages.length > 0 ? getGeneratedImageResultText(tool.resultPreview) : null
-  const webToolHtml = getWebToolHtmlContent(tool)
+  const htmlDocument = getToolHtmlContent(tool)
   return (
     <div className="relative min-w-0 rounded-lg bg-stone-50/80 px-3 py-2 text-sm">
       <div className="flex min-w-0 items-center justify-between gap-3">
@@ -1083,7 +1083,7 @@ function ToolCallRow({ tool }: { tool: ToolCallDisplay }) {
       </div>
       {generatedImageResultText ? <div className="mt-2 whitespace-pre-wrap text-sm leading-6 text-stone-700">{generatedImageResultText}</div> : null}
       {generatedImages.length > 0 ? <GeneratedImageGrid images={generatedImages} /> : null}
-      {webToolHtml ? <WebToolHtmlResult htmlContent={webToolHtml} /> : null}
+      {htmlDocument ? <HtmlDocumentResult htmlContent={htmlDocument} /> : null}
       {detailsOpen ? (
         <ToolParametersPopover
           tool={tool}
@@ -1096,10 +1096,10 @@ function ToolCallRow({ tool }: { tool: ToolCallDisplay }) {
   )
 }
 
-function WebToolHtmlResult({ htmlContent }: { htmlContent: string }) {
+function HtmlDocumentResult({ htmlContent }: { htmlContent: string }) {
   return (
     <div
-      className="prose prose-sm mt-3 max-w-none overflow-auto rounded-xl border border-stone-200 bg-white px-4 py-3 text-stone-800 shadow-sm prose-headings:mt-3 prose-headings:text-stone-950 prose-h1:text-base prose-h2:text-sm prose-h3:text-sm prose-p:my-2 prose-ol:my-2 prose-li:my-1 prose-a:break-all prose-a:text-indigo-700 hover:prose-a:text-indigo-900 prose-small:text-stone-500"
+      className="html-document mt-3 overflow-auto rounded-2xl border border-indigo-100 bg-white shadow-sm"
       dangerouslySetInnerHTML={{ __html: htmlContent }}
     />
   )
@@ -1298,10 +1298,8 @@ function getGeneratedImageResources(uiPreview: Record<string, unknown> | null | 
   })
 }
 
-function getWebToolHtmlContent(tool: ToolCallDisplay): string | null {
+function getToolHtmlContent(tool: ToolCallDisplay): string | null {
   const uiPreview = tool.uiPreview
-  const uiKind = textMetadata(uiPreview?.ui_kind)
-  if (uiKind !== "web_tools") return null
   const htmlContent = textMetadata(uiPreview?.html_content)
   if (htmlContent) return htmlContent
   if (typeof tool.resultPreview === "string" && tool.resultPreview.trim().startsWith("<")) {

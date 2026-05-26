@@ -57,6 +57,257 @@ select {
   color: #292524;
 }
 
+.html-document {
+  color: #1c1917;
+}
+
+.html-document article {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1rem;
+  font-size: 0.875rem;
+  line-height: 1.65;
+}
+
+.html-document header {
+  border-radius: 1rem;
+  border: 1px solid rgba(199, 210, 254, 0.72);
+  background:
+    radial-gradient(circle at top left, rgba(224, 231, 255, 0.92), transparent 42%),
+    linear-gradient(135deg, rgba(238, 242, 255, 0.96), rgba(255, 255, 255, 0.96));
+  padding: 1rem;
+}
+
+.html-document h1,
+.html-document h2,
+.html-document h3,
+.html-document p,
+.html-document ol,
+.html-document ul,
+.html-document dl,
+.html-document blockquote,
+.html-document pre,
+.html-document table,
+.html-document dd,
+.html-document footer {
+  margin: 0;
+}
+
+.html-document h1 {
+  color: #0c0a09;
+  font-size: 1rem;
+  font-weight: 760;
+  line-height: 1.35;
+}
+
+.html-document h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: #292524;
+  font-size: 0.82rem;
+  font-weight: 760;
+  letter-spacing: 0.02em;
+}
+
+.html-document h2::before {
+  display: inline-block;
+  width: 0.42rem;
+  height: 0.42rem;
+  border-radius: 999px;
+  background: #6366f1;
+  content: "";
+}
+
+.html-document header dl {
+  margin-top: 0.75rem;
+  border-top: 1px solid rgba(165, 180, 252, 0.52);
+  padding-top: 0.75rem;
+}
+
+.html-document dt {
+  margin-bottom: 0.25rem;
+  color: #78716c;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.html-document dd {
+  color: #312e81;
+  overflow-wrap: anywhere;
+}
+
+.html-document section,
+.html-document footer {
+  border-radius: 1rem;
+  border: 1px solid rgba(231, 229, 228, 0.95);
+  background: rgba(255, 255, 255, 0.96);
+  padding: 0.95rem 1rem;
+}
+
+.html-document section + section,
+.html-document section + footer {
+  margin-top: -0.25rem;
+}
+
+.html-document section > p,
+.html-document section > ol,
+.html-document section > ul,
+.html-document section > blockquote,
+.html-document section > pre,
+.html-document section > table,
+.html-document footer > ol {
+  margin-top: 0.65rem;
+}
+
+.html-document ol,
+.html-document ul {
+  padding-left: 1.15rem;
+}
+
+.html-document li + li {
+  margin-top: 0.55rem;
+}
+
+.html-document blockquote {
+  border-left: 3px solid #c7d2fe;
+  border-radius: 0.5rem;
+  background: #f8fafc;
+  padding: 0.75rem 0.9rem;
+  color: #44403c;
+}
+
+.html-document pre {
+  overflow: auto;
+  border-radius: 0.85rem;
+  background: #1c1917;
+  padding: 0.85rem;
+  color: #fafaf9;
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+
+.html-document code {
+  border-radius: 0.35rem;
+  background: #f5f5f4;
+  padding: 0.08rem 0.28rem;
+  color: #292524;
+  font-size: 0.86em;
+}
+
+.html-document pre code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+}
+
+.html-document table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: hidden;
+  border: 1px solid #e7e5e4;
+  border-radius: 0.85rem;
+  font-size: 0.82rem;
+}
+
+.html-document th,
+.html-document td {
+  border-bottom: 1px solid #e7e5e4;
+  padding: 0.55rem 0.65rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.html-document th {
+  background: #f5f5f4;
+  color: #292524;
+  font-weight: 700;
+}
+
+.html-document tr:last-child > th,
+.html-document tr:last-child > td {
+  border-bottom: 0;
+}
+
+.html-document img {
+  max-width: 100%;
+  border-radius: 0.85rem;
+}
+
+.html-document hr {
+  border: 0;
+  border-top: 1px solid #e7e5e4;
+  margin: 0.85rem 0;
+}
+
+.html-document sup {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+  margin-left: 0.35rem;
+  vertical-align: super;
+}
+
+.html-document sup a,
+.html-document sup span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35rem;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #4338ca;
+  font-size: 0.72rem;
+  font-weight: 760;
+  line-height: 1.35rem;
+  text-decoration: none;
+}
+
+.html-document sup a:hover {
+  background: #e0e7ff;
+  color: #312e81;
+}
+
+.html-document footer > ol {
+  display: grid;
+  gap: 0.65rem;
+  padding-left: 0;
+  list-style: none;
+}
+
+.html-document footer li {
+  border-radius: 0.9rem;
+  border: 1px solid #e7e5e4;
+  background: linear-gradient(180deg, #ffffff, #fafaf9);
+  padding: 0.8rem;
+}
+
+.html-document footer h3 {
+  min-width: 0;
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.html-document a {
+  color: #3730a3;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.html-document a:hover {
+  color: #4f46e5;
+  text-decoration: underline;
+}
+
+.html-document small {
+  color: #78716c;
+  font-size: 0.76rem;
+}
+
 *::-webkit-scrollbar {
   width: 10px;
   height: 10px;
