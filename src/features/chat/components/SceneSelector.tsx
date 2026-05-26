@@ -160,9 +160,9 @@ export function SceneSelector({
             : null
 
   return (
-    <div className="flex min-h-0 flex-1 items-center justify-center">
-      <div className="w-full max-w-3xl rounded-2xl border border-stone-300 bg-white/70 p-6 shadow-sm">
-        <div className="flex items-center justify-between gap-3">
+    <div className="flex min-h-0 flex-1 items-stretch justify-center overflow-hidden">
+      <div className="flex min-h-0 w-full max-w-3xl flex-col rounded-2xl border border-stone-300 bg-white/70 p-6 shadow-sm">
+        <div className="flex shrink-0 items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="flex size-10 items-center justify-center rounded-xl bg-stone-900 text-white">
               <Sparkles size={20} />
@@ -186,7 +186,7 @@ export function SceneSelector({
         </div>
 
         {showCreateForm ? (
-          <div className="mt-5 rounded-xl border border-stone-300 bg-stone-50 p-4">
+          <div className="mt-5 shrink-0 rounded-xl border border-stone-300 bg-stone-50 p-4">
             <label className="block text-xs font-medium text-stone-600">
               对话名称
               <input
@@ -276,7 +276,7 @@ export function SceneSelector({
           </div>
         ) : null}
 
-        <div className="mt-5">
+        <div className="mt-5 min-h-0 flex-1 overflow-y-auto pr-1">
           {isLoading ? (
             <div className="flex items-center gap-2 text-sm text-stone-500">
               <Loader2 size={16} className="animate-spin" />
@@ -358,7 +358,7 @@ export function SceneSelector({
           )}
         </div>
 
-        {error ? <div className="mt-4 text-sm text-red-700">{error}</div> : null}
+        {error ? <div className="mt-4 shrink-0 text-sm text-red-700">{error}</div> : null}
       </div>
     </div>
   )
