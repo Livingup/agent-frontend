@@ -1058,6 +1058,7 @@ function ToolCallRow({ tool }: { tool: ToolCallDisplay }) {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<ToolParameterTab>("request")
   const generatedImages = getGeneratedImageResources(tool.uiPreview)
+  const generatedImageResultText = generatedImages.length > 0 ? getGeneratedImageResultText(tool.resultPreview) : null
   return (
     <div className="relative min-w-0 rounded-lg bg-stone-50/80 px-3 py-2 text-sm">
       <div className="flex min-w-0 items-center justify-between gap-3">
@@ -1082,6 +1083,7 @@ function ToolCallRow({ tool }: { tool: ToolCallDisplay }) {
         </div>
         <div className="shrink-0 text-xs text-stone-500">{toolDurationLabel(tool)}</div>
       </div>
+      {generatedImageResultText ? <div className="mt-2 whitespace-pre-wrap text-sm leading-6 text-stone-700">{generatedImageResultText}</div> : null}
       {generatedImages.length > 0 ? <GeneratedImageGrid images={generatedImages} /> : null}
       {detailsOpen ? (
         <ToolParametersPopover
@@ -1286,6 +1288,27 @@ function getGeneratedImageResources(uiPreview: Record<string, unknown> | null | 
       revisedPrompt: textMetadata(record.revised_prompt) ?? textMetadata(record.revisedPrompt),
     }]
   })
+}
+
+function getGeneratedImageResultText(resultPreview: unknown): string | null {
+  if (typeof resultPreview === "string") return resultPreview.trim() || null
+  if (Array.isArray(resultPreview)) {
+    const texts = resultPreview.flatMap((item) => {
+      const record = recordMetadata(item)
+      if (!record) return []
+      const kind = textMetadata(record.kind) ?? textMetadata(record.type)
+      const text = textMetadata(record.text)
+      if (!text || (kind && kind !== "text")) return []
+      return [text]
+    })
+    return texts.join("\n\n").trim() || null
+  }
+  const record = recordMetadata(resultPreview)
+  if (!record) return null
+  const kind = textMetadata(record.kind) ?? textMetadata(record.type)
+  const text = textMetadata(record.text) ?? textMetadata(record.message)
+  if (!text || (kind && kind !== "text")) return null
+  return text.trim() || null
 }
 
 function toolDurationLabel(tool: Pick<ToolCallDisplay, "status" | "durationMs" | "source">): string {
