@@ -86,7 +86,7 @@ export type ChatBubbleMessageDto = {
   role: "user" | "assistant" | "system"
   status: "sending" | "accepted" | "completed" | "streaming" | "failed"
   text: string
-  text_format: "plain_text" | "markdown" | "json" | "diff"
+  text_format: "plain_text" | "markdown" | "json" | "html" | "diff"
   channel?: string | null
   client_message_id?: string | null
   backend_message_id?: string | null

@@ -10,8 +10,8 @@ export type StartAgentRunRequest = {
   user_message: string
   render_options: {
     channel: "web"
-    preferred_text_format: "markdown" | "plain_text" | "json"
-    supported_text_formats: Array<"markdown" | "plain_text" | "json">
+    preferred_text_format: "html" | "markdown" | "plain_text" | "json"
+    supported_text_formats: Array<"html" | "markdown" | "plain_text" | "json">
   }
 }
 

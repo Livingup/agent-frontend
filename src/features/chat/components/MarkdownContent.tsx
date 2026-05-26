@@ -15,6 +15,10 @@ import type { TextFormat } from "@/features/chat/model/agentEvents"
  * 代码、引用等提供一致的浅色调色。
  */
 export function MarkdownContent({ text, format, inverted = false }: { text: string; format: TextFormat; inverted?: boolean }) {
+  if (format === "html") {
+    return <div className="html-document" dangerouslySetInnerHTML={{ __html: text }} />
+  }
+
   if (format === "json") {
     const className = inverted
       ? "overflow-auto whitespace-pre-wrap rounded-lg bg-indigo-900/40 p-3 text-xs text-indigo-50"

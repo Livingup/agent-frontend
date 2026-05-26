@@ -811,8 +811,8 @@ export function ChatPage() {
         communication_stream_id: args.streamId,
         render_options: {
           channel: "web",
-          preferred_text_format: "markdown",
-          supported_text_formats: ["markdown", "plain_text", "json"],
+          preferred_text_format: "html",
+          supported_text_formats: ["html", "markdown", "plain_text", "json"],
         },
       }),
     onSuccess: (data, variables) => {

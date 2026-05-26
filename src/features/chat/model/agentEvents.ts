@@ -1,4 +1,4 @@
-export type TextFormat = "plain_text" | "markdown" | "json" | "diff"
+export type TextFormat = "plain_text" | "markdown" | "json" | "html" | "diff"
 
 export type AgentRuntimeStatus = "created" | "ready" | "running" | "paused" | "completed" | "failed" | "cancelled"
 
