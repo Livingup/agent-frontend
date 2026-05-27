@@ -42,16 +42,16 @@ export function RuntimePolicySwitcher({
     <div className="flex min-w-0 items-center gap-2">
       <div
         className={`relative inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] transition-colors ${
-          isDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-stone-900/[0.04]"
+          isDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-slate-900/[0.04]"
         }`}
         title={`LLM 策略：${currentLabel}`}
       >
-        <Cpu size={12} className="shrink-0 text-stone-500" aria-hidden />
-        <span className="max-w-[180px] truncate font-medium text-stone-800">{currentLabel}</span>
+        <Cpu size={12} className="shrink-0 text-slate-500" aria-hidden />
+        <span className="max-w-[180px] truncate font-medium text-slate-800">{currentLabel}</span>
         {isSwitching ? (
-          <Loader2 size={11} className="shrink-0 animate-spin text-stone-400" aria-hidden />
+          <Loader2 size={11} className="shrink-0 animate-spin text-slate-400" aria-hidden />
         ) : (
-          <ChevronDown size={11} className="shrink-0 text-stone-400" aria-hidden />
+          <ChevronDown size={11} className="shrink-0 text-slate-400" aria-hidden />
         )}
         <select
           value={instance.llm_policy_group_id ?? ""}

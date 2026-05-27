@@ -385,14 +385,14 @@ export const Composer = memo(function Composer({
 
   return (
     <>
-      <div className="shrink-0 border-t border-stone-300/70 pt-4">
+      <div className="shrink-0 border-t border-slate-200/80 bg-white/[0.36] px-3 pb-2 pt-4 backdrop-blur">
       <div
         onDragOver={(event) => event.preventDefault()}
         onDrop={handleDrop}
-        className="rounded-xl border border-stone-300 bg-white/80 p-3 shadow-sm"
+        className="rounded-2xl border border-slate-200/90 bg-white/[0.92] p-3 shadow-[0_16px_44px_rgba(15,23,42,0.12)]"
       >
         {notice ? (
-          <div className="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <div className="mb-2 rounded-xl border border-amber-200/80 bg-amber-50/80 px-3 py-2 text-xs text-amber-900 shadow-sm">
             {notice}
           </div>
         ) : null}
@@ -414,17 +414,17 @@ export const Composer = memo(function Composer({
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           disabled={disabled}
-          className="h-20 w-full resize-none bg-transparent px-1 text-sm leading-6 text-stone-900 outline-none placeholder:text-stone-400"
+          className="h-20 w-full resize-none bg-transparent px-1 text-sm leading-6 text-slate-900 outline-none placeholder:text-slate-400"
           placeholder={placeholder}
         />
         <div className="mt-2 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-stone-500">
-            <button type="button" className="rounded-md p-1.5 hover:bg-stone-100"><AtSign size={16} /></button>
+          <div className="flex items-center gap-2 text-slate-500">
+            <button type="button" className="rounded-lg p-1.5 transition hover:bg-slate-100 hover:text-slate-900"><AtSign size={16} /></button>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={disabled}
-              className="rounded-md p-1.5 hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-lg p-1.5 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Paperclip size={16} />
             </button>
@@ -456,7 +456,7 @@ export const Composer = memo(function Composer({
             <button
               onClick={submit}
               disabled={sendDisabled}
-              className="inline-flex items-center gap-2 rounded-lg bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:bg-stone-800 disabled:cursor-not-allowed disabled:bg-stone-300"
+              className="inline-flex items-center gap-2 rounded-xl bg-[#263a63] px-4 py-2 text-xs font-medium text-white shadow-[0_10px_22px_rgba(38,58,99,0.18)] transition hover:bg-[#304875] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
             >
               {isUploading ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
               发送
@@ -466,15 +466,15 @@ export const Composer = memo(function Composer({
       </div>
       </div>
       {imagePreview ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/80 p-6" onClick={() => setImagePreview(null)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-6" onClick={() => setImagePreview(null)}>
           <div className="relative max-h-full max-w-5xl overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
-            <div className="flex items-center justify-between gap-3 border-b border-stone-200 px-4 py-3">
-              <div className="min-w-0 truncate text-sm font-medium text-stone-900">{imagePreview.title}</div>
-              <button type="button" onClick={() => setImagePreview(null)} className="inline-flex size-8 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100 hover:text-stone-900">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+              <div className="min-w-0 truncate text-sm font-medium text-slate-900">{imagePreview.title}</div>
+              <button type="button" onClick={() => setImagePreview(null)} className="inline-flex size-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900">
                 <X size={16} />
               </button>
             </div>
-            <div className="max-h-[calc(100vh-8rem)] overflow-auto bg-stone-100 p-4">
+            <div className="max-h-[calc(100vh-8rem)] overflow-auto bg-slate-100 p-4">
               <img src={imagePreview.url} alt={imagePreview.title} className="mx-auto max-h-[calc(100vh-10rem)] max-w-full rounded-lg object-contain" />
             </div>
           </div>
@@ -509,19 +509,19 @@ function AttachmentPreviewCard({
         onOpen()
       }}
       className={`relative flex max-w-[220px] items-center gap-2 rounded-xl border px-2.5 py-2 text-xs ${
-      failed || cancelled ? "border-red-200 bg-red-50 text-red-900" : "border-stone-200 bg-stone-50 text-stone-800"
-    } ${canOpen ? "cursor-pointer transition hover:border-stone-300 hover:bg-stone-100" : ""}`}
+      failed || cancelled ? "border-red-200 bg-red-50 text-red-900" : "border-slate-200 bg-slate-50 text-slate-800"
+    } ${canOpen ? "cursor-pointer transition hover:border-slate-300 hover:bg-slate-100" : ""}`}
     >
       {attachment.kind === "image" && attachment.previewUrl ? (
         <img src={attachment.previewUrl} alt={attachment.name ?? "图片"} className="size-10 rounded-lg object-cover" />
       ) : (
-        <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-white text-stone-500">
+        <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-white text-slate-500">
           {attachment.kind === "pdf" ? <FileText size={18} /> : <ImageIcon size={18} />}
         </div>
       )}
       <div className="min-w-0 flex-1">
         <div className="truncate font-medium">{attachment.name ?? (attachment.kind === "pdf" ? "PDF 文件" : "图片")}</div>
-        <div className={failed || cancelled ? "truncate text-red-700" : "truncate text-stone-500"}>
+        <div className={failed || cancelled ? "truncate text-red-700" : "truncate text-slate-500"}>
           {active
             ? `${attachment.uploadMessage ?? "上传中…"} ${progress}%`
             : failed
@@ -531,12 +531,12 @@ function AttachmentPreviewCard({
                 : formatAttachmentMeta(attachment)}
         </div>
         {active ? (
-          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-stone-200">
-            <div className="h-full rounded-full bg-stone-900 transition-all" style={{ width: `${progress}%` }} />
+          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-200">
+            <div className="h-full rounded-full bg-[#4f6f96] transition-all" style={{ width: `${progress}%` }} />
           </div>
         ) : null}
       </div>
-      {active ? <Loader2 size={14} className="shrink-0 animate-spin text-stone-500" /> : null}
+      {active ? <Loader2 size={14} className="shrink-0 animate-spin text-slate-500" /> : null}
       {failed || cancelled ? <XCircle size={14} className="shrink-0 text-red-600" /> : null}
       <button
         type="button"
@@ -544,7 +544,7 @@ function AttachmentPreviewCard({
           event.stopPropagation()
           onRemove()
         }}
-        className="ml-1 inline-flex size-6 shrink-0 items-center justify-center rounded-md text-stone-500 hover:bg-stone-200 hover:text-stone-900"
+        className="ml-1 inline-flex size-6 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-slate-200 hover:text-slate-900"
       >
         <X size={13} />
       </button>

@@ -64,13 +64,13 @@ function lacpRegistrationView(registration: LacpRegistrationResponse | null | un
   if (!registration?.enabled) {
     return {
       title: "当前 Agent 实例未注册到 LACP",
-      classes: "text-stone-400 hover:bg-stone-900/[0.04]",
+      classes: "text-slate-400 hover:bg-slate-900/[0.04]",
     }
   }
   if (registration.status === "registered") {
     return {
       title: "当前 Agent 实例已注册到 LACP",
-      classes: "bg-cyan-50 text-cyan-700 hover:bg-cyan-100",
+      classes: "bg-[#e5eef5] text-[#4f6f96] hover:bg-[#d9e5ee]",
     }
   }
   if (registration.status === "failed") {

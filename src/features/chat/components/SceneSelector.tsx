@@ -161,15 +161,15 @@ export function SceneSelector({
 
   return (
     <div className="flex min-h-0 flex-1 items-stretch justify-center overflow-hidden">
-      <div className="flex min-h-0 w-full max-w-3xl flex-col rounded-2xl border border-stone-300 bg-white/70 p-6 shadow-sm">
+      <div className="flex min-h-0 w-full max-w-3xl flex-col rounded-2xl border border-slate-200/80 bg-white/[0.88] p-6 shadow-[0_18px_46px_rgba(15,23,42,0.07)] backdrop-blur">
         <div className="flex shrink-0 items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex size-10 items-center justify-center rounded-xl bg-stone-900 text-white">
+            <div className="flex size-10 items-center justify-center rounded-xl bg-[#263a63] text-white shadow-[0_10px_24px_rgba(38,58,99,0.20)]">
               <Sparkles size={20} />
             </div>
             <div>
-              <div className="text-base font-semibold text-stone-950">选择对话场景</div>
-              <div className="mt-1 text-sm text-stone-500">
+              <div className="text-base font-semibold text-slate-950">选择对话场景</div>
+              <div className="mt-1 text-sm text-slate-500">
                 项目 {project.name} · {workspacePath}
               </div>
             </div>
@@ -178,7 +178,7 @@ export function SceneSelector({
             type="button"
             onClick={() => setShowCreateForm((value) => !value)}
             disabled={isCreatingAgent}
-            className="inline-flex items-center gap-2 rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-medium text-stone-800 hover:border-stone-500 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:border-[#4f6f96]/45 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <MessageSquarePlus size={16} />
             新建对话
@@ -186,24 +186,24 @@ export function SceneSelector({
         </div>
 
         {showCreateForm ? (
-          <div className="mt-5 shrink-0 rounded-xl border border-stone-300 bg-stone-50 p-4">
-            <label className="block text-xs font-medium text-stone-600">
+          <div className="mt-5 shrink-0 rounded-2xl border border-slate-200/80 bg-slate-50/[0.72] p-4">
+            <label className="block text-xs font-medium text-slate-600">
               对话名称
               <input
                 value={newSceneName}
                 onChange={(event) => setNewSceneName(event.target.value)}
                 placeholder="例如：登录流程重构"
-                className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm outline-none focus:border-stone-500"
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-[#4f6f96]/55 focus:ring-2 focus:ring-[#4f6f96]/10"
                 autoFocus
               />
             </label>
-            <label className="mt-3 block text-xs font-medium text-stone-600">
+            <label className="mt-3 block text-xs font-medium text-slate-600">
               主 Agent（创建后永久绑定，不可修改）
               <select
                 value={selectedAgentId}
                 onChange={(event) => setSelectedAgentId(event.target.value)}
                 disabled={isLoadingAgents || availableAgents.length === 0}
-                className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm outline-none focus:border-stone-500 disabled:cursor-not-allowed disabled:bg-stone-100"
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-[#4f6f96]/55 focus:ring-2 focus:ring-[#4f6f96]/10 disabled:cursor-not-allowed disabled:bg-slate-100"
               >
                 <option value="">
                   {isLoadingAgents
@@ -219,13 +219,13 @@ export function SceneSelector({
                 ))}
               </select>
             </label>
-            <label className="mt-3 block text-xs font-medium text-stone-600">
+            <label className="mt-3 block text-xs font-medium text-slate-600">
               LLM 执行策略组（可选，默认使用 Agent 推荐）
               <select
                 value={selectedPolicyGroupId}
                 onChange={(event) => setSelectedPolicyGroupId(event.target.value)}
                 disabled={isLoadingAgents || !selectedAgent || policyOptions.length === 0}
-                className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm outline-none focus:border-stone-500 disabled:cursor-not-allowed disabled:bg-stone-100"
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-[#4f6f96]/55 focus:ring-2 focus:ring-[#4f6f96]/10 disabled:cursor-not-allowed disabled:bg-slate-100"
               >
                 <option value="">
                   {selectedAgent
@@ -244,21 +244,21 @@ export function SceneSelector({
                 })}
               </select>
             </label>
-            <label className="mt-3 block text-xs font-medium text-stone-600">
+            <label className="mt-3 block text-xs font-medium text-slate-600">
               说明（可选）
               <textarea
                 value={newSceneDescription}
                 onChange={(event) => setNewSceneDescription(event.target.value)}
                 rows={2}
                 placeholder="对该对话的目标做一句话描述。"
-                className="mt-1 w-full resize-none rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm outline-none focus:border-stone-500"
+                className="mt-1 w-full resize-none rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-[#4f6f96]/55 focus:ring-2 focus:ring-[#4f6f96]/10"
               />
             </label>
             <div className="mt-4 flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowCreateForm(false)}
-                className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:border-stone-500"
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-950"
               >
                 取消
               </button>
@@ -267,7 +267,7 @@ export function SceneSelector({
                 onClick={() => createSceneMutation.mutate()}
                 disabled={!canSubmitCreate}
                 title={!selectedAgentId ? "请先选择主 Agent" : undefined}
-                className="inline-flex items-center gap-2 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-800 disabled:cursor-not-allowed disabled:bg-stone-300"
+                className="inline-flex items-center gap-2 rounded-lg bg-[#263a63] px-3 py-1.5 text-xs font-medium text-white shadow-[0_10px_22px_rgba(38,58,99,0.16)] transition hover:bg-[#304875] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
               >
                 {isCreating ? <Loader2 size={14} className="animate-spin" /> : <MessageSquarePlus size={14} />}
                 创建并打开
@@ -278,12 +278,12 @@ export function SceneSelector({
 
         <div className="mt-5 min-h-0 flex-1 overflow-y-auto pr-1">
           {isLoading ? (
-            <div className="flex items-center gap-2 text-sm text-stone-500">
+            <div className="flex items-center gap-2 text-sm text-slate-500">
               <Loader2 size={16} className="animate-spin" />
               正在读取对话场景...
             </div>
           ) : scenes.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-stone-300 bg-white/70 p-6 text-center text-sm text-stone-500">
+            <div className="rounded-2xl border border-dashed border-slate-200 bg-white/[0.82] p-6 text-center text-sm text-slate-500">
               当前项目下还没有对话场景，点击右上角“新建对话”开始第一个对话。
             </div>
           ) : (
@@ -300,8 +300,8 @@ export function SceneSelector({
                   <li
                     key={scene.scene_id}
                     title={disabledTitle}
-                    className={`group relative flex flex-col gap-2 rounded-xl border border-stone-300 bg-white p-4 transition ${
-                      occupied || isArchived ? "opacity-60" : "hover:border-stone-500"
+                    className={`group relative flex flex-col gap-2 rounded-2xl border border-slate-200/80 bg-white/[0.88] p-4 shadow-[0_10px_28px_rgba(15,23,42,0.04)] transition ${
+                      occupied || isArchived ? "opacity-60" : "hover:border-[#4f6f96]/45 hover:shadow-[0_14px_34px_rgba(15,23,42,0.08)]"
                     }`}
                   >
                     <button
@@ -311,14 +311,14 @@ export function SceneSelector({
                       title={disabledTitle}
                       className="flex flex-col items-start gap-2 text-left disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      <div className="text-sm font-semibold text-stone-950">{scene.name}</div>
-                      <div className="text-[11px] text-stone-500">
+                      <div className="text-sm font-semibold text-slate-950">{scene.name}</div>
+                      <div className="text-[11px] text-slate-500">
                         最近活动 {new Date(scene.last_active_at).toLocaleString()}
                       </div>
                       {scene.description ? (
-                        <div className="line-clamp-2 text-xs leading-5 text-stone-600">{scene.description}</div>
+                        <div className="line-clamp-2 text-xs leading-5 text-slate-600">{scene.description}</div>
                       ) : null}
-                      <div className="text-[11px] text-stone-400">
+                      <div className="text-[11px] text-slate-400">
                         ID {scene.scene_id}
                       </div>
                     </button>
@@ -332,7 +332,7 @@ export function SceneSelector({
                       </span>
                     ) : isArchived ? (
                       <span
-                        className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-md border border-stone-300 bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-600"
+                        className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600"
                         title={disabledTitle}
                       >
                         已归档
@@ -346,7 +346,7 @@ export function SceneSelector({
                             deleteSceneMutation.mutate(scene.scene_id)
                           }
                         }}
-                        className="absolute right-3 top-3 hidden rounded-md border border-stone-300 bg-white px-2 py-0.5 text-[10px] text-stone-500 hover:border-red-400 hover:text-red-600 group-hover:block"
+                        className="absolute right-3 top-3 hidden rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] text-slate-500 hover:border-red-400 hover:text-red-600 group-hover:block"
                       >
                         删除
                       </button>

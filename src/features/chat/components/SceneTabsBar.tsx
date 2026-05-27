@@ -7,10 +7,10 @@ export type SceneTabViewModel = {
   runStatus: string
 }
 
-const ACTIVE_SCENE_TAB_CLASS = "relative z-10 h-8 rounded-t-lg bg-[#f7f1e8] font-semibold text-stone-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] before:pointer-events-none before:absolute before:-left-[10px] before:bottom-0 before:size-[10px] before:bg-[radial-gradient(circle_at_top_left,transparent_9.5px,#f7f1e8_10.5px)] before:content-[''] after:pointer-events-none after:absolute after:-right-[10px] after:bottom-0 after:size-[10px] after:bg-[radial-gradient(circle_at_top_right,transparent_9.5px,#f7f1e8_10.5px)] after:content-['']"
-const INACTIVE_SCENE_TAB_CLASS = "h-7 rounded-md text-slate-400 hover:bg-white/8 hover:text-white"
-const ACTIVE_SCENE_TAB_CLOSE_CLASS = "text-stone-500 opacity-70 hover:bg-stone-900/10 hover:text-stone-900 group-hover:opacity-100"
-const INACTIVE_SCENE_TAB_CLOSE_CLASS = "text-slate-500 opacity-80 hover:bg-white/8 hover:text-white group-hover:opacity-100"
+const ACTIVE_SCENE_TAB_CLASS = "relative z-10 h-8 rounded-t-lg bg-[#f8fafc] font-semibold text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_-1px_0_rgba(148,163,184,0.16)] before:pointer-events-none before:absolute before:-left-[10px] before:bottom-0 before:size-[10px] before:bg-[radial-gradient(circle_at_top_left,transparent_9.5px,#f8fafc_10.5px)] before:content-[''] after:pointer-events-none after:absolute after:-right-[10px] after:bottom-0 after:size-[10px] after:bg-[radial-gradient(circle_at_top_right,transparent_9.5px,#f8fafc_10.5px)] after:content-['']"
+const INACTIVE_SCENE_TAB_CLASS = "h-7 rounded-md text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
+const ACTIVE_SCENE_TAB_CLOSE_CLASS = "text-slate-500 opacity-70 hover:bg-slate-900/10 hover:text-slate-900 group-hover:opacity-100"
+const INACTIVE_SCENE_TAB_CLOSE_CLASS = "text-slate-400 opacity-80 hover:bg-slate-200/80 hover:text-slate-900 group-hover:opacity-100"
 
 /**
  * Scene Tabs Bar：通过 createPortal 挂载到 AppShell `#chat-scene-tabs-header-slot`
@@ -41,7 +41,7 @@ export function SceneTabsBar({
       <button
         type="button"
         onClick={onNewScene}
-        className="electron-no-drag mb-1 mr-1 inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-slate-400 transition hover:bg-white/8 hover:text-white"
+        className="electron-no-drag mb-1 mr-1 inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900"
         title="返回场景选择页面并创建新对话"
       >
         <Plus size={12} />

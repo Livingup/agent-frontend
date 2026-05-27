@@ -54,9 +54,9 @@ export function TokenMeter({
       title={`上下文窗口 ${formatNumber(contextWindowMax!)} · 当前占用 ${formatNumber(lastTotal)} (${ratioPercentLabel})`}
       aria-label={`上下文窗口占用 ${ratioPercentLabel}`}
     >
-      <Gauge size={12} className="shrink-0 text-stone-500" aria-hidden />
-      <span className="font-medium tabular-nums text-stone-800">{formatCompactTokenCount(lastTotal)}</span>
-      <span className="tabular-nums text-stone-400">/ {formatCompactTokenCount(contextWindowMax!)}</span>
+      <Gauge size={12} className="shrink-0 text-slate-500" aria-hidden />
+      <span className="font-medium tabular-nums text-slate-800">{formatCompactTokenCount(lastTotal)}</span>
+      <span className="tabular-nums text-slate-400">/ {formatCompactTokenCount(contextWindowMax!)}</span>
     </div>
   )
 }

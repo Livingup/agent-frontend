@@ -1519,7 +1519,7 @@ export function ChatPage() {
     ) : null}
     <div
       ref={workspaceSplitContainerRef}
-      className="grid h-full min-h-0 bg-[#f5efe5]"
+      className="grid h-full min-h-0 bg-[#f6f8fb]"
       style={{ gridTemplateColumns }}
     >
       {showWorkspacePanel ? (
@@ -1554,18 +1554,18 @@ export function ChatPage() {
               if (event.key === "Enter") setWorkspacePanelWidth(clampWorkspacePanelWidth(DEFAULT_WORKSPACE_PANEL_WIDTH_PX))
             }}
             onPointerDown={handleWorkspaceSplitDragStart}
-            className="group relative z-20 flex w-2 cursor-col-resize items-stretch justify-center bg-stone-300/70 transition-colors hover:bg-stone-400/80 focus:outline-none focus:ring-2 focus:ring-stone-500"
+            className="group relative z-20 flex w-2 cursor-col-resize items-stretch justify-center bg-slate-200/70 transition-colors hover:bg-slate-300/80 focus:outline-none focus:ring-2 focus:ring-[#4f6f96]/35"
           >
-            <div className="my-2 w-px rounded-full bg-stone-500/40 transition-colors group-hover:bg-stone-700/70" />
+            <div className="my-2 w-px rounded-full bg-slate-400/45 transition-colors group-hover:bg-slate-500/70" />
           </div>
         </>
       ) : null}
 
       <section
-        className="flex min-h-0 min-w-0 flex-col border-r border-stone-300/80 bg-[#f7f1e8] text-stone-950"
+        className="flex min-h-0 min-w-0 flex-col border-r border-slate-200/80 bg-[#f8fafc] text-slate-900"
       >
         {activeSceneId && agentInstance ? (
-          <header className="flex h-10 shrink-0 items-center border-b border-stone-300/70 px-5">
+          <header className="flex h-10 shrink-0 items-center border-b border-slate-200/80 bg-white/45 px-5 backdrop-blur">
             <div className="flex min-w-0 items-center gap-2">
               <span className="min-w-0 truncate text-sm font-semibold">
                 {agentInstance.agent_definition_id}
@@ -1592,7 +1592,7 @@ export function ChatPage() {
               type="button"
               onClick={runActiveSceneDiagnostics}
               disabled={diagnosticsMutation.isPending}
-              className="ml-auto inline-flex h-7 items-center gap-1.5 rounded-md border border-stone-300 bg-white px-2.5 text-xs font-medium text-stone-700 shadow-sm transition hover:border-stone-500 hover:text-stone-950 disabled:cursor-wait disabled:opacity-60"
+              className="ml-auto inline-flex h-7 items-center gap-1.5 rounded-md border border-slate-200 bg-white/90 px-2.5 text-xs font-medium text-slate-600 shadow-[0_4px_14px_rgba(15,23,42,0.05)] transition hover:border-slate-300 hover:text-slate-950 disabled:cursor-wait disabled:opacity-60"
               title="只读诊断当前对话卡住原因"
             >
               {diagnosticsMutation.isPending ? <Loader2 size={13} className="animate-spin" /> : <Stethoscope size={13} />}
@@ -1601,7 +1601,7 @@ export function ChatPage() {
           </header>
         ) : null}
 
-        <div className="relative flex min-h-0 flex-1 flex-col px-3 py-3">
+        <div className="relative flex min-h-0 flex-1 flex-col px-4 py-3">
           {!workspace ? (
             <WorkspacePicker
               value={workspacePathInput}
@@ -1620,8 +1620,8 @@ export function ChatPage() {
           ) : !activeSceneId ? (
             <div className="flex min-h-0 flex-1 flex-col gap-3">
               {sceneOccupiedError ? (
-                <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                  <span className="mt-0.5 inline-block size-1.5 shrink-0 rounded-full bg-amber-500" />
+                <div className="flex items-start gap-2 rounded-xl border border-amber-200/80 bg-amber-50/85 px-3 py-2 text-sm text-amber-900 shadow-[0_8px_22px_rgba(180,83,9,0.06)]">
+                  <span className="mt-0.5 inline-block size-1.5 shrink-0 rounded-full bg-amber-500/80" />
                   <span className="min-w-0">{sceneOccupiedError}</span>
                   <button
                     type="button"
@@ -1709,9 +1709,9 @@ export function ChatPage() {
               if (event.key === "Enter") setTerminalPanelWidth(clampTerminalPanelWidth(DEFAULT_TERMINAL_PANEL_WIDTH_PX))
             }}
             onPointerDown={handleTerminalSplitDragStart}
-            className="group relative z-10 flex w-2 cursor-col-resize items-stretch justify-center bg-stone-300/70 transition-colors hover:bg-stone-400/80 focus:outline-none focus:ring-2 focus:ring-stone-500"
+            className="group relative z-10 flex w-2 cursor-col-resize items-stretch justify-center bg-slate-200/70 transition-colors hover:bg-slate-300/80 focus:outline-none focus:ring-2 focus:ring-[#4f6f96]/35"
           >
-            <div className="my-2 w-px rounded-full bg-stone-500/40 transition-colors group-hover:bg-stone-700/70" />
+            <div className="my-2 w-px rounded-full bg-slate-400/45 transition-colors group-hover:bg-slate-500/70" />
           </div>
 
           <div className="flex min-h-0 min-w-0">
@@ -1817,23 +1817,23 @@ function DiagnosticsReportDialog({
   const evidenceText = report ? JSON.stringify(report.evidence, null, 2) : ""
   const rulesText = report ? JSON.stringify(report.matched_rules, null, 2) : ""
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-4 py-6">
-      <div className="flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-stone-300 bg-[#f8f1e8] text-stone-950 shadow-2xl">
-        <div className="flex shrink-0 items-center justify-between border-b border-stone-300 px-5 py-3">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-4 py-6 backdrop-blur-sm">
+      <div className="flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-[#f8fafc] text-slate-900 shadow-[0_26px_80px_rgba(15,23,42,0.22)]">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 bg-white/60 px-5 py-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <Stethoscope size={16} className="text-stone-600" />
+              <Stethoscope size={16} className="text-slate-600" />
               <h2 className="truncate text-sm font-semibold">Agent 只读诊断报告</h2>
-              <span className="rounded-full border border-stone-300 bg-white px-2 py-0.5 text-[10px] uppercase text-stone-600">
+              <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] uppercase text-slate-600">
                 {severity}
               </span>
             </div>
-            <p className="mt-1 text-xs text-stone-500">仅分析状态机快照，不执行恢复或修改。</p>
+            <p className="mt-1 text-xs text-slate-500">仅分析状态机快照，不执行恢复或修改。</p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md p-1 text-stone-500 transition hover:bg-stone-200 hover:text-stone-900"
+            className="rounded-md p-1 text-slate-500 transition hover:bg-slate-200 hover:text-slate-900"
             title="关闭诊断报告"
           >
             <X size={16} />
@@ -1846,18 +1846,18 @@ function DiagnosticsReportDialog({
             </div>
           ) : (
             <div className="space-y-4">
-              <section className="rounded-xl border border-stone-300 bg-white/70 p-4">
-                <div className="text-xs font-semibold uppercase tracking-wide text-stone-500">结论</div>
-                <div className="mt-2 text-base font-semibold text-stone-950">{title}</div>
-                {description ? <p className="mt-1 text-sm leading-6 text-stone-700">{description}</p> : null}
+              <section className="rounded-xl border border-slate-200/80 bg-white/85 p-4 shadow-[0_10px_28px_rgba(15,23,42,0.04)]">
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-400">结论</div>
+                <div className="mt-2 text-base font-semibold text-slate-950">{title}</div>
+                {description ? <p className="mt-1 text-sm leading-6 text-slate-600">{description}</p> : null}
               </section>
-              <section className="rounded-xl border border-stone-300 bg-white/70 p-4">
-                <div className="text-xs font-semibold uppercase tracking-wide text-stone-500">命中规则</div>
-                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-stone-950 p-3 text-[11px] leading-5 text-stone-100">{rulesText}</pre>
+              <section className="rounded-xl border border-slate-200/80 bg-white/85 p-4 shadow-[0_10px_28px_rgba(15,23,42,0.04)]">
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-400">命中规则</div>
+                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-950 p-3 text-[11px] leading-5 text-slate-100">{rulesText}</pre>
               </section>
-              <section className="rounded-xl border border-stone-300 bg-white/70 p-4">
-                <div className="text-xs font-semibold uppercase tracking-wide text-stone-500">状态证据</div>
-                <pre className="mt-2 max-h-[420px] overflow-auto whitespace-pre-wrap rounded-lg bg-stone-950 p-3 text-[11px] leading-5 text-stone-100">{evidenceText}</pre>
+              <section className="rounded-xl border border-slate-200/80 bg-white/85 p-4 shadow-[0_10px_28px_rgba(15,23,42,0.04)]">
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-400">状态证据</div>
+                <pre className="mt-2 max-h-[420px] overflow-auto whitespace-pre-wrap rounded-lg bg-slate-950 p-3 text-[11px] leading-5 text-slate-100">{evidenceText}</pre>
               </section>
             </div>
           )}

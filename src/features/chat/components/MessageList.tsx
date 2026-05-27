@@ -22,6 +22,9 @@ const EMPTY_MESSAGES: ChatMessage[] = []
 const EMPTY_QUEUED_USER_MESSAGES: QueuedUserMessage[] = []
 const BOTTOM_VISIBILITY_THRESHOLD_PX = 96
 const COPY_FEEDBACK_DURATION_MS = 1200
+const CHAT_CARD_CLASS = "min-w-0 rounded-2xl border border-slate-200/80 bg-white/[0.88] text-slate-950 shadow-[0_14px_38px_rgba(15,23,42,0.07)] backdrop-blur"
+const CHAT_META_CLASS = "mb-2 flex items-center gap-2 text-xs text-slate-500"
+const CHAT_META_LABEL_CLASS = "font-medium text-slate-800"
 
 type ToolParameterTab = "request" | "response"
 
@@ -209,8 +212,8 @@ export const MessageList = memo(function MessageList({
           EmptyPlaceholder: () => (
             <div className="flex h-full items-center justify-center p-8">
               <div className="max-w-md text-center">
-                <div className="text-lg font-semibold text-stone-900">Send your first message</div>
-                <div className="mt-2 text-sm text-stone-500">The Agent instance is ready. Use the left tree to select project files; terminal output appears on the right.</div>
+                <div className="text-lg font-semibold text-slate-950">Send your first message</div>
+                <div className="mt-2 text-sm text-slate-500">The Agent instance is ready. Use the left tree to select project files; terminal output appears on the right.</div>
               </div>
             </div>
           ),
@@ -236,7 +239,7 @@ export const MessageList = memo(function MessageList({
               className="group pointer-events-auto absolute right-0 flex size-4 -translate-y-1/2 items-center justify-center rounded-full transition focus:outline-none"
               style={{ top: `${anchor.positionPercent}%` }}
             >
-              <span className="size-1.5 rounded-full bg-indigo-500/55 transition group-hover:bg-indigo-600 group-focus:bg-indigo-600 group-active:bg-indigo-700" />
+              <span className="size-2 rounded-full bg-[#8fa0b3]/75 transition group-hover:bg-[#4f6f96] group-focus:bg-[#4f6f96] group-active:bg-[#263a63]" />
             </button>
           ))}
         </div>
@@ -245,7 +248,7 @@ export const MessageList = memo(function MessageList({
         <button
           type="button"
           onClick={scrollToBottom}
-          className="absolute bottom-5 left-1/2 z-20 inline-flex size-10 -translate-x-1/2 items-center justify-center rounded-full border border-stone-300 bg-white/90 text-stone-700 shadow-lg backdrop-blur transition hover:-translate-y-0.5 hover:border-stone-400 hover:bg-white hover:text-stone-950 focus:outline-none focus:ring-2 focus:ring-stone-500"
+          className="absolute bottom-5 left-1/2 z-20 inline-flex size-10 -translate-x-1/2 items-center justify-center rounded-full border border-slate-200/90 bg-white/[0.92] text-slate-600 shadow-[0_12px_34px_rgba(15,23,42,0.14)] backdrop-blur transition hover:-translate-y-0.5 hover:border-slate-300 hover:bg-white hover:text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#4f6f96]/30"
           title="快速滑到最底部"
           aria-label="快速滑到最底部"
         >
@@ -280,7 +283,7 @@ function QueuedUserMessagePanel({ messages, onRecall }: { messages: QueuedUserMe
               </span>
               <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
             </div>
-            <div className="line-clamp-2 text-sm text-stone-900">{message.text}</div>
+            <div className="line-clamp-2 text-sm text-slate-900">{message.text}</div>
             {message.attachments && message.attachments.length > 0 ? (
               <AttachmentGrid attachments={message.attachments} compact />
             ) : null}
@@ -341,32 +344,32 @@ function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
   return (
     <div className="flex justify-start px-6 py-3">
       <div className="flex w-full min-w-0 flex-col items-stretch">
-        <div className="mb-1.5 flex items-center gap-2 text-xs text-stone-500">
-          <span className="font-medium text-stone-800">Agent</span>
+        <div className={CHAT_META_CLASS}>
+          <span className={CHAT_META_LABEL_CLASS}>Agent</span>
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
         </div>
-        <article className="min-w-0 rounded-2xl border border-stone-300/80 bg-white/70 p-4 text-stone-950 shadow-sm">
+        <article className={`${CHAT_CARD_CLASS} p-4`}>
           <div className="space-y-3">
             {iterations.length > 0 ? iterations.map((iteration) => (
               <section key={iteration.id} className="space-y-2">
                 {iteration.llm ? (
-                  <div className="flex min-w-0 items-center gap-2 text-sm font-medium text-stone-800">
-                    {iteration.llm.status === "waiting" || iteration.llm.status === "thinking" ? <Loader2 size={14} className="shrink-0 animate-spin text-stone-500" /> : null}
-                    {iteration.llm.status === "completed" ? <CheckCircle2 size={14} className="shrink-0 text-emerald-600" /> : null}
-                    {iteration.llm.status === "cancelled" ? <XCircle size={14} className="shrink-0 text-stone-500" /> : null}
+                  <div className="flex min-w-0 items-center gap-2 text-sm font-medium text-slate-800">
+                    {iteration.llm.status === "waiting" || iteration.llm.status === "thinking" ? <Loader2 size={14} className="shrink-0 animate-spin text-slate-500" /> : null}
+                    {iteration.llm.status === "completed" ? <CheckCircle2 size={14} className="shrink-0 text-teal-600" /> : null}
+                    {iteration.llm.status === "cancelled" ? <XCircle size={14} className="shrink-0 text-slate-500" /> : null}
                     {iteration.llm.status === "failed" ? <XCircle size={14} className="shrink-0 text-red-600" /> : null}
-                    {iteration.llm.attemptLabel ? <span className="shrink-0 text-stone-700">{iteration.llm.attemptLabel}</span> : null}
+                    {iteration.llm.attemptLabel ? <span className="shrink-0 text-slate-700">{iteration.llm.attemptLabel}</span> : null}
                     {iteration.llm.modelAlias ? (
                       <>
-                        <span className="shrink-0 truncate text-[11px] font-normal text-stone-400">{iteration.llm.modelAlias}</span>
-                        <span className="text-xs font-normal text-stone-400">·</span>
+                        <span className="shrink-0 truncate text-[11px] font-normal text-slate-400">{iteration.llm.modelAlias}</span>
+                        <span className="text-xs font-normal text-slate-400">·</span>
                       </>
                     ) : null}
                     <span>{iteration.llm.label}</span>
-                    {iteration.llm.durationMs !== undefined ? <span className="text-xs font-normal text-stone-500">{formatThinkingDuration(iteration.llm.durationMs)}</span> : null}
+                    {iteration.llm.durationMs !== undefined ? <span className="text-xs font-normal text-slate-500">{formatThinkingDuration(iteration.llm.durationMs)}</span> : null}
                     {iteration.llm.llmRequestId ? (
                       <>
-                        <span className="text-xs font-normal text-stone-400">·</span>
+                        <span className="text-xs font-normal text-slate-400">·</span>
                         <LlmRequestIdChip requestId={iteration.llm.llmRequestId} />
                       </>
                     ) : null}
@@ -374,7 +377,7 @@ function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
                 ) : null}
                 {iteration.llm?.errorMessage ? <div className="text-xs text-red-600">{iteration.llm.errorMessage}</div> : null}
                 {iteration.llm?.contentText ? (
-                  <div className="whitespace-pre-wrap break-words pl-6 text-sm leading-relaxed text-stone-800">
+                  <div className="whitespace-pre-wrap break-words pl-6 text-sm leading-relaxed text-slate-800">
                     {iteration.llm.contentText}
                   </div>
                 ) : null}
@@ -388,7 +391,7 @@ function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
               </section>
             )) : null}
             {iterations.length === 0 ? (
-              <div className="text-sm text-stone-600">{message.content.text}</div>
+              <div className="text-sm text-slate-600">{message.content.text}</div>
             ) : null}
           </div>
         </article>
@@ -409,15 +412,15 @@ function ContextCompressionBubble({ message }: { message: ChatMessage }) {
   return (
     <div className="flex justify-start px-6 py-3">
       <div className="flex w-full min-w-0 flex-col items-stretch">
-        <div className="mb-1.5 flex items-center gap-2 text-xs text-stone-500">
-          <span className="font-medium text-stone-800">Agent</span>
+        <div className={CHAT_META_CLASS}>
+          <span className={CHAT_META_LABEL_CLASS}>Agent</span>
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
         </div>
         {compression ? (
           <ContextCompressionStageBubble compression={compression} />
         ) : (
-          <article className="min-w-0 rounded-2xl border border-stone-300/80 bg-white/70 p-4 text-stone-950 shadow-sm">
-            <div className="text-sm text-stone-600">{message.content.text}</div>
+          <article className={`${CHAT_CARD_CLASS} p-4`}>
+            <div className="text-sm text-slate-600">{message.content.text}</div>
           </article>
         )}
       </div>
@@ -484,17 +487,17 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
   ])
 
   return (
-    <section className="rounded-xl border border-indigo-200/80 bg-indigo-50/60 p-3">
+    <section className="rounded-xl border border-slate-200/80 bg-slate-50/[0.72] p-3">
       <div className="flex min-w-0 items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-indigo-950">
+          <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-slate-950">
             {contextCompressionStatusIcon(compression.status)}
             <span>{compression.label}</span>
-            <span className="rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+            <span className="rounded-full bg-white/85 px-2 py-0.5 text-[11px] font-medium text-[#4f6f96]">
               {compression.stageLabel}
             </span>
           </div>
-          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-indigo-900/70">
+          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500">
             {compression.sourceMessageCount !== null && compression.sourceMessageCount !== undefined ? <span>源消息 {compression.sourceMessageCount} 条</span> : null}
             {compression.inputMode ? <span>{compression.inputMode}</span> : null}
             {compression.compressedRangeStart !== null && compression.compressedRangeStart !== undefined && compression.compressedRangeEnd !== null && compression.compressedRangeEnd !== undefined ? <span>压缩范围 {compression.compressedRangeStart}-{compression.compressedRangeEnd}</span> : null}
@@ -504,7 +507,7 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
           </div>
         </div>
         {compression.compressionIndex !== null && compression.compressionIndex !== undefined ? (
-          <span className="shrink-0 rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-medium text-indigo-700">
+          <span className="shrink-0 rounded-full bg-[#e5eef5] px-2 py-0.5 text-xs font-medium text-[#4f6f96]">
             #{compression.compressionIndex}
           </span>
         ) : null}
@@ -525,10 +528,10 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
       ) : null}
       {compression.errorMessage ? <div className="mt-3 text-xs text-red-700">{compression.errorMessage}</div> : null}
       {compression.status === "completed" ? (
-        <div className="mt-3 overflow-hidden rounded-xl border border-indigo-100 bg-white/80">
-          <div className="border-b border-indigo-100 px-3 py-2 text-xs font-medium text-indigo-900">压缩后的完整 Markdown 摘要</div>
+        <div className="mt-3 overflow-hidden rounded-xl border border-slate-200/80 bg-white/85">
+          <div className="border-b border-slate-200/80 px-3 py-2 text-xs font-medium text-slate-700">压缩后的完整 Markdown 摘要</div>
           {loadStatus === "loading" ? (
-            <div className="flex items-center gap-2 px-3 py-3 text-sm text-stone-600">
+            <div className="flex items-center gap-2 px-3 py-3 text-sm text-slate-600">
               <Loader2 size={14} className="animate-spin" />
               正在读取压缩摘要...
             </div>
@@ -539,7 +542,7 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
           ) : loadStatus === "failed" ? (
             <div className="px-3 py-3 text-sm text-red-700">{loadError ?? "读取压缩摘要失败"}</div>
           ) : (
-            <div className="px-3 py-3 text-sm text-stone-600">
+            <div className="px-3 py-3 text-sm text-slate-600">
               {hasMarkdownReference ? "等待压缩摘要引用可读取..." : "本次完成事件未提供压缩摘要引用。"}
             </div>
           )}
@@ -560,15 +563,15 @@ function ContextCompressionWorkerRow({ worker }: { worker: ExecutionProcessConte
         ? (worker.reason ? contextCompressionWorkerReasonText(worker.reason) : "等待并发槽位")
         : null
   return (
-    <div className="min-w-0 rounded-lg border border-indigo-100 bg-white/70 px-2.5 py-2 text-xs">
+    <div className="min-w-0 rounded-lg border border-slate-200/80 bg-white/75 px-2.5 py-2 text-xs">
       <div className="flex min-w-0 items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5 font-medium text-stone-900">
+        <div className="flex min-w-0 items-center gap-1.5 font-medium text-slate-900">
           {contextCompressionWorkerStatusIcon(worker.status)}
           <span className="truncate">{worker.name}</span>
         </div>
-        <span className="shrink-0 text-stone-500">{statusParts.join(" · ")}</span>
+        <span className="shrink-0 text-slate-500">{statusParts.join(" · ")}</span>
       </div>
-      {secondaryText ? <div className={`mt-1 truncate ${worker.status === "failed" ? "text-red-700" : "text-stone-500"}`}>{secondaryText}</div> : null}
+      {secondaryText ? <div className={`mt-1 truncate ${worker.status === "failed" ? "text-red-700" : "text-slate-500"}`}>{secondaryText}</div> : null}
     </div>
   )
 }
@@ -580,7 +583,7 @@ function ContextCompressionStagePill({ label, active = false, completed = false 
         ? "bg-emerald-50 text-emerald-700"
         : active
           ? "bg-amber-50 text-amber-700"
-          : "bg-white/70 text-stone-500"
+          : "bg-white/70 text-slate-500"
     }`}>
       {completed ? <Check size={11} /> : active ? <Loader2 size={11} className="animate-spin" /> : <Circle size={8} />}
       {label}
@@ -589,18 +592,18 @@ function ContextCompressionStagePill({ label, active = false, completed = false 
 }
 
 function contextCompressionStatusIcon(status: ExecutionProcessContextCompressionView["status"]) {
-  if (status === "running") return <Loader2 size={14} className="shrink-0 animate-spin text-indigo-600" />
-  if (status === "completed") return <CheckCircle2 size={14} className="shrink-0 text-emerald-600" />
+  if (status === "running") return <Loader2 size={14} className="shrink-0 animate-spin text-[#4f6f96]" />
+  if (status === "completed") return <CheckCircle2 size={14} className="shrink-0 text-teal-600" />
   if (status === "failed") return <XCircle size={14} className="shrink-0 text-red-600" />
-  return <XCircle size={14} className="shrink-0 text-stone-500" />
+  return <XCircle size={14} className="shrink-0 text-slate-500" />
 }
 
 function contextCompressionWorkerStatusIcon(status: ExecutionProcessContextCompressionView["workers"][number]["status"]) {
-  if (status === "running") return <Loader2 size={12} className="shrink-0 animate-spin text-indigo-600" />
-  if (status === "completed") return <Check size={12} className="shrink-0 text-emerald-600" />
+  if (status === "running") return <Loader2 size={12} className="shrink-0 animate-spin text-[#4f6f96]" />
+  if (status === "completed") return <Check size={12} className="shrink-0 text-teal-600" />
   if (status === "failed") return <XCircle size={12} className="shrink-0 text-red-600" />
-  if (status === "cancelled") return <X size={12} className="shrink-0 text-stone-500" />
-  return <Circle size={8} className="shrink-0 text-stone-400" />
+  if (status === "cancelled") return <X size={12} className="shrink-0 text-slate-500" />
+  return <Circle size={8} className="shrink-0 text-slate-400" />
 }
 
 function contextCompressionWorkerStatusText(status: ExecutionProcessContextCompressionView["workers"][number]["status"]) {
@@ -655,7 +658,7 @@ function LlmRequestIdChip({ requestId }: { requestId: string }) {
     <span className="inline-flex min-w-0 items-center gap-1 text-[11px] font-normal">
       <Link
         to={`/logs/llm-http?id=${encodeURIComponent(requestId)}`}
-        className="max-w-[20rem] truncate font-mono text-stone-500 transition hover:text-stone-900 hover:underline"
+        className="max-w-[20rem] truncate font-mono text-slate-500 transition hover:text-slate-900 hover:underline"
         title={requestId}
       >
         id:{shortRequestId(requestId)}
@@ -663,7 +666,7 @@ function LlmRequestIdChip({ requestId }: { requestId: string }) {
       <button
         type="button"
         onClick={handleCopy}
-        className="inline-flex h-5 w-5 items-center justify-center rounded text-stone-400 transition hover:bg-stone-200 hover:text-stone-800"
+        className="inline-flex h-5 w-5 items-center justify-center rounded text-slate-400 transition hover:bg-slate-200 hover:text-slate-800"
         title="复制 LLM Request ID"
         aria-label="复制 LLM Request ID"
       >
@@ -708,28 +711,28 @@ function RemoteAgentBubble({ message }: { message: ChatMessage }) {
   return (
     <div className="flex justify-start px-6 py-3">
       <div className="flex max-w-[78%] min-w-0 flex-col items-start">
-        <div className="mb-1.5 flex min-w-0 items-center gap-2 text-xs text-stone-500">
-          <span className="rounded-full bg-cyan-100 px-2 py-0.5 font-semibold text-cyan-800">Remote Agent</span>
-          <span className="max-w-40 truncate font-medium text-stone-800" title={name}>{name}</span>
-          {instanceId ? <span className="max-w-36 truncate text-stone-500" title={instanceId}>{instanceId}</span> : null}
+        <div className="mb-1.5 flex min-w-0 items-center gap-2 text-xs text-slate-500">
+          <span className="rounded-full bg-[#e5eef5] px-2 py-0.5 font-semibold text-[#4f6f96]">Remote Agent</span>
+          <span className="max-w-40 truncate font-medium text-slate-800" title={name}>{name}</span>
+          {instanceId ? <span className="max-w-36 truncate text-slate-500" title={instanceId}>{instanceId}</span> : null}
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
-          {message.status === "accepted" ? <span>???</span> : null}
+          {message.status === "accepted" ? <span>已接收</span> : null}
           <button
             type="button"
             onClick={handleCopyMessage}
             className={`inline-flex size-6 items-center justify-center rounded-md transition focus:outline-none focus:ring-2 ${
               copySucceeded
                 ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 focus:ring-emerald-400"
-                : "text-stone-500 hover:bg-stone-200/70 hover:text-stone-900 focus:ring-stone-400"
+                : "text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 focus:ring-[#4f6f96]/30"
             }`}
-            title={copySucceeded ? "???" : "??????"}
-            aria-label={copySucceeded ? "???????" : "??????"}
+            title={copySucceeded ? "已复制" : "复制消息内容"}
+            aria-label={copySucceeded ? "已复制消息内容" : "复制消息内容"}
           >
             {copySucceeded ? <Check size={13} /> : <Copy size={13} />}
           </button>
         </div>
-        <article className="min-w-0 rounded-2xl border border-cyan-300/80 bg-cyan-50/80 p-4 text-stone-950 shadow-sm">
-          {workspace ? <div className="mb-2 max-w-full truncate text-[11px] text-cyan-800" title={workspace}>?????{workspace}</div> : null}
+        <article className={`${CHAT_CARD_CLASS} max-w-full p-4`}>
+          {workspace ? <div className="mb-2 max-w-full truncate text-[11px] text-slate-500" title={workspace}>工作区 {workspace}</div> : null}
           <MarkdownContent text={displayText} format={message.content.text_format} />
           {message.attachments && message.attachments.length > 0 ? (
             <AttachmentGrid attachments={message.attachments} />
@@ -785,16 +788,16 @@ function ChatBubble({
   const bubbleContainerClassName = isUser
     ? "flex max-w-[72%] min-w-0 flex-col items-end"
     : "flex w-full min-w-0 flex-col items-stretch"
-  const bubbleClassName = `min-w-0 rounded-2xl border p-4 shadow-sm ${isUser ? "w-fit max-w-full " : "w-full "}${
+  const bubbleClassName = `min-w-0 rounded-2xl border p-4 ${isUser ? "w-fit max-w-full " : "w-full "}${
     isUser
-      ? "border-indigo-900 bg-gradient-to-br from-indigo-700 to-indigo-800 text-indigo-50"
-      : "border-stone-300/80 bg-white/70 text-stone-950"
+      ? "border-[#263a63] bg-[#263a63] text-white shadow-[0_14px_34px_rgba(38,58,99,0.24)]"
+      : `${CHAT_CARD_CLASS}`
   }`
   return (
     <div className={`flex px-6 py-3 ${isUser ? "justify-end" : "justify-start"}`}>
       <div className={bubbleContainerClassName}>
-        <div className="mb-1.5 flex items-center gap-2 text-xs text-stone-500">
-          {!isUser ? <span className="font-medium text-stone-800">Agent</span> : null}
+        <div className={CHAT_META_CLASS}>
+          {!isUser ? <span className={CHAT_META_LABEL_CLASS}>Agent</span> : null}
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
           {message.status === "sending" ? <span>发送中</span> : null}
           {message.status === "accepted" ? <span>已接收</span> : null}
@@ -804,7 +807,7 @@ function ChatBubble({
             className={`inline-flex size-6 items-center justify-center rounded-md transition focus:outline-none focus:ring-2 ${
               copySucceeded
                 ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 focus:ring-emerald-400"
-                : "text-stone-500 hover:bg-stone-200/70 hover:text-stone-900 focus:ring-stone-400"
+                : "text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 focus:ring-[#4f6f96]/30"
             }`}
             title={copySucceeded ? "已复制" : "复制消息内容"}
             aria-label={copySucceeded ? "已复制消息内容" : "复制消息内容"}
@@ -818,14 +821,14 @@ function ChatBubble({
             <AttachmentGrid attachments={message.attachments} inverted={isUser} />
           ) : null}
           {options.length > 0 ? (
-            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-stone-200/80 pt-3">
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200/80 pt-3">
               {options.map((option) => {
                 const isSelected = selectedOptionId === option.id
                 const className = isInteractionActive
-                  ? "rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-left text-sm text-stone-900 transition hover:border-stone-900 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  ? "rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-left text-sm text-slate-900 transition hover:border-[#4f6f96]/55 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                   : isSelected
-                    ? "cursor-not-allowed rounded-lg border border-emerald-500 bg-emerald-50 px-3 py-1.5 text-left text-sm text-emerald-800 shadow-sm"
-                    : "cursor-not-allowed rounded-lg border border-dashed border-stone-300 bg-stone-100 px-3 py-1.5 text-left text-sm text-stone-400"
+                    ? "cursor-not-allowed rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-left text-sm text-emerald-800 shadow-sm"
+                    : "cursor-not-allowed rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-1.5 text-left text-sm text-slate-400"
                 return (
                   <button
                     key={option.id}
@@ -841,7 +844,7 @@ function ChatBubble({
                     {option.description ? (
                       <span
                         className={`mt-0.5 block text-xs ${
-                          isInteractionActive ? "text-stone-500" : isSelected ? "text-emerald-700" : "text-stone-400"
+                          isInteractionActive ? "text-slate-500" : isSelected ? "text-emerald-700" : "text-slate-400"
                         }`}
                       >
                         {option.description}
@@ -852,7 +855,7 @@ function ChatBubble({
               })}
               {processedLabel ? (
                 <span
-                  className={`ml-auto text-xs ${selectedOptionId ? "text-emerald-700" : "text-stone-400"}`}
+                  className={`ml-auto text-xs ${selectedOptionId ? "text-emerald-700" : "text-slate-400"}`}
                 >
                   {processedLabel}
                 </span>
@@ -916,14 +919,14 @@ function AttachmentCard({
         <button
           type="button"
           onClick={() => setPreviewOpen(true)}
-          className={`block overflow-hidden rounded-xl border text-left transition ${inverted ? "border-indigo-400/50 bg-indigo-950/20 hover:bg-indigo-950/30" : "border-stone-200 bg-white/80 hover:border-stone-300 hover:bg-stone-50"} ${compact ? "w-full" : "w-[23rem] max-w-full"}`}
+          className={`block overflow-hidden rounded-xl border text-left transition ${inverted ? "border-white/20 bg-[#1d3158]/35 hover:bg-[#1d3158]/45" : "border-slate-200 bg-white/80 hover:border-slate-300 hover:bg-slate-50"} ${compact ? "w-full" : "w-[23rem] max-w-full"}`}
         >
           <img
             src={fileResourceContentUrl(attachment.resourceId)}
             alt={title}
             className={compact ? "h-24 w-full object-cover" : "max-h-72 w-full object-cover"}
           />
-          <div className={`flex items-center gap-2 px-3 py-2 text-xs ${inverted ? "text-indigo-50/90" : "text-stone-700"}`}>
+          <div className={`flex items-center gap-2 px-3 py-2 text-xs ${inverted ? "text-slate-50/90" : "text-slate-700"}`}>
             <ImageIcon size={14} />
             <span className="min-w-0 flex-1 truncate">{title}</span>
             <span className="shrink-0 opacity-75">{meta}</span>
@@ -946,16 +949,16 @@ function AttachmentCard({
       onClick={openPdf}
       className={`flex min-w-0 items-center gap-3 rounded-xl border p-3 text-left transition ${compact ? "w-full" : "w-[23rem] max-w-full"} ${
         inverted
-          ? "border-indigo-400/50 bg-indigo-950/20 text-indigo-50 hover:bg-indigo-950/30"
-          : "border-stone-200 bg-white/80 text-stone-900 hover:border-stone-300 hover:bg-stone-50"
+          ? "border-white/20 bg-[#1d3158]/35 text-slate-50 hover:bg-[#1d3158]/45"
+          : "border-slate-200 bg-white/80 text-slate-900 hover:border-slate-300 hover:bg-slate-50"
       }`}
     >
-      <span className={`flex size-10 shrink-0 items-center justify-center rounded-lg ${inverted ? "bg-indigo-500/25" : "bg-red-50 text-red-700"}`}>
+      <span className={`flex size-10 shrink-0 items-center justify-center rounded-lg ${inverted ? "bg-white/15" : "bg-red-50 text-red-700"}`}>
         <FileText size={20} />
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-medium">{title}</span>
-        <span className={`block truncate text-xs ${inverted ? "text-indigo-100/75" : "text-stone-500"}`}>{meta} · 点击阅读</span>
+        <span className={`block truncate text-xs ${inverted ? "text-slate-100/75" : "text-slate-500"}`}>{meta} · 点击阅读</span>
       </span>
     </button>
   )
@@ -997,13 +1000,13 @@ function ImagePreviewDialog({
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6" role="dialog" aria-modal="true" aria-label={`预览图片 ${title}`}>
       <button type="button" aria-label="关闭图片预览" className="absolute inset-0 cursor-default" onClick={onClose} />
-      <div className="relative z-10 flex max-h-full w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-stone-950 text-stone-100 shadow-2xl">
+      <div className="relative z-10 flex max-h-full w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-slate-950 text-slate-100 shadow-2xl">
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
           <div className="min-w-0">
             <div className="truncate text-sm font-semibold">{title}</div>
-            <div className="text-xs text-stone-400">{meta}</div>
+            <div className="text-xs text-slate-400">{meta}</div>
           </div>
-          <button type="button" onClick={onClose} className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-stone-300 hover:bg-white/10 hover:text-white" aria-label="关闭图片预览">
+          <button type="button" onClick={onClose} className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-slate-300 hover:bg-white/10 hover:text-white" aria-label="关闭图片预览">
             <X size={16} />
           </button>
         </div>
@@ -1039,11 +1042,11 @@ function ToolCallBubble({ message }: { message: ChatMessage }) {
   return (
     <div className="flex justify-start px-6 py-3">
       <div className="flex w-full min-w-0 flex-col items-stretch">
-        <div className="mb-1.5 flex items-center gap-2 text-xs text-stone-500">
-          <span className="font-medium text-stone-800">Tool</span>
+        <div className={CHAT_META_CLASS}>
+          <span className={CHAT_META_LABEL_CLASS}>Tool</span>
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
         </div>
-        <article className="min-w-0 rounded-2xl border border-stone-300/80 bg-white/70 p-4 text-stone-950 shadow-sm">
+        <article className={`${CHAT_CARD_CLASS} p-4`}>
           <ToolCallRow tool={tool} />
         </article>
       </div>
@@ -1058,30 +1061,30 @@ function ToolCallRow({ tool }: { tool: ToolCallDisplay }) {
   const generatedImageResultText = generatedImages.length > 0 ? getGeneratedImageResultText(tool.resultPreview) : null
   const htmlDocument = getToolHtmlContent(tool)
   return (
-    <div className="relative min-w-0 rounded-lg bg-stone-50/80 px-3 py-2 text-sm">
+    <div className="relative min-w-0 rounded-xl border border-slate-200/70 bg-slate-50/[0.72] px-3 py-2 text-sm">
       <div className="flex min-w-0 items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
-          {tool.status === "running" ? <Circle size={10} className="shrink-0 text-amber-500" /> : null}
-          {tool.status === "completed" ? <Check size={12} className="shrink-0 text-stone-400" /> : null}
-          {tool.status === "cancelled" ? <X size={12} className="shrink-0 text-stone-400" /> : null}
+          {tool.status === "running" ? <Circle size={10} className="shrink-0 text-[#4f6f96]" /> : null}
+          {tool.status === "completed" ? <Check size={12} className="shrink-0 text-teal-600" /> : null}
+          {tool.status === "cancelled" ? <X size={12} className="shrink-0 text-slate-400" /> : null}
           {tool.status === "failed" ? <X size={12} className="shrink-0 text-red-500" /> : null}
           <div className="min-w-0">
             <button
               type="button"
               onClick={() => setDetailsOpen((open) => !open)}
-              className="block max-w-full truncate rounded font-mono text-[13px] text-stone-900 underline-offset-2 transition hover:text-indigo-700 hover:underline focus:outline-none focus:ring-2 focus:ring-indigo-400"
+              className="block max-w-full truncate rounded font-mono text-[13px] text-slate-900 underline-offset-2 transition hover:text-[#263a63] hover:underline focus:outline-none focus:ring-2 focus:ring-[#4f6f96]/30"
               title="查看工具请求和响应参数"
               aria-expanded={detailsOpen}
             >
               {tool.toolName}
             </button>
-            {tool.title !== tool.toolName ? <div className="truncate text-xs text-stone-500">{tool.title}</div> : null}
+            {tool.title !== tool.toolName ? <div className="truncate text-xs text-slate-500">{tool.title}</div> : null}
             {tool.errorMessage ? <div className="truncate text-xs text-red-600">{tool.errorMessage}</div> : null}
           </div>
         </div>
-        <div className="shrink-0 text-xs text-stone-500">{toolDurationLabel(tool)}</div>
+        <div className="shrink-0 text-xs text-slate-500">{toolDurationLabel(tool)}</div>
       </div>
-      {generatedImageResultText ? <div className="mt-2 whitespace-pre-wrap text-sm leading-6 text-stone-700">{generatedImageResultText}</div> : null}
+      {generatedImageResultText ? <div className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">{generatedImageResultText}</div> : null}
       {generatedImages.length > 0 ? <GeneratedImageGrid images={generatedImages} /> : null}
       {htmlDocument ? <HtmlDocumentResult htmlContent={htmlDocument} /> : null}
       {detailsOpen ? (
@@ -1124,10 +1127,10 @@ function GeneratedImageCard({ image, index }: { image: GeneratedImageResourcePre
       <button
         type="button"
         onClick={() => setPreviewOpen(true)}
-        className="overflow-hidden rounded-xl border border-stone-200 bg-white text-left transition hover:border-stone-300 hover:bg-stone-50"
+        className="overflow-hidden rounded-xl border border-slate-200 bg-white text-left transition hover:border-slate-300 hover:bg-slate-50"
       >
         <img src={fileResourceContentUrl(image.resourceId)} alt={title} className="h-40 w-full object-cover" />
-        <div className="flex items-center gap-2 px-3 py-2 text-xs text-stone-700">
+        <div className="flex items-center gap-2 px-3 py-2 text-xs text-slate-700">
           <ImageIcon size={14} />
           <span className="min-w-0 flex-1 truncate">{image.revisedPrompt || title}</span>
           <span className="shrink-0 opacity-75">{meta}</span>
@@ -1192,21 +1195,21 @@ function ToolParametersPopover({
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-6 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={`查看工具参数 ${tool.toolName}`}>
       <button type="button" aria-label="关闭工具参数浮层" className="absolute inset-0 cursor-default" onClick={onClose} />
-      <div className="relative z-10 flex max-h-[82vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl shadow-stone-950/25">
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-stone-200 bg-stone-50 px-4 py-3">
+      <div className="relative z-10 flex max-h-[82vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-950/25">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-4 py-3">
           <div className="min-w-0">
-            <div className="truncate font-mono text-sm font-medium text-stone-800">{tool.toolName}</div>
-            {tool.title !== tool.toolName ? <div className="truncate text-xs text-stone-500">{tool.title}</div> : null}
+            <div className="truncate font-mono text-sm font-medium text-slate-800">{tool.toolName}</div>
+            {tool.title !== tool.toolName ? <div className="truncate text-xs text-slate-500">{tool.title}</div> : null}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="shrink-0 rounded px-2 py-1 text-xs text-stone-500 transition hover:bg-stone-200 hover:text-stone-900 focus:outline-none focus:ring-2 focus:ring-stone-400"
+            className="shrink-0 rounded px-2 py-1 text-xs text-slate-500 transition hover:bg-slate-200 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#4f6f96]/30"
           >
             关闭
           </button>
         </div>
-        <div className="flex shrink-0 items-end gap-3 border-b border-stone-200 px-3 pt-2">
+        <div className="flex shrink-0 items-end gap-3 border-b border-slate-200 px-3 pt-2">
           <div className="flex min-w-0">
             <ToolParameterTabButton active={activeTab === "request"} onClick={() => onActiveTabChange("request")}>
               请求
@@ -1223,13 +1226,13 @@ function ToolParametersPopover({
             className={`mb-1.5 inline-flex size-7 shrink-0 items-center justify-center rounded text-xs transition focus:outline-none focus:ring-2 ${
               copySucceeded
                 ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 focus:ring-emerald-400"
-                : "text-stone-500 hover:bg-stone-100 hover:text-stone-900 focus:ring-stone-400"
+                : "text-slate-500 hover:bg-slate-100 hover:text-slate-900 focus:ring-[#4f6f96]/30"
             }`}
           >
             {copySucceeded ? <Check size={13} /> : <Copy size={13} />}
           </button>
         </div>
-        <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words bg-white p-4 font-mono text-xs leading-relaxed text-stone-800">
+        <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words bg-white p-4 font-mono text-xs leading-relaxed text-slate-800">
           {formattedParameters}
         </pre>
       </div>
@@ -1251,10 +1254,10 @@ function ToolParameterTabButton({
     <button
       type="button"
       onClick={onClick}
-      className={`rounded-t-lg px-3 py-1.5 text-xs font-medium transition focus:outline-none focus:ring-2 focus:ring-indigo-400 ${
+      className={`rounded-t-lg px-3 py-1.5 text-xs font-medium transition focus:outline-none focus:ring-2 focus:ring-[#4f6f96]/30 ${
         active
-          ? "border border-b-white border-stone-200 bg-white text-stone-900"
-          : "border border-transparent text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+          ? "border border-b-white border-slate-200 bg-white text-slate-900"
+          : "border border-transparent text-slate-500 hover:bg-slate-100 hover:text-slate-900"
       }`}
     >
       {children}

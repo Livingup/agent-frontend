@@ -212,20 +212,27 @@ export function AppShell() {
           抢走鼠标事件、导致选择浮层无法在 header 区域接收 click。
       */}
       <header className={[
-        "flex h-9 shrink-0 items-center bg-[#1a1c1e] text-xs",
-        isChatRoute ? "" : "border-b border-white/10",
+        "flex h-9 shrink-0 items-center text-xs",
+        isChatRoute
+          ? "border-b border-slate-200/80 bg-[#f8fafc] text-slate-700 shadow-[0_1px_0_rgba(255,255,255,0.75)]"
+          : "border-b border-white/10 bg-[#1a1c1e]",
         isDesktopShell ? "pl-2 pr-[140px]" : "px-3",
         applyDragRegion ? "electron-drag-region" : "",
       ].filter(Boolean).join(" ")}>
         {isDesktopShell && hasOpenedProject && (
-          <div className="electron-no-drag mr-2 flex shrink-0 items-center gap-1 border-r border-white/10 pr-2">
+          <div className={[
+            "electron-no-drag mr-2 flex shrink-0 items-center gap-1 pr-2",
+            isChatRoute ? "border-r border-slate-200/80" : "border-r border-white/10",
+          ].join(" ")}>
             {mainNavItems.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.children?.[0]?.to ?? item.to}
                 className={[
                   "inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] transition",
-                  activeMain?.to === item.to ? "bg-white/12 text-white" : "text-slate-400 hover:bg-white/8 hover:text-white",
+                  activeMain?.to === item.to
+                    ? (isChatRoute ? "bg-slate-200/80 text-slate-900" : "bg-white/12 text-white")
+                    : (isChatRoute ? "text-slate-500 hover:bg-slate-200/70 hover:text-slate-900" : "text-slate-400 hover:bg-white/8 hover:text-white"),
                 ].join(" ")}
                 title={item.label}
               >
@@ -238,7 +245,9 @@ export function AppShell() {
               className={({ isActive }) =>
                 [
                   "inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] transition",
-                  isActive ? "bg-white/12 text-white" : "text-slate-400 hover:bg-white/8 hover:text-white",
+                  isActive
+                    ? (isChatRoute ? "bg-slate-200/80 text-slate-900" : "bg-white/12 text-white")
+                    : (isChatRoute ? "text-slate-500 hover:bg-slate-200/70 hover:text-slate-900" : "text-slate-400 hover:bg-white/8 hover:text-white"),
                 ].join(" ")
               }
               title="Settings"
@@ -258,7 +267,10 @@ export function AppShell() {
           id="chat-scene-tabs-header-slot"
           className="flex h-full min-w-0 flex-1 items-end justify-center overflow-hidden"
         />
-        {hasOpenedProject && <div className="electron-no-drag ml-2 flex shrink-0 items-center gap-1 border-l border-white/10 pl-2">
+        {hasOpenedProject && <div className={[
+          "electron-no-drag ml-2 flex shrink-0 items-center gap-1 pl-2",
+          isChatRoute ? "border-l border-slate-200/80" : "border-l border-white/10",
+        ].join(" ")}>
             {isChatRoute && (
               <button
                 type="button"
@@ -267,8 +279,10 @@ export function AppShell() {
                 aria-label={workspacePanelVisible ? "隐藏左侧工作目录树" : "显示左侧工作目录树"}
                 aria-pressed={workspacePanelVisible}
                 className={[
-                  "inline-flex h-7 w-7 items-center justify-center rounded-md transition hover:bg-white/8",
-                  workspacePanelVisible ? "text-white" : "text-slate-400 hover:text-white",
+                  "inline-flex h-7 w-7 items-center justify-center rounded-md transition",
+                  workspacePanelVisible
+                    ? "bg-slate-200/80 text-slate-900"
+                    : "text-slate-500 hover:bg-slate-200/70 hover:text-slate-900",
                 ].join(" ")}
               >
                 <PanelLeftIcon size={14} filled={workspacePanelVisible} />
@@ -282,8 +296,10 @@ export function AppShell() {
                 aria-label={terminalPanelVisible ? "隐藏右侧终端" : "显示右侧终端"}
                 aria-pressed={terminalPanelVisible}
                 className={[
-                  "inline-flex h-7 w-7 items-center justify-center rounded-md transition hover:bg-white/8",
-                  terminalPanelVisible ? "text-white" : "text-slate-400 hover:text-white",
+                  "inline-flex h-7 w-7 items-center justify-center rounded-md transition",
+                  terminalPanelVisible
+                    ? "bg-slate-200/80 text-slate-900"
+                    : "text-slate-500 hover:bg-slate-200/70 hover:text-slate-900",
                 ].join(" ")}
               >
                 <PanelRightIcon size={14} filled={terminalPanelVisible} />
@@ -295,7 +311,10 @@ export function AppShell() {
               onClick={handleOpenNewWindow}
               title={isDesktopShell ? "新建窗口" : "在新标签页打开"}
               aria-label={isDesktopShell ? "新建窗口" : "在新标签页打开"}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-white/8 hover:text-white"
+              className={isChatRoute
+                ? "inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900"
+                : "inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition hover:bg-white/8 hover:text-white"
+              }
             >
               <AppWindow size={14} />
             </button>
@@ -337,7 +356,7 @@ export function AppShell() {
 
         {hasOpenedProject && <aside className={[
           "flex w-8 shrink-0 flex-col items-center border-r py-1.5",
-          isChatRoute ? "border-stone-300/80 bg-[#f5efe5]" : "border-white/10 bg-[#111416]",
+          isChatRoute ? "border-slate-200/80 bg-[#eef2f6]" : "border-white/10 bg-[#111416]",
         ].join(" ")}>
           <nav className="flex flex-col items-center gap-1">
             {sideNavItems.map((item) => (
@@ -348,7 +367,7 @@ export function AppShell() {
                   [
                     "flex h-7 w-7 items-center justify-center rounded-md text-xs transition",
                     isChatRoute
-                      ? (isActive ? "bg-stone-900 text-white" : "text-stone-500 hover:bg-stone-200/70 hover:text-stone-900")
+                      ? (isActive ? "bg-[#263a63] text-white" : "text-slate-500 hover:bg-slate-200/80 hover:text-slate-900")
                       : (isActive ? "bg-white/12 text-white" : "text-slate-500 hover:bg-white/8 hover:text-white"),
                   ].join(" ")
                 }
@@ -392,7 +411,10 @@ export function AppShell() {
         </main>
       </div>
 
-      <footer className="flex h-6 shrink-0 items-center justify-between border-t border-white/10 bg-[#0d0f10] px-3 text-[11px] text-slate-400">
+      <footer className={[
+        "flex h-6 shrink-0 items-center justify-between border-t px-3 text-[11px]",
+        isChatRoute ? "border-slate-200/80 bg-[#f8fafc] text-slate-500" : "border-white/10 bg-[#0d0f10] text-slate-400",
+      ].join(" ")}>
         <div>main*</div>
         <div className="flex items-center gap-4">
           <span className="text-emerald-400">Agent: Not selected</span>

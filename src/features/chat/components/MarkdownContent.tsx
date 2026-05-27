@@ -21,21 +21,21 @@ export function MarkdownContent({ text, format, inverted = false }: { text: stri
 
   if (format === "json") {
     const className = inverted
-      ? "overflow-auto whitespace-pre-wrap rounded-lg bg-indigo-900/40 p-3 text-xs text-indigo-50"
-      : "overflow-auto whitespace-pre-wrap rounded-lg bg-stone-900 p-3 text-xs text-stone-100"
+      ? "overflow-auto whitespace-pre-wrap rounded-lg bg-[#1d3158]/70 p-3 text-xs text-slate-50"
+      : "overflow-auto whitespace-pre-wrap rounded-lg bg-slate-950 p-3 text-xs text-slate-100"
     return <pre className={className}>{text}</pre>
   }
 
   if (format === "plain_text" || format === "diff") {
     const className = inverted
-      ? "overflow-auto whitespace-pre-wrap rounded-lg bg-indigo-900/30 p-3 text-sm leading-6 text-indigo-50"
-      : "overflow-auto whitespace-pre-wrap rounded-lg bg-stone-100 p-3 text-sm leading-6 text-stone-800"
+      ? "overflow-auto whitespace-pre-wrap rounded-lg bg-[#1d3158]/55 p-3 text-sm leading-6 text-slate-50"
+      : "overflow-auto whitespace-pre-wrap rounded-lg bg-slate-100 p-3 text-sm leading-6 text-slate-800"
     return <pre className={className}>{text}</pre>
   }
 
   const proseClassName = inverted
-    ? "prose-stream prose prose-invert max-w-none text-sm leading-6 text-indigo-50 prose-p:my-2 prose-ul:my-2 prose-li:my-1 prose-strong:text-white prose-code:text-indigo-100 prose-a:text-indigo-200 hover:prose-a:text-white"
-    : "prose-stream prose max-w-none text-sm leading-6 text-stone-800 prose-p:my-2 prose-ul:my-2 prose-li:my-1 prose-strong:text-stone-950"
+    ? "prose-stream prose prose-invert max-w-none text-sm leading-6 text-slate-50 prose-p:my-2 prose-ul:my-2 prose-li:my-1 prose-strong:text-white prose-code:text-slate-100 prose-a:text-slate-100 hover:prose-a:text-white"
+    : "prose-stream prose max-w-none text-sm leading-6 text-slate-800 prose-p:my-2 prose-ul:my-2 prose-li:my-1 prose-strong:text-slate-950"
   return (
     <div className={proseClassName}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
