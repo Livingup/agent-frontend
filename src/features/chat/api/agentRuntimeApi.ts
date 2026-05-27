@@ -79,7 +79,6 @@ export type AgentRuntimeInstance = {
   current_working_directory: string
   agent_definition_id: string
   llm_policy_group_id: string | null
-  llm_policy_snapshot_json: Record<string, unknown>
   llm_provider_id: string
   llm_model_binding_id: string
   conversation_id: string | null
