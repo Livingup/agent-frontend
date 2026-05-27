@@ -72,6 +72,8 @@ const IMAGE_GENERATION_LLM_MODELS_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_KEY
 const IMAGE_GENERATION_LLM_PROVIDERS_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX, "providers"] as const
 const IMAGE_GENERATION_LLM_POLICIES_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX, "execution-policies"] as const
 const IMAGE_API_FORMAT = "openai_images_generations"
+const GPT_IMAGE_AGENT_API_FORMAT = "openai_responses"
+const GPT_IMAGE_AGENT_MODEL_ID = "gpt-5.5"
 const FIXED_UNSUPPORTED_INPUT_MODALITY_STRATEGY = "skip_candidate"
 const DEFAULT_RETRY: LlmRetryPolicy = {
   max_retries_per_key: 2,
@@ -98,6 +100,7 @@ export function ImageGenerationLlmRegistryPanel({ resource }: { resource: ImageG
   const models = modelsQuery.data ?? []
   const providers = providersQuery.data ?? []
   const policies = policiesQuery.data ?? []
+  const editableModels = useMemo(() => models.filter((model) => model.model_id !== GPT_IMAGE_AGENT_MODEL_ID), [models])
   const imageBindings = useMemo(() => collectImageBindings(providers), [providers])
 
   const providerFilters = useMemo(() => filterOptionsFromCounts(countBy(providers, (provider) => provider.group || "default"), providers.length), [providers])
@@ -135,7 +138,7 @@ export function ImageGenerationLlmRegistryPanel({ resource }: { resource: ImageG
     return (
       <ProviderEditor
         editing={editing}
-        models={models}
+        models={editableModels}
         onClose={() => setEditing(null)}
       />
     )
@@ -176,14 +179,16 @@ export function ImageGenerationLlmRegistryPanel({ resource }: { resource: ImageG
         <>
           <StatusText isLoading={providersQuery.isLoading} error={providersQuery.error || deleteProviderMut.error} empty={!providersQuery.isLoading && !providersQuery.error && filteredProviders.length === 0} />
           <ResourceGrid>
-            {filteredProviders.map((provider) => (
+            {filteredProviders.map((provider) => {
+              const editable = hasEditableImageProviderBindings(provider)
+              return (
               <ResourceCard
                 key={provider.provider_id}
                 title={<ProviderCardTitle provider={provider} />}
                 identifier={provider.api_base_url}
                 description={<ProviderCardSummary provider={provider} />}
-                onClick={() => setEditing({ resource: "provider", mode: "edit", original: provider })}
-                actions={
+                onClick={editable ? () => setEditing({ resource: "provider", mode: "edit", original: provider }) : undefined}
+                actions={editable ? (
                   <button
                     type="button"
                     onClick={(event) => {
@@ -195,10 +200,11 @@ export function ImageGenerationLlmRegistryPanel({ resource }: { resource: ImageG
                     <Trash2 size={13} />
                     删除
                   </button>
-                }
+                ) : null}
                 badges={<ProviderCardMeta provider={provider} />}
               />
-            ))}
+              )
+            })}
           </ResourceGrid>
         </>
       ) : resource === "models" ? (
@@ -527,7 +533,7 @@ function ProviderCardTitle({ provider }: { provider: LlmProviderDefinition }) {
 }
 
 function ProviderCardSummary({ provider }: { provider: LlmProviderDefinition }) {
-  const bindings = provider.models.filter((binding) => binding.api_format === IMAGE_API_FORMAT)
+  const bindings = provider.models.filter(isImageGenerationBinding)
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
       <ModelInlineMetric label="分组" value={provider.group || "default"} />
@@ -539,12 +545,12 @@ function ProviderCardSummary({ provider }: { provider: LlmProviderDefinition }) 
 }
 
 function ProviderCardMeta({ provider }: { provider: LlmProviderDefinition }) {
-  const bindings = provider.models.filter((binding) => binding.api_format === IMAGE_API_FORMAT)
+  const bindings = provider.models.filter(isImageGenerationBinding)
   return (
     <div className="flex flex-wrap gap-1.5">
       {bindings.slice(0, 4).map((binding) => (
         <span key={binding.id} className="max-w-full truncate rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-slate-400">
-          {binding.id}
+          {binding.id} · {binding.api_format}
         </span>
       ))}
       {bindings.length > 4 ? <span className="text-[11px] text-slate-600">+{bindings.length - 4}</span> : null}
@@ -679,7 +685,7 @@ function ModelInlineMetric({ label, value }: { label: string; value: unknown }) 
 }
 
 function collectImageBindings(providers: LlmProviderDefinition[]): ImageBindingInfo[] {
-  return providers.flatMap((provider) => provider.models.filter((binding) => binding.api_format === IMAGE_API_FORMAT).map((binding) => ({ provider, binding })))
+  return providers.flatMap((provider) => provider.models.filter(isImageGenerationBinding).map((binding) => ({ provider, binding })))
 }
 
 function findImageBinding(imageBindings: ImageBindingInfo[], providerId: string, bindingId: string) {
@@ -766,7 +772,7 @@ function normalizePolicyCandidates(rows: CandidateRow[], providers: LlmProviderD
     if (!row.model_binding_id.trim()) throw new Error(`候选「${id}」必须选择模型接入项`)
     const provider = providers.find((item) => item.provider_id === row.provider_id)
     if (!provider) throw new Error(`候选「${id}」引用的服务商不存在: ${row.provider_id}`)
-    const binding = provider.models.find((item) => item.id === row.model_binding_id && item.api_format === IMAGE_API_FORMAT)
+    const binding = provider.models.find((item) => item.id === row.model_binding_id && isImageGenerationBinding(item))
     if (!binding) throw new Error(`候选「${id}」必须引用图片生成模型接入项: ${row.provider_id}/${row.model_binding_id}`)
     return {
       id,
@@ -808,6 +814,14 @@ function moveCandidate(rows: CandidateRow[], uiId: string, direction: -1 | 1, on
 function uniqueImageProviderOptions(imageBindings: ImageBindingInfo[]) {
   const providerIds = [...new Set(imageBindings.map((item) => item.provider.provider_id))]
   return providerIds.map((providerId) => ({ value: providerId, label: providerId }))
+}
+
+function isImageGenerationBinding(binding: LlmProviderModelBinding) {
+  return binding.api_format === IMAGE_API_FORMAT || (binding.api_format === GPT_IMAGE_AGENT_API_FORMAT && binding.model_id === GPT_IMAGE_AGENT_MODEL_ID)
+}
+
+function hasEditableImageProviderBindings(provider: LlmProviderDefinition) {
+  return provider.models.some((binding) => binding.api_format === IMAGE_API_FORMAT)
 }
 
 function createUniqueBindingId(modelId: string, rows: BindingRow[]) {

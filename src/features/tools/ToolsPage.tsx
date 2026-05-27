@@ -45,6 +45,8 @@ const IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX = ["image-generation", "llm-registry
 const IMAGE_GENERATION_LLM_PROVIDERS_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX, "providers"] as const
 const IMAGE_GENERATION_LLM_POLICIES_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX, "execution-policies"] as const
 const IMAGE_API_FORMAT = "openai_images_generations"
+const GPT_IMAGE_AGENT_API_FORMAT = "openai_responses"
+const GPT_IMAGE_AGENT_MODEL_ID = "gpt-5.5"
 const WEB_TOOLS_SETTINGS_QUERY_KEY = ["tools", "web-tools-settings"] as const
 const WEB_TOOLS_LLM_PROVIDERS_QUERY_KEY = ["llm", "providers"] as const
 const DEFAULT_WEB_API_FORMATS = ["openai_responses", "anthropic_messages", "gemini_generate_content", "zhipu_chat_completions"]
@@ -195,7 +197,7 @@ function ImageGenerationSettingsPanel() {
             </p>
           </div>
           <div className="rounded-xl border border-white/10 bg-black/20 px-3 py-2 font-mono text-xs text-slate-400">
-            {IMAGE_API_FORMAT}
+            {IMAGE_API_FORMAT} / {GPT_IMAGE_AGENT_API_FORMAT}:{GPT_IMAGE_AGENT_MODEL_ID}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -668,9 +670,13 @@ function WebToolsStatusCard({ data, loading, webBindingCount }: { data: WebTools
 function collectImageBindings(providers: LlmProviderDefinition[]): ImageBindingInfo[] {
   return providers.flatMap((provider) =>
     provider.models
-      .filter((binding) => binding.api_format === IMAGE_API_FORMAT)
+      .filter(isImageGenerationBinding)
       .map((binding) => ({ provider, binding })),
   )
+}
+
+function isImageGenerationBinding(binding: LlmProviderDefinition["models"][number]): boolean {
+  return binding.api_format === IMAGE_API_FORMAT || (binding.api_format === GPT_IMAGE_AGENT_API_FORMAT && binding.model_id === GPT_IMAGE_AGENT_MODEL_ID)
 }
 
 function collectWebBindings(providers: LlmProviderDefinition[], supportedApiFormats: string[]): WebBindingInfo[] {
@@ -684,7 +690,7 @@ function collectWebBindings(providers: LlmProviderDefinition[], supportedApiForm
 
 function ImageBindingList({ bindings }: { bindings: ImageBindingInfo[] }) {
   if (!bindings.length) {
-    return <div className="mt-4 rounded-xl border border-dashed border-white/10 bg-black/20 p-4 text-sm text-slate-500">暂无图片生成模型接入项。请在“服务商”子 tab 中新增 provider，并添加 api_format 为 {IMAGE_API_FORMAT} 的模型接入项。</div>
+    return <div className="mt-4 rounded-xl border border-dashed border-white/10 bg-black/20 p-4 text-sm text-slate-500">暂无图片生成模型接入项。请在“服务商”子 tab 中新增 {IMAGE_API_FORMAT} 接入，或在主 LLM Registry 中配置 {GPT_IMAGE_AGENT_MODEL_ID} / {GPT_IMAGE_AGENT_API_FORMAT} 接入。</div>
   }
   return (
     <div className="mt-4 space-y-2">
@@ -696,6 +702,7 @@ function ImageBindingList({ bindings }: { bindings: ImageBindingInfo[] }) {
             <span>{binding.id}</span>
           </div>
           <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-slate-500">
+            <span>{binding.api_format}</span>
             <span>model_id {binding.model_id}</span>
             <span>alias {binding.model_alias}</span>
             <span>{provider.api_base_url}</span>
