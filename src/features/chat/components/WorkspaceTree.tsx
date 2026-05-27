@@ -54,7 +54,9 @@ export function WorkspaceTree({
             }}
             className={[
               "mb-2 flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-xs font-semibold text-slate-600",
-              workspacePath && selectedPath === workspacePath ? "bg-white/80 text-slate-950 shadow-sm" : "hover:bg-white/65 hover:text-slate-900",
+              workspacePath && selectedPath === workspacePath
+                ? "bg-slate-200/60 text-slate-700 ring-1 ring-slate-300/40 shadow-none"
+                : "hover:bg-slate-200/55 hover:text-slate-800",
             ].join(" ")}
           >
             {status === "loading" ? <Loader2 size={14} className="shrink-0 animate-spin" /> : <FolderOpen size={14} className="shrink-0" />}
