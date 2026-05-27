@@ -100,26 +100,29 @@ export function PromptsPage() {
     >
       <StatusText isLoading={isLoading} error={error} empty={!isLoading && !error && filtered.length === 0} />
       <ResourceGrid>
-        {filtered.map((snippet) => (
-          <ResourceCard
-            key={snippet.name}
-            title={snippet.name}
-            identifier={snippet.category || "default"}
-            description={snippet.text}
-            actions={<span className="text-xs text-slate-400">{snippet.text.length} 字</span>}
-            badges={
-              <button
-                type="button"
-                onClick={() => handleDelete(snippet.name)}
-                className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-red-400 hover:bg-red-500/10 hover:text-red-300"
-              >
-                <Trash2 size={12} />
-                删除
-              </button>
-            }
-            onClick={() => setEditing({ mode: "edit", original: snippet })}
-          />
-        ))}
+        {filtered.map((snippet) => {
+          const text = snippet.text ?? ""
+          return (
+            <ResourceCard
+              key={snippet.name}
+              title={snippet.name}
+              identifier={snippet.category || "default"}
+              description={text}
+              actions={<span className="text-xs text-slate-400">{text.length} 字</span>}
+              badges={
+                <button
+                  type="button"
+                  onClick={() => handleDelete(snippet.name)}
+                  className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-red-400 hover:bg-red-500/10 hover:text-red-300"
+                >
+                  <Trash2 size={12} />
+                  删除
+                </button>
+              }
+              onClick={() => setEditing({ mode: "edit", original: snippet })}
+            />
+          )
+        })}
       </ResourceGrid>
     </ResourceManagementLayout>
   )
