@@ -1,4 +1,4 @@
-﻿import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useMemo, useState } from "react"
 import ReactMarkdown from "react-markdown"
 
@@ -93,7 +93,7 @@ export function SkillsPage() {
             description={skill.description}
             badges={
               <>
-                <span className="rounded-full bg-white/5 px-2 py-0.5 text-[10px] text-slate-500">{skill.group || "default"}</span>
+                <span className="rounded-full bg-app-surface/70 px-2 py-0.5 text-[10px] text-app-muted">{skill.group || "default"}</span>
                 {skill.compatibility && <span className="truncate text-[10px] text-slate-600">{skill.compatibility}</span>}
               </>
             }
@@ -129,14 +129,14 @@ function SkillDetailView({ skill }: { skill: SkillInfo }) {
       identifier={skill.skill_id}
     >
       <div className="space-y-6 pb-8">
-        <div className="grid grid-cols-2 gap-x-8 gap-y-3 rounded-lg border border-white/10 bg-white/[0.02] p-5 text-xs lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-x-8 gap-y-3 rounded-lg border border-app-border/80 bg-app-surface/70 p-5 text-xs lg:grid-cols-4">
           <div>
-            <dt className="text-slate-500">分组</dt>
+            <dt className="text-app-muted">分组</dt>
             <dd className="mt-0.5">
               {editingGroup ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <input
-                    className="w-32 rounded border border-white/20 bg-white/5 px-2 py-1 text-xs text-slate-200 outline-none focus:border-blue-500"
+                    className="w-32 rounded border border-app-border-strong bg-app-surface/70 px-2 py-1 text-xs text-app-primary outline-none focus:border-blue-500"
                     value={groupDraft}
                     onChange={(event) => setGroupDraft(event.target.value)}
                     onKeyDown={(event) => {
@@ -153,14 +153,14 @@ function SkillDetailView({ skill }: { skill: SkillInfo }) {
                   >
                     保存
                   </button>
-                  <button type="button" onClick={() => setEditingGroup(false)} className="text-xs text-slate-500 hover:text-slate-300">
+                  <button type="button" onClick={() => setEditingGroup(false)} className="text-xs text-app-muted hover:text-app-secondary">
                     取消
                   </button>
                 </div>
               ) : (
                 <button
                   type="button"
-                  className="text-left text-slate-300 hover:text-blue-400"
+                  className="text-left text-app-secondary hover:text-blue-400"
                   onClick={() => {
                     setGroupDraft(skill.group || "default")
                     setEditingGroup(true)
@@ -188,12 +188,12 @@ function SkillDetailView({ skill }: { skill: SkillInfo }) {
           )}
         </div>
 
-        <div className="rounded-lg border border-white/10 bg-white/[0.02] p-6">
-          <h3 className="mb-4 text-sm font-medium text-slate-400">SKILL.md</h3>
-          {contentLoading && <div className="text-xs text-slate-500">加载中</div>}
+        <div className="rounded-lg border border-app-border/80 bg-app-surface/70 p-6">
+          <h3 className="mb-4 text-sm font-medium text-app-secondary">SKILL.md</h3>
+          {contentLoading && <div className="text-xs text-app-muted">加载中</div>}
           {contentError && <div className="text-xs text-red-400">加载失败</div>}
           {contentData?.content && (
-            <div className="prose prose-invert max-w-none text-sm leading-relaxed text-slate-300 [&_a]:text-blue-400 [&_a]:no-underline hover:[&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-white/20 [&_blockquote]:pl-4 [&_blockquote]:text-slate-400 [&_code]:rounded [&_code]:bg-white/5 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:text-xs [&_h1]:text-lg [&_h1]:font-semibold [&_h1]:text-slate-100 [&_h2]:text-base [&_h2]:font-semibold [&_h2]:text-slate-200 [&_h3]:text-sm [&_h3]:font-medium [&_h3]:text-slate-200 [&_hr]:border-white/10 [&_li]:my-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_pre]:rounded-lg [&_pre]:bg-[#1a1b1e] [&_pre]:p-4 [&_pre]:text-xs [&_table]:text-xs [&_td]:px-3 [&_td]:py-1.5 [&_th]:border-b [&_th]:border-white/10 [&_th]:px-3 [&_th]:py-1.5 [&_th]:text-left [&_ul]:list-disc [&_ul]:pl-5">
+            <div className="prose prose-invert max-w-none text-sm leading-relaxed text-app-secondary [&_a]:text-blue-400 [&_a]:no-underline hover:[&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-app-border-strong [&_blockquote]:pl-4 [&_blockquote]:text-app-secondary [&_code]:rounded [&_code]:bg-app-surface/70 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:text-xs [&_h1]:text-lg [&_h1]:font-semibold [&_h1]:text-app-primary [&_h2]:text-base [&_h2]:font-semibold [&_h2]:text-app-primary [&_h3]:text-sm [&_h3]:font-medium [&_h3]:text-app-primary [&_hr]:border-app-border/80 [&_li]:my-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_pre]:rounded-lg [&_pre]:bg-[#1a1b1e] [&_pre]:p-4 [&_pre]:text-xs [&_table]:text-xs [&_td]:px-3 [&_td]:py-1.5 [&_th]:border-b [&_th]:border-app-border/80 [&_th]:px-3 [&_th]:py-1.5 [&_th]:text-left [&_ul]:list-disc [&_ul]:pl-5">
               <ReactMarkdown>{contentData.content}</ReactMarkdown>
             </div>
           )}
@@ -206,8 +206,8 @@ function SkillDetailView({ skill }: { skill: SkillInfo }) {
 function MetaField({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
     <div>
-      <dt className="text-slate-500">{label}</dt>
-      <dd className={`mt-0.5 break-all text-slate-300 ${mono ? "font-mono" : ""}`}>{value}</dd>
+      <dt className="text-app-muted">{label}</dt>
+      <dd className={`mt-0.5 break-all text-app-secondary ${mono ? "font-mono" : ""}`}>{value}</dd>
     </div>
   )
 }

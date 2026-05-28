@@ -3,12 +3,31 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
+  --app-bg: 246 248 251;
+  --app-shell: 248 250 252;
+  --app-rail: 238 242 246;
+  --app-surface: 255 255 255;
+  --app-surface-muted: 248 250 252;
+  --app-surface-hover: 241 245 249;
+  --app-selected: 226 232 240;
+  --app-selected-strong: 38 58 99;
+  --app-border: 203 213 225;
+  --app-border-strong: 148 163 184;
+  --app-text-primary: 15 23 42;
+  --app-text-secondary: 71 85 105;
+  --app-text-muted: 100 116 139;
+  --app-text-subtle: 148 163 184;
+  --app-accent: 38 58 99;
+  --app-accent-hover: 48 72 117;
+  --app-accent-muted: 79 111 150;
+  --terminal-bg: #0d0f10;
+  --terminal-fg: #e2e8f0;
   font-family:
     Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
     sans-serif;
-  background: #101112;
-  color: #1c1917;
+  background: rgb(var(--app-bg));
+  color: rgb(var(--app-text-primary));
 }
 
 * {
@@ -23,7 +42,7 @@ body,
   margin: 0 !important;
   padding: 0 !important;
   height: 100%;
-  background: #101112;
+  background: rgb(var(--app-bg));
 }
 
 body {

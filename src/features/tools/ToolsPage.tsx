@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { getToolDetail, listTools, type ToolDetail, type ToolSummary } from "@/features/studio/studioApi"
@@ -68,8 +68,8 @@ type WebCandidateRow = WebToolPolicyCandidate & {
 export function ToolsPage() {
   const [activeTab, setActiveTab] = useState<ToolsTab>("list")
   return (
-    <div className="h-full bg-[#101112]">
-      <div className="border-b border-white/10 px-6 pt-4">
+    <div className="h-full bg-app-bg">
+      <div className="border-b border-app-border/80 px-6 pt-4">
         <div className="flex gap-2">
           <ToolsTabButton active={activeTab === "list"} onClick={() => setActiveTab("list")}>工具列表</ToolsTabButton>
           <ToolsTabButton active={activeTab === "image_generation"} onClick={() => setActiveTab("image_generation")}>图片生成设置</ToolsTabButton>
@@ -90,7 +90,7 @@ function ToolsTabButton({ active, onClick, children }: { active: boolean; onClic
       onClick={onClick}
       className={[
         "rounded-t-lg border px-4 py-2 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-blue-400",
-        active ? "border-white/10 border-b-[#101112] bg-[#101112] text-slate-100" : "border-transparent text-slate-500 hover:bg-white/[0.04] hover:text-slate-300",
+        active ? "border-app-border/80 border-b-app-bg bg-app-bg text-app-primary" : "border-transparent text-app-muted hover:bg-app-surface/85 hover:text-app-secondary",
       ].join(" ")}
     >
       {children}
@@ -186,17 +186,17 @@ function ToolListPanel() {
 function ImageGenerationSettingsPanel() {
   const [activeSubTab, setActiveSubTab] = useState<ImageGenerationSettingsSubTab>("runtime")
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#0f1115] text-slate-100">
-      <div className="border-b border-white/10 px-6 pt-4">
+    <div className="flex h-full min-h-0 flex-col bg-app-bg text-app-primary">
+      <div className="border-b border-app-border/80 px-6 pt-4">
         <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
           <div className="min-w-0">
             <div className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-blue-300">generate_image</div>
             <h2 className="text-2xl font-semibold tracking-tight">图片生成工具配置</h2>
-            <p className="mt-1 max-w-4xl text-sm leading-6 text-slate-400">
+            <p className="mt-1 max-w-4xl text-sm leading-6 text-app-secondary">
               图片生成工具使用独立的图片生成 LLM 配置数据域；服务商、模型和策略的交互结构与业务 Agent LLM 配置一致，但不会混入业务 Agent 的 LLM Registry。
             </p>
           </div>
-          <div className="rounded-xl border border-white/10 bg-black/20 px-3 py-2 font-mono text-xs text-slate-400">
+          <div className="rounded-xl border border-app-border/80 bg-app-surface-muted/90 px-3 py-2 font-mono text-xs text-app-secondary">
             {IMAGE_API_FORMAT} / {GPT_IMAGE_AGENT_API_FORMAT}:{GPT_IMAGE_AGENT_MODEL_ID}
           </div>
         </div>
@@ -225,7 +225,7 @@ function ImageGenerationSubTabButton({ active, onClick, children }: { active: bo
       onClick={onClick}
       className={[
         "rounded-t-lg border px-4 py-2 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-blue-400",
-        active ? "border-white/10 border-b-[#0f1115] bg-[#0f1115] text-slate-100" : "border-transparent text-slate-500 hover:bg-white/[0.04] hover:text-slate-300",
+        active ? "border-app-border/80 border-b-app-bg bg-app-bg text-app-primary" : "border-transparent text-app-muted hover:bg-app-surface/85 hover:text-app-secondary",
       ].join(" ")}
     >
       {children}
@@ -274,7 +274,7 @@ function ImageGenerationRuntimeSettingsPanel() {
   }
 
   return (
-    <div className="h-full overflow-auto bg-[#0f1115] px-6 py-6 text-slate-100">
+    <div className="h-full overflow-auto bg-app-bg px-6 py-6 text-app-primary">
       <div className="mx-auto max-w-6xl space-y-5">
         <ImageGenerationErrorPanel
           settingsError={settingsQuery.error}
@@ -290,34 +290,34 @@ function ImageGenerationRuntimeSettingsPanel() {
         <ImageGenerationStatusCard data={settingsQuery.data ?? null} loading={isLoading} />
 
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-          <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+          <section className="rounded-2xl border border-app-border/80 bg-app-surface/80 p-5">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="text-xs font-medium text-blue-300">图片生成 LLM 服务商</div>
                 <h3 className="mt-1 text-lg font-semibold">服务商接入</h3>
               </div>
-              <span className="rounded-full border border-white/10 bg-black/30 px-2 py-1 text-xs text-slate-400">{imageBindings.length} 个图片接入</span>
+              <span className="rounded-full border border-app-border/80 bg-app-surface-muted px-2 py-1 text-xs text-app-secondary">{imageBindings.length} 个图片接入</span>
             </div>
-            <p className="mt-2 text-sm leading-6 text-slate-500">
+            <p className="mt-2 text-sm leading-6 text-app-muted">
               这里显示当前可用于生图的服务商模型接入。服务商、API Key、重试和模型接入项在上方“服务商 / 模型”子页维护。
             </p>
             <ImageBindingList bindings={imageBindings} />
           </section>
 
-          <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+          <section className="rounded-2xl border border-app-border/80 bg-app-surface/80 p-5">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="text-xs font-medium text-blue-300">图片生成服务商策略</div>
                 <h3 className="mt-1 text-lg font-semibold">执行策略绑定</h3>
               </div>
-              <span className="rounded-full border border-white/10 bg-black/30 px-2 py-1 text-xs text-slate-400">{(policiesQuery.data ?? []).length} 个策略</span>
+              <span className="rounded-full border border-app-border/80 bg-app-surface-muted px-2 py-1 text-xs text-app-secondary">{(policiesQuery.data ?? []).length} 个策略</span>
             </div>
-            <p className="mt-2 text-sm leading-6 text-slate-500">
+            <p className="mt-2 text-sm leading-6 text-app-muted">
               本页只保存 generate_image 工具运行时使用的图片生成策略。策略候选顺序在“服务商策略”子页维护。
             </p>
             <div className="mt-4 space-y-3">
               <label className="block">
-                <span className="mb-1.5 block text-xs font-medium text-slate-500">工具使用的执行策略</span>
+                <span className="mb-1.5 block text-xs font-medium text-app-muted">工具使用的执行策略</span>
                 <select
                   value={policyId}
                   onChange={(event) => {
@@ -325,7 +325,7 @@ function ImageGenerationRuntimeSettingsPanel() {
                     setSavedAt(null)
                   }}
                   disabled={isLoading}
-                  className="h-9 w-full rounded-lg border border-white/10 bg-black/30 px-3 font-mono text-sm text-slate-100 outline-none transition focus:border-blue-400/60 disabled:cursor-not-allowed disabled:text-slate-500 disabled:opacity-70"
+                  className="h-9 w-full rounded-lg border border-app-border/80 bg-app-surface-muted px-3 font-mono text-sm text-app-primary outline-none transition focus:border-blue-400/60 disabled:cursor-not-allowed disabled:text-app-muted disabled:opacity-70"
                 >
                   <option value="">未选择</option>
                   {(policiesQuery.data ?? []).map((policy) => (
@@ -337,9 +337,9 @@ function ImageGenerationRuntimeSettingsPanel() {
           </section>
         </div>
 
-        <section className="sticky bottom-0 rounded-2xl border border-white/10 bg-[#111416]/95 p-4 shadow-2xl shadow-black/30 backdrop-blur">
+        <section className="sticky bottom-0 rounded-2xl border border-app-border/80 bg-app-rail/95 p-4 shadow-2xl shadow-slate-900/12 backdrop-blur">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="text-sm text-slate-400">
+            <div className="text-sm text-app-secondary">
               {savedAt ? <span className="text-emerald-300">已保存运行策略，时间 {savedAt}</span> : "保存后，后续 generate_image 调用会使用该策略。"}
               {localError || mutation.error ? <span className="ml-0 block text-red-300 sm:ml-3 sm:inline">{localError || errorToText(mutation.error)}</span> : null}
             </div>
@@ -410,19 +410,19 @@ function WebToolsSettingsPanel() {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#0f1115] text-slate-100">
-      <div className="border-b border-white/10 px-6 py-4">
+    <div className="flex h-full min-h-0 flex-col bg-app-bg text-app-primary">
+      <div className="border-b border-app-border/80 px-6 py-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
           <div className="min-w-0">
             <div className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-blue-300">web_search / read_url_context</div>
             <h2 className="text-2xl font-semibold tracking-tight">网络工具配置</h2>
-            <p className="mt-1 max-w-4xl text-sm leading-6 text-slate-400">
+            <p className="mt-1 max-w-4xl text-sm leading-6 text-app-secondary">
               网络搜索和 URL 上下文读取工具复用主 LLM 服务商配置；每次工具调用都是独立底层对话，完整调用失败后按候选顺序切换下一个服务商模型。
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">
             {supportedApiFormats.map((format) => (
-              <span key={format} className="rounded-lg border border-white/10 bg-black/20 px-2 py-1 font-mono text-[11px] text-slate-400">{format}</span>
+              <span key={format} className="rounded-lg border border-app-border/80 bg-app-surface-muted/90 px-2 py-1 font-mono text-[11px] text-app-secondary">{format}</span>
             ))}
           </div>
         </div>
@@ -439,20 +439,20 @@ function WebToolsSettingsPanel() {
           />
           <WebToolsStatusCard data={settingsQuery.data ?? null} loading={isLoading} webBindingCount={webBindings.length} />
           <div className="grid gap-5 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-            <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+            <section className="rounded-2xl border border-app-border/80 bg-app-surface/80 p-5">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <div className="text-xs font-medium text-blue-300">支持联网的 LLM 接入</div>
                   <h3 className="mt-1 text-lg font-semibold">可选服务商模型</h3>
                 </div>
-                <span className="rounded-full border border-white/10 bg-black/30 px-2 py-1 text-xs text-slate-400">{webBindings.length} 个接入</span>
+                <span className="rounded-full border border-app-border/80 bg-app-surface-muted px-2 py-1 text-xs text-app-secondary">{webBindings.length} 个接入</span>
               </div>
-              <p className="mt-2 text-sm leading-6 text-slate-500">
+              <p className="mt-2 text-sm leading-6 text-app-muted">
                 这里只展示主 LLM Registry 中 api_format 属于网络工具支持范围的模型接入项。服务商、API Key、重试策略仍在 LLM 菜单维护。
               </p>
               <WebBindingList bindings={webBindings} />
             </section>
-            <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+            <section className="rounded-2xl border border-app-border/80 bg-app-surface/80 p-5">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <div className="text-xs font-medium text-blue-300">网络工具服务商策略</div>
@@ -462,7 +462,7 @@ function WebToolsSettingsPanel() {
                   新增候选
                 </button>
               </div>
-              <p className="mt-2 text-sm leading-6 text-slate-500">
+              <p className="mt-2 text-sm leading-6 text-app-muted">
                 调用 web_search 或 read_url_context 时，从第一个启用候选开始执行；一次完整工具调用失败后才切换到下一个候选。
               </p>
               <div className="mt-4 space-y-3">
@@ -479,13 +479,13 @@ function WebToolsSettingsPanel() {
                     }}
                   />
                 ))}
-                {!candidates.length ? <div className="rounded-xl border border-dashed border-white/10 bg-black/20 p-4 text-sm text-slate-500">还没有网络工具服务商候选。</div> : null}
+                {!candidates.length ? <div className="rounded-xl border border-dashed border-app-border/80 bg-app-surface-muted/90 p-4 text-sm text-app-muted">还没有网络工具服务商候选。</div> : null}
               </div>
             </section>
           </div>
-          <section className="sticky bottom-0 rounded-2xl border border-white/10 bg-[#111416]/95 p-4 shadow-2xl shadow-black/30 backdrop-blur">
+          <section className="sticky bottom-0 rounded-2xl border border-app-border/80 bg-app-rail/95 p-4 shadow-2xl shadow-slate-900/12 backdrop-blur">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="text-sm text-slate-400">
+              <div className="text-sm text-app-secondary">
                 {savedAt ? <span className="text-emerald-300">已保存网络工具策略，时间 {savedAt}</span> : "保存后，后续 web_search / read_url_context 调用会使用该候选顺序。"}
                 {localError || mutation.error ? <span className="ml-0 block text-red-300 sm:ml-3 sm:inline">{localError || errorToText(mutation.error)}</span> : null}
               </div>
@@ -535,7 +535,7 @@ function ImageGenerationErrorPanel({
       </div>
       <div className="mt-3 space-y-2">
         {errors.map((item) => (
-          <div key={item.endpoint} className="rounded-lg bg-black/25 px-3 py-2">
+          <div key={item.endpoint} className="rounded-lg bg-app-surface-muted/90 px-3 py-2">
             <div className="text-xs font-medium text-red-100">{item.label}</div>
             <div className="mt-1 font-mono text-xs text-red-100/80">{item.endpoint}</div>
             <div className="mt-1 text-sm text-red-50">{errorToText(item.error)}</div>
@@ -549,17 +549,17 @@ function ImageGenerationErrorPanel({
 function ImageGenerationStatusCard({ data, loading }: { data: ImageGenerationSettings | null; loading: boolean }) {
   if (loading) {
     return (
-      <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-        <div className="text-xs font-medium text-slate-500">当前状态</div>
-        <div className="mt-3 text-sm text-slate-400">正在读取图片生成配置...</div>
+      <section className="rounded-2xl border border-app-border/80 bg-app-surface/80 p-4">
+        <div className="text-xs font-medium text-app-muted">当前状态</div>
+        <div className="mt-3 text-sm text-app-secondary">正在读取图片生成配置...</div>
       </section>
     )
   }
   if (!data) {
     return (
-      <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-        <div className="text-xs font-medium text-slate-500">当前状态</div>
-        <div className="mt-3 text-sm text-slate-400">暂无配置数据。</div>
+      <section className="rounded-2xl border border-app-border/80 bg-app-surface/80 p-4">
+        <div className="text-xs font-medium text-app-muted">当前状态</div>
+        <div className="mt-3 text-sm text-app-secondary">暂无配置数据。</div>
       </section>
     )
   }
@@ -576,7 +576,7 @@ function ImageGenerationStatusCard({ data, loading }: { data: ImageGenerationSet
       <div className="text-xs font-medium opacity-75">当前状态</div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <span className="text-lg font-semibold">{statusLabel}</span>
-        {data.llm_policy_group_id ? <span className="rounded-full bg-black/20 px-2 py-0.5 font-mono text-xs">{data.llm_policy_group_id}</span> : null}
+        {data.llm_policy_group_id ? <span className="rounded-full bg-app-surface-muted/90 px-2 py-0.5 font-mono text-xs">{data.llm_policy_group_id}</span> : null}
       </div>
       {data.llm_policy_group_status_message ? <div className="mt-2 text-sm leading-6 opacity-80">{data.llm_policy_group_status_message}</div> : null}
       <div className="mt-3 grid gap-2 text-xs opacity-70 sm:grid-cols-2">
@@ -614,7 +614,7 @@ function WebToolsErrorPanel({
       </div>
       <div className="mt-3 space-y-2">
         {errors.map((item) => (
-          <div key={item.endpoint} className="rounded-lg bg-black/25 px-3 py-2">
+          <div key={item.endpoint} className="rounded-lg bg-app-surface-muted/90 px-3 py-2">
             <div className="text-xs font-medium text-red-100">{item.label}</div>
             <div className="mt-1 font-mono text-xs text-red-100/80">{item.endpoint}</div>
             <div className="mt-1 text-sm text-red-50">{errorToText(item.error)}</div>
@@ -628,17 +628,17 @@ function WebToolsErrorPanel({
 function WebToolsStatusCard({ data, loading, webBindingCount }: { data: WebToolsSettings | null; loading: boolean; webBindingCount: number }) {
   if (loading) {
     return (
-      <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-        <div className="text-xs font-medium text-slate-500">当前状态</div>
-        <div className="mt-3 text-sm text-slate-400">正在读取网络工具配置...</div>
+      <section className="rounded-2xl border border-app-border/80 bg-app-surface/80 p-4">
+        <div className="text-xs font-medium text-app-muted">当前状态</div>
+        <div className="mt-3 text-sm text-app-secondary">正在读取网络工具配置...</div>
       </section>
     )
   }
   if (!data) {
     return (
-      <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-        <div className="text-xs font-medium text-slate-500">当前状态</div>
-        <div className="mt-3 text-sm text-slate-400">暂无配置数据。</div>
+      <section className="rounded-2xl border border-app-border/80 bg-app-surface/80 p-4">
+        <div className="text-xs font-medium text-app-muted">当前状态</div>
+        <div className="mt-3 text-sm text-app-secondary">暂无配置数据。</div>
       </section>
     )
   }
@@ -655,7 +655,7 @@ function WebToolsStatusCard({ data, loading, webBindingCount }: { data: WebTools
       <div className="text-xs font-medium opacity-75">当前状态</div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <span className="text-lg font-semibold">{statusLabel}</span>
-        <span className="rounded-full bg-black/20 px-2 py-0.5 text-xs">{data.candidates.filter((item) => item.enabled).length} 个启用候选</span>
+        <span className="rounded-full bg-app-surface-muted/90 px-2 py-0.5 text-xs">{data.candidates.filter((item) => item.enabled).length} 个启用候选</span>
       </div>
       {data.status_message ? <div className="mt-2 text-sm leading-6 opacity-80">{data.status_message}</div> : null}
       <div className="mt-3 grid gap-2 text-xs opacity-70 sm:grid-cols-3">
@@ -690,18 +690,18 @@ function collectWebBindings(providers: LlmProviderDefinition[], supportedApiForm
 
 function ImageBindingList({ bindings }: { bindings: ImageBindingInfo[] }) {
   if (!bindings.length) {
-    return <div className="mt-4 rounded-xl border border-dashed border-white/10 bg-black/20 p-4 text-sm text-slate-500">暂无图片生成模型接入项。请在“服务商”子 tab 中新增 {IMAGE_API_FORMAT} 接入，或在主 LLM Registry 中配置 {GPT_IMAGE_AGENT_MODEL_ID} / {GPT_IMAGE_AGENT_API_FORMAT} 接入。</div>
+    return <div className="mt-4 rounded-xl border border-dashed border-app-border/80 bg-app-surface-muted/90 p-4 text-sm text-app-muted">暂无图片生成模型接入项。请在“服务商”子 tab 中新增 {IMAGE_API_FORMAT} 接入，或在主 LLM Registry 中配置 {GPT_IMAGE_AGENT_MODEL_ID} / {GPT_IMAGE_AGENT_API_FORMAT} 接入。</div>
   }
   return (
     <div className="mt-4 space-y-2">
       {bindings.slice(0, 8).map(({ provider, binding }) => (
-        <div key={`${provider.provider_id}:${binding.id}`} className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
-          <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-slate-200">
+        <div key={`${provider.provider_id}:${binding.id}`} className="rounded-lg border border-app-border/80 bg-app-surface-muted/90 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-app-primary">
             <span>{provider.provider_id}</span>
             <span className="text-slate-600">/</span>
             <span>{binding.id}</span>
           </div>
-          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-slate-500">
+          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-app-muted">
             <span>{binding.api_format}</span>
             <span>model_id {binding.model_id}</span>
             <span>alias {binding.model_alias}</span>
@@ -709,32 +709,32 @@ function ImageBindingList({ bindings }: { bindings: ImageBindingInfo[] }) {
           </div>
         </div>
       ))}
-      {bindings.length > 8 ? <div className="text-xs text-slate-500">还有 {bindings.length - 8} 个图片接入项未显示。</div> : null}
+      {bindings.length > 8 ? <div className="text-xs text-app-muted">还有 {bindings.length - 8} 个图片接入项未显示。</div> : null}
     </div>
   )
 }
 
 function WebBindingList({ bindings }: { bindings: WebBindingInfo[] }) {
   if (!bindings.length) {
-    return <div className="mt-4 rounded-xl border border-dashed border-white/10 bg-black/20 p-4 text-sm text-slate-500">暂无支持网络工具的模型接入项。请在 LLM 菜单中添加 OpenAI Responses、Claude Messages、Gemini Generate Content 或 Zhipu Chat Completions 接入项。</div>
+    return <div className="mt-4 rounded-xl border border-dashed border-app-border/80 bg-app-surface-muted/90 p-4 text-sm text-app-muted">暂无支持网络工具的模型接入项。请在 LLM 菜单中添加 OpenAI Responses、Claude Messages、Gemini Generate Content 或 Zhipu Chat Completions 接入项。</div>
   }
   return (
     <div className="mt-4 space-y-2">
       {bindings.slice(0, 10).map(({ provider, binding }) => (
-        <div key={`${provider.provider_id}:${binding.id}`} className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
-          <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-slate-200">
+        <div key={`${provider.provider_id}:${binding.id}`} className="rounded-lg border border-app-border/80 bg-app-surface-muted/90 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-app-primary">
             <span>{provider.provider_id}</span>
             <span className="text-slate-600">/</span>
             <span>{binding.id}</span>
           </div>
-          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-slate-500">
+          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-app-muted">
             <span>{binding.api_format}</span>
             <span>model_id {binding.model_id}</span>
             <span>alias {binding.model_alias}</span>
           </div>
         </div>
       ))}
-      {bindings.length > 10 ? <div className="text-xs text-slate-500">还有 {bindings.length - 10} 个网络工具接入项未显示。</div> : null}
+      {bindings.length > 10 ? <div className="text-xs text-app-muted">还有 {bindings.length - 10} 个网络工具接入项未显示。</div> : null}
     </div>
   )
 }
@@ -765,15 +765,15 @@ function WebCandidateEditorCard({
     onChange(next)
   }
   return (
-    <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+    <div className="rounded-xl border border-app-border/80 bg-app-surface-muted/90 p-4">
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <span className="rounded-full bg-white/10 px-2 py-0.5 font-mono text-xs text-slate-300">#{index + 1}</span>
+        <span className="rounded-full bg-app-selected px-2 py-0.5 font-mono text-xs text-app-secondary">#{index + 1}</span>
         <input
           value={candidate.id}
           onChange={(event) => updateRow({ id: event.target.value })}
-          className="h-8 min-w-[12rem] flex-1 rounded-lg border border-white/10 bg-black/30 px-3 font-mono text-xs text-slate-100 outline-none focus:border-blue-400/60"
+          className="h-8 min-w-[12rem] flex-1 rounded-lg border border-app-border/80 bg-app-surface-muted px-3 font-mono text-xs text-app-primary outline-none focus:border-blue-400/60"
         />
-        <label className="inline-flex items-center gap-2 text-xs text-slate-400">
+        <label className="inline-flex items-center gap-2 text-xs text-app-secondary">
           <input type="checkbox" checked={candidate.enabled} onChange={(event) => updateRow({ enabled: event.target.checked })} />
           启用
         </label>
@@ -788,7 +788,7 @@ function WebCandidateEditorCard({
             id: createUniqueWebCandidateId(providerId, bindingId, rows.filter((row) => row.uiId !== candidate.uiId)),
           })
         }}
-        className="h-9 w-full rounded-lg border border-white/10 bg-black/30 px-3 font-mono text-sm text-slate-100 outline-none transition focus:border-blue-400/60"
+        className="h-9 w-full rounded-lg border border-app-border/80 bg-app-surface-muted px-3 font-mono text-sm text-app-primary outline-none transition focus:border-blue-400/60"
       >
         {webBindings.map(({ provider, binding }) => (
           <option key={`${provider.provider_id}:${binding.id}`} value={`${provider.provider_id}:${binding.id}`}>
@@ -796,13 +796,13 @@ function WebCandidateEditorCard({
           </option>
         ))}
       </select>
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-app-muted">
         <div className="font-mono">
           {selectedBinding ? `${selectedBinding.binding.model_alias} · ${selectedBinding.binding.api_format}` : "当前候选未匹配到可用模型接入项"}
         </div>
         <div className="flex gap-1">
-          <button type="button" onClick={() => move(-1)} disabled={index === 0} className="rounded-md px-2 py-1 text-slate-400 hover:bg-white/10 disabled:cursor-not-allowed disabled:text-slate-700">上移</button>
-          <button type="button" onClick={() => move(1)} disabled={index >= rows.length - 1} className="rounded-md px-2 py-1 text-slate-400 hover:bg-white/10 disabled:cursor-not-allowed disabled:text-slate-700">下移</button>
+          <button type="button" onClick={() => move(-1)} disabled={index === 0} className="rounded-md px-2 py-1 text-app-secondary hover:bg-app-selected disabled:cursor-not-allowed disabled:text-slate-700">上移</button>
+          <button type="button" onClick={() => move(1)} disabled={index >= rows.length - 1} className="rounded-md px-2 py-1 text-app-secondary hover:bg-app-selected disabled:cursor-not-allowed disabled:text-slate-700">下移</button>
           <button type="button" onClick={() => onChange(rows.filter((row) => row.uiId !== candidate.uiId))} className="rounded-md px-2 py-1 text-red-300 hover:bg-red-500/10">删除</button>
         </div>
       </div>
@@ -888,7 +888,7 @@ function ToolDetailBadges({ data }: { data: ToolDetail }) {
   return (
     <>
       <Badge tone={meta.tone}>{meta.label}</Badge>
-      <span className="text-xs text-slate-500">{data.group}</span>
+      <span className="text-xs text-app-muted">{data.group}</span>
       {data.public && <Badge tone="green">public</Badge>}
       {data.always_enabled && <Badge tone="green">always enabled</Badge>}
     </>
@@ -899,17 +899,17 @@ function ToolDetailContent({ data }: { data: ToolDetail }) {
   return (
     <div className="space-y-5 pb-8">
       <InfoSection title="描述">
-        <div className="text-sm leading-relaxed text-slate-300">{data.description}</div>
+        <div className="text-sm leading-relaxed text-app-secondary">{data.description}</div>
       </InfoSection>
       {data.wiki && (
         <InfoSection title="Wiki">
-          <div className="whitespace-pre-wrap text-sm leading-relaxed text-slate-300">{data.wiki}</div>
+          <div className="whitespace-pre-wrap text-sm leading-relaxed text-app-secondary">{data.wiki}</div>
         </InfoSection>
       )}
       <InfoSection title="Allowed Loop Decisions">
         <div className="flex flex-wrap gap-1.5">
           {data.allowed_loop_decisions.map((decision) => (
-            <span key={decision} className="rounded bg-white/10 px-2 py-0.5 font-mono text-xs text-slate-300">{decision}</span>
+            <span key={decision} className="rounded bg-app-selected px-2 py-0.5 font-mono text-xs text-app-secondary">{decision}</span>
           ))}
         </div>
       </InfoSection>
@@ -949,7 +949,7 @@ function ToolSchemaTabs({ schemas }: { schemas: NonNullable<ToolDetail["schemas"
               onClick={() => setActivePlatform(platform)}
               className={[
                 "rounded-md border px-2.5 py-1 font-mono text-xs transition",
-                active ? "border-blue-400/40 bg-blue-500/15 text-blue-100" : "border-white/10 bg-white/[0.03] text-slate-500 hover:bg-white/[0.06] hover:text-slate-300",
+                active ? "border-blue-400/40 bg-blue-500/15 text-blue-100" : "border-app-border/80 bg-app-surface/80 text-app-muted hover:bg-app-surface-hover hover:text-app-secondary",
               ].join(" ")}
             >
               {platform}
@@ -957,7 +957,7 @@ function ToolSchemaTabs({ schemas }: { schemas: NonNullable<ToolDetail["schemas"
           )
         })}
       </div>
-      <pre className="overflow-auto rounded border border-white/10 bg-black/30 p-3 font-mono text-xs leading-relaxed text-slate-300">{JSON.stringify(schemas[selectedPlatform], null, 2)}</pre>
+      <pre className="overflow-auto rounded border border-app-border/80 bg-app-surface-muted p-3 font-mono text-xs leading-relaxed text-app-secondary">{JSON.stringify(schemas[selectedPlatform], null, 2)}</pre>
     </div>
   )
 }
@@ -965,7 +965,7 @@ function ToolSchemaTabs({ schemas }: { schemas: NonNullable<ToolDetail["schemas"
 function InfoSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section>
-      <div className="mb-1 text-xs font-medium text-slate-500">{title}</div>
+      <div className="mb-1 text-xs font-medium text-app-muted">{title}</div>
       {children}
     </section>
   )

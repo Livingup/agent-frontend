@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react"
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react"
 import { useMutation } from "@tanstack/react-query"
 import { Check, ChevronDown, ChevronRight, Clipboard, FileSearch, Search } from "lucide-react"
 import { useSearchParams } from "react-router-dom"
@@ -91,12 +91,12 @@ export function LogsPage() {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#101112] text-slate-100">
-      <header className="shrink-0 border-b border-white/10 bg-[#101112] px-5 py-4">
+    <div className="flex h-full min-h-0 flex-col bg-app-bg text-app-primary">
+      <header className="shrink-0 border-b border-app-border/80 bg-app-bg px-5 py-4">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h1 className="text-sm font-semibold text-slate-100">LLM HTTP Request Trace</h1>
-            <p className="mt-0.5 text-xs text-slate-500">查看单次 LLM 调用的真实 HTTP 请求和响应报文。</p>
+            <h1 className="text-sm font-semibold text-app-primary">LLM HTTP Request Trace</h1>
+            <p className="mt-0.5 text-xs text-app-muted">查看单次 LLM 调用的真实 HTTP 请求和响应报文。</p>
           </div>
           {trace ? <TraceStatus trace={trace} /> : null}
         </div>
@@ -110,12 +110,12 @@ export function LogsPage() {
             value={requestId}
             onChange={(event) => setRequestId(event.target.value)}
             placeholder="llm-call-...:candidate-0:key-0:retry-0"
-            className="block h-9 min-w-0 flex-1 rounded-md border border-white/10 bg-white/[0.04] px-3 font-mono text-xs text-slate-100 outline-none placeholder:text-slate-600 focus:border-white/20"
+            className="block h-9 min-w-0 flex-1 rounded-md border border-app-border/80 bg-app-surface/85 px-3 font-mono text-xs text-app-primary outline-none placeholder:text-app-subtle focus:border-app-border-strong"
           />
           <button
             type="submit"
             disabled={!requestId.trim() || traceMutation.isPending}
-            className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-md bg-blue-600 px-4 text-sm font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-slate-500"
+            className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-md bg-blue-600 px-4 text-sm font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-app-selected disabled:text-app-muted"
           >
             <Search size={15} />
             {traceMutation.isPending ? "查询中" : "查询"}
@@ -126,7 +126,7 @@ export function LogsPage() {
         {traceMutation.isError ? <ErrorPanel error={traceMutation.error} /> : trace ? (
           <div className="space-y-4">
             <TraceSummary trace={trace} />
-            <section className="overflow-hidden rounded-lg border border-white/10 bg-white/[0.03]">
+            <section className="overflow-hidden rounded-lg border border-app-border/80 bg-app-surface/80">
               <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <SegmentedButton<MessageKind>
@@ -149,13 +149,13 @@ export function LogsPage() {
                 <button
                   type="button"
                   onClick={handleCopy}
-                  className="inline-flex h-8 items-center gap-2 rounded-md border border-white/10 px-3 text-xs text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
+                  className="inline-flex h-8 items-center gap-2 rounded-md border border-app-border/80 px-3 text-xs text-app-secondary transition hover:bg-app-surface-hover hover:text-app-primary"
                 >
                   {copied ? <Check size={14} /> : <Clipboard size={14} />}
                   {copied ? "已复制" : "复制"}
                 </button>
               </div>
-              <div className="break-all border-y border-white/10 bg-[#101112] px-4 py-2 font-mono text-[11px] text-slate-500">
+              <div className="break-all border-y border-app-border/80 bg-app-bg px-4 py-2 font-mono text-[11px] text-app-muted">
                 {selectedKind === "request" ? trace.method : `HTTP ${trace.status_code ?? "pending"}`} · {viewMode.toUpperCase()} · {trace.llm_request_id}
               </div>
               {viewMode === "pretty" && prettyPayload ? (
@@ -165,7 +165,7 @@ export function LogsPage() {
                   onToggle={handleToggleJsonNode}
                 />
               ) : (
-                <pre className="min-h-[24rem] whitespace-pre-wrap break-words bg-black/30 p-4 font-mono text-xs leading-5 text-slate-300">
+                <pre className="min-h-[24rem] whitespace-pre-wrap break-words bg-app-surface-muted p-4 font-mono text-xs leading-5 text-app-secondary">
                   {displayedText || "无内容"}
                 </pre>
               )}
@@ -196,7 +196,7 @@ function TraceSummary({ trace }: { trace: LlmHttpTrace }) {
     ["Completed", trace.completed_at ? formatDateTime(trace.completed_at) : "-"],
   ]
   return (
-    <section className="rounded-lg border border-white/10 bg-white/[0.03] p-4">
+    <section className="rounded-lg border border-app-border/80 bg-app-surface/80 p-4">
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <SummaryField
           label="Request ID"
@@ -213,8 +213,8 @@ function TraceSummary({ trace }: { trace: LlmHttpTrace }) {
       <div className="mt-4 grid gap-x-5 gap-y-3 md:grid-cols-2 xl:grid-cols-5">
         {items.map(([label, value]) => (
           <div key={label} className="min-w-0">
-            <div className="text-[11px] uppercase tracking-wide text-slate-500">{label}</div>
-            <div className="mt-1 truncate font-mono text-xs text-slate-200" title={String(value ?? "-")}>{value ?? "-"}</div>
+            <div className="text-[11px] uppercase tracking-wide text-app-muted">{label}</div>
+            <div className="mt-1 truncate font-mono text-xs text-app-primary" title={String(value ?? "-")}>{value ?? "-"}</div>
           </div>
         ))}
       </div>
@@ -241,8 +241,8 @@ function SummaryField({
 }) {
   return (
     <div className="min-w-0">
-      <div className="text-[11px] uppercase tracking-wide text-slate-500">{label}</div>
-      <div className={["mt-1 break-all font-mono text-xs", muted ? "text-slate-400" : "text-slate-100"].join(" ")} title={value}>
+      <div className="text-[11px] uppercase tracking-wide text-app-muted">{label}</div>
+      <div className={["mt-1 break-all font-mono text-xs", muted ? "text-app-secondary" : "text-app-primary"].join(" ")} title={value}>
         {value}
       </div>
       <div className="mt-1 text-[11px] leading-4 text-slate-600">{helper}</div>
@@ -260,7 +260,7 @@ function JsonTree({
   onToggle: (path: string, value: unknown) => void
 }) {
   return (
-    <div className="min-h-[24rem] bg-black/30 p-4 font-mono text-xs leading-5 text-slate-300">
+    <div className="min-h-[24rem] bg-app-surface-muted p-4 font-mono text-xs leading-5 text-app-secondary">
       <JsonNode
         value={value}
         path="$"
@@ -358,16 +358,16 @@ function JsonObjectNode({
         expanded={false}
         onToggle={() => onToggle(path, value)}
       >
-        <span className="text-slate-400">{`{ … }`}</span>
+        <span className="text-app-secondary">{`{ … }`}</span>
         <span className="ml-2 text-slate-600">{entries.length} fields</span>
-        {trailingComma ? <span className="text-slate-500">,</span> : null}
+        {trailingComma ? <span className="text-app-muted">,</span> : null}
       </JsonToggleLine>
     )
   }
   return (
     <>
       <JsonToggleLine depth={depth} name={name} expanded onToggle={() => onToggle(path, value)}>
-        <span className="text-slate-400">{"{"}</span>
+        <span className="text-app-secondary">{"{"}</span>
       </JsonToggleLine>
       {entries.map(([key, child], index) => (
         <JsonNode
@@ -412,16 +412,16 @@ function JsonArrayNode({
         expanded={false}
         onToggle={() => onToggle(path, value)}
       >
-        <span className="text-slate-400">[ … ]</span>
+        <span className="text-app-secondary">[ … ]</span>
         <span className="ml-2 text-slate-600">{value.length} items</span>
-        {trailingComma ? <span className="text-slate-500">,</span> : null}
+        {trailingComma ? <span className="text-app-muted">,</span> : null}
       </JsonToggleLine>
     )
   }
   return (
     <>
       <JsonToggleLine depth={depth} name={name} expanded onToggle={() => onToggle(path, value)}>
-        <span className="text-slate-400">[</span>
+        <span className="text-app-secondary">[</span>
       </JsonToggleLine>
       {value.map((child, index) => (
         <JsonNode
@@ -462,7 +462,7 @@ function JsonStringNode({
     <JsonToggleLine depth={depth} name={name} expanded={expanded} onToggle={() => onToggle(path, value)}>
       <span className="break-all text-emerald-400">{JSON.stringify(displayedValue)}</span>
       {!expanded && value.length > displayedValue.length ? <span className="ml-2 text-slate-600">{value.length} chars</span> : null}
-      {trailingComma ? <span className="text-slate-500">,</span> : null}
+      {trailingComma ? <span className="text-app-muted">,</span> : null}
     </JsonToggleLine>
   )
 }
@@ -483,7 +483,7 @@ function JsonPrimitiveLine({
       <span className="inline-block w-4 shrink-0" />
       {name !== undefined ? <JsonKey name={name} /> : null}
       <span className={jsonPrimitiveClassName(value)}>{String(value)}</span>
-      {trailingComma ? <span className="text-slate-500">,</span> : null}
+      {trailingComma ? <span className="text-app-muted">,</span> : null}
     </div>
   )
 }
@@ -506,7 +506,7 @@ function JsonToggleLine({
       <button
         type="button"
         onClick={onToggle}
-        className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-slate-500 transition hover:bg-white/10 hover:text-slate-200"
+        className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-app-muted transition hover:bg-app-selected hover:text-app-primary"
         aria-label={expanded ? "折叠字段" : "展开字段"}
       >
         {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -521,14 +521,14 @@ function JsonClosingLine({ depth, token, trailingComma }: { depth: number; token
   return (
     <div className="flex items-start gap-1" style={{ paddingLeft: depth * JSON_INDENT_PX }}>
       <span className="inline-block w-4 shrink-0" />
-      <span className="text-slate-400">{token}</span>
-      {trailingComma ? <span className="text-slate-500">,</span> : null}
+      <span className="text-app-secondary">{token}</span>
+      {trailingComma ? <span className="text-app-muted">,</span> : null}
     </div>
   )
 }
 
 function JsonKey({ name }: { name: string }) {
-  return <span className="shrink-0 text-purple-300">{JSON.stringify(name)}:<span className="text-slate-500"> </span></span>
+  return <span className="shrink-0 text-purple-300">{JSON.stringify(name)}:<span className="text-app-muted"> </span></span>
 }
 
 function SegmentedButton<T extends string>({
@@ -541,7 +541,7 @@ function SegmentedButton<T extends string>({
   options: Array<{ value: T; label: string }>
 }) {
   return (
-    <div className="inline-flex rounded-md border border-white/10 bg-white/[0.03] p-0.5">
+    <div className="inline-flex rounded-md border border-app-border/80 bg-app-surface/80 p-0.5">
       {options.map((option) => (
         <button
           key={option.value}
@@ -549,7 +549,7 @@ function SegmentedButton<T extends string>({
           onClick={() => onChange(option.value)}
           className={[
             "rounded px-2.5 py-1 text-xs transition",
-            value === option.value ? "bg-white/12 text-white" : "text-slate-500 hover:text-slate-300",
+            value === option.value ? "bg-app-selected text-white" : "text-app-muted hover:text-app-secondary",
           ].join(" ")}
         >
           {option.label}
@@ -570,10 +570,10 @@ function ErrorPanel({ error }: { error: unknown }) {
 
 function EmptyState() {
   return (
-    <div className="flex h-full min-h-[24rem] items-center justify-center rounded-lg border border-dashed border-white/10 bg-white/[0.02]">
+    <div className="flex h-full min-h-[24rem] items-center justify-center rounded-lg border border-dashed border-app-border/80 bg-app-surface/70">
       <div className="max-w-sm text-center">
         <FileSearch className="mx-auto text-slate-600" size={34} />
-        <div className="mt-3 text-sm font-medium text-slate-300">输入 LLM Request ID 查询 HTTP 报文</div>
+        <div className="mt-3 text-sm font-medium text-app-secondary">输入 LLM Request ID 查询 HTTP 报文</div>
         <div className="mt-1 text-xs leading-5 text-slate-600">从 LLM 调用事件中复制 `llm_request_id`，在上方输入后精确查询。</div>
       </div>
     </div>
@@ -700,10 +700,10 @@ function shortJsonString(value: string): string {
 }
 
 function jsonPrimitiveClassName(value: unknown): string {
-  if (value === null) return "text-slate-500"
+  if (value === null) return "text-app-muted"
   if (typeof value === "number") return "text-amber-300"
   if (typeof value === "boolean") return "text-blue-300"
-  return "text-slate-300"
+  return "text-app-secondary"
 }
 
 function buildRawRequest(trace: LlmHttpTrace): string {

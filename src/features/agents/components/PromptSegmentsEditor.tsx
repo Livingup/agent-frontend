@@ -147,8 +147,8 @@ export function PromptSegmentsEditor({ value, snippets, onChange }: { value: Pro
             onDragLeave={() => setDragOverIndex((current) => (current === index ? null : current))}
             onDrop={(event) => handleDrop(event, index)}
             className={[
-              "cursor-grab rounded border bg-black/20 p-3 transition active:cursor-grabbing",
-              dragOverIndex === index && draggedIndex !== index ? "border-blue-400/50" : "border-white/10",
+              "cursor-grab rounded border bg-app-surface-muted/90 p-3 transition active:cursor-grabbing",
+              dragOverIndex === index && draggedIndex !== index ? "border-blue-400/50" : "border-app-border/80",
             ].join(" ")}
           >
             {segment.kind === "template" ? (
@@ -169,14 +169,14 @@ export function PromptSegmentsEditor({ value, snippets, onChange }: { value: Pro
               <>
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <button type="button" onClick={() => toggleCollapsed(index)} className="rounded bg-white/5 px-2 py-1 text-xs text-slate-300 hover:bg-white/10">
+                    <button type="button" onClick={() => toggleCollapsed(index)} className="rounded bg-app-surface/70 px-2 py-1 text-xs text-app-secondary hover:bg-app-selected">
                       {collapsedIndexes.has(index) ? "展开" : "折叠"}
                     </button>
                     <button
                       type="button"
                       disabled={savingIndex === index || !segment.text.trim()}
                       onClick={() => openSaveTemplateDialog(index, segment.text)}
-                      className="rounded bg-white/5 px-2 py-1 text-xs text-slate-300 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="rounded bg-app-surface/70 px-2 py-1 text-xs text-app-secondary hover:bg-app-selected disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {savingIndex === index ? "保存中" : "保存为模板"}
                     </button>
@@ -186,7 +186,7 @@ export function PromptSegmentsEditor({ value, snippets, onChange }: { value: Pro
                   </button>
                 </div>
                 {collapsedIndexes.has(index) ? (
-                  <div className="line-clamp-2 rounded border border-white/10 bg-white/[0.03] px-3 py-2 font-mono text-xs leading-relaxed text-slate-500">{segment.text || "空文本"}</div>
+                  <div className="line-clamp-2 rounded border border-app-border/80 bg-app-surface/80 px-3 py-2 font-mono text-xs leading-relaxed text-app-muted">{segment.text || "空文本"}</div>
                 ) : (
                   <textarea value={segment.text} onChange={(event) => update(index, { ...segment, text: event.target.value })} rows={6} placeholder="系统提示词文本" className={textareaClassName("font-mono text-xs leading-relaxed")} />
                 )}
@@ -195,10 +195,10 @@ export function PromptSegmentsEditor({ value, snippets, onChange }: { value: Pro
           </div>
         ))}
         <div className="flex gap-2">
-          <button type="button" onClick={() => onChange([...value, { kind: "text", text: "", template_id: "" }])} className="rounded bg-white/5 px-2.5 py-1 text-xs text-slate-300 hover:bg-white/10">
+          <button type="button" onClick={() => onChange([...value, { kind: "text", text: "", template_id: "" }])} className="rounded bg-app-surface/70 px-2.5 py-1 text-xs text-app-secondary hover:bg-app-selected">
             添加文本
           </button>
-          <button type="button" onClick={() => onChange([...value, { kind: "template", text: "", template_id: "" }])} className="rounded bg-white/5 px-2.5 py-1 text-xs text-slate-300 hover:bg-white/10">
+          <button type="button" onClick={() => onChange([...value, { kind: "template", text: "", template_id: "" }])} className="rounded bg-app-surface/70 px-2.5 py-1 text-xs text-app-secondary hover:bg-app-selected">
             添加模板引用
           </button>
         </div>
@@ -235,10 +235,10 @@ function suggestTemplateName(text: string, snippets: PromptSnippet[]) {
 }
 
 function inputClassName(extra = "") {
-  return `w-full rounded border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-blue-500 ${extra}`
+  return `w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none placeholder:text-app-subtle focus:border-blue-500 ${extra}`
 }
 
 function textareaClassName(extra = "") {
-  return `w-full resize-y rounded border border-white/10 bg-white/5 px-3 py-2 text-sm leading-relaxed text-slate-100 outline-none placeholder:text-slate-600 focus:border-blue-500 ${extra}`
+  return `w-full resize-y rounded border border-app-border/80 bg-app-surface/70 px-3 py-2 text-sm leading-relaxed text-app-primary outline-none placeholder:text-app-subtle focus:border-blue-500 ${extra}`
 }
 

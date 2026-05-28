@@ -21,14 +21,14 @@ export function SelectedToolsPanel({ selectedToolIds, tools, onChange }: { selec
   }
 
   if (selectedToolIds.length === 0) {
-    return <div className="rounded border border-dashed border-white/10 bg-white/[0.02] px-3 py-2 text-xs text-slate-600">未授权本地工具，可从右侧工具库按分组添加。</div>
+    return <div className="rounded border border-dashed border-app-border/80 bg-app-surface/70 px-3 py-2 text-xs text-slate-600">未授权本地工具，可从右侧工具库按分组添加。</div>
   }
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-white/10 bg-white/[0.02] px-3 py-2">
-        <div className="text-xs text-slate-400">
-          已授权 <span className="font-mono text-slate-100">{selectedToolIds.length}</span> 个 · {groups.length} 个分组
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-app-border/80 bg-app-surface/70 px-3 py-2">
+        <div className="text-xs text-app-secondary">
+          已授权 <span className="font-mono text-app-primary">{selectedToolIds.length}</span> 个 · {groups.length} 个分组
           {alwaysEnabledCount > 0 && <span className="text-slate-600"> · {alwaysEnabledCount} 个始终可用</span>}
           {knownSelectedCount !== selectedToolIds.length && <span className="text-amber-300"> · {selectedToolIds.length - knownSelectedCount} 个未在库中</span>}
         </div>
@@ -38,9 +38,9 @@ export function SelectedToolsPanel({ selectedToolIds, tools, onChange }: { selec
       </div>
       <div className="space-y-2">
         {groups.map((group) => (
-          <section key={group.name} className="rounded-lg border border-white/10 bg-black/10">
-            <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
-              <div className="min-w-0 truncate text-xs font-medium text-slate-300">{group.name}</div>
+          <section key={group.name} className="rounded-lg border border-app-border/80 bg-app-surface-muted/80">
+            <div className="flex items-center justify-between border-b border-app-border/80 px-3 py-2">
+              <div className="min-w-0 truncate text-xs font-medium text-app-secondary">{group.name}</div>
               <div className="font-mono text-[11px] text-slate-600">{group.ids.length}</div>
             </div>
             <div className="divide-y divide-white/10">
@@ -50,12 +50,12 @@ export function SelectedToolsPanel({ selectedToolIds, tools, onChange }: { selec
                   <div key={toolId} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 px-3 py-2">
                     <div className="min-w-0">
                       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <span className="min-w-0 truncate font-mono text-xs text-slate-100">{tool?.tool_name ?? toolId}</span>
+                        <span className="min-w-0 truncate font-mono text-xs text-app-primary">{tool?.tool_name ?? toolId}</span>
                         {tool && <ToolBadge>{categoryLabel(tool.category)}</ToolBadge>}
                         {tool?.always_enabled && <ToolBadge>始终可用</ToolBadge>}
                         {!tool && <ToolBadge tone="warning">未在库中</ToolBadge>}
                       </div>
-                      {tool?.description && <div className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-slate-500">{tool.description}</div>}
+                      {tool?.description && <div className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-app-muted">{tool.description}</div>}
                     </div>
                     <button type="button" onClick={() => removeTool(toolId)} className="self-start rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300">
                       移除
@@ -100,17 +100,17 @@ export function ToolLibraryPanel({ tools, selectedToolIds, onChange }: { tools: 
   return (
     <aside className="min-w-0 overflow-auto bg-[#0f1011] px-3 py-4">
       <div className="mb-3 flex items-center justify-between gap-2 px-1">
-        <div className="text-xs font-medium text-slate-500">本地工具库</div>
+        <div className="text-xs font-medium text-app-muted">本地工具库</div>
         <div className="font-mono text-[11px] text-slate-600">{selectedToolIds.length}/{tools.length}</div>
       </div>
       <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索工具..." className={inputClassName("h-8 text-xs")} />
-      <div className="mt-2 grid grid-cols-3 gap-1 rounded bg-white/[0.03] p-1">
+      <div className="mt-2 grid grid-cols-3 gap-1 rounded bg-app-surface/80 p-1">
         <ToolFilterButton active={statusFilter === "all"} onClick={() => setStatusFilter("all")}>全部</ToolFilterButton>
         <ToolFilterButton active={statusFilter === "unselected"} onClick={() => setStatusFilter("unselected")}>未选</ToolFilterButton>
         <ToolFilterButton active={statusFilter === "selected"} onClick={() => setStatusFilter("selected")}>已选</ToolFilterButton>
       </div>
       <div className="mt-3 space-y-2">
-        {filtered.length === 0 && <div className="rounded border border-dashed border-white/10 px-3 py-2 text-xs text-slate-600">没有匹配的工具</div>}
+        {filtered.length === 0 && <div className="rounded border border-dashed border-app-border/80 px-3 py-2 text-xs text-slate-600">没有匹配的工具</div>}
         {groups.map((group) => (
           <ToolGroupSection
             key={group.name}
@@ -128,20 +128,20 @@ export function ToolLibraryPanel({ tools, selectedToolIds, onChange }: { tools: 
                   onClick={() => toggleTool(tool.tool_name)}
                   className={[
                     "w-full rounded border px-2.5 py-2 text-left transition",
-                    active ? "border-blue-400/50 bg-blue-500/10" : "border-white/10 bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.05]",
+                    active ? "border-blue-400/50 bg-blue-500/10" : "border-app-border/80 bg-app-surface/70 hover:border-app-border-strong hover:bg-app-surface-hover",
                   ].join(" ")}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="truncate font-mono text-xs text-slate-100">{tool.tool_name}</div>
+                      <div className="truncate font-mono text-xs text-app-primary">{tool.tool_name}</div>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
                         <ToolBadge>{categoryLabel(tool.category)}</ToolBadge>
                         {tool.always_enabled && <ToolBadge>始终可用</ToolBadge>}
                       </div>
                     </div>
-                    <span className={["shrink-0 rounded px-1.5 py-0.5 text-[10px]", active ? "bg-blue-500/20 text-blue-200" : "bg-white/5 text-slate-500"].join(" ")}>{active ? "已选" : "添加"}</span>
+                    <span className={["shrink-0 rounded px-1.5 py-0.5 text-[10px]", active ? "bg-blue-500/20 text-blue-200" : "bg-app-surface/70 text-app-muted"].join(" ")}>{active ? "已选" : "添加"}</span>
                   </div>
-                  {tool.description && <div className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-slate-500">{tool.description}</div>}
+                  {tool.description && <div className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-app-muted">{tool.description}</div>}
                 </button>
               )
             })}
@@ -186,7 +186,7 @@ function categoryLabel(category: ToolSummary["category"]) {
 
 function ToolFilterButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: string }) {
   return (
-    <button type="button" onClick={onClick} className={["rounded px-2 py-1 text-xs transition", active ? "bg-white/10 text-slate-100" : "text-slate-500 hover:bg-white/5 hover:text-slate-300"].join(" ")}>
+    <button type="button" onClick={onClick} className={["rounded px-2 py-1 text-xs transition", active ? "bg-app-selected text-app-primary" : "text-app-muted hover:bg-app-surface/70 hover:text-app-secondary"].join(" ")}>
       {children}
     </button>
   )
@@ -199,28 +199,28 @@ function ToolGroupSection({ name, totalCount, selectedCount, onSelectAll, childr
     <section className="space-y-1.5">
       <div className="flex items-center gap-2 px-1 py-1">
         <button type="button" onClick={() => setCollapsed((value) => !value)} aria-expanded={!collapsed} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-          <svg viewBox="0 0 16 16" className={["h-3 w-3 shrink-0 text-slate-500 transition-transform", collapsed ? "-rotate-90" : "rotate-0"].join(" ")} fill="none" stroke="currentColor" strokeWidth="1.8">
+          <svg viewBox="0 0 16 16" className={["h-3 w-3 shrink-0 text-app-muted transition-transform", collapsed ? "-rotate-90" : "rotate-0"].join(" ")} fill="none" stroke="currentColor" strokeWidth="1.8">
             <path d="M4 6l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
           <span className="h-3 w-0.5 shrink-0 rounded-full bg-blue-400/50" />
-          <span className="min-w-0 truncate text-[11px] font-medium text-slate-400">
+          <span className="min-w-0 truncate text-[11px] font-medium text-app-secondary">
             {name} <span className="font-mono text-slate-600">{selectedCount}/{totalCount}</span>
           </span>
-          <span className="h-px min-w-4 flex-1 bg-white/10" />
+          <span className="h-px min-w-4 flex-1 bg-app-selected" />
         </button>
         <button type="button" onClick={onSelectAll} disabled={allSelected} className={["shrink-0 rounded px-2 py-0.5 text-[11px] transition", allSelected ? "text-slate-700" : "text-blue-300 hover:bg-blue-500/10 hover:text-blue-200"].join(" ")}>
           {allSelected ? "已全选" : "全选"}
         </button>
       </div>
-      {!collapsed && <div className="ml-1.5 space-y-1.5 border-l border-white/10 pl-3">{children}</div>}
+      {!collapsed && <div className="ml-1.5 space-y-1.5 border-l border-app-border/80 pl-3">{children}</div>}
     </section>
   )
 }
 
 function ToolBadge({ children, tone = "default" }: { children: string; tone?: "default" | "warning" }) {
-  return <span className={["rounded px-1.5 py-0.5 text-[10px]", tone === "warning" ? "bg-amber-500/10 text-amber-300" : "bg-white/5 text-slate-500"].join(" ")}>{children}</span>
+  return <span className={["rounded px-1.5 py-0.5 text-[10px]", tone === "warning" ? "bg-amber-500/10 text-amber-300" : "bg-app-surface/70 text-app-muted"].join(" ")}>{children}</span>
 }
 
 function inputClassName(extra = "") {
-  return `w-full rounded border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-blue-500 ${extra}`
+  return `w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none placeholder:text-app-subtle focus:border-blue-500 ${extra}`
 }

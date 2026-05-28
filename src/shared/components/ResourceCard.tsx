@@ -27,18 +27,18 @@ export function ResourceCard<TItem>({
     <Panel className="flex min-h-[18rem] flex-col overflow-hidden">
       <PanelHeader
         title={title}
-        action={<span className="text-xs text-slate-400">{error ? "error" : isLoading ? "loading" : count}</span>}
+        action={<span className="text-xs text-app-muted">{error ? "error" : isLoading ? "loading" : count}</span>}
       />
       <div className="min-h-0 flex-1 overflow-auto p-4">
         {isLoading ? (
-          <div className="flex h-32 items-center justify-center gap-2 text-sm text-slate-400">
+          <div className="flex h-32 items-center justify-center gap-2 text-sm text-app-muted">
             <Loader2 size={18} className="animate-spin" />
             加载中
           </div>
         ) : error ? (
           <ErrorState error={error} />
         ) : count === 0 ? (
-          <div className="rounded-2xl border border-dashed border-white/10 p-4 text-sm leading-6 text-slate-500">{emptyText}</div>
+          <div className="rounded-2xl border border-dashed border-app-border p-4 text-sm leading-6 text-app-muted">{emptyText}</div>
         ) : (
           <div className="space-y-3">{items?.map((item) => <div key={getItemKey(item)}>{renderItem(item)}</div>)}</div>
         )}
@@ -51,12 +51,12 @@ function ErrorState({ error }: { error: unknown }) {
   const message = error instanceof HttpError ? `${error.status} ${error.message}` : error instanceof Error ? error.message : "请求失败"
 
   return (
-    <div className="rounded-2xl border border-red-400/20 bg-red-500/10 p-4 text-sm leading-6 text-red-100">
+    <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm leading-6 text-red-700">
       <div className="mb-2 flex items-center gap-2 font-medium">
         <AlertCircle size={16} />
         加载失败
       </div>
-      <div className="break-words text-red-100/80">{message}</div>
+      <div className="break-words text-red-700/80">{message}</div>
     </div>
   )
 }

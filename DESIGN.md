@@ -1,26 +1,26 @@
 ﻿---
 version: alpha
 name: Spread AI Console
-description: A dark, developer-focused operating console for managing AgentRuntime resources with consistent navigation, filtering, cards, and detail views.
+description: A refined, light Chat UI-inspired workspace theme for the whole product shell and management surfaces, with terminal output remaining the only dark visual exception.
 colors:
-  app-bg: "#101112"
-  shell-bg: "#141719"
-  topbar-bg: "#1A1C1E"
-  footer-bg: "#0D0F10"
-  panel-bg: "rgba(255,255,255,0.03)"
-  panel-bg-hover: "rgba(255,255,255,0.06)"
-  border-muted: "rgba(255,255,255,0.10)"
-  border-strong: "rgba(255,255,255,0.20)"
-  text-primary: "#F1F5F9"
-  text-secondary: "#CBD5E1"
+  app-bg: "#F6F8FB"
+  shell-bg: "#F8FAFC"
+  topbar-bg: "#F8FAFC"
+  footer-bg: "#F8FAFC"
+  panel-bg: "rgba(255,255,255,0.88)"
+  panel-bg-hover: "#F1F5F9"
+  border-muted: "rgba(203,213,225,0.80)"
+  border-strong: "rgba(148,163,184,0.55)"
+  text-primary: "#0F172A"
+  text-secondary: "#475569"
   text-muted: "#64748B"
-  text-subtle: "#475569"
-  accent: "#2563EB"
-  accent-hover: "#3B82F6"
-  success: "#22C55E"
-  warning: "#F59E0B"
-  danger: "#EF4444"
-  purple: "#A855F7"
+  text-subtle: "#94A3B8"
+  accent: "#263A63"
+  accent-hover: "#304875"
+  success: "#16A34A"
+  warning: "#D97706"
+  danger: "#DC2626"
+  purple: "#7C3AED"
   chat-bg: "#F6F8FB"
   chat-panel-bg: "#F8FAFC"
   chat-rail-bg: "#EEF2F6"
@@ -148,12 +148,14 @@ components:
 ---
 
 ## Overview
-Spread AI Console 是一个深色、紧凑、面向开发者的 AgentRuntime 资源管理工作台。界面气质应该像技术控制台：默认克制、必要时高信息密度，并在所有资源管理页面保持一致的导航、筛选、卡片和详情体验。
+Spread AI Console 是一个以 Chat UI 浅色工作区为品牌基底的 AgentRuntime 工作台。无论是 Chat 主链路、产品壳层、管理页还是资源详情页，都应共享同一套 refined soft ivory / mist gray / blue-gray 语义主题：页面默认克制、成熟、专业，并在统一的浅色高级工作台里承载高信息密度内容。
 
 ## Theme Zones
-前端不是全站单一主题，而是按使用场景划分主题区域。Chat 主页面承担长时间对话阅读和 Agent 协作，应采用雾灰白、象牙白和低饱和蓝灰组成的浅色高级工作区，表达简约、成熟、冷静、专业的 Agent 对话体验；不要把 Chat 主页面强行统一成管理页暗色，也不要回退到高饱和、强装饰或偏暖米黄色的临时视觉。管理设置页面（Agent、MCP、Skill、LLM、工具、提示词等资源管理）继续采用深色开发者控制台主题，强调紧凑、高信息密度和资源可扫描性。命令行终端继续采用暗色终端主题，保持与真实终端输出一致的视觉预期。跨区域共享组件必须尊重所在区域主题：同一个控件在 Chat 区域使用浅色高级 SaaS 适配，在管理区使用深色控制台适配，在终端区服从终端视觉。
+前端现在采用统一主题系统，而不是 Chat 浅色 + 管理页深色的双主题分区。Chat 主页面已经定义了产品的权威视觉语言：雾灰白、象牙白、低饱和蓝灰、近白卡片、低对比 slate 边界和深靛蓝小面积强调。这套视觉语言必须扩展到产品壳层、顶部菜单、辅助导航 rail、管理设置页面（Agent、MCP、Skill、LLM、工具、提示词等资源管理）、列表页、详情页、表单和抽屉。不要为了表现“控制台感”把非 Chat 页面切回深色，也不要引入高饱和、强装饰或偏暖米黄色的临时视觉。
 
-Chat 区域相邻的轻量辅助导航 rail 属于 Chat 浅色工作区的视觉范围，不应沿用管理控制台的深色 shell。该 rail 背景应贴近 Chat 主面板的 mist gray / soft ivory 中性色，边界使用低对比 slate 分隔线；图标、hover 和 active 状态使用蓝灰或深靛蓝小面积强调，保证可读和可点击，但避免形成突兀的深色竖条。
+命令行终端是唯一明确保留的暗色例外：它服务于真实终端输出阅读，允许继续使用暗色 xterm 主题，但终端外壳与页面衔接处仍应服从统一的浅色产品主题。跨区域共享组件默认遵循浅色统一主题；只有终端内部输出容器和终端专属状态 chrome 可以使用暗色语义。
+
+Chat 区域相邻的轻量辅助导航 rail 不再只是 Chat 局部规则，而是全站导航壳层的权威参考。rail 背景应贴近 Chat 主面板的 mist gray / soft ivory 中性色，边界使用低对比 slate 分隔线；图标、hover 和 active 状态使用蓝灰或深靛蓝小面积强调，保证可读和可点击，但避免形成突兀的深色竖条。
 
 ## Chat Conversation Visual System
 Chat 对话区必须保持同一产品和功能结构，只做视觉层级收敛：顶部栏、场景 Tab、左侧工作目录树、中间消息流、右侧终端入口、右侧时间线和底部 Composer 都应保留原信息架构。页面底色使用 refined soft ivory 与 mist gray neutrals，例如 `#F6F8FB`、`#F8FAFC`、`#EEF2F6`；主消息卡片使用白色或近白色半透明表面，配合 1px 低对比边框、柔和圆角和轻阴影，不使用重边框、大面积渐变或高饱和装饰。用户消息气泡使用低饱和深靛蓝 / blue-gray，例如 `#263A63`，白色文字，允许轻微深度但不使用强烈霓虹、强渐变或亮蓝紫。Agent 回复、工具调用、诊断、附件和场景选择卡片使用高级浅色卡片体系，token、耗时、ID、retry、时间戳等调试元信息必须保留但降低对比度，成为清晰可读的二级信息。状态图标和右侧 dotted timeline 使用低饱和 teal / blue-gray，运行、成功、失败仍需可辨识，但不能抢占主视觉。底部输入区应呈现为 refined floating composer：柔和边框、细腻阴影、muted placeholder、克制发送按钮，保持附件、@、上传、发送和中断能力不变。
@@ -177,7 +179,7 @@ Chat 对话区必须保持同一产品和功能结构，只做视觉层级收敛
 长内容或结构化内容应该使用详情主舞台。Skill Markdown、MCP 配置、工具 Schema、提示词编辑内容以及未来的 Agent 编辑内容，都应该在详情主舞台中获得充足宽度，而不是放在狭窄侧栏里。详情态左侧压缩列表只承担导航、上下文保持和返回列表态，不承载完整卡片信息；右侧详情主舞台不放返回平铺列表按钮，也不渲染“Local Tool”“编辑提示词片段”这类只说明页面类型的静态提示文本，避免重复操作入口和低价值信息占用主舞台。
 
 ## Forms
-表单控件必须保持统一、克制、低对比，不允许同一管理页混用原生系统下拉、页面局部自绘下拉和共享下拉。文本输入、数字输入、文本域、下拉触发器都应使用同一套低透明背景、低对比边框、圆角和字号。下拉菜单必须使用自绘深色弹层，不使用浏览器原生白底选项；弹层采用深墨蓝背景和轻微蓝色边框，形成技术控制台质感，但不能变成厚重灰盒或纯黑卡片。选项行距要舒展，hover 使用暗灰增强，active 使用低饱和深蓝选中态，不使用浅蓝系统选中条或大面积高亮。技术 ID、模型名、协议名等值可以使用 monospace，但同一个业务区域内的下拉字体风格必须一致。
+表单控件必须保持统一、克制、低对比，不允许同一管理页混用原生系统下拉、页面局部自绘下拉和共享下拉。文本输入、数字输入、文本域、下拉触发器都应使用同一套浅色表面、低对比边框、圆角和字号。下拉菜单必须使用自绘浅色弹层，不使用浏览器原生白底选项；弹层背景贴近主卡片体系，边界使用 slate 低对比分隔，hover 使用更浅一层表面增强，active 使用低饱和蓝灰选中态，不使用系统蓝条或大面积高亮。技术 ID、模型名、协议名等值可以使用 monospace，但同一个业务区域内的下拉字体风格必须一致。
 
 ## Scrollbars
 所有滚动条保持低存在感。滚动条轨道必须透明，不渲染明显背景条、凹槽或上下箭头；默认只显示圆角滑块。全局滚动条轨道尺寸统一为 10px，视觉滑块宽度/高度保持约 6px，通过透明留白形成轻量系统感。滑块使用低对比灰色 `rgba(148, 163, 184, 0.32)`，hover 时增强为 `rgba(148, 163, 184, 0.46)`，只能增强滑块本身，不能形成持续可见的竖向背景块。

@@ -1,4 +1,4 @@
-﻿import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Plus, Trash2 } from "lucide-react"
 import { useCallback, useMemo, useState } from "react"
 
@@ -108,7 +108,7 @@ export function PromptsPage() {
               title={snippet.name}
               identifier={snippet.category || "default"}
               description={text}
-              actions={<span className="text-xs text-slate-400">{text.length} 字</span>}
+              actions={<span className="text-xs text-app-secondary">{text.length} 字</span>}
               badges={
                 <button
                   type="button"
@@ -173,7 +173,7 @@ function SnippetEditor({ editing, onClose }: { editing: EditingSnippet; onClose:
       actions={
         <>
           {errorMsg && <span className="text-xs text-red-400">{errorMsg}</span>}
-          <button type="button" onClick={onClose} className="rounded px-3 py-1.5 text-xs text-slate-400 hover:text-white">
+          <button type="button" onClick={onClose} className="rounded px-3 py-1.5 text-xs text-app-secondary hover:text-app-primary">
             取消
           </button>
           <button
@@ -190,31 +190,31 @@ function SnippetEditor({ editing, onClose }: { editing: EditingSnippet; onClose:
       <div className="flex h-[calc(100vh-12rem)] min-h-[28rem] flex-col gap-4">
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_14rem]">
           <div>
-            <label className="mb-1.5 block text-xs text-slate-500">片段名称</label>
+            <label className="mb-1.5 block text-xs text-app-muted">片段名称</label>
             <input
               value={name}
               onChange={(event) => setName(event.target.value)}
               placeholder="唯一描述名"
-              className="w-full rounded border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-white/25"
+              className="w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-2 text-sm text-app-primary outline-none placeholder:text-app-subtle focus:border-app-border-strong"
             />
           </div>
           <div>
-            <label className="mb-1.5 block text-xs text-slate-500">分类</label>
+            <label className="mb-1.5 block text-xs text-app-muted">分类</label>
             <input
               value={category}
               onChange={(event) => setCategory(event.target.value)}
               placeholder="default"
-              className="w-full rounded border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-white/25"
+              className="w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-2 text-sm text-app-primary outline-none placeholder:text-app-subtle focus:border-app-border-strong"
             />
           </div>
         </div>
         <div className="min-h-0 flex-1">
-          <label className="mb-1.5 block text-xs text-slate-500">提示词文本内容</label>
+          <label className="mb-1.5 block text-xs text-app-muted">提示词文本内容</label>
           <textarea
             value={text}
             onChange={(event) => setText(event.target.value)}
             placeholder="输入提示词文本内容"
-            className="h-[calc(100%-24px)] w-full resize-none rounded border border-white/10 bg-white/5 px-4 py-3 font-mono text-sm leading-6 text-slate-100 outline-none placeholder:text-slate-600 focus:border-white/25"
+            className="h-[calc(100%-24px)] w-full resize-none rounded border border-app-border/80 bg-app-surface/70 px-4 py-3 font-mono text-sm leading-6 text-app-primary outline-none placeholder:text-app-subtle focus:border-app-border-strong"
           />
         </div>
       </div>

@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Plus, Trash2 } from "lucide-react"
 
@@ -181,7 +181,7 @@ function McpServiceCard({ service, onSelect, onToggle, onConnect }: { service: M
           }}
           className={[
             "rounded px-2 py-0.5 text-xs font-medium transition",
-            service.enabled ? "bg-green-500/20 text-green-400 hover:bg-green-500/30" : "bg-slate-500/20 text-slate-400 hover:bg-slate-500/30",
+            service.enabled ? "bg-green-500/20 text-green-400 hover:bg-green-500/30" : "bg-slate-500/20 text-app-secondary hover:bg-slate-500/30",
           ].join(" ")}
         >
           {service.enabled ? "已启用" : "已禁用"}
@@ -191,7 +191,7 @@ function McpServiceCard({ service, onSelect, onToggle, onConnect }: { service: M
         <>
           <span>{service.group || "default"}</span>
           <span className="font-mono">{service.transport_type}</span>
-          <span className={service.connected ? "text-emerald-400" : "text-slate-500"}>{service.connected ? "已连接" : "未连接"}</span>
+          <span className={service.connected ? "text-emerald-400" : "text-app-muted"}>{service.connected ? "已连接" : "未连接"}</span>
           {!service.connected && service.enabled && (
             <button
               type="button"
@@ -221,7 +221,7 @@ function McpDetailStage({ serviceId, onEdit, onDelete }: { serviceId: string; on
       titleMeta={data ? <McpDetailBadges data={data} /> : undefined}
       actions={
         <>
-          <button type="button" onClick={onEdit} className="rounded px-2 py-1 text-xs text-slate-400 hover:bg-white/10 hover:text-white">
+          <button type="button" onClick={onEdit} className="rounded px-2 py-1 text-xs text-app-secondary hover:bg-app-selected hover:text-app-primary">
             编辑
           </button>
           <button type="button" onClick={onDelete} className="rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300">
@@ -239,32 +239,32 @@ function McpDetailStage({ serviceId, onEdit, onDelete }: { serviceId: string; on
 function McpDetailContent({ data, serverInfo, tools }: { data: McpServiceDetail; serverInfo?: Awaited<ReturnType<typeof inspectMcpService>>; tools?: Awaited<ReturnType<typeof listMcpTools>> }) {
   return (
     <div className="space-y-5 pb-8">
-      <div className="grid grid-cols-1 gap-4 rounded-lg border border-white/10 bg-white/[0.02] p-5 text-sm lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 rounded-lg border border-app-border/80 bg-app-surface/70 p-5 text-sm lg:grid-cols-2">
         <Field label="Service ID">{data.service_id}</Field>
         <Field label="分组">{data.group}</Field>
         {data.description && <Field label="描述">{data.description}</Field>}
       </div>
       <div>
-        <div className="mb-1 text-xs font-medium text-slate-500">Transport</div>
-        <pre className="overflow-auto rounded border border-white/10 bg-black/30 p-3 font-mono text-xs leading-relaxed text-slate-300">{JSON.stringify(data.transport, null, 2)}</pre>
+        <div className="mb-1 text-xs font-medium text-app-muted">Transport</div>
+        <pre className="overflow-auto rounded border border-app-border/80 bg-app-surface-muted p-3 font-mono text-xs leading-relaxed text-app-secondary">{JSON.stringify(data.transport, null, 2)}</pre>
       </div>
       {data.usage_guide && (
         <div>
-          <div className="mb-1 text-xs font-medium text-slate-500">Usage Guide</div>
-          <div className="whitespace-pre-wrap text-sm leading-relaxed text-slate-300">{data.usage_guide}</div>
+          <div className="mb-1 text-xs font-medium text-app-muted">Usage Guide</div>
+          <div className="whitespace-pre-wrap text-sm leading-relaxed text-app-secondary">{data.usage_guide}</div>
         </div>
       )}
       {data.connected && (
-        <div className="border-t border-white/10 pt-4">
-          <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">服务端信息</h3>
+        <div className="border-t border-app-border/80 pt-4">
+          <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-app-secondary">服务端信息</h3>
           {serverInfo && (
             <div className="mb-4 space-y-2">
-              <div className="text-xs text-slate-300"><span className="text-slate-500">Server </span>{serverInfo.server_name} v{serverInfo.server_version}</div>
+              <div className="text-xs text-app-secondary"><span className="text-app-muted">Server </span>{serverInfo.server_name} v{serverInfo.server_version}</div>
               <div className="flex items-center gap-3 text-xs">
                 <Badge tone={serverInfo.supports_tools ? "green" : "slate"}>Tools {serverInfo.supports_tools ? "✓" : "✗"}</Badge>
                 <Badge tone={serverInfo.supports_resources ? "green" : "slate"}>Resources {serverInfo.supports_resources ? "✓" : "✗"}</Badge>
               </div>
-              {serverInfo.instructions && <div className="whitespace-pre-wrap text-xs leading-relaxed text-slate-400">{serverInfo.instructions}</div>}
+              {serverInfo.instructions && <div className="whitespace-pre-wrap text-xs leading-relaxed text-app-secondary">{serverInfo.instructions}</div>}
             </div>
           )}
           {tools && tools.length > 0 && <McpToolList serviceId={data.service_id} tools={tools} />}
@@ -280,7 +280,7 @@ function McpDetailBadges({ data }: { data: McpServiceDetail }) {
     <>
       <Badge tone={data.enabled ? "green" : "slate"}>{data.enabled ? "已启用" : "已禁用"}</Badge>
       <Badge tone={data.connected ? "green" : "amber"}>{data.connected ? "已连接" : "未连接"}</Badge>
-      {transportType && <span className="rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5 font-mono text-xs text-slate-400">{transportType}</span>}
+      {transportType && <span className="rounded-full border border-app-border/80 bg-app-surface/80 px-2 py-0.5 font-mono text-xs text-app-secondary">{transportType}</span>}
       {!data.connected && data.enabled && <ConnectButton serviceId={data.service_id} />}
     </>
   )
@@ -311,7 +311,7 @@ function McpToolList({ serviceId, tools }: { serviceId: string; tools: Awaited<R
 
   return (
     <div>
-      <div className="mb-2 text-xs font-medium text-slate-500">工具 ({tools.length})</div>
+      <div className="mb-2 text-xs font-medium text-app-muted">工具 ({tools.length})</div>
       <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
         {tools.map((tool) => {
           const selected = tool.name === selectedToolName
@@ -322,33 +322,33 @@ function McpToolList({ serviceId, tools }: { serviceId: string; tools: Awaited<R
               onClick={() => setSelectedToolName(tool.name)}
               className={[
                 "rounded border px-2.5 py-1.5 text-left transition",
-                selected ? "border-blue-400/30 bg-blue-500/10" : "border-white/5 bg-white/[0.02] hover:border-white/10 hover:bg-white/[0.04]",
+                selected ? "border-blue-400/30 bg-blue-500/10" : "border-app-border/60 bg-app-surface/70 hover:border-app-border/80 hover:bg-app-surface/85",
               ].join(" ")}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="min-w-0 truncate font-mono text-xs font-medium text-slate-200">{tool.name}</span>
+                <span className="min-w-0 truncate font-mono text-xs font-medium text-app-primary">{tool.name}</span>
                 <span className="shrink-0 text-[10px] text-slate-600">Schema</span>
               </div>
-              {tool.description && <div className="mt-0.5 text-xs text-slate-500">{tool.description}</div>}
+              {tool.description && <div className="mt-0.5 text-xs text-app-muted">{tool.description}</div>}
             </button>
           )
         })}
       </div>
       {selectedToolName && (
-        <div className="fixed bottom-6 right-0 top-9 z-40 flex w-[min(560px,calc(100vw-3rem))] min-w-[min(420px,calc(100vw-3rem))] flex-col border-l border-white/10 bg-[#0d0f11] shadow-2xl shadow-black/60">
-          <div className="flex items-start justify-between gap-3 border-b border-white/10 px-4 py-3">
+        <div className="fixed bottom-6 right-0 top-9 z-40 flex w-[min(560px,calc(100vw-3rem))] min-w-[min(420px,calc(100vw-3rem))] flex-col border-l border-app-border/80 bg-app-shell shadow-2xl shadow-slate-900/16">
+          <div className="flex items-start justify-between gap-3 border-b border-app-border/80 px-4 py-3">
             <div className="min-w-0">
-              <div className="text-xs font-medium uppercase tracking-wider text-slate-500">MCP Tool Schema</div>
-              <div className="mt-1 truncate font-mono text-sm font-semibold text-slate-100">{selectedToolName}</div>
-              {(toolDetail?.description || selectedTool?.description) && <div className="mt-1 text-xs leading-relaxed text-slate-500">{toolDetail?.description ?? selectedTool?.description}</div>}
+              <div className="text-xs font-medium uppercase tracking-wider text-app-muted">MCP Tool Schema</div>
+              <div className="mt-1 truncate font-mono text-sm font-semibold text-app-primary">{selectedToolName}</div>
+              {(toolDetail?.description || selectedTool?.description) && <div className="mt-1 text-xs leading-relaxed text-app-muted">{toolDetail?.description ?? selectedTool?.description}</div>}
             </div>
-            <button type="button" onClick={() => setSelectedToolName(null)} className="shrink-0 rounded px-2 py-1 text-xs text-slate-500 hover:bg-white/10 hover:text-slate-300">
+            <button type="button" onClick={() => setSelectedToolName(null)} className="shrink-0 rounded px-2 py-1 text-xs text-app-muted hover:bg-app-selected hover:text-app-secondary">
               关闭
             </button>
           </div>
           <div className="min-h-0 flex-1 overflow-auto p-4">
             <StatusText isLoading={detailQuery.isLoading} error={detailQuery.error} empty={!detailQuery.isLoading && !detailQuery.error && !toolDetail} />
-            {toolDetail && <pre className="min-h-full overflow-auto rounded border border-white/10 bg-black/30 p-3 font-mono text-xs leading-relaxed text-slate-300">{JSON.stringify(toolDetail.input_schema, null, 2)}</pre>}
+            {toolDetail && <pre className="min-h-full overflow-auto rounded border border-app-border/80 bg-app-surface-muted p-3 font-mono text-xs leading-relaxed text-app-secondary">{JSON.stringify(toolDetail.input_schema, null, 2)}</pre>}
           </div>
         </div>
       )}
@@ -359,8 +359,8 @@ function McpToolList({ serviceId, tools }: { serviceId: string; tools: Awaited<R
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
-      <div className="mb-1 text-xs font-medium text-slate-500">{label}</div>
-      <div className="break-words text-sm text-slate-300">{children}</div>
+      <div className="mb-1 text-xs font-medium text-app-muted">{label}</div>
+      <div className="break-words text-sm text-app-secondary">{children}</div>
     </div>
   )
 }
@@ -449,24 +449,24 @@ function McpServiceForm({ mode, serviceId, onClose, onSaved }: { mode: "add" | "
   return (
     <form onSubmit={handleSubmit} className="flex min-h-full flex-col px-6 py-5">
       <div className="mb-5 flex items-center justify-between">
-        <h2 className="text-base font-semibold text-slate-100">{mode === "add" ? "新增 MCP 服务" : "编辑 MCP 服务"}</h2>
+        <h2 className="text-base font-semibold text-app-primary">{mode === "add" ? "新增 MCP 服务" : "编辑 MCP 服务"}</h2>
         <div className="flex items-center gap-2">
-          <button type="button" onClick={onClose} className="rounded px-3 py-1.5 text-xs text-slate-400 hover:bg-white/10 hover:text-white">取消</button>
+          <button type="button" onClick={onClose} className="rounded px-3 py-1.5 text-xs text-app-secondary hover:bg-app-selected hover:text-app-primary">取消</button>
           <button type="submit" disabled={saving} className="rounded bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-50">{saving ? "保存中" : "保存"}</button>
         </div>
       </div>
       <div className="flex-1 space-y-4 overflow-auto">
-        {mode === "add" && <FormField label="Service ID"><input value={formId} onChange={(event) => setFormId(event.target.value)} placeholder="my-mcp-service" className="w-full rounded border border-white/10 bg-white/5 px-3 py-1.5 font-mono text-sm text-slate-100 outline-none focus:border-blue-500" /></FormField>}
-        <FormField label="名称"><input value={formName} onChange={(event) => setFormName(event.target.value)} placeholder="服务显示名称" className="w-full rounded border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-slate-100 outline-none focus:border-blue-500" /></FormField>
-        <FormField label="描述"><input value={formDesc} onChange={(event) => setFormDesc(event.target.value)} placeholder="可选" className="w-full rounded border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-slate-100 outline-none focus:border-blue-500" /></FormField>
-        <FormField label="分组"><input value={formGroup} onChange={(event) => setFormGroup(event.target.value)} placeholder="default" className="w-full rounded border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-slate-100 outline-none focus:border-blue-500" /></FormField>
+        {mode === "add" && <FormField label="Service ID"><input value={formId} onChange={(event) => setFormId(event.target.value)} placeholder="my-mcp-service" className="w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 font-mono text-sm text-app-primary outline-none focus:border-blue-500" /></FormField>}
+        <FormField label="名称"><input value={formName} onChange={(event) => setFormName(event.target.value)} placeholder="服务显示名称" className="w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none focus:border-blue-500" /></FormField>
+        <FormField label="描述"><input value={formDesc} onChange={(event) => setFormDesc(event.target.value)} placeholder="可选" className="w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none focus:border-blue-500" /></FormField>
+        <FormField label="分组"><input value={formGroup} onChange={(event) => setFormGroup(event.target.value)} placeholder="default" className="w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none focus:border-blue-500" /></FormField>
         <FormField label="Transport (JSON)">
           <div className="mb-1.5 flex gap-1">
-            {(["stdio", "streamable-http"] as const).map((type) => <button key={type} type="button" onClick={() => setFormTransport(type === "stdio" ? STDIO_TEMPLATE : HTTP_TEMPLATE)} className="rounded bg-white/5 px-2 py-0.5 text-xs text-slate-400 hover:bg-white/10 hover:text-slate-200">{type} 模板</button>)}
+            {(["stdio", "streamable-http"] as const).map((type) => <button key={type} type="button" onClick={() => setFormTransport(type === "stdio" ? STDIO_TEMPLATE : HTTP_TEMPLATE)} className="rounded bg-app-surface/70 px-2 py-0.5 text-xs text-app-secondary hover:bg-app-selected hover:text-app-primary">{type} 模板</button>)}
           </div>
-          <textarea value={formTransport} onChange={(event) => setFormTransport(event.target.value)} rows={10} className="w-full rounded border border-white/10 bg-white/5 px-3 py-2 font-mono text-xs leading-relaxed text-slate-100 outline-none focus:border-blue-500" />
+          <textarea value={formTransport} onChange={(event) => setFormTransport(event.target.value)} rows={10} className="w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-2 font-mono text-xs leading-relaxed text-app-primary outline-none focus:border-blue-500" />
         </FormField>
-        <FormField label="Usage Guide"><textarea value={formGuide} onChange={(event) => setFormGuide(event.target.value)} rows={4} placeholder="可选，MCP 服务使用指南" className="w-full rounded border border-white/10 bg-white/5 px-3 py-2 text-sm leading-relaxed text-slate-100 outline-none focus:border-blue-500" /></FormField>
+        <FormField label="Usage Guide"><textarea value={formGuide} onChange={(event) => setFormGuide(event.target.value)} rows={4} placeholder="可选，MCP 服务使用指南" className="w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-2 text-sm leading-relaxed text-app-primary outline-none focus:border-blue-500" /></FormField>
       </div>
       {errMsg && <div className="mt-3 text-xs text-red-400">{errMsg}</div>}
     </form>
@@ -474,7 +474,7 @@ function McpServiceForm({ mode, serviceId, onClose, onSaved }: { mode: "add" | "
 }
 
 function FormField({ label, children }: { label: string; children: React.ReactNode }) {
-  return <div><label className="mb-1 block text-xs font-medium text-slate-500">{label}</label>{children}</div>
+  return <div><label className="mb-1 block text-xs font-medium text-app-muted">{label}</label>{children}</div>
 }
 
 const STDIO_TEMPLATE = JSON.stringify({ type: "stdio", command: "", args: [], env: {} }, null, 2)

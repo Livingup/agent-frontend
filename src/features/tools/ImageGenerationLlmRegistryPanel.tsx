@@ -337,7 +337,7 @@ function ProviderEditor({ editing, models, onClose }: { editing: ProviderEditing
         </EditorSection>
         <EditorSection title="图片生成模型接入">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="text-xs text-slate-500">接入项固定使用 OpenAI Images Generations 协议，真实请求模型名由模型别名控制。</div>
+            <div className="text-xs text-app-muted">接入项固定使用 OpenAI Images Generations 协议，真实请求模型名由模型别名控制。</div>
             <button type="button" onClick={addBinding} className="rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10">
               新增模型接入
             </button>
@@ -346,7 +346,7 @@ function ProviderEditor({ editing, models, onClose }: { editing: ProviderEditing
             {bindings.map((binding, index) => (
               <BindingEditorCard key={binding.uiId} binding={binding} index={index} models={models} rows={bindings} onChange={setBindings} />
             ))}
-            {bindings.length === 0 ? <div className="rounded border border-dashed border-white/10 p-4 text-sm text-slate-500">还没有图片生成模型接入项。</div> : null}
+            {bindings.length === 0 ? <div className="rounded border border-dashed border-app-border/80 p-4 text-sm text-app-muted">还没有图片生成模型接入项。</div> : null}
           </div>
         </EditorSection>
       </div>
@@ -422,7 +422,7 @@ function PolicyEditor({ editing, providers, imageBindings, onClose }: { editing:
         </EditorSection>
         <EditorSection title="候选图片生成服务商模型">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="text-xs text-slate-500">策略只选择图片生成服务商模型接入项；输入模态不兼容处理固定为不降级。</div>
+            <div className="text-xs text-app-muted">策略只选择图片生成服务商模型接入项；输入模态不兼容处理固定为不降级。</div>
             <button type="button" onClick={addCandidate} className="rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10">
               新增候选
             </button>
@@ -431,7 +431,7 @@ function PolicyEditor({ editing, providers, imageBindings, onClose }: { editing:
             {candidates.map((candidate, index) => (
               <CandidateEditorCard key={candidate.uiId} candidate={candidate} index={index} rows={candidates} imageBindings={imageBindings} onChange={setCandidates} />
             ))}
-            {candidates.length === 0 ? <div className="rounded border border-dashed border-white/10 p-4 text-sm text-slate-500">还没有候选图片生成服务商模型。</div> : null}
+            {candidates.length === 0 ? <div className="rounded border border-dashed border-app-border/80 p-4 text-sm text-app-muted">还没有候选图片生成服务商模型。</div> : null}
           </div>
         </EditorSection>
       </div>
@@ -441,10 +441,10 @@ function PolicyEditor({ editing, providers, imageBindings, onClose }: { editing:
 
 function ImageModelTable({ models }: { models: LlmModelMetadata[] }) {
   return (
-    <div className="overflow-hidden rounded-lg border border-white/10 bg-white/[0.02]">
+    <div className="overflow-hidden rounded-lg border border-app-border/80 bg-app-surface/70">
       <div className="overflow-x-auto">
         <table className="min-w-full text-left text-xs">
-          <thead className="border-b border-white/10 bg-white/[0.03] text-slate-500">
+          <thead className="border-b border-app-border/80 bg-app-surface/80 text-app-muted">
             <tr>
               <th className="px-4 py-3 font-medium">模型 ID</th>
               <th className="px-4 py-3 font-medium">分组</th>
@@ -455,12 +455,12 @@ function ImageModelTable({ models }: { models: LlmModelMetadata[] }) {
           </thead>
           <tbody className="divide-y divide-white/10">
             {models.map((model) => (
-              <tr key={model.model_id} className="text-slate-300">
-                <td className="max-w-[320px] truncate px-4 py-3 font-mono text-sm text-slate-100">{model.model_id}</td>
-                <td className="px-4 py-3"><span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[11px] text-slate-300">{model.group || "default"}</span></td>
+              <tr key={model.model_id} className="text-app-secondary">
+                <td className="max-w-[320px] truncate px-4 py-3 font-mono text-sm text-app-primary">{model.model_id}</td>
+                <td className="px-4 py-3"><span className="rounded border border-app-border/80 bg-app-surface/85 px-1.5 py-0.5 font-mono text-[11px] text-app-secondary">{model.group || "default"}</span></td>
                 <td className="px-4 py-3"><span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[11px] text-cyan-200">{model.source}</span></td>
                 <td className="px-4 py-3 font-mono text-[11px]">{model.supported_input_modalities.join(" / ") || "image"}</td>
-                <td className="px-4 py-3 text-xs text-slate-500">程序内置，只读</td>
+                <td className="px-4 py-3 text-xs text-app-muted">程序内置，只读</td>
               </tr>
             ))}
           </tbody>
@@ -474,9 +474,9 @@ function BindingEditorCard({ binding, index, models, rows, onChange }: { binding
   const update = (patch: Partial<BindingRow>) => onChange(rows.map((row) => (row.uiId === binding.uiId ? { ...row, ...patch } : row)))
   const modelOptions = models.map((model) => ({ value: model.model_id, label: model.model_id }))
   return (
-    <div className="rounded-lg border border-white/10 bg-white/[0.025] p-4">
+    <div className="rounded-lg border border-app-border/80 bg-white/[0.025] p-4">
       <div className="mb-3 flex items-center justify-between gap-3">
-        <div className="font-mono text-xs text-slate-500">#{index + 1} {binding.id || "未命名接入项"}</div>
+        <div className="font-mono text-xs text-app-muted">#{index + 1} {binding.id || "未命名接入项"}</div>
         <button type="button" onClick={() => onChange(rows.filter((row) => row.uiId !== binding.uiId))} className="rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10">
           删除接入
         </button>
@@ -490,11 +490,11 @@ function BindingEditorCard({ binding, index, models, rows, onChange }: { binding
       </div>
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
         <div>
-          <div className="mb-2 text-xs font-medium text-slate-500">模型专属请求头</div>
+          <div className="mb-2 text-xs font-medium text-app-muted">模型专属请求头</div>
           <KeyValueRows rows={binding.custom_headers} onChange={(next) => update({ custom_headers: next })} keyPlaceholder="Header" valuePlaceholder="Value" />
         </div>
         <div>
-          <div className="mb-2 text-xs font-medium text-slate-500">模型专属 API Keys</div>
+          <div className="mb-2 text-xs font-medium text-app-muted">模型专属 API Keys</div>
           <ApiKeyRows rows={binding.api_keys} onChange={(next) => update({ api_keys: next })} />
         </div>
       </div>
@@ -507,12 +507,12 @@ function CandidateEditorCard({ candidate, index, rows, imageBindings, onChange }
   const providerOptions = uniqueImageProviderOptions(imageBindings)
   const bindingOptions = imageBindings.filter((item) => item.provider.provider_id === candidate.provider_id).map((item) => ({ value: item.binding.id, label: item.binding.id }))
   return (
-    <div className="rounded-lg border border-white/10 bg-white/[0.025] p-4">
+    <div className="rounded-lg border border-app-border/80 bg-white/[0.025] p-4">
       <div className="mb-3 flex items-center justify-between gap-3">
-        <div className="font-mono text-xs text-slate-500">#{index + 1} {candidate.id || "未命名候选"}</div>
+        <div className="font-mono text-xs text-app-muted">#{index + 1} {candidate.id || "未命名候选"}</div>
         <div className="flex items-center gap-1">
-          <button type="button" onClick={() => moveCandidate(rows, candidate.uiId, -1, onChange)} disabled={index === 0} className="rounded px-2 py-1 text-xs text-slate-400 hover:bg-white/10 disabled:opacity-30"><ArrowUp size={13} /></button>
-          <button type="button" onClick={() => moveCandidate(rows, candidate.uiId, 1, onChange)} disabled={index === rows.length - 1} className="rounded px-2 py-1 text-xs text-slate-400 hover:bg-white/10 disabled:opacity-30"><ArrowDown size={13} /></button>
+          <button type="button" onClick={() => moveCandidate(rows, candidate.uiId, -1, onChange)} disabled={index === 0} className="rounded px-2 py-1 text-xs text-app-secondary hover:bg-app-selected disabled:opacity-30"><ArrowUp size={13} /></button>
+          <button type="button" onClick={() => moveCandidate(rows, candidate.uiId, 1, onChange)} disabled={index === rows.length - 1} className="rounded px-2 py-1 text-xs text-app-secondary hover:bg-app-selected disabled:opacity-30"><ArrowDown size={13} /></button>
           <button type="button" onClick={() => onChange(rows.filter((row) => row.uiId !== candidate.uiId))} className="rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10">删除候选</button>
         </div>
       </div>
@@ -549,7 +549,7 @@ function ProviderCardMeta({ provider }: { provider: LlmProviderDefinition }) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {bindings.slice(0, 4).map((binding) => (
-        <span key={binding.id} className="max-w-full truncate rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-slate-400">
+        <span key={binding.id} className="max-w-full truncate rounded border border-app-border/80 bg-app-surface/80 px-1.5 py-0.5 font-mono text-[11px] text-app-secondary">
           {binding.id} · {binding.api_format}
         </span>
       ))}
@@ -565,7 +565,7 @@ function PolicyCardSummary({ policy, imageBindings }: { policy: LlmExecutionPoli
       <span className="font-mono"><ModelInlineMetric label="id" value={policy.policy_group_id} /></span>
       <span className="font-mono"><ModelInlineMetric label="分组" value={policy.group || "default"} /></span>
       <ModelInlineMetric label="可用候选" value={`${usableCandidates}/${policy.candidates.length}`} />
-      <span className={policy.enabled ? "text-emerald-300" : "text-slate-500"}>{policy.enabled ? "enabled" : "disabled"}</span>
+      <span className={policy.enabled ? "text-emerald-300" : "text-app-muted"}>{policy.enabled ? "enabled" : "disabled"}</span>
     </div>
   )
 }
@@ -574,7 +574,7 @@ function PolicyCardMeta({ policy }: { policy: LlmExecutionPolicy }) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {policy.candidates.slice(0, 4).map((candidate) => (
-        <span key={candidate.id} className="max-w-full truncate rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-slate-400">
+        <span key={candidate.id} className="max-w-full truncate rounded border border-app-border/80 bg-app-surface/80 px-1.5 py-0.5 font-mono text-[11px] text-app-secondary">
           {candidate.provider_id}/{candidate.model_binding_id}
         </span>
       ))}
@@ -586,7 +586,7 @@ function PolicyCardMeta({ policy }: { policy: LlmExecutionPolicy }) {
 function TextField({ label, value, onChange, disabled, mono, required }: { label: string; value: string; onChange: (value: string) => void; disabled?: boolean; mono?: boolean; required?: boolean }) {
   return (
     <label className="block">
-      <span className="mb-1.5 block text-xs font-medium text-slate-500">{label}{required ? <span className="text-red-300"> *</span> : null}</span>
+      <span className="mb-1.5 block text-xs font-medium text-app-muted">{label}{required ? <span className="text-red-300"> *</span> : null}</span>
       <input value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} className={inputClass(mono)} />
     </label>
   )
@@ -595,7 +595,7 @@ function TextField({ label, value, onChange, disabled, mono, required }: { label
 function ReadOnlyField({ label, value }: { label: string; value: string }) {
   return (
     <label className="block">
-      <span className="mb-1.5 block text-xs font-medium text-slate-500">{label}</span>
+      <span className="mb-1.5 block text-xs font-medium text-app-muted">{label}</span>
       <input value={value} disabled className={inputClass(true)} />
     </label>
   )
@@ -604,7 +604,7 @@ function ReadOnlyField({ label, value }: { label: string; value: string }) {
 function SelectField({ label, value, onChange, options, required }: { label: string; value: string; onChange: (value: string) => void; options: Array<{ value: string; label: string }>; required?: boolean }) {
   return (
     <label className="block">
-      <span className="mb-1.5 block text-xs font-medium text-slate-500">{label}{required ? <span className="text-red-300"> *</span> : null}</span>
+      <span className="mb-1.5 block text-xs font-medium text-app-muted">{label}{required ? <span className="text-red-300"> *</span> : null}</span>
       <select value={value} onChange={(event) => onChange(event.target.value)} className={inputClass(true)}>
         <option value="">请选择</option>
         {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -616,7 +616,7 @@ function SelectField({ label, value, onChange, options, required }: { label: str
 function MultilineField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   return (
     <label className="block">
-      <span className="mb-1.5 block text-xs font-medium text-slate-500">{label}</span>
+      <span className="mb-1.5 block text-xs font-medium text-app-muted">{label}</span>
       <textarea value={value} onChange={(event) => onChange(event.target.value)} rows={3} className={[inputClass(), "resize-y"].join(" ")} />
     </label>
   )
@@ -624,7 +624,7 @@ function MultilineField({ label, value, onChange }: { label: string; value: stri
 
 function CheckField({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
   return (
-    <label className="inline-flex items-center gap-2 text-sm text-slate-300">
+    <label className="inline-flex items-center gap-2 text-sm text-app-secondary">
       <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
       {label}
     </label>
@@ -633,8 +633,8 @@ function CheckField({ label, checked, onChange }: { label: string; checked: bool
 
 function EditorSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="rounded-lg border border-white/10 bg-white/[0.02] p-4">
-      <h3 className="mb-4 text-sm font-semibold text-slate-200">{title}</h3>
+    <section className="rounded-lg border border-app-border/80 bg-app-surface/70 p-4">
+      <h3 className="mb-4 text-sm font-semibold text-app-primary">{title}</h3>
       <div className="space-y-4">{children}</div>
     </section>
   )
@@ -644,7 +644,7 @@ function EditorActions({ saving, error, onCancel, onSave }: { saving: boolean; e
   return (
     <div className="flex items-center gap-2">
       {error ? <span className="max-w-[32rem] truncate text-xs text-red-300" title={error}>{error}</span> : null}
-      <button type="button" onClick={onCancel} className="rounded border border-white/10 px-3 py-1.5 text-sm text-slate-300 hover:bg-white/[0.06]">取消</button>
+      <button type="button" onClick={onCancel} className="rounded border border-app-border/80 px-3 py-1.5 text-sm text-app-secondary hover:bg-app-surface-hover">取消</button>
       <button type="button" onClick={onSave} disabled={saving} className="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50">{saving ? "保存中..." : "保存"}</button>
     </div>
   )
@@ -874,7 +874,7 @@ function parseRetryableStatusCodes(value: string) {
 }
 
 function inputClass(mono?: boolean) {
-  return ["w-full rounded border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-white/25 disabled:cursor-not-allowed disabled:opacity-60", mono ? "font-mono" : ""].join(" ")
+  return ["w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-2 text-sm text-app-primary outline-none placeholder:text-app-subtle focus:border-app-border-strong disabled:cursor-not-allowed disabled:opacity-60", mono ? "font-mono" : ""].join(" ")
 }
 
 function errorToText(error: unknown): string {

@@ -66,15 +66,15 @@ export function ResourceManagementLayout({
   }
 
   return (
-    <div className="h-full overflow-auto bg-[#101112] px-6 py-5">
+    <div className="h-full overflow-auto bg-app-bg px-6 py-5 text-app-primary">
       <div className="mb-5 flex flex-wrap items-start gap-2.5">
         <div className="relative min-w-[18rem] flex-[0_1_22rem]">
-          <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-600" />
+          <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-app-muted" />
           <input
             value={searchValue}
             onChange={(event) => onSearchChange(event.target.value)}
             placeholder={searchPlaceholder}
-            className="h-9 w-full rounded-lg border border-white/10 bg-white/[0.03] py-2 pl-9 pr-3 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-white/25"
+            className="h-9 w-full rounded-lg border border-app-border bg-app-surface/90 py-2 pl-9 pr-3 text-sm text-app-primary shadow-sm outline-none placeholder:text-app-subtle focus:border-app-accent-muted focus:ring-2 focus:ring-app-accent-muted/10"
           />
         </div>
         <div className="min-w-[14rem] flex-[1_1_24rem] pt-1">
@@ -189,7 +189,7 @@ function FilterChipGroups({ sections }: { sections: FilterChipSection[] }) {
               title={entry.option.label}
               className={[
                 getFilterChipClassName(entry.compact),
-                active ? "bg-white/15 text-slate-100" : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-200",
+                active ? "bg-app-selected text-app-primary" : "text-app-muted hover:bg-app-surface-hover hover:text-app-primary",
               ].join(" ")}
             >
               <span>{entry.option.label}</span>
@@ -200,7 +200,7 @@ function FilterChipGroups({ sections }: { sections: FilterChipSection[] }) {
         <button
           type="button"
           data-filter-more
-          className="inline-flex h-7 shrink-0 items-center rounded-full px-2.5 text-xs text-slate-500 transition hover:bg-white/[0.06] hover:text-slate-300"
+          className="inline-flex h-7 shrink-0 items-center rounded-full px-2.5 text-xs text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary"
         >
           更多
         </button>
@@ -218,7 +218,7 @@ function FilterChipGroups({ sections }: { sections: FilterChipSection[] }) {
             title={entry.option.label}
             className={[
               getFilterChipClassName(entry.compact),
-              active ? "bg-white/15 text-slate-100" : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-200",
+              active ? "bg-app-selected text-app-primary" : "text-app-muted hover:bg-app-surface-hover hover:text-app-primary",
             ].join(" ")}
           >
             <span>{entry.option.label}</span>
@@ -230,13 +230,13 @@ function FilterChipGroups({ sections }: { sections: FilterChipSection[] }) {
         <button
           type="button"
           onClick={() => setOpen((value) => !value)}
-          className="inline-flex h-7 shrink-0 items-center rounded-full px-2.5 text-xs text-slate-500 transition hover:bg-white/[0.06] hover:text-slate-300"
+          className="inline-flex h-7 shrink-0 items-center rounded-full px-2.5 text-xs text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary"
         >
           更多
         </button>
       )}
       {open && hiddenEntries.length > 0 && (
-        <div className="absolute left-0 top-8 z-30 max-h-64 w-80 overflow-auto rounded-xl border border-white/10 bg-[#18191b] p-2 shadow-2xl shadow-black/40">
+        <div className="absolute left-0 top-8 z-30 max-h-64 w-80 overflow-auto rounded-xl border border-app-border bg-app-surface p-2 shadow-2xl shadow-slate-900/12">
           <div className="flex flex-wrap items-center gap-1.5">
             {hiddenEntries.map((entry) => {
               const active = isFilterOptionActive(entry.option, entry.activeValue)
@@ -251,7 +251,7 @@ function FilterChipGroups({ sections }: { sections: FilterChipSection[] }) {
                   title={entry.option.label}
                   className={[
                     getFilterPopupChipClassName(entry.compact),
-                    active ? "bg-white/15 text-slate-100" : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-200",
+                    active ? "bg-app-selected text-app-primary" : "text-app-muted hover:bg-app-surface-hover hover:text-app-primary",
                   ].join(" ")}
                 >
                   <span>{entry.option.label}</span>
@@ -313,8 +313,8 @@ export function ResourceCard({
     <>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-slate-100">{title}</div>
-          {identifier && <div className="mt-1 truncate font-mono text-xs text-slate-500">{identifier}</div>}
+          <div className="truncate text-sm font-medium text-app-primary">{title}</div>
+          {identifier && <div className="mt-1 truncate font-mono text-xs text-app-muted">{identifier}</div>}
         </div>
         {actions && (
           <div
@@ -326,10 +326,10 @@ export function ResourceCard({
           </div>
         )}
       </div>
-      {description && <div className="mt-3 line-clamp-2 text-xs leading-relaxed text-slate-400">{description}</div>}
+      {description && <div className="mt-3 line-clamp-2 text-xs leading-relaxed text-app-secondary">{description}</div>}
       {badges && (
         <div
-          className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-500"
+          className="mt-3 flex flex-wrap items-center gap-2 text-xs text-app-muted"
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => event.stopPropagation()}
         >
@@ -351,8 +351,8 @@ export function ResourceCard({
         className={[
           "w-full cursor-pointer rounded-lg border p-4 text-left transition",
           selected
-            ? "border-blue-500/50 bg-blue-500/10"
-            : "border-white/10 bg-white/[0.03] hover:border-white/20 hover:bg-white/[0.06]",
+            ? "border-app-accent-muted bg-app-selected/80 shadow-sm"
+            : "border-app-border/80 bg-app-surface/85 hover:border-app-border-strong hover:bg-app-surface",
         ].join(" ")}
       >
         {content}
@@ -360,13 +360,13 @@ export function ResourceCard({
     )
   }
 
-  return <div className="rounded-lg border border-white/10 bg-white/[0.03] p-4">{content}</div>
+  return <div className="rounded-lg border border-app-border/80 bg-app-surface/85 p-4 shadow-card">{content}</div>
 }
 
 export function StatusText({ isLoading, error, empty }: { isLoading: boolean; error: unknown; empty: boolean }) {
-  if (isLoading) return <div className="text-sm text-slate-500">加载中…</div>
-  if (error) return <div className="text-sm text-red-400">加载失败</div>
-  if (empty) return <div className="rounded-lg border border-dashed border-white/10 p-5 text-sm text-slate-500">没有匹配的资源</div>
+  if (isLoading) return <div className="text-sm text-app-muted">加载中…</div>
+  if (error) return <div className="text-sm text-red-600">加载失败</div>
+  if (empty) return <div className="rounded-lg border border-dashed border-app-border p-5 text-sm text-app-muted">没有匹配的资源</div>
   return null
 }
 
@@ -378,8 +378,8 @@ export function AdaptiveResourceLayout({
   detail: ReactNode
 }) {
   return (
-    <div className="flex h-full bg-[#101112]">
-      <aside className="h-full w-44 shrink-0 overflow-auto border-r border-white/10 bg-[#101112] px-2 py-4">
+    <div className="flex h-full bg-app-bg text-app-primary">
+      <aside className="h-full w-44 shrink-0 overflow-auto border-r border-app-border/80 bg-app-bg px-2 py-4">
         {list}
       </aside>
       <section className="min-w-0 flex-1 overflow-auto">{detail}</section>
@@ -420,7 +420,7 @@ export function GroupedCompactResourceList<TItem>({
 
   return (
     <div>
-      <button type="button" onClick={onBack} className="mb-3 inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-300">
+      <button type="button" onClick={onBack} className="mb-3 inline-flex items-center gap-1 text-xs text-app-muted hover:text-app-primary">
         <ArrowLeft size={13} />
         返回平铺列表
       </button>
@@ -439,11 +439,11 @@ export function GroupedCompactResourceList<TItem>({
                     return next
                   })
                 }
-                className="mb-1.5 flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left text-[11px] font-medium text-slate-600 transition hover:bg-white/[0.04] hover:text-slate-400"
+                className="mb-1.5 flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left text-[11px] font-medium text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary"
                 title={group}
               >
                 <span className="truncate">{group}</span>
-                <span className="shrink-0 text-[10px] text-slate-700">{collapsed ? "+" : "−"}</span>
+                <span className="shrink-0 text-[10px] text-app-subtle">{collapsed ? "+" : "−"}</span>
               </button>
               {!collapsed && (
                 <div className="space-y-1">
@@ -458,7 +458,7 @@ export function GroupedCompactResourceList<TItem>({
                         title={String(getTitle(item) ?? "")}
                         className={[
                           "w-full truncate rounded-md px-2 py-1.5 text-left text-xs transition",
-                          selected ? "bg-blue-500/10 text-slate-100" : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-200",
+                          selected ? "bg-app-selected text-app-primary" : "text-app-secondary hover:bg-app-surface-hover hover:text-app-primary",
                         ].join(" ")}
                       >
                         {getTitle(item)}
@@ -491,18 +491,18 @@ export function DetailLayout({
   const shouldRenderHeader = Boolean(title || titleMeta || identifier || actions)
 
   return (
-    <div className="h-full overflow-auto bg-[#101112] px-6 py-5">
+    <div className="h-full overflow-auto bg-app-bg px-6 py-5 text-app-primary">
       {shouldRenderHeader && (
         <div className="mb-6 flex items-start justify-between gap-4">
           {(title || titleMeta || identifier) && (
             <div className="min-w-0">
               {(title || titleMeta) && (
                 <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                  {title && <h1 className="min-w-0 truncate text-xl font-semibold text-slate-100">{title}</h1>}
+                  {title && <h1 className="min-w-0 truncate text-xl font-semibold text-app-primary">{title}</h1>}
                   {titleMeta && <div className="flex shrink-0 flex-wrap items-center gap-2">{titleMeta}</div>}
                 </div>
               )}
-              {identifier && <div className="mt-1 font-mono text-xs text-slate-500">{identifier}</div>}
+              {identifier && <div className="mt-1 font-mono text-xs text-app-muted">{identifier}</div>}
             </div>
           )}
           {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}

@@ -232,7 +232,7 @@ function AgentCard({ agent, onSelect, onToggle }: { agent: AgentDefinition; onSe
           onClick={onToggle}
           className={[
             "rounded px-2 py-0.5 text-xs font-medium transition",
-            agent.disabled ? "bg-slate-500/20 text-slate-400 hover:bg-slate-500/30" : "bg-green-500/20 text-green-400 hover:bg-green-500/30",
+            agent.disabled ? "bg-slate-500/20 text-app-secondary hover:bg-slate-500/30" : "bg-green-500/20 text-green-400 hover:bg-green-500/30",
           ].join(" ")}
         >
           {agent.disabled ? "已禁用" : "已启用"}
@@ -274,11 +274,11 @@ function AgentDetailStage({
       actions={
         <>
           {data && (
-            <button type="button" onClick={() => onToggle(data)} className="rounded px-2 py-1 text-xs text-slate-400 hover:bg-white/10 hover:text-white">
+            <button type="button" onClick={() => onToggle(data)} className="rounded px-2 py-1 text-xs text-app-secondary hover:bg-app-selected hover:text-app-primary">
               {data.disabled ? "启用" : "禁用"}
             </button>
           )}
-          <button type="button" onClick={onEdit} className="rounded px-2 py-1 text-xs text-slate-400 hover:bg-white/10 hover:text-white">
+          <button type="button" onClick={onEdit} className="rounded px-2 py-1 text-xs text-app-secondary hover:bg-app-selected hover:text-app-primary">
             编辑
           </button>
           <button type="button" onClick={onDelete} className="rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300">
@@ -298,7 +298,7 @@ function AgentStatusBadges({ agent }: { agent: AgentDefinition }) {
     <>
       <Badge tone={agent.disabled ? "red" : "green"}>{agent.disabled ? "已禁用" : "已启用"}</Badge>
       {agent.builtin_background_agent && <Badge tone="purple">系统内置</Badge>}
-      <span className="rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5 text-xs text-slate-400">{agent.group}</span>
+      <span className="rounded-full border border-app-border/80 bg-app-surface/80 px-2 py-0.5 text-xs text-app-secondary">{agent.group}</span>
     </>
   )
 }
@@ -306,7 +306,7 @@ function AgentStatusBadges({ agent }: { agent: AgentDefinition }) {
 function AgentDetailContent({ agent }: { agent: AgentDefinition }) {
   return (
     <div className="space-y-5 pb-8">
-      <div className="grid grid-cols-2 gap-3 rounded-lg border border-white/10 bg-white/[0.02] p-5 text-xs lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 rounded-lg border border-app-border/80 bg-app-surface/70 p-5 text-xs lg:grid-cols-6">
         <Metric label="Prompt" value={agent.system_prompt.length} />
         <Metric label="本地工具" value={agent.tool_ids.length} />
         <Metric label="MCP 服务" value={agent.mcp_tools.length} />
@@ -315,16 +315,16 @@ function AgentDetailContent({ agent }: { agent: AgentDefinition }) {
         <Metric label="子 Agent" value={agent.available_sub_agent_ids.length} />
         {agent.description && (
           <div className="col-span-2 lg:col-span-6">
-            <div className="text-slate-500">描述</div>
-            <div className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-slate-300">{agent.description}</div>
+            <div className="text-app-muted">描述</div>
+            <div className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-app-secondary">{agent.description}</div>
           </div>
         )}
       </div>
       <PromptPreview segments={agent.system_prompt} />
       <Section title="LLM 执行策略">
-        <div className="space-y-3 text-xs text-slate-300">
+        <div className="space-y-3 text-xs text-app-secondary">
           <div>
-            <span className="text-slate-500">默认策略组：</span>
+            <span className="text-app-muted">默认策略组：</span>
             <span className="font-mono">{agent.default_llm_policy_group_id ?? "未指定"}</span>
           </div>
         </div>
@@ -340,8 +340,8 @@ function AgentDetailContent({ agent }: { agent: AgentDefinition }) {
 function Metric({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div>
-      <div className="text-slate-500">{label}</div>
-      <div className="mt-1 text-sm font-medium text-slate-200">{value}</div>
+      <div className="text-app-muted">{label}</div>
+      <div className="mt-1 text-sm font-medium text-app-primary">{value}</div>
     </div>
   )
 }
@@ -354,9 +354,9 @@ function PromptPreview({ segments }: { segments: SystemPromptSegment[] }) {
       ) : (
         <div className="space-y-2">
           {segments.map((segment, index) => (
-            <div key={index} className="rounded border border-white/10 bg-black/20 p-3">
-              <div className="mb-2 text-[11px] font-medium text-slate-500">{segment.template_id ? "Template" : "Text"}</div>
-              <div className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-slate-300">{segment.template_id ?? segment.text}</div>
+            <div key={index} className="rounded border border-app-border/80 bg-app-surface-muted/90 p-3">
+              <div className="mb-2 text-[11px] font-medium text-app-muted">{segment.template_id ? "Template" : "Text"}</div>
+              <div className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-app-secondary">{segment.template_id ?? segment.text}</div>
             </div>
           ))}
         </div>
@@ -373,8 +373,8 @@ function McpBindingPreview({ bindings }: { bindings: McpToolBinding[] }) {
       ) : (
         <div className="space-y-2">
           {bindings.map((binding) => (
-            <div key={binding.service_id} className="rounded border border-white/10 bg-white/[0.02] p-3">
-              <div className="mb-2 font-mono text-xs font-medium text-slate-300">{binding.service_id}</div>
+            <div key={binding.service_id} className="rounded border border-app-border/80 bg-app-surface/70 p-3">
+              <div className="mb-2 font-mono text-xs font-medium text-app-secondary">{binding.service_id}</div>
               <ChipList values={binding.tool_ids} />
             </div>
           ))}
@@ -394,8 +394,8 @@ function IdSection({ title, ids }: { title: string; ids: string[] }) {
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="rounded-lg border border-white/10 bg-white/[0.02] p-4">
-      <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500">{title}</h3>
+    <section className="rounded-lg border border-app-border/80 bg-app-surface/70 p-4">
+      <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-app-muted">{title}</h3>
       {children}
     </section>
   )
@@ -405,7 +405,7 @@ function ChipList({ values }: { values: string[] }) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {values.map((value) => (
-        <span key={value} className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-xs text-slate-300">
+        <span key={value} className="rounded-full border border-app-border/80 bg-app-surface/85 px-2 py-0.5 font-mono text-xs text-app-secondary">
           {value}
         </span>
       ))}
@@ -513,15 +513,15 @@ function AgentEditor({
   const activePanelInfo = panels.find((panel) => panel.id === activePanel) ?? panels[0]
 
   return (
-    <form onSubmit={handleSubmit} className="flex h-full min-h-0 flex-col bg-[#101112]">
+    <form onSubmit={handleSubmit} className="flex h-full min-h-0 flex-col bg-app-bg">
       <div className="flex shrink-0 items-center justify-between gap-4 px-5 py-4">
         <div>
-          <h2 className="text-base font-semibold text-slate-100">{isCreate ? "新建 Agent 定义" : "编辑 Agent 定义"}</h2>
-          {!isCreate && agentId && <div className="mt-1 font-mono text-xs text-slate-500">{agentId}</div>}
+          <h2 className="text-base font-semibold text-app-primary">{isCreate ? "新建 Agent 定义" : "编辑 Agent 定义"}</h2>
+          {!isCreate && agentId && <div className="mt-1 font-mono text-xs text-app-muted">{agentId}</div>}
         </div>
         <div className="flex items-center gap-2">
           {errMsg && <span className="max-w-96 truncate text-xs text-red-400">{errMsg}</span>}
-          <button type="button" onClick={onClose} className="rounded px-3 py-1.5 text-xs text-slate-400 hover:bg-white/10 hover:text-white">
+          <button type="button" onClick={onClose} className="rounded px-3 py-1.5 text-xs text-app-secondary hover:bg-app-selected hover:text-app-primary">
             取消
           </button>
           <button type="submit" disabled={saving || isLoading} className="rounded bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-50">
@@ -529,16 +529,16 @@ function AgentEditor({
           </button>
         </div>
       </div>
-      <div className="min-h-0 flex-1 border-t border-white/10">
+      <div className="min-h-0 flex-1 border-t border-app-border/80">
         <div className="grid h-full min-h-0 grid-cols-[12rem_minmax(0,1fr)_20rem]">
           <AgentEditorSidebar panels={panels} activePanel={activePanel} onSelect={setActivePanel} />
-          <main className="min-w-0 overflow-auto border-x border-white/10 px-5 py-4">
+          <main className="min-w-0 overflow-auto border-x border-app-border/80 px-5 py-4">
             <div className="mb-4 flex items-center justify-between gap-3">
               <div>
-                <h3 className="text-sm font-semibold text-slate-100">{activePanelInfo.label}</h3>
+                <h3 className="text-sm font-semibold text-app-primary">{activePanelInfo.label}</h3>
               </div>
               {activePanel === "prompt" && (
-                <button type="button" onClick={() => setPromptPreviewOpen(true)} className="rounded bg-white/5 px-2.5 py-1 text-xs text-slate-300 hover:bg-white/10 hover:text-white">
+                <button type="button" onClick={() => setPromptPreviewOpen(true)} className="rounded bg-app-surface/70 px-2.5 py-1 text-xs text-app-secondary hover:bg-app-selected hover:text-app-primary">
                   预览
                 </button>
               )}
@@ -588,7 +588,7 @@ function AgentEditorSidebar({
 }) {
   return (
     <aside className="min-h-0 overflow-auto bg-[#0f1011] p-3">
-      <div className="mb-3 px-2 text-xs font-medium text-slate-500">配置域</div>
+      <div className="mb-3 px-2 text-xs font-medium text-app-muted">配置域</div>
       <div className="space-y-1">
         {panels.map((panel) => {
           const active = panel.id === activePanel
@@ -599,11 +599,11 @@ function AgentEditorSidebar({
               onClick={() => onSelect(panel.id)}
               className={[
                 "flex w-full items-center justify-between gap-2 rounded-md px-2 py-2 text-left text-xs transition",
-                active ? "bg-blue-500/12 text-slate-100" : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-200",
+                active ? "bg-blue-500/12 text-app-primary" : "text-app-secondary hover:bg-app-surface-hover hover:text-app-primary",
               ].join(" ")}
             >
               <span className="truncate">{panel.label}</span>
-              <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-slate-500">{panel.value}</span>
+              <span className="shrink-0 rounded bg-app-surface-hover px-1.5 py-0.5 font-mono text-[10px] text-app-muted">{panel.value}</span>
             </button>
           )
         })}
@@ -839,13 +839,13 @@ function PromptTemplateLibrary({
                 key={snippet.name}
                 type="button"
                 onClick={() => onInsert(snippet.name)}
-                className="w-full rounded border border-white/10 bg-white/[0.02] p-3 text-left transition hover:border-white/20 hover:bg-white/[0.05]"
+                className="w-full rounded border border-app-border/80 bg-app-surface/70 p-3 text-left transition hover:border-app-border-strong hover:bg-app-surface-hover"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="min-w-0 truncate font-mono text-xs text-slate-200">{snippet.name}</span>
+                  <span className="min-w-0 truncate font-mono text-xs text-app-primary">{snippet.name}</span>
                   <span className="shrink-0 text-[10px] text-slate-600">{referenced.has(snippet.name) ? "已引用" : "插入"}</span>
                 </div>
-                <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-slate-500">{snippet.text}</div>
+                <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-app-muted">{snippet.text}</div>
               </button>
             ))}
           </ResourceGroupSection>
@@ -908,15 +908,15 @@ function ResourceLibraryList<TItem>({
                   onClick={() => onChange(toggleId(selectedIds, id))}
                   className={[
                     "w-full rounded border p-3 text-left transition",
-                    active ? "border-blue-400/40 bg-blue-500/10" : "border-white/10 bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.05]",
+                    active ? "border-blue-400/40 bg-blue-500/10" : "border-app-border/80 bg-app-surface/70 hover:border-app-border-strong hover:bg-app-surface-hover",
                   ].join(" ")}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="min-w-0 truncate text-xs font-medium text-slate-200">{getTitle(item)}</span>
+                    <span className="min-w-0 truncate text-xs font-medium text-app-primary">{getTitle(item)}</span>
                     <span className="shrink-0 text-[10px] text-slate-600">{active ? "已选" : "添加"}</span>
                   </div>
-                  <div className="mt-1 truncate text-[11px] text-slate-500">{getMeta(item)}</div>
-                  {getDescription(item) && <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-slate-500">{getDescription(item)}</div>}
+                  <div className="mt-1 truncate text-[11px] text-app-muted">{getMeta(item)}</div>
+                  {getDescription(item) && <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-app-muted">{getDescription(item)}</div>}
                 </button>
               )
             })}
@@ -934,14 +934,14 @@ function ResourceGroupSection({ name, totalCount, selectedCount, onSelectAll, ch
     <section className="space-y-1.5">
       <div className="flex items-center gap-2 px-1 py-1">
         <button type="button" onClick={() => setCollapsed((value) => !value)} aria-expanded={!collapsed} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-          <svg viewBox="0 0 16 16" className={["h-3 w-3 shrink-0 text-slate-500 transition-transform", collapsed ? "-rotate-90" : "rotate-0"].join(" ")} fill="none" stroke="currentColor" strokeWidth="1.8">
+          <svg viewBox="0 0 16 16" className={["h-3 w-3 shrink-0 text-app-muted transition-transform", collapsed ? "-rotate-90" : "rotate-0"].join(" ")} fill="none" stroke="currentColor" strokeWidth="1.8">
             <path d="M4 6l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
           <span className="h-3 w-0.5 shrink-0 rounded-full bg-blue-400/50" />
-          <span className="min-w-0 truncate text-[11px] font-medium text-slate-400">
+          <span className="min-w-0 truncate text-[11px] font-medium text-app-secondary">
             {name} <span className="font-mono text-slate-600">{selectedCount}/{totalCount}</span>
           </span>
-          <span className="h-px min-w-4 flex-1 bg-white/10" />
+          <span className="h-px min-w-4 flex-1 bg-app-selected" />
         </button>
         <button
           type="button"
@@ -952,7 +952,7 @@ function ResourceGroupSection({ name, totalCount, selectedCount, onSelectAll, ch
           {allSelected ? "已全选" : "全选"}
         </button>
       </div>
-      {!collapsed && <div className="ml-1.5 space-y-1.5 border-l border-white/10 pl-3">{children}</div>}
+      {!collapsed && <div className="ml-1.5 space-y-1.5 border-l border-app-border/80 pl-3">{children}</div>}
     </section>
   )
 }
@@ -984,17 +984,17 @@ function SelectedResourceList<TItem>({
       {ids.map((id) => {
         const item = itemMap.get(id)
         return (
-          <div key={id} className="rounded border border-white/10 bg-white/[0.02] p-3">
+          <div key={id} className="rounded border border-app-border/80 bg-app-surface/70 p-3">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <div className="truncate text-xs font-medium text-slate-200">{item ? getTitle(item) : id}</div>
-                <div className="mt-1 truncate text-[11px] text-slate-500">{item ? getMeta(item) : "未在资源库中找到"}</div>
+                <div className="truncate text-xs font-medium text-app-primary">{item ? getTitle(item) : id}</div>
+                <div className="mt-1 truncate text-[11px] text-app-muted">{item ? getMeta(item) : "未在资源库中找到"}</div>
               </div>
               <button type="button" onClick={() => onRemove(id)} className="shrink-0 rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300">
                 移除
               </button>
             </div>
-            {item && getDescription(item) && <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-slate-500">{getDescription(item)}</div>}
+            {item && getDescription(item) && <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-app-muted">{getDescription(item)}</div>}
           </div>
         )
       })}
@@ -1006,7 +1006,7 @@ function SelectedResourceList<TItem>({
 function ResourcePanelShell({ title, children }: { title: string; children: ReactNode }) {
   return (
     <aside className="min-w-0 overflow-auto bg-[#0f1011] px-3 py-4">
-      <div className="mb-3 px-1 text-xs font-medium text-slate-500">{title}</div>
+      <div className="mb-3 px-1 text-xs font-medium text-app-muted">{title}</div>
       {children}
     </aside>
   )
@@ -1018,9 +1018,9 @@ function ResourceSearch({ value, onChange }: { value: string; onChange: (value: 
 
 function ResourceSummaryRow({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div className="rounded border border-white/10 bg-white/[0.02] px-3 py-2">
+    <div className="rounded border border-app-border/80 bg-app-surface/70 px-3 py-2">
       <div className="text-[11px] text-slate-600">{label}</div>
-      <div className="mt-1 truncate text-xs text-slate-300">{value}</div>
+      <div className="mt-1 truncate text-xs text-app-secondary">{value}</div>
     </div>
   )
 }
@@ -1032,7 +1032,7 @@ function getSkillDisplayName(skill: SkillInfo) {
 function FormField({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div>
-      <label className="mb-1 block text-xs font-medium text-slate-500">{label}</label>
+      <label className="mb-1 block text-xs font-medium text-app-muted">{label}</label>
       {children}
     </div>
   )
@@ -1040,7 +1040,7 @@ function FormField({ label, children }: { label: string; children: ReactNode }) 
 
 function Toggle({ checked, label, onChange }: { checked: boolean; label: string; onChange: (checked: boolean) => void }) {
   return (
-    <label className="inline-flex items-center gap-2 text-xs text-slate-400">
+    <label className="inline-flex items-center gap-2 text-xs text-app-secondary">
       <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="h-3.5 w-3.5 accent-blue-500" />
       {label}
     </label>
@@ -1156,9 +1156,9 @@ function uniqueStrings(values: string[]) {
 }
 
 function inputClassName(extra = "") {
-  return `w-full rounded border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-blue-500 ${extra}`
+  return `w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none placeholder:text-app-subtle focus:border-blue-500 ${extra}`
 }
 
 function textareaClassName(extra = "") {
-  return `w-full resize-y rounded border border-white/10 bg-white/5 px-3 py-2 text-sm leading-relaxed text-slate-100 outline-none placeholder:text-slate-600 focus:border-blue-500 ${extra}`
+  return `w-full resize-y rounded border border-app-border/80 bg-app-surface/70 px-3 py-2 text-sm leading-relaxed text-app-primary outline-none placeholder:text-app-subtle focus:border-blue-500 ${extra}`
 }

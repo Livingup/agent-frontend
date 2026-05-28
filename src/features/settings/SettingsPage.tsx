@@ -1,4 +1,4 @@
-﻿import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   AlertCircle,
@@ -230,7 +230,7 @@ function SystemSettingsPanel({
 }) {
   if (isLoading) {
     return (
-      <div className="flex h-40 items-center justify-center gap-2 rounded-2xl border border-white/10 bg-white/[0.03] text-sm text-slate-400">
+      <div className="flex h-40 items-center justify-center gap-2 rounded-2xl border border-app-border/80 bg-app-surface/80 text-sm text-app-secondary">
         <Loader2 size={18} className="animate-spin" />
         加载中
       </div>
@@ -338,11 +338,11 @@ function ObjectStorageSettingsCard({
   if (error || !settings) return <ErrorCard title="OSS 设置加载失败" error={error} />
 
   return (
-    <section className="rounded-2xl border border-white/10 bg-white/[0.03]">
-      <div className="flex items-start justify-between gap-4 border-b border-white/10 px-5 py-4">
+    <section className="rounded-2xl border border-app-border/80 bg-app-surface/80">
+      <div className="flex items-start justify-between gap-4 border-b border-app-border/80 px-5 py-4">
         <div>
-          <h2 className="text-lg font-semibold text-slate-100">对象存储用户设置</h2>
-          <p className="mt-1 text-sm leading-6 text-slate-400">OSS 服务商、Endpoint、Region、Bucket 和对象路径使用产品内置默认值；用户只需要配置访问密钥。</p>
+          <h2 className="text-lg font-semibold text-app-primary">对象存储用户设置</h2>
+          <p className="mt-1 text-sm leading-6 text-app-secondary">OSS 服务商、Endpoint、Region、Bucket 和对象路径使用产品内置默认值；用户只需要配置访问密钥。</p>
         </div>
         <StatusPill ok={configured} okLabel="已配置" failLabel="未完整配置" />
       </div>
@@ -414,10 +414,10 @@ function SkillSettingsCard({
   const validationError = !skillsDir.trim() ? "Skill 根目录不能为空。" : null
 
   return (
-    <section className="rounded-2xl border border-white/10 bg-white/[0.03]">
-      <div className="border-b border-white/10 px-5 py-4">
-        <h2 className="text-lg font-semibold text-slate-100">Skill 用户设置</h2>
-        <p className="mt-1 text-sm leading-6 text-slate-400">Skill 根目录保存到共享用户数据库，dev 和 release 共同使用。</p>
+    <section className="rounded-2xl border border-app-border/80 bg-app-surface/80">
+      <div className="border-b border-app-border/80 px-5 py-4">
+        <h2 className="text-lg font-semibold text-app-primary">Skill 用户设置</h2>
+        <p className="mt-1 text-sm leading-6 text-app-secondary">Skill 根目录保存到共享用户数据库，dev 和 release 共同使用。</p>
       </div>
       <div className="p-5">
         <SettingsField label="Skill 根目录" hint="包含各个 Skill 子目录，每个子目录内应有 SKILL.md。">
@@ -436,14 +436,14 @@ function SkillSettingsCard({
   )
 }
 
-const inputClassName = "h-10 w-full rounded-lg border border-white/10 bg-white/[0.04] px-3 font-mono text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-sky-400/50"
+const inputClassName = "h-10 w-full rounded-lg border border-app-border/80 bg-app-surface/85 px-3 font-mono text-sm text-app-primary outline-none placeholder:text-app-subtle focus:border-sky-400/50"
 
 function SettingsField({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
   return (
     <label className="block">
       <div className="mb-1.5 flex flex-wrap items-baseline gap-2">
-        <span className="text-sm font-medium text-slate-100">{label}</span>
-        <span className="text-xs text-slate-500">{hint}</span>
+        <span className="text-sm font-medium text-app-primary">{label}</span>
+        <span className="text-xs text-app-muted">{hint}</span>
       </div>
       {children}
     </label>
@@ -454,10 +454,10 @@ function ReadonlySettingsValue({ label, value }: { label: string; value: string 
   return (
     <div className="block">
       <div className="mb-1.5 flex flex-wrap items-baseline gap-2">
-        <span className="text-sm font-medium text-slate-100">{label}</span>
-        <span className="text-xs text-slate-500">产品内置值</span>
+        <span className="text-sm font-medium text-app-primary">{label}</span>
+        <span className="text-xs text-app-muted">产品内置值</span>
       </div>
-      <div className="min-h-10 rounded-lg border border-white/10 bg-white/[0.02] px-3 py-2 font-mono text-sm text-slate-300">
+      <div className="min-h-10 rounded-lg border border-app-border/80 bg-app-surface/70 px-3 py-2 font-mono text-sm text-app-secondary">
         {value || "未设置"}
       </div>
     </div>
@@ -480,7 +480,7 @@ function SettingsFooter({
   onSave: () => void
 }) {
   return (
-    <div className="border-t border-white/10 px-5 py-4">
+    <div className="border-t border-app-border/80 px-5 py-4">
       {validationError ? <InlineMessage tone="warn" text={validationError} /> : null}
       {saveError ? <InlineMessage tone="error" text={saveError instanceof Error ? saveError.message : "保存失败。"} /> : null}
       <div className="mt-3 flex flex-wrap items-center gap-3">
@@ -493,7 +493,7 @@ function SettingsFooter({
           {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
           保存设置
         </button>
-        <span className="min-w-0 truncate text-xs text-slate-500">设置数据库：<span className="font-mono">{dbPath}</span></span>
+        <span className="min-w-0 truncate text-xs text-app-muted">设置数据库：<span className="font-mono">{dbPath}</span></span>
       </div>
     </div>
   )
@@ -522,7 +522,7 @@ function StatusPill({ ok, okLabel, failLabel }: { ok: boolean; okLabel: string; 
 
 function LoadingCard({ label }: { label: string }) {
   return (
-    <div className="flex h-48 items-center justify-center gap-2 rounded-2xl border border-white/10 bg-white/[0.03] text-sm text-slate-400">
+    <div className="flex h-48 items-center justify-center gap-2 rounded-2xl border border-app-border/80 bg-app-surface/80 text-sm text-app-secondary">
       <Loader2 size={16} className="animate-spin" />
       {label}
     </div>
@@ -547,10 +547,10 @@ function SystemSettingsContent({ data }: { data: SystemSettingsSnapshot }) {
 
   return (
     <article className="space-y-6">
-      <div className="flex min-w-0 items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-4 text-sm text-slate-300">
-        <FolderOpen size={15} className="shrink-0 text-slate-500" />
-        <span className="shrink-0 text-slate-500">配置文件</span>
-        <span className="truncate font-mono text-slate-100">{data.config_path}</span>
+      <div className="flex min-w-0 items-center gap-2 rounded-2xl border border-app-border/80 bg-app-surface/80 px-5 py-4 text-sm text-app-secondary">
+        <FolderOpen size={15} className="shrink-0 text-app-muted" />
+        <span className="shrink-0 text-app-muted">配置文件</span>
+        <span className="truncate font-mono text-app-primary">{data.config_path}</span>
       </div>
 
       <div className="space-y-5">
@@ -574,10 +574,10 @@ function ServiceDomainSection({
   homeDir: string | undefined
 }) {
   return (
-    <section className="overflow-hidden rounded-2xl border border-white/10 bg-white/[0.02]">
-      <div className="border-b border-white/10 px-5 py-3">
-        <h2 className="text-lg font-semibold text-slate-100">{domain.title}</h2>
-        <p className="mt-1 text-sm leading-6 text-slate-400">{domain.description}</p>
+    <section className="overflow-hidden rounded-2xl border border-app-border/80 bg-app-surface/70">
+      <div className="border-b border-app-border/80 px-5 py-3">
+        <h2 className="text-lg font-semibold text-app-primary">{domain.title}</h2>
+        <p className="mt-1 text-sm leading-6 text-app-secondary">{domain.description}</p>
       </div>
       <div className="divide-y divide-white/10">
         {domain.modules.map((module) => (
@@ -606,14 +606,14 @@ function ModuleCard({
     <section className="min-w-0 px-5 py-4">
       <div className="mb-3 flex min-w-0 items-center gap-2">
         <Icon size={15} className="shrink-0 text-sky-200" />
-        <h3 className="text-sm font-semibold text-slate-100">{module.title}</h3>
-        <span className="truncate font-mono text-xs text-slate-500">{module.section}</span>
+        <h3 className="text-sm font-semibold text-app-primary">{module.title}</h3>
+        <span className="truncate font-mono text-xs text-app-muted">{module.section}</span>
       </div>
 
       <div>
         {present ? (
-          <div className="overflow-hidden rounded-xl border border-white/10">
-            <div className="hidden grid-cols-[15rem_minmax(14rem,1fr)_minmax(24rem,1.5fr)] gap-4 border-b border-white/10 bg-white/[0.03] px-4 py-2 text-xs text-slate-500 xl:grid">
+          <div className="overflow-hidden rounded-xl border border-app-border/80">
+            <div className="hidden grid-cols-[15rem_minmax(14rem,1fr)_minmax(24rem,1.5fr)] gap-4 border-b border-app-border/80 bg-app-surface/80 px-4 py-2 text-xs text-app-muted xl:grid">
               <div>配置项</div>
               <div>当前值</div>
               <div>说明</div>
@@ -630,7 +630,7 @@ function ModuleCard({
                 return (
                   <div key={group.path.join(".")}>
                     <div className="bg-white/[0.025] px-4 py-2">
-                      <div className="text-xs font-medium text-slate-400">{group.title}</div>
+                      <div className="text-xs font-medium text-app-secondary">{group.title}</div>
                     </div>
                     {group.fields.map((field) => (
                       <FieldRow
@@ -675,7 +675,7 @@ function FieldRow({
     <div className="grid gap-2 px-4 py-3 text-sm xl:grid-cols-[15rem_minmax(14rem,1fr)_minmax(24rem,1.5fr)] xl:gap-4">
       <div className="min-w-0">
         <div className="flex items-center gap-2">
-          <span className="font-medium text-slate-200">{field.label}</span>
+          <span className="font-medium text-app-primary">{field.label}</span>
           {field.kind ? <KindBadge kind={field.kind} /> : null}
         </div>
         <div className="mt-1 break-all font-mono text-[11px] leading-5 text-slate-600">{key}</div>
@@ -684,7 +684,7 @@ function FieldRow({
         <span className="mr-2 text-slate-600 xl:hidden">值</span>
         {text}
       </div>
-      <div className="text-xs leading-5 text-slate-400">
+      <div className="text-xs leading-5 text-app-secondary">
         <span className="mr-2 text-slate-600 xl:hidden">说明</span>
         {field.hint}
       </div>
@@ -702,7 +702,7 @@ function KindBadge({ kind }: { kind: FieldKind }) {
     secret: "secret",
   }
 
-  return <span className="shrink-0 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-slate-500">{labelByKind[kind]}</span>
+  return <span className="shrink-0 rounded-full border border-app-border/80 bg-app-surface/85 px-2 py-0.5 font-mono text-[10px] text-app-muted">{labelByKind[kind]}</span>
 }
 
 function valueColor(kind: FieldKind | undefined) {
@@ -710,7 +710,7 @@ function valueColor(kind: FieldKind | undefined) {
   if (kind === "url") return "text-sky-200"
   if (kind === "path") return "text-emerald-200"
   if (kind === "provider") return "text-violet-200"
-  return "text-slate-200"
+  return "text-app-primary"
 }
 
 function sectionRecord(config: ConfigRecord, sectionName: string): ConfigRecord {

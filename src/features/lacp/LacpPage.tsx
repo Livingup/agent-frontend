@@ -27,7 +27,7 @@ export function LacpPage() {
   })
 
   return (
-    <div className="h-full overflow-auto bg-[#101112] px-8 py-7 text-slate-100">
+    <div className="h-full overflow-auto bg-app-bg px-8 py-7 text-app-primary">
       <header className="mb-7 flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-cyan-400/20 bg-cyan-500/10 px-3 py-1 text-xs text-cyan-200">
@@ -35,7 +35,7 @@ export function LacpPage() {
             LACP Registry Client
           </div>
           <h1 className="text-3xl font-semibold tracking-tight">LACP 设置</h1>
-          <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">
+          <p className="mt-2 max-w-3xl text-sm leading-6 text-app-secondary">
             配置 AgentRuntime 进程级唯一的 LACP WebSocket 客户端。启用后，本地已注册的 Agent 实例可以被 Registry 发现并接收远程 Agent 消息。
           </p>
         </div>
@@ -98,7 +98,7 @@ function LacpSettingsPanel({
 
   if (isLoading) {
     return (
-      <div className="flex h-48 items-center justify-center gap-2 rounded-2xl border border-white/10 bg-white/[0.03] text-sm text-slate-400">
+      <div className="flex h-48 items-center justify-center gap-2 rounded-2xl border border-app-border/80 bg-app-surface/80 text-sm text-app-secondary">
         <Loader2 size={16} className="animate-spin" />
         正在加载 LACP 设置
       </div>
@@ -118,16 +118,16 @@ function LacpSettingsPanel({
   }
 
   return (
-    <section className="rounded-2xl border border-white/10 bg-white/[0.03]">
-      <div className="border-b border-white/10 px-5 py-4">
-        <h2 className="text-lg font-semibold text-slate-100">Registry 服务配置</h2>
-        <p className="mt-1 text-sm leading-6 text-slate-400">保存后端会写入运行时数据库并热重载 LACP client；API Key 不写入 YAML。</p>
+    <section className="rounded-2xl border border-app-border/80 bg-app-surface/80">
+      <div className="border-b border-app-border/80 px-5 py-4">
+        <h2 className="text-lg font-semibold text-app-primary">Registry 服务配置</h2>
+        <p className="mt-1 text-sm leading-6 text-app-secondary">保存后端会写入运行时数据库并热重载 LACP client；API Key 不写入 YAML。</p>
       </div>
       <div className="space-y-5 p-5">
-        <label className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.025] px-4 py-3">
+        <label className="flex items-center justify-between gap-4 rounded-xl border border-app-border/80 bg-white/[0.025] px-4 py-3">
           <div>
-            <div className="text-sm font-medium text-slate-100">启用 LACP 客户端</div>
-            <div className="mt-1 text-xs text-slate-500">启用后才会连接 Registry WebSocket。</div>
+            <div className="text-sm font-medium text-app-primary">启用 LACP 客户端</div>
+            <div className="mt-1 text-xs text-app-muted">启用后才会连接 Registry WebSocket。</div>
           </div>
           <input
             type="checkbox"
@@ -142,7 +142,7 @@ function LacpSettingsPanel({
             value={registryUrl}
             onChange={(event) => setRegistryUrl(event.target.value)}
             placeholder="https://lacp.example.com:48831"
-            className="h-10 w-full rounded-lg border border-white/10 bg-white/[0.04] px-3 font-mono text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-cyan-400/50"
+            className="h-10 w-full rounded-lg border border-app-border/80 bg-app-surface/85 px-3 font-mono text-sm text-app-primary outline-none placeholder:text-app-subtle focus:border-cyan-400/50"
           />
         </Field>
 
@@ -155,7 +155,7 @@ function LacpSettingsPanel({
             onChange={(event) => setApiKey(event.target.value)}
             placeholder="输入 LACP API Key"
             type="text"
-            className="h-10 w-full rounded-lg border border-white/10 bg-white/[0.04] px-3 font-mono text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-cyan-400/50"
+            className="h-10 w-full rounded-lg border border-app-border/80 bg-app-surface/85 px-3 font-mono text-sm text-app-primary outline-none placeholder:text-app-subtle focus:border-cyan-400/50"
           />
         </Field>
 
@@ -172,7 +172,7 @@ function LacpSettingsPanel({
           </div>
         ) : null}
 
-        <div className="flex flex-wrap items-center gap-3 border-t border-white/10 pt-5">
+        <div className="flex flex-wrap items-center gap-3 border-t border-app-border/80 pt-5">
           <button
             type="button"
             disabled={!dirty || saving || Boolean(validationError)}
@@ -186,7 +186,7 @@ function LacpSettingsPanel({
             {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
             保存设置
           </button>
-          <span className="text-xs text-slate-500">设置数据库：<span className="font-mono">{settings.db_path}</span></span>
+          <span className="text-xs text-app-muted">设置数据库：<span className="font-mono">{settings.db_path}</span></span>
         </div>
       </div>
     </section>
@@ -204,13 +204,13 @@ function LacpStatusCard({
 }) {
   const view = useMemo(() => lacpStatusView(status), [status])
   return (
-    <section className="min-w-[18rem] rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
+    <section className="min-w-[18rem] rounded-2xl border border-app-border/80 bg-app-surface/80 px-4 py-3">
       <div className="flex items-center justify-between gap-3">
-        <div className="text-xs text-slate-500">WebSocket 状态</div>
-        {isLoading ? <Loader2 size={13} className="animate-spin text-slate-500" /> : <StatusDot tone={view.tone} />}
+        <div className="text-xs text-app-muted">WebSocket 状态</div>
+        {isLoading ? <Loader2 size={13} className="animate-spin text-app-muted" /> : <StatusDot tone={view.tone} />}
       </div>
-      <div className="mt-2 text-sm font-medium text-slate-100">{error ? "状态加载失败" : view.label}</div>
-      <div className="mt-1 text-xs leading-5 text-slate-400">{error instanceof Error ? error.message : view.detail}</div>
+      <div className="mt-2 text-sm font-medium text-app-primary">{error ? "状态加载失败" : view.label}</div>
+      <div className="mt-1 text-xs leading-5 text-app-secondary">{error instanceof Error ? error.message : view.detail}</div>
     </section>
   )
 }
@@ -218,8 +218,8 @@ function LacpStatusCard({
 function LacpHelpPanel({ settings, status }: { settings: LacpSettingsResponse | undefined; status: LacpClientStatusResponse | undefined }) {
   return (
     <aside className="space-y-4">
-      <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
-        <h2 className="text-sm font-semibold text-slate-100">注册前校验</h2>
+      <section className="rounded-2xl border border-app-border/80 bg-app-surface/80 p-5">
+        <h2 className="text-sm font-semibold text-app-primary">注册前校验</h2>
         <div className="mt-4 space-y-3 text-sm">
           <CheckItem ok={settings?.enabled === true} label="LACP 客户端已启用" />
           <CheckItem ok={Boolean(settings?.registry_url?.trim())} label="Registry URL 已配置" />
@@ -227,8 +227,8 @@ function LacpHelpPanel({ settings, status }: { settings: LacpSettingsResponse | 
           <CheckItem ok={status?.connected === true} label="WebSocket 已连接" />
         </div>
       </section>
-      <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 text-sm leading-6 text-slate-400">
-        <h2 className="mb-2 text-sm font-semibold text-slate-100">说明</h2>
+      <section className="rounded-2xl border border-app-border/80 bg-app-surface/80 p-5 text-sm leading-6 text-app-secondary">
+        <h2 className="mb-2 text-sm font-semibold text-app-primary">说明</h2>
         <p>只有完成启用、Registry URL 和 API Key 配置后，前端或后端才允许注册 Agent 实例到 LACP Registry。</p>
         <p className="mt-2">LACP WebSocket 状态是全局状态，不属于任何 scene，也不会通过 scene SSE 广播。</p>
       </section>
@@ -240,8 +240,8 @@ function Field({ label, hint, children }: { label: string; hint: string; childre
   return (
     <label className="block">
       <div className="mb-1.5 flex flex-wrap items-baseline gap-2">
-        <span className="text-sm font-medium text-slate-100">{label}</span>
-        <span className="text-xs text-slate-500">{hint}</span>
+        <span className="text-sm font-medium text-app-primary">{label}</span>
+        <span className="text-xs text-app-muted">{hint}</span>
       </div>
       {children}
     </label>
@@ -252,7 +252,7 @@ function CheckItem({ ok, label }: { ok: boolean; label: string }) {
   return (
     <div className="flex items-center gap-2">
       {ok ? <CheckCircle2 size={14} className="text-emerald-400" /> : <AlertCircle size={14} className="text-amber-400" />}
-      <span className={ok ? "text-slate-200" : "text-slate-500"}>{label}</span>
+      <span className={ok ? "text-app-primary" : "text-app-muted"}>{label}</span>
     </div>
   )
 }

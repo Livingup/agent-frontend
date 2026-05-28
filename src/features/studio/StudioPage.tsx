@@ -26,15 +26,15 @@ export function StudioPage() {
           emptyText="暂无 Agent"
           getItemKey={(agent) => agent.agent_id}
           renderItem={(agent) => (
-            <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+            <div className="rounded-2xl border border-app-border/80 bg-app-surface/85 p-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="truncate text-sm font-medium text-slate-100">{agent.name ?? agent.agent_id}</div>
-                  <div className="mt-1 truncate font-mono text-xs text-slate-500">{agent.agent_id}</div>
+                  <div className="truncate text-sm font-medium text-app-primary">{agent.name ?? agent.agent_id}</div>
+                  <div className="mt-1 truncate font-mono text-xs text-app-muted">{agent.agent_id}</div>
                 </div>
                 <Badge tone={agent.disabled ? "red" : "green"}>{agent.disabled ? "disabled" : "enabled"}</Badge>
               </div>
-              <div className="mt-3 flex gap-4 text-xs text-slate-400">
+              <div className="mt-3 flex gap-4 text-xs text-app-secondary">
                 <span>{agent.group}</span>
                 <span>工具 {agent.tool_ids.length}</span>
                 <span>Skill {agent.skill_ids.length}</span>
@@ -51,9 +51,9 @@ export function StudioPage() {
           emptyText="暂无 Skill"
           getItemKey={(skill) => skill.skill_id}
           renderItem={(skill) => (
-            <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
-              <div className="text-sm font-medium text-slate-100">{skill.name}</div>
-              <div className="mt-1 truncate font-mono text-xs text-slate-500">{skill.skill_id}</div>
+            <div className="rounded-2xl border border-app-border/80 bg-app-surface/85 p-4">
+              <div className="text-sm font-medium text-app-primary">{skill.name}</div>
+              <div className="mt-1 truncate font-mono text-xs text-app-muted">{skill.skill_id}</div>
             </div>
           )}
         />
@@ -66,15 +66,15 @@ export function StudioPage() {
           emptyText="暂无 MCP"
           getItemKey={(service) => service.service_id}
           renderItem={(service) => (
-            <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+            <div className="rounded-2xl border border-app-border/80 bg-app-surface/85 p-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="truncate text-sm font-medium text-slate-100">{service.name}</div>
-                  <div className="mt-1 truncate font-mono text-xs text-slate-500">{service.service_id}</div>
+                  <div className="truncate text-sm font-medium text-app-primary">{service.name}</div>
+                  <div className="mt-1 truncate font-mono text-xs text-app-muted">{service.service_id}</div>
                 </div>
                 <Badge tone={service.connected ? "green" : service.enabled ? "amber" : "slate"}>{service.connected ? "connected" : service.enabled ? "enabled" : "disabled"}</Badge>
               </div>
-              <div className="mt-3 text-xs text-slate-400">{service.transport_type}</div>
+              <div className="mt-3 text-xs text-app-secondary">{service.transport_type}</div>
             </div>
           )}
         />
@@ -87,11 +87,11 @@ export function StudioPage() {
           emptyText="暂无 Prompt"
           getItemKey={(snippet) => snippet.name}
           renderItem={(snippet) => (
-            <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+            <div className="rounded-2xl border border-app-border/80 bg-app-surface/85 p-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="truncate text-sm font-medium text-slate-100">{snippet.name}</div>
-                  <div className="mt-1 text-xs text-slate-500">{snippet.category}</div>
+                  <div className="truncate text-sm font-medium text-app-primary">{snippet.name}</div>
+                  <div className="mt-1 text-xs text-app-muted">{snippet.category}</div>
                 </div>
                 <Badge tone="purple">{snippet.text.length}</Badge>
               </div>
@@ -107,11 +107,11 @@ export function StudioPage() {
           emptyText="暂无工具"
           getItemKey={(tool) => tool.tool_name}
           renderItem={(tool) => (
-            <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+            <div className="rounded-2xl border border-app-border/80 bg-app-surface/85 p-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="truncate font-mono text-sm font-medium text-slate-100">{tool.tool_name}</div>
-                  <div className="mt-1 truncate text-xs text-slate-500">{tool.group}</div>
+                  <div className="truncate font-mono text-sm font-medium text-app-primary">{tool.tool_name}</div>
+                  <div className="mt-1 truncate text-xs text-app-muted">{tool.group}</div>
                 </div>
                 <Badge tone={tool.category === "lifecycle" ? "amber" : tool.category === "system" ? "purple" : "blue"}>{tool.category}</Badge>
               </div>

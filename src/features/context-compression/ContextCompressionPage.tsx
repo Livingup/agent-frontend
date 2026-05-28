@@ -145,7 +145,7 @@ export function ContextCompressionPage() {
 
   if (settingsQuery.isLoading || workersQuery.isLoading) {
     return (
-      <div className="flex h-full items-center justify-center bg-[#101112] text-sm text-slate-400">
+      <div className="flex h-full items-center justify-center bg-app-bg text-sm text-app-secondary">
         <Loader2 size={16} className="mr-2 animate-spin" />
         加载中…
       </div>
@@ -155,7 +155,7 @@ export function ContextCompressionPage() {
   if (settingsQuery.error || workersQuery.error || !settings) {
     const err = settingsQuery.error || workersQuery.error
     return (
-      <div className="flex h-full items-center justify-center bg-[#101112] px-6 text-sm text-red-400">
+      <div className="flex h-full items-center justify-center bg-app-bg px-6 text-sm text-red-400">
         <AlertCircle size={16} className="mr-2" />
         {err instanceof Error ? err.message : "加载失败"}
       </div>
@@ -163,8 +163,8 @@ export function ContextCompressionPage() {
   }
 
   return (
-    <div className="flex h-full bg-[#101112]">
-      <aside className="h-full w-56 shrink-0 overflow-auto border-r border-white/10 bg-[#101112] px-2 py-4">
+    <div className="flex h-full bg-app-bg">
+      <aside className="h-full w-56 shrink-0 overflow-auto border-r border-app-border/80 bg-app-bg px-2 py-4">
         <WorkerList
           workers={workers}
           selectedKey={selectedWorkerName ?? ""}
@@ -280,8 +280,8 @@ function WorkerList({
                   className={[
                     "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition",
                     selected
-                      ? "bg-blue-500/10 text-slate-100"
-                      : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-200",
+                      ? "bg-blue-500/10 text-app-primary"
+                      : "text-app-secondary hover:bg-app-surface-hover hover:text-app-primary",
                   ].join(" ")}
                 >
                   <span className="min-w-0 flex-1 truncate">{worker.title}</span>
@@ -344,10 +344,10 @@ function PolicyBindingBar({
   }, [policies, policyMissing, initial])
 
   return (
-    <div className="flex flex-wrap items-center gap-3 border-b border-white/10 bg-[#101112] px-6 py-3">
-      <label className="text-xs text-slate-400">LLM 执行策略组</label>
+    <div className="flex flex-wrap items-center gap-3 border-b border-app-border/80 bg-app-bg px-6 py-3">
+      <label className="text-xs text-app-secondary">LLM 执行策略组</label>
       {policiesLoading ? (
-        <div className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-3 text-sm text-slate-400">
+        <div className="inline-flex h-9 items-center gap-2 rounded-lg border border-app-border/80 bg-app-surface/85 px-3 text-sm text-app-secondary">
           <Loader2 size={12} className="animate-spin" />
           加载中
         </div>
@@ -434,7 +434,7 @@ function WorkerDetailPanel({
 }) {
   if (!worker) {
     return (
-      <div className="flex h-full items-center justify-center px-6 text-sm text-slate-500">
+      <div className="flex h-full items-center justify-center px-6 text-sm text-app-muted">
         请选择左侧 Worker 进行查看与编辑。
       </div>
     )
@@ -443,8 +443,8 @@ function WorkerDetailPanel({
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 px-6 py-5">
       <div>
-        <h2 className="text-lg font-semibold text-slate-100">{worker.title}</h2>
-        <p className="mt-1 text-xs leading-5 text-slate-400">{worker.description}</p>
+        <h2 className="text-lg font-semibold text-app-primary">{worker.title}</h2>
+        <p className="mt-1 text-xs leading-5 text-app-secondary">{worker.description}</p>
       </div>
 
       {promptError ? (
@@ -455,15 +455,15 @@ function WorkerDetailPanel({
       ) : null}
 
       {promptLoading || !promptDetail ? (
-        <div className="flex flex-1 items-center justify-center text-sm text-slate-500">
+        <div className="flex flex-1 items-center justify-center text-sm text-app-muted">
           <Loader2 size={14} className="mr-2 animate-spin" />
           正在加载 prompt
         </div>
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-app-muted">
             {promptDetail.use_default ? (
-              <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-slate-300">
+              <span className="rounded-md border border-app-border/80 bg-app-surface/85 px-2 py-0.5 text-app-secondary">
                 使用内置默认
               </span>
             ) : (
@@ -479,7 +479,7 @@ function WorkerDetailPanel({
               value={draftText}
               onChange={(event) => onDraftChange(event.target.value)}
               spellCheck={false}
-              className="h-full w-full resize-none rounded-md border border-white/10 bg-white/[0.03] px-3 py-2 font-mono text-sm leading-6 text-slate-100 outline-none placeholder:text-slate-600 focus:border-white/25"
+              className="h-full w-full resize-none rounded-md border border-app-border/80 bg-app-surface/80 px-3 py-2 font-mono text-sm leading-6 text-app-primary outline-none placeholder:text-app-subtle focus:border-app-border-strong"
             />
           </div>
 
@@ -497,7 +497,7 @@ function WorkerDetailPanel({
               type="button"
               onClick={onDiscardEdit}
               disabled={!dirty}
-              className="inline-flex h-8 items-center gap-1 rounded-md border border-white/10 bg-white/[0.03] px-3 text-xs text-slate-300 transition hover:border-white/20 disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex h-8 items-center gap-1 rounded-md border border-app-border/80 bg-app-surface/80 px-3 text-xs text-app-secondary transition hover:border-app-border-strong disabled:cursor-not-allowed disabled:opacity-40"
               title="放弃当前编辑，恢复到服务器最新版本"
             >
               放弃编辑
@@ -506,7 +506,7 @@ function WorkerDetailPanel({
               type="button"
               onClick={onResetPrompt}
               disabled={resetting || promptDetail.use_default}
-              className="ml-auto inline-flex h-8 items-center gap-1 rounded-md border border-white/10 bg-white/[0.03] px-3 text-xs text-slate-300 transition hover:border-amber-300/40 hover:text-amber-200 disabled:cursor-not-allowed disabled:opacity-40"
+              className="ml-auto inline-flex h-8 items-center gap-1 rounded-md border border-app-border/80 bg-app-surface/80 px-3 text-xs text-app-secondary transition hover:border-amber-300/40 hover:text-amber-200 disabled:cursor-not-allowed disabled:opacity-40"
               title="清空自定义内容，恢复为内置默认 prompt"
             >
               {resetting ? (
@@ -533,11 +533,11 @@ function WorkerDetailPanel({
 
           {!promptDetail.use_default &&
           promptDetail.default_text !== promptDetail.effective_text ? (
-            <details className="rounded-md border border-white/10 bg-white/[0.02] px-3 py-2 text-xs text-slate-300">
-              <summary className="cursor-pointer text-slate-300">
+            <details className="rounded-md border border-app-border/80 bg-app-surface/70 px-3 py-2 text-xs text-app-secondary">
+              <summary className="cursor-pointer text-app-secondary">
                 查看内置默认 prompt（只读）
               </summary>
-              <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-5 text-slate-400">
+              <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-5 text-app-secondary">
                 {promptDetail.default_text}
               </pre>
             </details>

@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { FileText, Image, Plus, Trash2, Type } from "lucide-react"
 
@@ -363,25 +363,25 @@ export function LlmRegistryManager({ resource, registryApi }: { resource: Active
 
 function ModelTable({ models, onEdit, onDelete }: { models: LlmModelMetadata[]; onEdit: (model: LlmModelMetadata) => void; onDelete: (model: LlmModelMetadata) => void }) {
   return (
-    <div className="overflow-hidden rounded-lg border border-white/10 bg-white/[0.02]">
+    <div className="overflow-hidden rounded-lg border border-app-border/80 bg-app-surface/70">
       <div className="overflow-x-auto">
         <table className="min-w-full text-left text-xs">
-          <thead className="border-b border-white/10 bg-white/[0.03] text-slate-500">
+          <thead className="border-b border-app-border/80 bg-app-surface/80 text-app-muted">
             <tr>
               <th rowSpan={2} className="px-4 py-3 font-medium">id</th>
               <th rowSpan={2} className="px-4 py-3 font-medium">分组</th>
               <th rowSpan={2} className="px-4 py-3 font-medium">来源</th>
-              <th colSpan={3} className="border-l border-white/10 px-4 py-2 text-center font-medium">上下文</th>
-              <th colSpan={3} className="border-l border-white/10 px-4 py-2 text-center font-medium">多模态</th>
-              <th rowSpan={2} className="border-l border-white/10 px-4 py-3 font-medium">工具调用</th>
+              <th colSpan={3} className="border-l border-app-border/80 px-4 py-2 text-center font-medium">上下文</th>
+              <th colSpan={3} className="border-l border-app-border/80 px-4 py-2 text-center font-medium">多模态</th>
+              <th rowSpan={2} className="border-l border-app-border/80 px-4 py-3 font-medium">工具调用</th>
               <th rowSpan={2} className="px-4 py-3 font-medium">结构化输出</th>
               <th rowSpan={2} className="px-4 py-3 text-right font-medium">操作</th>
             </tr>
-            <tr className="border-t border-white/10">
-              <th className="border-l border-white/10 px-4 py-2 font-medium">最大上下文</th>
+            <tr className="border-t border-app-border/80">
+              <th className="border-l border-app-border/80 px-4 py-2 font-medium">最大上下文</th>
               <th className="px-4 py-2 font-medium">最大输出</th>
               <th className="px-4 py-2 font-medium">压缩阈值</th>
-              <th className="border-l border-white/10 px-4 py-2 font-medium">text</th>
+              <th className="border-l border-app-border/80 px-4 py-2 font-medium">text</th>
               <th className="px-4 py-2 font-medium">image</th>
               <th className="px-4 py-2 font-medium">pdf</th>
             </tr>
@@ -390,18 +390,18 @@ function ModelTable({ models, onEdit, onDelete }: { models: LlmModelMetadata[]; 
             {models.map((model) => {
               const builtin = isBuiltinModel(model)
               return (
-                <tr key={model.model_id} onClick={() => { if (!builtin) onEdit(model) }} className={["text-slate-300 transition", builtin ? "" : "cursor-pointer hover:bg-white/[0.04]"].join(" ")}>
-                  <td className="max-w-[260px] truncate px-4 py-3 font-mono text-sm text-slate-100">{model.model_id}</td>
+                <tr key={model.model_id} onClick={() => { if (!builtin) onEdit(model) }} className={["text-app-secondary transition", builtin ? "" : "cursor-pointer hover:bg-app-surface/85"].join(" ")}>
+                  <td className="max-w-[260px] truncate px-4 py-3 font-mono text-sm text-app-primary">{model.model_id}</td>
                   <td className="px-4 py-3">
-                    <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[11px] text-slate-300">{model.group || "default"}</span>
+                    <span className="rounded border border-app-border/80 bg-app-surface/85 px-1.5 py-0.5 font-mono text-[11px] text-app-secondary">{model.group || "default"}</span>
                   </td>
                   <td className="px-4 py-3">
-                    <span className={["rounded border px-1.5 py-0.5 font-mono text-[11px]", builtin ? "border-cyan-500/30 bg-cyan-500/10 text-cyan-200" : "border-white/10 bg-white/[0.04] text-slate-300"].join(" ")}>{builtin ? "builtin" : "custom"}</span>
+                    <span className={["rounded border px-1.5 py-0.5 font-mono text-[11px]", builtin ? "border-cyan-500/30 bg-cyan-500/10 text-cyan-200" : "border-app-border/80 bg-app-surface/85 text-app-secondary"].join(" ")}>{builtin ? "builtin" : "custom"}</span>
                   </td>
-                  <td className="border-l border-white/10 px-4 py-3 font-mono text-[11px]">{fmt(model.context_window)}</td>
+                  <td className="border-l border-app-border/80 px-4 py-3 font-mono text-[11px]">{fmt(model.context_window)}</td>
                   <td className="px-4 py-3 font-mono text-[11px]">{fmt(model.max_output_tokens)}</td>
                   <td className="px-4 py-3 font-mono text-[11px]">{fmtOptional(model.compression_threshold)}</td>
-                  <td className="border-l border-white/10 px-4 py-3">
+                  <td className="border-l border-app-border/80 px-4 py-3">
                     <BooleanStatus active={model.supported_input_modalities.includes("text")} />
                   </td>
                   <td className="px-4 py-3">
@@ -410,7 +410,7 @@ function ModelTable({ models, onEdit, onDelete }: { models: LlmModelMetadata[]; 
                   <td className="px-4 py-3">
                     <BooleanStatus active={model.supported_input_modalities.includes("pdf")} />
                   </td>
-                  <td className="border-l border-white/10 px-4 py-3">
+                  <td className="border-l border-app-border/80 px-4 py-3">
                     <BooleanStatus active={model.supports_tool_calling} />
                   </td>
                   <td className="px-4 py-3">
@@ -418,7 +418,7 @@ function ModelTable({ models, onEdit, onDelete }: { models: LlmModelMetadata[]; 
                   </td>
                   <td className="px-4 py-3 text-right">
                     {builtin ? (
-                      <span className="text-xs text-slate-500">只读</span>
+                      <span className="text-xs text-app-muted">只读</span>
                     ) : (
                       <button
                         type="button"
@@ -512,7 +512,7 @@ function ModelEditor({
           <NumberField label="上下文压缩阈值（需要留35k用于压缩输出，建议阈值不要超过300k）" value={compressionThreshold} onChange={setCompressionThreshold} optional />
         </div>
         <FieldBlock label="能力">
-          <div className="flex flex-wrap gap-3 text-xs text-slate-300">
+          <div className="flex flex-wrap gap-3 text-xs text-app-secondary">
             <CheckField label="支持工具调用" checked={supportsToolCalling} onChange={setSupportsToolCalling} />
             <CheckField label="支持结构化输出" checked={supportsStructuredOutput} onChange={setSupportsStructuredOutput} />
           </div>
@@ -648,7 +648,7 @@ function PolicyEditor({
         </ProviderEditorBlock>
         <ProviderEditorBlock title="候选服务商-模型">
           <div className="mb-3 flex items-center justify-between gap-3">
-            <div className="text-xs text-slate-500">按列表顺序进行外层候选切换；服务商模型内部 Key 重试/轮换由 Provider retry 独立处理。</div>
+            <div className="text-xs text-app-muted">按列表顺序进行外层候选切换；服务商模型内部 Key 重试/轮换由 Provider retry 独立处理。</div>
             <button type="button" onClick={addCandidate} className="rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10">
               新增候选
             </button>
@@ -677,11 +677,11 @@ function PolicyEditor({
                     setDraggingCandidateUiId(null)
                   }}
                   onDragEnd={() => setDraggingCandidateUiId(null)}
-                  className={`rounded-lg border border-white/10 bg-black/10 p-3 ${draggingCandidateUiId === candidate.uiId ? "opacity-50" : ""}`}
+                  className={`rounded-lg border border-app-border/80 bg-app-surface-muted/80 p-3 ${draggingCandidateUiId === candidate.uiId ? "opacity-50" : ""}`}
                 >
                   <div className="grid grid-cols-1 gap-3 lg:grid-cols-[2.5rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
                     <div className="flex items-end">
-                      <div className="flex h-10 w-10 cursor-grab select-none items-center justify-center rounded border border-white/10 bg-white/[0.03] font-mono text-xs text-slate-400" title="拖动调整顺序">
+                      <div className="flex h-10 w-10 cursor-grab select-none items-center justify-center rounded border border-app-border/80 bg-app-surface/80 font-mono text-xs text-app-secondary" title="拖动调整顺序">
                         {index + 1}
                       </div>
                     </div>
@@ -708,7 +708,7 @@ function PolicyEditor({
                 </div>
               )
             })}
-            {candidates.length === 0 && <div className="rounded-lg border border-dashed border-white/10 p-4 text-xs text-slate-500">暂无候选项</div>}
+            {candidates.length === 0 && <div className="rounded-lg border border-dashed border-app-border/80 p-4 text-xs text-app-muted">暂无候选项</div>}
           </div>
         </ProviderEditorBlock>
       </div>
@@ -892,8 +892,8 @@ type PolicyCandidateRow = LlmExecutionPolicyCandidate & { uiId: string }
 
 function ProviderEditorBlock({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="rounded-lg border border-white/10 bg-white/[0.02] p-4">
-      <div className="mb-4 text-sm font-medium text-slate-200">{title}</div>
+    <section className="rounded-lg border border-app-border/80 bg-app-surface/70 p-4">
+      <div className="mb-4 text-sm font-medium text-app-primary">{title}</div>
       <div className="space-y-4">{children}</div>
     </section>
   )
@@ -942,9 +942,9 @@ function BindingEditor({ rows, models, modelById, apiFormats, onChange }: { rows
   const bindingOptions = rows.map((row) => ({ value: row.uiId, label: row.id || "未命名接入" }))
 
   return (
-    <section className="rounded-lg border border-white/10 bg-white/[0.02] p-4">
+    <section className="rounded-lg border border-app-border/80 bg-app-surface/70 p-4">
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <div className="shrink-0 text-sm font-medium text-slate-200">模型接入列表</div>
+        <div className="shrink-0 text-sm font-medium text-app-primary">模型接入列表</div>
         {bindingOptions.length > 0 && (
           <div className="min-w-[12rem] flex-1">
             <FilterChips options={bindingOptions} activeValue={selectedRow?.uiId ?? null} onChange={(value) => value && setSelectedUiId(value)} compact />
@@ -955,14 +955,14 @@ function BindingEditor({ rows, models, modelById, apiFormats, onChange }: { rows
         </button>
       </div>
       {rows.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-white/10 p-4 text-xs text-slate-500">暂无模型接入项</div>
+        <div className="rounded-lg border border-dashed border-app-border/80 p-4 text-xs text-app-muted">暂无模型接入项</div>
       ) : (
         <div>
           {selectedRow && (
-            <div className="rounded-lg border border-white/10 bg-black/10 p-4">
+            <div className="rounded-lg border border-app-border/80 bg-app-surface-muted/80 p-4">
               <div className="mb-4 flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="truncate font-mono text-sm text-slate-100">{selectedRow.id || "未命名接入"}</div>
+                  <div className="truncate font-mono text-sm text-app-primary">{selectedRow.id || "未命名接入"}</div>
                   <BindingMeta binding={selectedRow} model={modelById.get(selectedRow.model_id)} />
                 </div>
                 <button type="button" onClick={() => deleteBinding(selectedRow.uiId, rows.findIndex((item) => item.uiId === selectedRow.uiId))} className="shrink-0 text-xs text-red-400 hover:text-red-300">
@@ -997,9 +997,9 @@ function BindingEditor({ rows, models, modelById, apiFormats, onChange }: { rows
 
 function KeyValueEditor({ title, rows, onChange, compact }: { title: string; rows: KeyValueRow[]; onChange: (rows: KeyValueRow[]) => void; compact?: boolean }) {
   return (
-    <section className={compact ? "" : "rounded-lg border border-white/10 bg-white/[0.02] p-4"}>
+    <section className={compact ? "" : "rounded-lg border border-app-border/80 bg-app-surface/70 p-4"}>
       <div className="mb-2 flex items-center justify-between gap-3">
-        <div className="text-sm font-medium text-slate-200">{title}</div>
+        <div className="text-sm font-medium text-app-primary">{title}</div>
         <button type="button" onClick={() => onChange([...rows, { uiId: crypto.randomUUID(), key: "", value: "" }])} className="rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10">
           新增
         </button>
@@ -1035,14 +1035,14 @@ function ApiKeyEditor({ title = "API Keys", rows, onChange, compact, required, e
   }
 
   return (
-    <section className={compact ? "" : "rounded-lg border border-white/10 bg-white/[0.02] p-4"}>
+    <section className={compact ? "" : "rounded-lg border border-app-border/80 bg-app-surface/70 p-4"}>
       <div className="mb-2 flex items-center justify-between gap-3">
         <div>
-          <div className="text-sm font-medium text-slate-200">
+          <div className="text-sm font-medium text-app-primary">
             {title}
             {required && <span className="ml-1 text-red-300">*</span>}
           </div>
-          <div className="mt-1 text-xs text-slate-500">按列表顺序轮换；拖动序号可调整优先级。</div>
+          <div className="mt-1 text-xs text-app-muted">按列表顺序轮换；拖动序号可调整优先级。</div>
         </div>
         <button type="button" onClick={() => onChange([...rows, { uiId: crypto.randomUUID(), key: "", name: null }])} className="rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10">
           新增
@@ -1073,7 +1073,7 @@ function ApiKeyEditor({ title = "API Keys", rows, onChange, compact, required, e
             className={`grid grid-cols-1 gap-2 rounded border border-transparent p-1 md:grid-cols-[2.5rem_minmax(0,0.8fr)_minmax(0,1.6fr)_auto] ${draggingApiKeyUiId === row.uiId ? "opacity-50" : ""}`}
           >
             <div className="flex items-center">
-              <div className="flex h-9 w-10 cursor-grab select-none items-center justify-center rounded border border-white/10 bg-white/[0.03] font-mono text-xs text-slate-400" title="拖动调整 Key 轮换顺序">
+              <div className="flex h-9 w-10 cursor-grab select-none items-center justify-center rounded border border-app-border/80 bg-app-surface/80 font-mono text-xs text-app-secondary" title="拖动调整 Key 轮换顺序">
                 {index + 1}
               </div>
             </div>
@@ -1138,10 +1138,10 @@ function CodexOAuthAccountPanel({
       <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-sm font-medium text-cyan-100">Codex 官方账号授权</div>
-          <div className="mt-1 text-xs leading-5 text-slate-400">ChatGPT/Codex OAuth token 存在后端凭证库；这里的账号顺序会保存为 `codex-oauth-ref` Key 轮换顺序。</div>
+          <div className="mt-1 text-xs leading-5 text-app-secondary">ChatGPT/Codex OAuth token 存在后端凭证库；这里的账号顺序会保存为 `codex-oauth-ref` Key 轮换顺序。</div>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
-          <button type="button" onClick={onRefreshList} disabled={busy} className="rounded border border-white/10 px-3 py-1.5 text-xs text-slate-300 hover:bg-white/10 disabled:opacity-40">
+          <button type="button" onClick={onRefreshList} disabled={busy} className="rounded border border-app-border/80 px-3 py-1.5 text-xs text-app-secondary hover:bg-app-selected disabled:opacity-40">
             刷新账号列表
           </button>
           <button type="button" onClick={onConnect} disabled={busy} className="rounded bg-cyan-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-cyan-500 disabled:opacity-40">
@@ -1149,17 +1149,17 @@ function CodexOAuthAccountPanel({
           </button>
         </div>
       </div>
-      {loading && <div className="mb-2 text-xs text-slate-400">正在读取 Codex 授权账号...</div>}
+      {loading && <div className="mb-2 text-xs text-app-secondary">正在读取 Codex 授权账号...</div>}
       {notice && <div className="mb-2 rounded border border-cyan-500/20 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-100">{notice}</div>}
       {authorizationUrl && (
-        <div className="mb-2 rounded border border-white/10 bg-black/20 p-3">
-          <div className="mb-2 text-xs font-medium text-slate-200">ChatGPT/Codex 授权链接</div>
-          <div className="break-all rounded border border-white/10 bg-black/30 px-3 py-2 font-mono text-[11px] leading-5 text-slate-300">{authorizationUrl}</div>
+        <div className="mb-2 rounded border border-app-border/80 bg-app-surface-muted/90 p-3">
+          <div className="mb-2 text-xs font-medium text-app-primary">ChatGPT/Codex 授权链接</div>
+          <div className="break-all rounded border border-app-border/80 bg-app-surface-muted px-3 py-2 font-mono text-[11px] leading-5 text-app-secondary">{authorizationUrl}</div>
           <div className="mt-2 flex flex-wrap gap-2">
             <a href={authorizationUrl} target="_blank" rel="noreferrer" className="rounded bg-cyan-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-cyan-500">
               打开授权链接
             </a>
-            <button type="button" onClick={() => void navigator.clipboard.writeText(authorizationUrl)} className="rounded border border-white/10 px-3 py-1.5 text-xs text-slate-300 hover:bg-white/10">
+            <button type="button" onClick={() => void navigator.clipboard.writeText(authorizationUrl)} className="rounded border border-app-border/80 px-3 py-1.5 text-xs text-app-secondary hover:bg-app-selected">
               复制链接
             </button>
           </div>
@@ -1167,7 +1167,7 @@ function CodexOAuthAccountPanel({
       )}
       {(error || actionError) && <div className="mb-2 rounded border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-200">{error || actionError}</div>}
       {orderedRows.length === 0 ? (
-        <div className="rounded border border-dashed border-white/10 p-3 text-xs text-slate-500">暂无授权账号。点击连接后完成浏览器授权，再刷新账号列表。</div>
+        <div className="rounded border border-dashed border-app-border/80 p-3 text-xs text-app-muted">暂无授权账号。点击连接后完成浏览器授权，再刷新账号列表。</div>
       ) : (
         <div className="space-y-2">
           {orderedRows.map((row, index) => {
@@ -1193,16 +1193,16 @@ function CodexOAuthAccountPanel({
                   setDraggingUiId(null)
                 }}
                 onDragEnd={() => setDraggingUiId(null)}
-                className={`grid grid-cols-1 gap-3 rounded border border-white/10 bg-black/15 p-3 md:grid-cols-[2.5rem_minmax(0,1fr)_auto] ${draggingUiId === row.uiId ? "opacity-50" : ""}`}
+                className={`grid grid-cols-1 gap-3 rounded border border-app-border/80 bg-app-surface-muted/85 p-3 md:grid-cols-[2.5rem_minmax(0,1fr)_auto] ${draggingUiId === row.uiId ? "opacity-50" : ""}`}
               >
                 <div className="flex items-center">
-                  <div className="flex h-9 w-10 cursor-grab select-none items-center justify-center rounded border border-white/10 bg-white/[0.03] font-mono text-xs text-slate-400" title="拖动调整账号轮换顺序">
+                  <div className="flex h-9 w-10 cursor-grab select-none items-center justify-center rounded border border-app-border/80 bg-app-surface/80 font-mono text-xs text-app-secondary" title="拖动调整账号轮换顺序">
                     {index + 1}
                   </div>
                 </div>
                 <div className="min-w-0">
-                  <div className="truncate text-sm text-slate-100">{account.label}</div>
-                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                  <div className="truncate text-sm text-app-primary">{account.label}</div>
+                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-app-muted">
                     <span className="font-mono">{account.account_id ?? account.credential_id}</span>
                     <span>originator {account.originator}</span>
                     <span>过期 {formatCodexAccountExpiry(account.expires_at)}</span>
@@ -1227,12 +1227,12 @@ function CodexOAuthAccountPanel({
 
 function RetryEditor({ value, statusCodesText, onStatusCodesTextChange, onChange, compact, required }: { value: LlmRetryPolicy; statusCodesText: string; onStatusCodesTextChange: (value: string) => void; onChange: (value: LlmRetryPolicy) => void; compact?: boolean; required?: boolean }) {
   return (
-    <section className={compact ? "" : "rounded-lg border border-white/10 bg-white/[0.02] p-4"}>
-      <div className="mb-3 text-sm font-medium text-slate-200">
+    <section className={compact ? "" : "rounded-lg border border-app-border/80 bg-app-surface/70 p-4"}>
+      <div className="mb-3 text-sm font-medium text-app-primary">
         服务商模型内 Key 重试/轮换策略
         {required && <span className="ml-1 text-red-300">*</span>}
       </div>
-      <div className="mb-3 text-xs leading-5 text-slate-500">
+      <div className="mb-3 text-xs leading-5 text-app-muted">
         当前服务商-模型调用时，先按单 Key 重试策略重试当前 Key；当前 Key 失败后切换下一个 Key。所有 Key 都失败后，才交给执行策略组切换下一个服务商-模型。
       </div>
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-4">
@@ -1249,7 +1249,7 @@ function EditorActions({ saving, error, onCancel, onSave }: { saving: boolean; e
   return (
     <>
       {error && <span className="max-w-xs truncate text-xs text-red-400">{error}</span>}
-      <button type="button" onClick={onCancel} className="rounded px-3 py-1.5 text-xs text-slate-400 hover:text-white">
+      <button type="button" onClick={onCancel} className="rounded px-3 py-1.5 text-xs text-app-secondary hover:text-app-primary">
         取消
       </button>
       <button type="button" onClick={onSave} disabled={saving} className="rounded bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-40">
@@ -1312,16 +1312,16 @@ function JsonTemplateField({ field, apiFormat, label, value, onChange, required,
           if (!nextTarget || !event.currentTarget.contains(nextTarget)) setOpen(false)
         }}
       >
-        <span className="text-xs text-slate-500">
+        <span className="text-xs text-app-muted">
           {label}
           {required && <span className="ml-1 text-red-300">*</span>}
         </span>
         <div className="relative">
-          <button type="button" onClick={() => setOpen((next) => !next)} className="rounded border border-white/10 bg-white/5 px-2 py-1 font-mono text-[11px] text-slate-300 outline-none hover:border-white/20 hover:text-slate-100 focus:border-white/25" aria-expanded={open}>
+          <button type="button" onClick={() => setOpen((next) => !next)} className="rounded border border-app-border/80 bg-app-surface/70 px-2 py-1 font-mono text-[11px] text-app-secondary outline-none hover:border-app-border-strong hover:text-app-primary focus:border-app-border-strong" aria-expanded={open}>
             套用模板...
           </button>
           {open && (
-            <div className="absolute left-0 z-50 mt-1 max-h-72 min-w-[420px] overflow-auto rounded-lg border border-blue-500/20 bg-[#020617] p-1 shadow-xl shadow-black/40">
+            <div className="absolute left-0 z-50 mt-1 max-h-72 min-w-[420px] overflow-auto rounded-lg border border-blue-500/20 bg-app-surface p-1 shadow-xl shadow-slate-900/12">
               {templates.map((template) => (
                 <button
                   key={template.id}
@@ -1330,10 +1330,10 @@ function JsonTemplateField({ field, apiFormat, label, value, onChange, required,
                     onChange(template.value)
                     setOpen(false)
                   }}
-                  className="block w-full rounded px-3 py-2.5 text-left text-xs text-slate-200 transition hover:bg-white/10 hover:text-slate-100"
+                  className="block w-full rounded px-3 py-2.5 text-left text-xs text-app-primary transition hover:bg-app-selected hover:text-app-primary"
                 >
-                  <span className="block font-mono text-slate-100">{template.label}</span>
-                  {template.note && <span className="mt-1 block whitespace-normal text-[11px] leading-4 text-slate-400">{template.note}</span>}
+                  <span className="block font-mono text-app-primary">{template.label}</span>
+                  {template.note && <span className="mt-1 block whitespace-normal text-[11px] leading-4 text-app-secondary">{template.note}</span>}
                 </button>
               ))}
             </div>
@@ -1373,7 +1373,7 @@ function SelectField({ label, value, onChange, options, required, error }: { lab
 
 function FieldLabel({ label, required }: { label: string; required?: boolean }) {
   return (
-    <span className="mb-1.5 block text-xs text-slate-500">
+    <span className="mb-1.5 block text-xs text-app-muted">
       {label}
       {required && <span className="ml-1 text-red-300">*</span>}
     </span>
@@ -1400,14 +1400,14 @@ function CheckField({ label, checked, onChange }: { label: string; checked: bool
 
 function ToggleChip({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
   return (
-    <button type="button" onClick={onClick} className={["rounded-full px-3 py-1 text-xs transition", active ? "bg-white/15 text-slate-100" : "bg-white/[0.04] text-slate-500 hover:text-slate-300"].join(" ")}>
+    <button type="button" onClick={onClick} className={["rounded-full px-3 py-1 text-xs transition", active ? "bg-app-selected text-app-primary" : "bg-app-surface/85 text-app-muted hover:text-app-secondary"].join(" ")}>
       {children}
     </button>
   )
 }
 
 function inputClass(mono?: boolean, error?: boolean) {
-  return ["w-full rounded border bg-white/5 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-600 disabled:cursor-not-allowed disabled:opacity-60", error ? "border-red-400/60 focus:border-red-300" : "border-white/10 focus:border-white/25", mono ? "font-mono" : ""].join(" ")
+  return ["w-full rounded border bg-app-surface/70 px-3 py-2 text-sm text-app-primary outline-none placeholder:text-app-subtle disabled:cursor-not-allowed disabled:opacity-60", error ? "border-red-400/60 focus:border-red-300" : "border-app-border/80 focus:border-app-border-strong", mono ? "font-mono" : ""].join(" ")
 }
 
 function getEditingKey(editing: Editing) {
@@ -1723,7 +1723,7 @@ function ProviderCardMeta({ provider }: { provider: LlmProviderDefinition }) {
         </span>
       )}
       {provider.models.slice(0, 4).map((binding) => (
-        <span key={binding.id} className="max-w-full truncate rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-slate-400">
+        <span key={binding.id} className="max-w-full truncate rounded border border-app-border/80 bg-app-surface/80 px-1.5 py-0.5 font-mono text-[11px] text-app-secondary">
           {binding.id}
         </span>
       ))}
@@ -1755,7 +1755,7 @@ function PolicyCardSummary({
       <span>
         <ModelInlineMetric label="模态不兼容" value={formatUnsupportedInputModalityStrategy(strategy)} />
       </span>
-      <span className={policy.enabled ? "text-emerald-300" : "text-slate-500"}>{policy.enabled ? "enabled" : "disabled"}</span>
+      <span className={policy.enabled ? "text-emerald-300" : "text-app-muted"}>{policy.enabled ? "enabled" : "disabled"}</span>
     </div>
   )
 }
@@ -1764,18 +1764,18 @@ function PolicyCardMeta({ policy }: { policy: LlmExecutionPolicy }) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {policy.candidates.slice(0, 4).map((candidate) => (
-        <span key={candidate.id} className="max-w-full truncate rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-slate-400">
+        <span key={candidate.id} className="max-w-full truncate rounded border border-app-border/80 bg-app-surface/80 px-1.5 py-0.5 font-mono text-[11px] text-app-secondary">
           {candidate.provider_id}/{candidate.model_binding_id}
         </span>
       ))}
-      {policy.candidates.length > 4 && <span className="rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[11px] text-slate-500">+{policy.candidates.length - 4}</span>}
+      {policy.candidates.length > 4 && <span className="rounded border border-app-border/80 bg-app-surface/80 px-1.5 py-0.5 font-mono text-[11px] text-app-muted">+{policy.candidates.length - 4}</span>}
     </div>
   )
 }
 
 function BindingMeta({ binding, model }: { binding: BindingRow; model?: LlmModelMetadata }) {
   return (
-    <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+    <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-app-muted">
       {model ? (
         <>
           <span>上下文 {fmt(model.context_window)}</span>
@@ -1803,7 +1803,7 @@ function ModelModalityIcons({ modalities }: { modalities: string[] }) {
             title={`${formatInputModality(item)}：${active ? "支持" : "不支持"}`}
             className={[
               "inline-flex h-5 w-5 items-center justify-center rounded border",
-              active ? "border-blue-500/35 bg-blue-500/10 text-blue-200" : "border-white/10 bg-white/[0.02] text-slate-700",
+              active ? "border-blue-500/35 bg-blue-500/10 text-blue-200" : "border-app-border/80 bg-app-surface/70 text-slate-700",
             ].join(" ")}
           >
             <Icon size={12} />
@@ -1817,7 +1817,7 @@ function ModelModalityIcons({ modalities }: { modalities: string[] }) {
 function ModelInlineMetric({ label, value }: { label: string; value: string }) {
   return (
     <span className="whitespace-nowrap">
-      <span className="mr-1 font-sans text-slate-500">{label}</span>
+      <span className="mr-1 font-sans text-app-muted">{label}</span>
       {value}
     </span>
   )

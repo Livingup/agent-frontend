@@ -1212,13 +1212,13 @@ function createMainWindow(loadPath = "/", options = {}) {
     title: "Spread AI Agent Workspace",
     titleBarStyle: "hidden",
     titleBarOverlay: {
-      color: "#1a1c1e",
-      symbolColor: "#cbd5e1",
+      color: "#f8fafc",
+      symbolColor: "#475569",
       height: 35,
     },
     icon: appIconPath,
     autoHideMenuBar: true,
-    backgroundColor: "#f5efe5",
+    backgroundColor: "#f6f8fb",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
