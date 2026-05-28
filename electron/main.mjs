@@ -1214,7 +1214,7 @@ function createMainWindow(loadPath = "/", options = {}) {
     titleBarOverlay: {
       color: "#1a1c1e",
       symbolColor: "#cbd5e1",
-      height: 36,
+      height: 35,
     },
     icon: appIconPath,
     autoHideMenuBar: true,
