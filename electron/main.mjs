@@ -75,6 +75,10 @@ const PACKAGED_BACKEND_START_TIMEOUT_MS = 60_000
 const PACKAGED_BACKEND_LOCK_STALE_MS = 90_000
 const PACKAGED_BACKEND_CLIENT_STALE_MS = 30_000
 const PACKAGED_BACKEND_CLIENT_HEARTBEAT_MS = 10_000
+const PACKAGED_BACKEND_STOP_POLL_INTERVAL_MS = 250
+const PACKAGED_BACKEND_GRACEFUL_STOP_TIMEOUT_MS = 5_000
+const PACKAGED_BACKEND_FORCE_STOP_TIMEOUT_MS = 5_000
+const PACKAGED_BACKEND_TASKKILL_TIMEOUT_MS = 5_000
 const NETWORK_LOG_MAX_BYTES = 10 * 1024 * 1024
 const NETWORK_LOG_MAX_FILES = 5
 const NETWORK_LOG_BATCH_SIZE = 100
@@ -880,6 +884,69 @@ function isProcessAlive(pid) {
   }
 }
 
+async function waitForProcessExit(pid, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (!isProcessAlive(pid)) return true
+    await sleep(PACKAGED_BACKEND_STOP_POLL_INTERVAL_MS)
+  }
+  return !isProcessAlive(pid)
+}
+
+function runWindowsTaskkill(pid) {
+  return new Promise((resolve) => {
+    let settled = false
+    let timeout = null
+    const finish = (result) => {
+      if (settled) return
+      settled = true
+      if (timeout !== null) clearTimeout(timeout)
+      resolve(result)
+    }
+
+    let taskkillProcess
+    try {
+      taskkillProcess = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
+        windowsHide: true,
+        stdio: "ignore",
+      })
+    } catch (error) {
+      appendElectronMainLog(`failed to spawn taskkill for packaged backend pid=${pid}`, error)
+      finish(false)
+      return
+    }
+
+    timeout = setTimeout(() => {
+      appendElectronMainLog(`taskkill timed out for packaged backend pid=${pid}`)
+      try {
+        taskkillProcess.kill()
+      } catch {
+      }
+      finish(false)
+    }, PACKAGED_BACKEND_TASKKILL_TIMEOUT_MS)
+    timeout.unref?.()
+
+    taskkillProcess.on("error", (error) => {
+      appendElectronMainLog(`taskkill failed for packaged backend pid=${pid}`, error)
+      finish(false)
+    })
+    taskkillProcess.on("exit", (code, signal) => {
+      appendElectronMainLog(`taskkill exited for packaged backend pid=${pid} code=${code} signal=${signal || ""}`)
+      finish(code === 0 || !isProcessAlive(pid))
+    })
+  })
+}
+
+async function forceStopProcessTreeOnWindows(pid) {
+  if (process.platform !== "win32") return false
+  if (!isProcessAlive(pid)) return true
+
+  appendElectronMainLog(`force stopping packaged backend process tree with taskkill pid=${pid}`)
+  const taskkillSucceeded = await runWindowsTaskkill(pid)
+  if (!taskkillSucceeded && isProcessAlive(pid)) return false
+  return waitForProcessExit(pid, PACKAGED_BACKEND_FORCE_STOP_TIMEOUT_MS)
+}
+
 async function readPackagedBackendState() {
   return readJsonFile(packagedBackendStateFilePath())
 }
@@ -1181,23 +1248,55 @@ function ensurePackagedBackendStarted() {
 }
 
 async function stopPackagedBackend() {
-  if (!app.isPackaged || devServerUrl) return
+  if (!app.isPackaged || devServerUrl) {
+    appendElectronMainLog("stopPackagedBackend skipped outside packaged runtime")
+    return
+  }
+
+  appendElectronMainLog("stopPackagedBackend enter")
   await unregisterPackagedBackendClient()
   const activeClientPids = await listActivePackagedBackendClientPids()
-  if (activeClientPids.length > 0) return
+  if (activeClientPids.length > 0) {
+    appendElectronMainLog(`stopPackagedBackend skipped because active clients remain: ${activeClientPids.join(",")}`)
+    return
+  }
 
   const state = await readPackagedBackendState()
   const backendPid = Number(state?.pid ?? packagedBackendProcess?.pid)
-  if (Number.isFinite(backendPid) && backendPid > 0 && isProcessAlive(backendPid)) {
+  const hasValidBackendPid = Number.isFinite(backendPid) && backendPid > 0
+  if (hasValidBackendPid && isProcessAlive(backendPid)) {
+    appendElectronMainLog(`stopping packaged backend pid=${backendPid}`)
     try {
       process.kill(backendPid)
-    } catch {
+      appendElectronMainLog(`sent kill signal to packaged backend pid=${backendPid}`)
+    } catch (error) {
+      appendElectronMainLog(`failed to send kill signal to packaged backend pid=${backendPid}`, error)
     }
+
+    let stopped = await waitForProcessExit(backendPid, PACKAGED_BACKEND_GRACEFUL_STOP_TIMEOUT_MS)
+    if (!stopped) {
+      appendElectronMainLog(`packaged backend still alive after graceful wait pid=${backendPid}`)
+      stopped = await forceStopProcessTreeOnWindows(backendPid)
+    }
+
+    if (stopped) {
+      appendElectronMainLog(`packaged backend stopped pid=${backendPid}`)
+    } else {
+      appendElectronMainLog(`packaged backend did not stop pid=${backendPid}`)
+    }
+  } else {
+    appendElectronMainLog(`no live packaged backend to stop pid=${hasValidBackendPid ? backendPid : ""}`)
   }
-  await removeFileIfExists(packagedBackendStateFilePath())
+
+  if (!hasValidBackendPid || !isProcessAlive(backendPid)) {
+    await removeFileIfExists(packagedBackendStateFilePath())
+  } else {
+    appendElectronMainLog(`preserving packaged backend state because backend is still alive pid=${backendPid}`)
+  }
   await removeFileIfExists(packagedBackendLockFilePath())
   packagedBackendProcess = null
   packagedBackendBaseUrl = null
+  appendElectronMainLog("stopPackagedBackend complete")
 }
 
 function createMainWindow(loadPath = "/", options = {}) {
@@ -1324,6 +1423,7 @@ function createRuntimeTray() {
       {
         label: "退出 Spread AI",
         click: () => {
+          appendElectronMainLog("runtime tray quit requested")
           explicitQuitRequested = true
           app.quit()
         },
@@ -1386,6 +1486,7 @@ app.whenReady().then(async () => {
 })
 
 app.on("before-quit", (event) => {
+  appendElectronMainLog(`before-quit received cleanupStarted=${packagedBackendCleanupStarted}`)
   explicitQuitRequested = true
   stopNetworkSnapshotTimer()
   void flushNetworkLogQueue()
@@ -1393,10 +1494,15 @@ app.on("before-quit", (event) => {
   packagedBackendCleanupStarted = true
   event.preventDefault()
   stopPackagedBackend()
+    .then(() => {
+      appendElectronMainLog("before-quit packaged backend cleanup resolved")
+    })
     .catch((error) => {
+      appendElectronMainLog("Failed to stop packaged backend cleanly", error)
       console.warn("Failed to stop packaged backend cleanly", error)
     })
     .finally(() => {
+      appendElectronMainLog("before-quit cleanup finished; quitting app")
       app.quit()
     })
 })
