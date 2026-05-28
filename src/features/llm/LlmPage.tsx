@@ -396,7 +396,7 @@ function ModelTable({ models, onEdit, onDelete }: { models: LlmModelMetadata[]; 
                     <span className="rounded border border-app-border/80 bg-app-surface/85 px-1.5 py-0.5 font-mono text-[11px] text-app-secondary">{model.group || "default"}</span>
                   </td>
                   <td className="px-4 py-3">
-                    <span className={["rounded border px-1.5 py-0.5 font-mono text-[11px]", builtin ? "border-cyan-500/30 bg-cyan-500/10 text-cyan-200" : "border-app-border/80 bg-app-surface/85 text-app-secondary"].join(" ")}>{builtin ? "builtin" : "custom"}</span>
+                    <span className={["rounded border px-1.5 py-0.5 font-mono text-[11px]", builtin ? "border-app-accent-muted/35 bg-app-selected/60 text-app-accent" : "border-app-border/80 bg-app-surface/85 text-app-secondary"].join(" ")}>{builtin ? "builtin" : "custom"}</span>
                   </td>
                   <td className="border-l border-app-border/80 px-4 py-3 font-mono text-[11px]">{fmt(model.context_window)}</td>
                   <td className="px-4 py-3 font-mono text-[11px]">{fmt(model.max_output_tokens)}</td>
@@ -649,7 +649,7 @@ function PolicyEditor({
         <ProviderEditorBlock title="候选服务商-模型">
           <div className="mb-3 flex items-center justify-between gap-3">
             <div className="text-xs text-app-muted">按列表顺序进行外层候选切换；服务商模型内部 Key 重试/轮换由 Provider retry 独立处理。</div>
-            <button type="button" onClick={addCandidate} className="rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10">
+            <button type="button" onClick={addCandidate} className="rounded px-2 py-1 text-xs text-app-accent transition hover:bg-app-selected/70 hover:text-app-accent-hover">
               新增候选
             </button>
           </div>
@@ -950,7 +950,7 @@ function BindingEditor({ rows, models, modelById, apiFormats, onChange }: { rows
             <FilterChips options={bindingOptions} activeValue={selectedRow?.uiId ?? null} onChange={(value) => value && setSelectedUiId(value)} compact />
           </div>
         )}
-        <button type="button" onClick={addBinding} className="shrink-0 rounded-full px-3 py-1 text-xs text-blue-300 hover:bg-blue-500/10">
+        <button type="button" onClick={addBinding} className="shrink-0 rounded-full px-3 py-1 text-xs text-app-accent transition hover:bg-app-selected/70 hover:text-app-accent-hover">
           新增接入
         </button>
       </div>
@@ -1000,7 +1000,7 @@ function KeyValueEditor({ title, rows, onChange, compact }: { title: string; row
     <section className={compact ? "" : "rounded-lg border border-app-border/80 bg-app-surface/70 p-4"}>
       <div className="mb-2 flex items-center justify-between gap-3">
         <div className="text-sm font-medium text-app-primary">{title}</div>
-        <button type="button" onClick={() => onChange([...rows, { uiId: crypto.randomUUID(), key: "", value: "" }])} className="rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10">
+        <button type="button" onClick={() => onChange([...rows, { uiId: crypto.randomUUID(), key: "", value: "" }])} className="rounded px-2 py-1 text-xs text-app-accent transition hover:bg-app-selected/70 hover:text-app-accent-hover">
           新增
         </button>
       </div>
@@ -1044,7 +1044,7 @@ function ApiKeyEditor({ title = "API Keys", rows, onChange, compact, required, e
           </div>
           <div className="mt-1 text-xs text-app-muted">按列表顺序轮换；拖动序号可调整优先级。</div>
         </div>
-        <button type="button" onClick={() => onChange([...rows, { uiId: crypto.randomUUID(), key: "", name: null }])} className="rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10">
+        <button type="button" onClick={() => onChange([...rows, { uiId: crypto.randomUUID(), key: "", name: null }])} className="rounded px-2 py-1 text-xs text-app-accent transition hover:bg-app-selected/70 hover:text-app-accent-hover">
           新增
         </button>
       </div>
@@ -1134,29 +1134,29 @@ function CodexOAuthAccountPanel({
   }
 
   return (
-    <section className="rounded-lg border border-cyan-500/20 bg-cyan-500/[0.04] p-4">
+    <section className="rounded-lg border border-app-accent-muted/25 bg-app-selected/35 p-4">
       <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <div className="text-sm font-medium text-cyan-100">Codex 官方账号授权</div>
+          <div className="text-sm font-medium text-app-accent">Codex 官方账号授权</div>
           <div className="mt-1 text-xs leading-5 text-app-secondary">ChatGPT/Codex OAuth token 存在后端凭证库；这里的账号顺序会保存为 `codex-oauth-ref` Key 轮换顺序。</div>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
           <button type="button" onClick={onRefreshList} disabled={busy} className="rounded border border-app-border/80 px-3 py-1.5 text-xs text-app-secondary hover:bg-app-selected disabled:opacity-40">
             刷新账号列表
           </button>
-          <button type="button" onClick={onConnect} disabled={busy} className="rounded bg-cyan-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-cyan-500 disabled:opacity-40">
+          <button type="button" onClick={onConnect} disabled={busy} className="rounded bg-app-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-app-accent-hover disabled:opacity-40">
             连接 ChatGPT/Codex 账号
           </button>
         </div>
       </div>
       {loading && <div className="mb-2 text-xs text-app-secondary">正在读取 Codex 授权账号...</div>}
-      {notice && <div className="mb-2 rounded border border-cyan-500/20 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-100">{notice}</div>}
+      {notice && <div className="mb-2 rounded border border-app-accent-muted/25 bg-app-selected/50 px-3 py-2 text-xs text-app-accent">{notice}</div>}
       {authorizationUrl && (
         <div className="mb-2 rounded border border-app-border/80 bg-app-surface-muted/90 p-3">
           <div className="mb-2 text-xs font-medium text-app-primary">ChatGPT/Codex 授权链接</div>
           <div className="break-all rounded border border-app-border/80 bg-app-surface-muted px-3 py-2 font-mono text-[11px] leading-5 text-app-secondary">{authorizationUrl}</div>
           <div className="mt-2 flex flex-wrap gap-2">
-            <a href={authorizationUrl} target="_blank" rel="noreferrer" className="rounded bg-cyan-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-cyan-500">
+            <a href={authorizationUrl} target="_blank" rel="noreferrer" className="rounded bg-app-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-app-accent-hover">
               打开授权链接
             </a>
             <button type="button" onClick={() => void navigator.clipboard.writeText(authorizationUrl)} className="rounded border border-app-border/80 px-3 py-1.5 text-xs text-app-secondary hover:bg-app-selected">
@@ -1165,7 +1165,7 @@ function CodexOAuthAccountPanel({
           </div>
         </div>
       )}
-      {(error || actionError) && <div className="mb-2 rounded border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-200">{error || actionError}</div>}
+      {(error || actionError) && <div className="mb-2 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error || actionError}</div>}
       {orderedRows.length === 0 ? (
         <div className="rounded border border-dashed border-app-border/80 p-3 text-xs text-app-muted">暂无授权账号。点击连接后完成浏览器授权，再刷新账号列表。</div>
       ) : (
@@ -1209,7 +1209,7 @@ function CodexOAuthAccountPanel({
                   </div>
                 </div>
                 <div className="flex items-center justify-end gap-2">
-                  <button type="button" onClick={() => onRefreshAccount(account.credential_id)} disabled={busy} className="rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10 disabled:opacity-40">
+                  <button type="button" onClick={() => onRefreshAccount(account.credential_id)} disabled={busy} className="rounded px-2 py-1 text-xs text-app-accent transition hover:bg-app-selected/70 hover:text-app-accent-hover disabled:opacity-40">
                     刷新 token
                   </button>
                   <button type="button" onClick={() => onDeleteAccount(account.credential_id)} disabled={busy} className="rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 disabled:opacity-40">
@@ -1687,12 +1687,12 @@ function ProviderCardTitle({ provider }: { provider: LlmProviderDefinition }) {
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <span className="truncate font-mono">{provider.provider_id}</span>
       {provider.builtin && (
-        <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 text-[10px] font-medium text-cyan-200">
+        <span className="rounded border border-app-accent-muted/35 bg-app-selected/60 px-1.5 py-0.5 text-[10px] font-medium text-app-accent">
           内置
         </span>
       )}
       {provider.auth_type === "oauth" && (
-        <span className="rounded border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-medium text-violet-200">
+        <span className="rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium text-violet-700">
           OAuth
         </span>
       )}
@@ -1718,7 +1718,7 @@ function ProviderCardMeta({ provider }: { provider: LlmProviderDefinition }) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {provider.managed && (
-        <span className="max-w-full truncate rounded border border-cyan-500/25 bg-cyan-500/10 px-1.5 py-0.5 text-[11px] text-cyan-200">
+        <span className="max-w-full truncate rounded border border-app-accent-muted/35 bg-app-selected/60 px-1.5 py-0.5 text-[11px] text-app-accent">
           托管服务商
         </span>
       )}
@@ -1755,7 +1755,7 @@ function PolicyCardSummary({
       <span>
         <ModelInlineMetric label="模态不兼容" value={formatUnsupportedInputModalityStrategy(strategy)} />
       </span>
-      <span className={policy.enabled ? "text-emerald-300" : "text-app-muted"}>{policy.enabled ? "enabled" : "disabled"}</span>
+      <span className={policy.enabled ? "font-medium text-emerald-700" : "text-app-muted"}>{policy.enabled ? "enabled" : "disabled"}</span>
     </div>
   )
 }
@@ -1784,7 +1784,7 @@ function BindingMeta({ binding, model }: { binding: BindingRow; model?: LlmModel
           <ModelModalityIcons modalities={model.supported_input_modalities} />
         </>
       ) : binding.model_id ? (
-        <span className="text-amber-300">模型定义不存在</span>
+        <span className="font-medium text-amber-700">模型定义不存在</span>
       ) : null}
     </div>
   )
@@ -1803,7 +1803,7 @@ function ModelModalityIcons({ modalities }: { modalities: string[] }) {
             title={`${formatInputModality(item)}：${active ? "支持" : "不支持"}`}
             className={[
               "inline-flex h-5 w-5 items-center justify-center rounded border",
-              active ? "border-blue-500/35 bg-blue-500/10 text-blue-200" : "border-app-border/80 bg-app-surface/70 text-slate-700",
+              active ? "border-app-accent-muted/40 bg-app-selected/60 text-app-accent" : "border-app-border/80 bg-app-surface/70 text-slate-700",
             ].join(" ")}
           >
             <Icon size={12} />
@@ -1825,7 +1825,7 @@ function ModelInlineMetric({ label, value }: { label: string; value: string }) {
 
 function BooleanStatus({ active }: { active: boolean }) {
   return (
-    <span aria-label={active ? "支持" : "不支持"} title={active ? "支持" : "不支持"} className={active ? "text-base font-semibold text-emerald-300" : "text-base font-semibold text-slate-600"}>
+    <span aria-label={active ? "支持" : "不支持"} title={active ? "支持" : "不支持"} className={active ? "text-base font-semibold text-emerald-700" : "text-base font-semibold text-slate-600"}>
       {active ? "✓" : "×"}
     </span>
   )

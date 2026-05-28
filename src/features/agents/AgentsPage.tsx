@@ -231,8 +231,8 @@ function AgentCard({ agent, onSelect, onToggle }: { agent: AgentDefinition; onSe
           type="button"
           onClick={onToggle}
           className={[
-            "rounded px-2 py-0.5 text-xs font-medium transition",
-            agent.disabled ? "bg-slate-500/20 text-app-secondary hover:bg-slate-500/30" : "bg-green-500/20 text-green-400 hover:bg-green-500/30",
+            "rounded border px-2 py-0.5 text-xs font-medium transition",
+            agent.disabled ? "border-slate-200 bg-slate-100/80 text-app-secondary hover:bg-slate-200/70" : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100",
           ].join(" ")}
         >
           {agent.disabled ? "已禁用" : "已启用"}
@@ -947,7 +947,7 @@ function ResourceGroupSection({ name, totalCount, selectedCount, onSelectAll, ch
           type="button"
           onClick={onSelectAll}
           disabled={allSelected}
-          className={["shrink-0 rounded px-2 py-0.5 text-[11px] transition", allSelected ? "text-slate-700" : "text-blue-300 hover:bg-blue-500/10 hover:text-blue-200"].join(" ")}
+          className={["shrink-0 rounded px-2 py-0.5 text-[11px] transition", allSelected ? "text-slate-700" : "text-app-accent hover:bg-app-selected/70 hover:text-app-accent-hover"].join(" ")}
         >
           {allSelected ? "已全选" : "全选"}
         </button>

@@ -239,12 +239,12 @@ function SystemSettingsPanel({
 
   if (error) {
     return (
-      <div className="rounded-2xl border border-red-400/20 bg-red-500/10 p-4 text-sm text-red-100">
+      <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
         <div className="mb-2 flex items-center gap-2 font-medium">
           <AlertCircle size={16} />
           加载失败
         </div>
-        <div className="break-words text-red-100/80">{error instanceof Error ? error.message : "请求失败"}</div>
+        <div className="break-words text-red-700/80">{error instanceof Error ? error.message : "请求失败"}</div>
       </div>
     )
   }
@@ -501,8 +501,8 @@ function SettingsFooter({
 
 function InlineMessage({ tone, text }: { tone: "warn" | "error"; text: string }) {
   const className = tone === "warn"
-    ? "mb-2 flex items-start gap-2 rounded-lg border border-amber-400/20 bg-amber-500/10 p-3 text-xs text-amber-100"
-    : "mb-2 flex items-start gap-2 rounded-lg border border-red-400/20 bg-red-500/10 p-3 text-xs text-red-100"
+    ? "mb-2 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800"
+    : "mb-2 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700"
   return (
     <div className={className}>
       <AlertCircle size={13} className="mt-0.5 shrink-0" />
@@ -513,7 +513,7 @@ function InlineMessage({ tone, text }: { tone: "warn" | "error"; text: string })
 
 function StatusPill({ ok, okLabel, failLabel }: { ok: boolean; okLabel: string; failLabel: string }) {
   return (
-    <div className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${ok ? "border-emerald-400/20 bg-emerald-500/10 text-emerald-200" : "border-amber-400/20 bg-amber-500/10 text-amber-100"}`}>
+    <div className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${ok ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-amber-200 bg-amber-50 text-amber-700"}`}>
       {ok ? <CheckCircle2 size={13} /> : <AlertCircle size={13} />}
       {ok ? okLabel : failLabel}
     </div>
@@ -531,7 +531,7 @@ function LoadingCard({ label }: { label: string }) {
 
 function ErrorCard({ title, error }: { title: string; error: unknown }) {
   return (
-    <div className="rounded-2xl border border-red-400/20 bg-red-500/10 p-4 text-sm text-red-100">
+    <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
       <div className="mb-2 flex items-center gap-2 font-medium">
         <AlertCircle size={16} />
         {title}
@@ -605,7 +605,7 @@ function ModuleCard({
   return (
     <section className="min-w-0 px-5 py-4">
       <div className="mb-3 flex min-w-0 items-center gap-2">
-        <Icon size={15} className="shrink-0 text-sky-200" />
+        <Icon size={15} className="shrink-0 text-app-accent-muted" />
         <h3 className="text-sm font-semibold text-app-primary">{module.title}</h3>
         <span className="truncate font-mono text-xs text-app-muted">{module.section}</span>
       </div>
@@ -648,7 +648,7 @@ function ModuleCard({
             </div>
           </div>
         ) : (
-          <div className="rounded-xl border border-amber-400/20 bg-amber-500/10 p-3 text-sm text-amber-100">当前 YAML 文件中没有这个配置段。</div>
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">当前 YAML 文件中没有这个配置段。</div>
         )}
       </div>
     </section>
@@ -706,10 +706,10 @@ function KindBadge({ kind }: { kind: FieldKind }) {
 }
 
 function valueColor(kind: FieldKind | undefined) {
-  if (kind === "secret") return "text-amber-200"
-  if (kind === "url") return "text-sky-200"
-  if (kind === "path") return "text-emerald-200"
-  if (kind === "provider") return "text-violet-200"
+  if (kind === "secret") return "text-amber-700"
+  if (kind === "url") return "text-blue-700"
+  if (kind === "path") return "text-emerald-700"
+  if (kind === "provider") return "text-violet-700"
   return "text-app-primary"
 }
 
