@@ -566,20 +566,20 @@ function ImageGenerationStatusCard({ data, loading }: { data: ImageGenerationSet
   const ok = data.llm_policy_group_status === "ok"
   const unset = data.llm_policy_group_status === "unset"
   const toneClass = ok
-    ? "border-emerald-400/25 bg-emerald-500/10 text-emerald-100"
+    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
     : unset
-      ? "border-amber-400/25 bg-amber-500/10 text-amber-100"
-      : "border-red-400/25 bg-red-500/10 text-red-100"
+      ? "border-amber-200 bg-amber-50 text-amber-800"
+      : "border-red-200 bg-red-50 text-red-700"
   const statusLabel = ok ? "可用" : unset ? "未配置" : data.llm_policy_group_status
   return (
     <section className={["rounded-2xl border p-4", toneClass].join(" ")}>
-      <div className="text-xs font-medium opacity-75">当前状态</div>
+      <div className="text-xs font-medium text-app-muted">当前状态</div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <span className="text-lg font-semibold">{statusLabel}</span>
-        {data.llm_policy_group_id ? <span className="rounded-full bg-app-surface-muted/90 px-2 py-0.5 font-mono text-xs">{data.llm_policy_group_id}</span> : null}
+        {data.llm_policy_group_id ? <span className="rounded-full bg-white/70 px-2 py-0.5 font-mono text-xs text-app-primary">{data.llm_policy_group_id}</span> : null}
       </div>
-      {data.llm_policy_group_status_message ? <div className="mt-2 text-sm leading-6 opacity-80">{data.llm_policy_group_status_message}</div> : null}
-      <div className="mt-3 grid gap-2 text-xs opacity-70 sm:grid-cols-2">
+      {data.llm_policy_group_status_message ? <div className="mt-2 text-sm leading-6 text-app-secondary">{data.llm_policy_group_status_message}</div> : null}
+      <div className="mt-3 grid gap-2 text-xs text-app-muted sm:grid-cols-2">
         <div>请求参数：工具调用生成 + 运行时固定值</div>
         <div>更新时间：{data.updated_at ? new Date(data.updated_at).toLocaleString() : "从未保存"}</div>
       </div>
