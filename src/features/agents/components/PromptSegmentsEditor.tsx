@@ -4,6 +4,7 @@ import { useState, type DragEvent } from "react"
 import { createPromptSnippet, type PromptSnippet } from "@/features/studio/studioApi"
 import { SavePromptTemplateDialog } from "@/features/agents/components/SavePromptTemplateDialog"
 import { DarkSelect } from "@/shared/components/DarkSelect"
+import { cn, themeClassNames } from "@/shared/theme/classes"
 
 export type PromptDraft = {
   kind: "text" | "template"
@@ -148,7 +149,7 @@ export function PromptSegmentsEditor({ value, snippets, onChange }: { value: Pro
             onDrop={(event) => handleDrop(event, index)}
             className={[
               "cursor-grab rounded border bg-app-surface-muted/90 p-3 transition active:cursor-grabbing",
-              dragOverIndex === index && draggedIndex !== index ? "border-blue-400/50" : "border-app-border/80",
+              dragOverIndex === index && draggedIndex !== index ? "border-app-accent-muted/50" : "border-app-border/80",
             ].join(" ")}
           >
             {segment.kind === "template" ? (
@@ -161,7 +162,7 @@ export function PromptSegmentsEditor({ value, snippets, onChange }: { value: Pro
                   containerClassName="min-w-0 flex-1"
                   mono
                 />
-                <button type="button" onClick={() => remove(index)} className="shrink-0 rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300">
+                <button type="button" onClick={() => remove(index)} className={cn("shrink-0", themeClassNames.button.dangerInline)}>
                   删除
                 </button>
               </div>
@@ -181,7 +182,7 @@ export function PromptSegmentsEditor({ value, snippets, onChange }: { value: Pro
                       {savingIndex === index ? "保存中" : "保存为模板"}
                     </button>
                   </div>
-                  <button type="button" onClick={() => remove(index)} className="rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300">
+                  <button type="button" onClick={() => remove(index)} className={themeClassNames.button.dangerInline}>
                     删除
                   </button>
                 </div>
@@ -220,7 +221,7 @@ export function PromptSegmentsEditor({ value, snippets, onChange }: { value: Pro
 }
 
 function EmptyText() {
-  return <div className="text-xs text-slate-600">未配置</div>
+  return <div className={themeClassNames.resource.emptyText}>未配置</div>
 }
 
 function suggestTemplateName(text: string, snippets: PromptSnippet[]) {
@@ -235,10 +236,10 @@ function suggestTemplateName(text: string, snippets: PromptSnippet[]) {
 }
 
 function inputClassName(extra = "") {
-  return `w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none placeholder:text-app-subtle focus:border-blue-500 ${extra}`
+  return cn("w-full px-3 py-1.5 text-sm", themeClassNames.form.input, extra)
 }
 
 function textareaClassName(extra = "") {
-  return `w-full resize-y rounded border border-app-border/80 bg-app-surface/70 px-3 py-2 text-sm leading-relaxed text-app-primary outline-none placeholder:text-app-subtle focus:border-blue-500 ${extra}`
+  return cn("w-full resize-y px-3 py-2 text-sm leading-relaxed", themeClassNames.form.textarea, extra)
 }
 

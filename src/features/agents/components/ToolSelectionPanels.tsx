@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react"
 
 import type { ToolSummary } from "@/features/studio/studioApi"
 import { matchesQuery } from "@/shared/components/ResourceManagement"
+import { cn, themeClassNames } from "@/shared/theme/classes"
 
 type ToolStatusFilter = "all" | "selected" | "unselected"
 
@@ -21,7 +22,7 @@ export function SelectedToolsPanel({ selectedToolIds, tools, onChange }: { selec
   }
 
   if (selectedToolIds.length === 0) {
-    return <div className="rounded border border-dashed border-app-border/80 bg-app-surface/70 px-3 py-2 text-xs text-slate-600">未授权本地工具，可从右侧工具库按分组添加。</div>
+    return <div className={themeClassNames.resource.empty}>未授权本地工具，可从右侧工具库按分组添加。</div>
   }
 
   return (
@@ -29,10 +30,10 @@ export function SelectedToolsPanel({ selectedToolIds, tools, onChange }: { selec
       <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-app-border/80 bg-app-surface/70 px-3 py-2">
         <div className="text-xs text-app-secondary">
           已授权 <span className="font-mono text-app-primary">{selectedToolIds.length}</span> 个 · {groups.length} 个分组
-          {alwaysEnabledCount > 0 && <span className="text-slate-600"> · {alwaysEnabledCount} 个始终可用</span>}
-          {knownSelectedCount !== selectedToolIds.length && <span className="text-amber-300"> · {selectedToolIds.length - knownSelectedCount} 个未在库中</span>}
+          {alwaysEnabledCount > 0 && <span className="text-app-muted"> · {alwaysEnabledCount} 个始终可用</span>}
+          {knownSelectedCount !== selectedToolIds.length && <span className={themeClassNames.state.warningText}> · {selectedToolIds.length - knownSelectedCount} 个未在库中</span>}
         </div>
-        <button type="button" onClick={() => onChange([])} className="rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300">
+        <button type="button" onClick={() => onChange([])} className={themeClassNames.button.dangerInline}>
           清空
         </button>
       </div>
@@ -41,9 +42,9 @@ export function SelectedToolsPanel({ selectedToolIds, tools, onChange }: { selec
           <section key={group.name} className="rounded-lg border border-app-border/80 bg-app-surface-muted/80">
             <div className="flex items-center justify-between border-b border-app-border/80 px-3 py-2">
               <div className="min-w-0 truncate text-xs font-medium text-app-secondary">{group.name}</div>
-              <div className="font-mono text-[11px] text-slate-600">{group.ids.length}</div>
+              <div className="font-mono text-[11px] text-app-muted">{group.ids.length}</div>
             </div>
-            <div className="divide-y divide-white/10">
+            <div className="divide-y divide-app-border/80">
               {group.ids.map((toolId) => {
                 const tool = toolMap.get(toolId)
                 return (
@@ -57,7 +58,7 @@ export function SelectedToolsPanel({ selectedToolIds, tools, onChange }: { selec
                       </div>
                       {tool?.description && <div className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-app-muted">{tool.description}</div>}
                     </div>
-                    <button type="button" onClick={() => removeTool(toolId)} className="self-start rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300">
+                    <button type="button" onClick={() => removeTool(toolId)} className={cn("self-start", themeClassNames.button.dangerInline)}>
                       移除
                     </button>
                   </div>
@@ -98,19 +99,19 @@ export function ToolLibraryPanel({ tools, selectedToolIds, onChange }: { tools: 
   }
 
   return (
-    <aside className="min-w-0 overflow-auto bg-[#0f1011] px-3 py-4">
+    <aside className={cn(themeClassNames.layout.resourceSidebar, "px-3 py-4")}>
       <div className="mb-3 flex items-center justify-between gap-2 px-1">
         <div className="text-xs font-medium text-app-muted">本地工具库</div>
-        <div className="font-mono text-[11px] text-slate-600">{selectedToolIds.length}/{tools.length}</div>
+        <div className="font-mono text-[11px] text-app-muted">{selectedToolIds.length}/{tools.length}</div>
       </div>
       <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索工具..." className={inputClassName("h-8 text-xs")} />
-      <div className="mt-2 grid grid-cols-3 gap-1 rounded bg-app-surface/80 p-1">
+      <div className={cn("mt-2 grid grid-cols-3 gap-1", themeClassNames.resource.filterBar)}>
         <ToolFilterButton active={statusFilter === "all"} onClick={() => setStatusFilter("all")}>全部</ToolFilterButton>
         <ToolFilterButton active={statusFilter === "unselected"} onClick={() => setStatusFilter("unselected")}>未选</ToolFilterButton>
         <ToolFilterButton active={statusFilter === "selected"} onClick={() => setStatusFilter("selected")}>已选</ToolFilterButton>
       </div>
       <div className="mt-3 space-y-2">
-        {filtered.length === 0 && <div className="rounded border border-dashed border-app-border/80 px-3 py-2 text-xs text-slate-600">没有匹配的工具</div>}
+        {filtered.length === 0 && <div className={themeClassNames.resource.empty}>没有匹配的工具</div>}
         {groups.map((group) => (
           <ToolGroupSection
             key={group.name}
@@ -126,10 +127,11 @@ export function ToolLibraryPanel({ tools, selectedToolIds, onChange }: { tools: 
                   key={tool.tool_name}
                   type="button"
                   onClick={() => toggleTool(tool.tool_name)}
-                  className={[
-                    "w-full rounded border px-2.5 py-2 text-left transition",
-                    active ? "border-blue-400/50 bg-blue-500/10" : "border-app-border/80 bg-app-surface/70 hover:border-app-border-strong hover:bg-app-surface-hover",
-                  ].join(" ")}
+                  className={cn(
+                    themeClassNames.resource.card,
+                    "px-2.5 py-2",
+                    active && themeClassNames.resource.cardActive,
+                  )}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -139,7 +141,7 @@ export function ToolLibraryPanel({ tools, selectedToolIds, onChange }: { tools: 
                         {tool.always_enabled && <ToolBadge>始终可用</ToolBadge>}
                       </div>
                     </div>
-                    <span className={["shrink-0 rounded px-1.5 py-0.5 text-[10px]", active ? "bg-blue-500/20 text-blue-200" : "bg-app-surface/70 text-app-muted"].join(" ")}>{active ? "已选" : "添加"}</span>
+                    <span className={cn("shrink-0", active ? themeClassNames.badge.selected : themeClassNames.badge.neutral)}>{active ? "已选" : "添加"}</span>
                   </div>
                   {tool.description && <div className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-app-muted">{tool.description}</div>}
                 </button>
@@ -186,7 +188,7 @@ function categoryLabel(category: ToolSummary["category"]) {
 
 function ToolFilterButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: string }) {
   return (
-    <button type="button" onClick={onClick} className={["rounded px-2 py-1 text-xs transition", active ? "bg-app-selected text-app-primary" : "text-app-muted hover:bg-app-surface/70 hover:text-app-secondary"].join(" ")}>
+    <button type="button" onClick={onClick} className={cn("rounded px-2 py-1 text-xs transition", active ? themeClassNames.resource.filterButtonActive : themeClassNames.resource.filterButtonInactive)}>
       {children}
     </button>
   )
@@ -202,13 +204,13 @@ function ToolGroupSection({ name, totalCount, selectedCount, onSelectAll, childr
           <svg viewBox="0 0 16 16" className={["h-3 w-3 shrink-0 text-app-muted transition-transform", collapsed ? "-rotate-90" : "rotate-0"].join(" ")} fill="none" stroke="currentColor" strokeWidth="1.8">
             <path d="M4 6l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
-          <span className="h-3 w-0.5 shrink-0 rounded-full bg-blue-400/50" />
+          <span className={cn("h-3 w-0.5 shrink-0 rounded-full", themeClassNames.resource.groupAccent)} />
           <span className="min-w-0 truncate text-[11px] font-medium text-app-secondary">
-            {name} <span className="font-mono text-slate-600">{selectedCount}/{totalCount}</span>
+            {name} <span className="font-mono text-app-muted">{selectedCount}/{totalCount}</span>
           </span>
-          <span className="h-px min-w-4 flex-1 bg-app-selected" />
+          <span className={cn("h-px min-w-4 flex-1", themeClassNames.resource.groupDivider)} />
         </button>
-        <button type="button" onClick={onSelectAll} disabled={allSelected} className={["shrink-0 rounded px-2 py-0.5 text-[11px] transition", allSelected ? "text-slate-700" : "text-blue-300 hover:bg-blue-500/10 hover:text-blue-200"].join(" ")}>
+        <button type="button" onClick={onSelectAll} disabled={allSelected} className={cn("shrink-0", allSelected ? "rounded px-2 py-0.5 text-[11px] text-app-subtle" : themeClassNames.button.accentLink)}>
           {allSelected ? "已全选" : "全选"}
         </button>
       </div>
@@ -218,9 +220,9 @@ function ToolGroupSection({ name, totalCount, selectedCount, onSelectAll, childr
 }
 
 function ToolBadge({ children, tone = "default" }: { children: string; tone?: "default" | "warning" }) {
-  return <span className={["rounded px-1.5 py-0.5 text-[10px]", tone === "warning" ? "bg-amber-500/10 text-amber-300" : "bg-app-surface/70 text-app-muted"].join(" ")}>{children}</span>
+  return <span className={tone === "warning" ? themeClassNames.badge.warning : themeClassNames.badge.neutral}>{children}</span>
 }
 
 function inputClassName(extra = "") {
-  return `w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none placeholder:text-app-subtle focus:border-blue-500 ${extra}`
+  return cn("w-full px-3 py-1.5 text-sm", themeClassNames.form.input, extra)
 }

@@ -35,6 +35,7 @@
 
 ## 前端技术实现约束
 
+- **主题样式约束**：业务页面和共享组件的背景、文字、边框、状态色、hover/focus/selected 反馈必须优先使用 `app-*` 主题 token 或 `src/shared/theme/classes.ts` 的共享样式配方；不得用固定 hex、`blue-*`、`slate-*`、`red-*` 等 Tailwind 具体色承载主题职责。终端、代码高亮、外部文档渲染等具备独立视觉语义的区域可以例外，但应保持边界清晰。
 - **生命周期感知**：所有实时事件消费必须区分前台与后台策略。前台优先低延迟批处理和快速刷新；后台优先低成本缓冲、合并、必要状态推进和恢复后的 snapshot/replay 校准。不要把正确性依赖放在 `requestAnimationFrame`、可见页面渲染或用户焦点上。
 - **事件一致性**：SSE/运行时事件必须维护按场景的 sequence cursor，支持 `after_seq` replay、gap 检测和 snapshot resync。事件 reducer 必须幂等，重复事件、重连事件和后台恢复事件不能造成重复 UI 或错误状态。
 - **状态更新批处理**：高频事件不得逐条触发大范围 Zustand/React 更新。需要先在本地队列或缓冲区聚合，再按前台/后台节奏 flush；超过安全阈值时才强制 flush，避免主线程长任务和输入阻塞。

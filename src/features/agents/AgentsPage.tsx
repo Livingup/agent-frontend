@@ -42,6 +42,7 @@ import {
   filterOptionsFromCounts,
   matchesQuery,
 } from "@/shared/components/ResourceManagement"
+import { cn, themeClassNames } from "@/shared/theme/classes"
 
 type ViewMode = { kind: "list" } | { kind: "detail"; agentId: string } | { kind: "create" } | { kind: "edit"; agentId: string }
 
@@ -188,7 +189,7 @@ export function AgentsPage() {
         <button
           type="button"
           onClick={() => setView({ kind: "create" })}
-          className="inline-flex items-center gap-1 rounded bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-500"
+          className={cn(themeClassNames.button.primaryCompact, "gap-1")}
         >
           <Plus size={13} />
           新建
@@ -230,10 +231,10 @@ function AgentCard({ agent, onSelect, onToggle }: { agent: AgentDefinition; onSe
         <button
           type="button"
           onClick={onToggle}
-          className={[
+          className={cn(
             "rounded border px-2 py-0.5 text-xs font-medium transition",
-            agent.disabled ? "border-slate-200 bg-slate-100/80 text-app-secondary hover:bg-slate-200/70" : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100",
-          ].join(" ")}
+            agent.disabled ? "border-app-border bg-app-surface-muted text-app-secondary hover:bg-app-surface-hover" : "border-app-success-border bg-app-success-surface text-app-success hover:border-app-success",
+          )}
         >
           {agent.disabled ? "已禁用" : "已启用"}
         </button>
@@ -281,7 +282,7 @@ function AgentDetailStage({
           <button type="button" onClick={onEdit} className="rounded px-2 py-1 text-xs text-app-secondary hover:bg-app-selected hover:text-app-primary">
             编辑
           </button>
-          <button type="button" onClick={onDelete} className="rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300">
+          <button type="button" onClick={onDelete} className={themeClassNames.button.dangerInline}>
             <Trash2 size={14} />
           </button>
         </>
@@ -414,7 +415,7 @@ function ChipList({ values }: { values: string[] }) {
 }
 
 function EmptyText() {
-  return <div className="text-xs text-slate-600">未配置</div>
+  return <div className={themeClassNames.resource.emptyText}>未配置</div>
 }
 
 function AgentEditor({
@@ -520,11 +521,11 @@ function AgentEditor({
           {!isCreate && agentId && <div className="mt-1 font-mono text-xs text-app-muted">{agentId}</div>}
         </div>
         <div className="flex items-center gap-2">
-          {errMsg && <span className="max-w-96 truncate text-xs text-red-400">{errMsg}</span>}
+          {errMsg && <span className="max-w-96 truncate text-xs text-app-danger">{errMsg}</span>}
           <button type="button" onClick={onClose} className="rounded px-3 py-1.5 text-xs text-app-secondary hover:bg-app-selected hover:text-app-primary">
             取消
           </button>
-          <button type="submit" disabled={saving || isLoading} className="rounded bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-50">
+          <button type="submit" disabled={saving || isLoading} className={themeClassNames.button.primaryCompact}>
             {saving ? "保存中" : "保存"}
           </button>
         </div>
@@ -587,7 +588,7 @@ function AgentEditorSidebar({
   onSelect: (panelId: EditorPanelId) => void
 }) {
   return (
-    <aside className="min-h-0 overflow-auto bg-[#0f1011] p-3">
+    <aside className={cn(themeClassNames.layout.editorSidebar, "p-3")}>
       <div className="mb-3 px-2 text-xs font-medium text-app-muted">配置域</div>
       <div className="space-y-1">
         {panels.map((panel) => {
@@ -599,7 +600,7 @@ function AgentEditorSidebar({
               onClick={() => onSelect(panel.id)}
               className={[
                 "flex w-full items-center justify-between gap-2 rounded-md px-2 py-2 text-left text-xs transition",
-                active ? "bg-blue-500/12 text-app-primary" : "text-app-secondary hover:bg-app-surface-hover hover:text-app-primary",
+                active ? themeClassNames.resource.filterButtonActive : "text-app-secondary hover:bg-app-surface-hover hover:text-app-primary",
               ].join(" ")}
             >
               <span className="truncate">{panel.label}</span>
@@ -843,7 +844,7 @@ function PromptTemplateLibrary({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="min-w-0 truncate font-mono text-xs text-app-primary">{snippet.name}</span>
-                  <span className="shrink-0 text-[10px] text-slate-600">{referenced.has(snippet.name) ? "已引用" : "插入"}</span>
+                  <span className="shrink-0 text-[10px] text-app-muted">{referenced.has(snippet.name) ? "已引用" : "插入"}</span>
                 </div>
                 <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-app-muted">{snippet.text}</div>
               </button>
@@ -906,14 +907,15 @@ function ResourceLibraryList<TItem>({
                   key={id}
                   type="button"
                   onClick={() => onChange(toggleId(selectedIds, id))}
-                  className={[
-                    "w-full rounded border p-3 text-left transition",
-                    active ? "border-blue-400/40 bg-blue-500/10" : "border-app-border/80 bg-app-surface/70 hover:border-app-border-strong hover:bg-app-surface-hover",
-                  ].join(" ")}
+                  className={cn(
+                    themeClassNames.resource.card,
+                    "p-3",
+                    active && themeClassNames.resource.cardActive,
+                  )}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="min-w-0 truncate text-xs font-medium text-app-primary">{getTitle(item)}</span>
-                    <span className="shrink-0 text-[10px] text-slate-600">{active ? "已选" : "添加"}</span>
+                    <span className="shrink-0 text-[10px] text-app-muted">{active ? "已选" : "添加"}</span>
                   </div>
                   <div className="mt-1 truncate text-[11px] text-app-muted">{getMeta(item)}</div>
                   {getDescription(item) && <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-app-muted">{getDescription(item)}</div>}
@@ -937,17 +939,17 @@ function ResourceGroupSection({ name, totalCount, selectedCount, onSelectAll, ch
           <svg viewBox="0 0 16 16" className={["h-3 w-3 shrink-0 text-app-muted transition-transform", collapsed ? "-rotate-90" : "rotate-0"].join(" ")} fill="none" stroke="currentColor" strokeWidth="1.8">
             <path d="M4 6l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
-          <span className="h-3 w-0.5 shrink-0 rounded-full bg-blue-400/50" />
+          <span className={cn("h-3 w-0.5 shrink-0 rounded-full", themeClassNames.resource.groupAccent)} />
           <span className="min-w-0 truncate text-[11px] font-medium text-app-secondary">
-            {name} <span className="font-mono text-slate-600">{selectedCount}/{totalCount}</span>
+            {name} <span className="font-mono text-app-muted">{selectedCount}/{totalCount}</span>
           </span>
-          <span className="h-px min-w-4 flex-1 bg-app-selected" />
+          <span className={cn("h-px min-w-4 flex-1", themeClassNames.resource.groupDivider)} />
         </button>
         <button
           type="button"
           onClick={onSelectAll}
           disabled={allSelected}
-          className={["shrink-0 rounded px-2 py-0.5 text-[11px] transition", allSelected ? "text-slate-700" : "text-app-accent hover:bg-app-selected/70 hover:text-app-accent-hover"].join(" ")}
+          className={cn("shrink-0", allSelected ? "rounded px-2 py-0.5 text-[11px] text-app-subtle" : themeClassNames.button.accentLink)}
         >
           {allSelected ? "已全选" : "全选"}
         </button>
@@ -990,7 +992,7 @@ function SelectedResourceList<TItem>({
                 <div className="truncate text-xs font-medium text-app-primary">{item ? getTitle(item) : id}</div>
                 <div className="mt-1 truncate text-[11px] text-app-muted">{item ? getMeta(item) : "未在资源库中找到"}</div>
               </div>
-              <button type="button" onClick={() => onRemove(id)} className="shrink-0 rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300">
+              <button type="button" onClick={() => onRemove(id)} className={cn("shrink-0", themeClassNames.button.dangerInline)}>
                 移除
               </button>
             </div>
@@ -998,14 +1000,14 @@ function SelectedResourceList<TItem>({
           </div>
         )
       })}
-      {ids.length === 0 && <div className="text-xs text-slate-600">{emptyText}</div>}
+      {ids.length === 0 && <div className={themeClassNames.resource.emptyText}>{emptyText}</div>}
     </div>
   )
 }
 
 function ResourcePanelShell({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <aside className="min-w-0 overflow-auto bg-[#0f1011] px-3 py-4">
+    <aside className={cn(themeClassNames.layout.resourceSidebar, "px-3 py-4")}>
       <div className="mb-3 px-1 text-xs font-medium text-app-muted">{title}</div>
       {children}
     </aside>
@@ -1019,7 +1021,7 @@ function ResourceSearch({ value, onChange }: { value: string; onChange: (value: 
 function ResourceSummaryRow({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="rounded border border-app-border/80 bg-app-surface/70 px-3 py-2">
-      <div className="text-[11px] text-slate-600">{label}</div>
+      <div className="text-[11px] text-app-muted">{label}</div>
       <div className="mt-1 truncate text-xs text-app-secondary">{value}</div>
     </div>
   )
@@ -1041,7 +1043,7 @@ function FormField({ label, children }: { label: string; children: ReactNode }) 
 function Toggle({ checked, label, onChange }: { checked: boolean; label: string; onChange: (checked: boolean) => void }) {
   return (
     <label className="inline-flex items-center gap-2 text-xs text-app-secondary">
-      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="h-3.5 w-3.5 accent-blue-500" />
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="h-3.5 w-3.5 accent-app-accent" />
       {label}
     </label>
   )
@@ -1156,9 +1158,9 @@ function uniqueStrings(values: string[]) {
 }
 
 function inputClassName(extra = "") {
-  return `w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none placeholder:text-app-subtle focus:border-blue-500 ${extra}`
+  return cn("w-full px-3 py-1.5 text-sm", themeClassNames.form.input, extra)
 }
 
 function textareaClassName(extra = "") {
-  return `w-full resize-y rounded border border-app-border/80 bg-app-surface/70 px-3 py-2 text-sm leading-relaxed text-app-primary outline-none placeholder:text-app-subtle focus:border-blue-500 ${extra}`
+  return cn("w-full resize-y px-3 py-2 text-sm leading-relaxed", themeClassNames.form.textarea, extra)
 }

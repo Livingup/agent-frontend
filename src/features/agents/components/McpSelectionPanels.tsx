@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react"
 
 import { listMcpTools, type McpServiceSummary, type McpToolBinding, type McpToolSummary2 } from "@/features/studio/studioApi"
 import { matchesQuery } from "@/shared/components/ResourceManagement"
+import { cn, themeClassNames } from "@/shared/theme/classes"
 
 type BindingFilter = "all" | "bound" | "unbound"
 type ToolStatusFilter = "all" | "selected" | "unselected"
@@ -45,7 +46,7 @@ export function McpBindingsWorkbench({
   }
 
   if (bindings.length === 0) {
-    return <div className="rounded border border-dashed border-app-border/80 bg-app-surface/70 px-3 py-2 text-xs text-slate-600">未绑定 MCP 服务，可从右侧 MCP 服务库添加。</div>
+    return <div className={themeClassNames.resource.empty}>未绑定 MCP 服务，可从右侧 MCP 服务库添加。</div>
   }
 
   return (
@@ -59,16 +60,17 @@ export function McpBindingsWorkbench({
               key={binding.service_id}
               type="button"
               onClick={() => onActiveServiceChange(binding.service_id)}
-              className={[
-                "min-w-44 rounded border px-3 py-2 text-left transition",
-                active ? "border-blue-400/50 bg-blue-500/10" : "border-app-border/80 bg-app-surface/70 hover:border-app-border-strong hover:bg-app-surface-hover",
-              ].join(" ")}
+              className={cn(
+                themeClassNames.resource.card,
+                "min-w-44 px-3 py-2",
+                active && themeClassNames.resource.cardActive,
+              )}
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 truncate text-xs font-medium text-app-primary">{service?.name || binding.service_id}</div>
                 <ConnectionBadge service={service} />
               </div>
-              <div className="mt-1 font-mono text-[11px] text-slate-600">已授权 {binding.tool_ids.length}</div>
+              <div className="mt-1 font-mono text-[11px] text-app-muted">已授权 {binding.tool_ids.length}</div>
             </button>
           )
         })}
@@ -79,7 +81,7 @@ export function McpBindingsWorkbench({
             <div className="min-w-0">
               <div className="truncate text-xs font-medium text-app-primary">{activeService?.name || activeBinding.service_id}</div>
             </div>
-            <button type="button" onClick={() => removeBinding(activeBinding.service_id)} className="shrink-0 rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300">
+            <button type="button" onClick={() => removeBinding(activeBinding.service_id)} className={cn("shrink-0", themeClassNames.button.dangerInline)}>
               解绑服务
             </button>
           </div>
@@ -136,19 +138,19 @@ export function McpServiceLibraryPanel({
   }
 
   return (
-    <aside className="min-w-0 overflow-auto bg-[#0f1011] px-3 py-4">
+    <aside className={cn(themeClassNames.layout.resourceSidebar, "px-3 py-4")}>
       <div className="mb-3 flex items-center justify-between gap-2 px-1">
         <div className="text-xs font-medium text-app-muted">MCP 服务</div>
-        <div className="font-mono text-[11px] text-slate-600">{bindings.length}/{services.length}</div>
+        <div className="font-mono text-[11px] text-app-muted">{bindings.length}/{services.length}</div>
       </div>
       <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索服务..." className={inputClassName("h-8 text-xs")} />
-      <div className="mt-2 grid grid-cols-3 gap-1 rounded bg-app-surface/80 p-1">
+      <div className={cn("mt-2 grid grid-cols-3 gap-1", themeClassNames.resource.filterBar)}>
         <FilterButton active={bindingFilter === "all"} onClick={() => setBindingFilter("all")}>全部</FilterButton>
         <FilterButton active={bindingFilter === "unbound"} onClick={() => setBindingFilter("unbound")}>未绑定</FilterButton>
         <FilterButton active={bindingFilter === "bound"} onClick={() => setBindingFilter("bound")}>已绑定</FilterButton>
       </div>
       <div className="mt-3 space-y-2">
-        {filtered.length === 0 && <div className="rounded border border-dashed border-app-border/80 px-3 py-2 text-xs text-slate-600">没有匹配的 MCP 服务</div>}
+        {filtered.length === 0 && <div className={themeClassNames.resource.empty}>没有匹配的 MCP 服务</div>}
         {groups.map((group) => (
           <McpGroupSection
             key={group.name}
@@ -166,10 +168,11 @@ export function McpServiceLibraryPanel({
                   key={service.service_id}
                   type="button"
                   onClick={() => selectService(service.service_id)}
-                  className={[
-                    "w-full rounded border px-2.5 py-2 text-left transition",
-                    active ? "border-blue-400/60 bg-blue-500/15" : bound ? "border-blue-400/35 bg-blue-500/10" : "border-app-border/80 bg-app-surface/70 hover:border-app-border-strong hover:bg-app-surface-hover",
-                  ].join(" ")}
+                  className={cn(
+                    themeClassNames.resource.card,
+                    "px-2.5 py-2",
+                    active ? themeClassNames.resource.cardActive : bound && themeClassNames.resource.cardBound,
+                  )}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -180,9 +183,9 @@ export function McpServiceLibraryPanel({
                         </div>
                       )}
                     </div>
-                    <span className={["shrink-0 rounded px-1.5 py-0.5 text-[10px]", bound ? "bg-blue-500/20 text-blue-200" : "bg-app-surface/70 text-app-muted"].join(" ")}>{bound ? "配置" : "绑定"}</span>
+                    <span className={cn("shrink-0", bound ? themeClassNames.badge.selected : themeClassNames.badge.neutral)}>{bound ? "配置" : "绑定"}</span>
                   </div>
-                  <div className="mt-1 truncate font-mono text-[11px] text-slate-600">{service.service_id}</div>
+                  <div className="mt-1 truncate font-mono text-[11px] text-app-muted">{service.service_id}</div>
                   {service.description && <div className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-app-muted">{service.description}</div>}
                 </button>
               )
@@ -226,32 +229,32 @@ function McpToolPermissionPanel({ binding, service, onChange }: { binding: McpTo
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-xs text-app-muted">
           已授权 <span className="font-mono text-app-primary">{binding.tool_ids.length}</span>/<span className="font-mono">{tools.length}</span>
-          {unknownSelectedToolIds.length > 0 && <span className="text-amber-300">  {unknownSelectedToolIds.length} 个未在当前列表中</span>}
+          {unknownSelectedToolIds.length > 0 && <span className={themeClassNames.state.warningText}>  {unknownSelectedToolIds.length} 个未在当前列表中</span>}
         </div>
         <div className="flex gap-1.5">
           <button type="button" onClick={selectAllKnownTools} className="rounded bg-app-surface/70 px-2 py-1 text-xs text-app-secondary hover:bg-app-selected hover:text-app-primary">全选</button>
-          <button type="button" onClick={() => onChange([])} className="rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300">清空</button>
+          <button type="button" onClick={() => onChange([])} className={themeClassNames.button.dangerInline}>清空</button>
         </div>
       </div>
       <div className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_12rem]">
         <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索工具..." className={inputClassName("h-8 text-xs")} />
-        <div className="grid grid-cols-3 gap-1 rounded bg-app-surface/80 p-1">
+        <div className={cn("grid grid-cols-3 gap-1", themeClassNames.resource.filterBar)}>
           <FilterButton active={statusFilter === "all"} onClick={() => setStatusFilter("all")}>全部</FilterButton>
           <FilterButton active={statusFilter === "unselected"} onClick={() => setStatusFilter("unselected")}>未选</FilterButton>
           <FilterButton active={statusFilter === "selected"} onClick={() => setStatusFilter("selected")}>已选</FilterButton>
         </div>
       </div>
       {unknownSelectedToolIds.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 rounded border border-amber-400/20 bg-amber-500/5 px-2 py-2">
+        <div className="flex flex-wrap gap-1.5 rounded border border-app-warning-border bg-app-warning-surface px-2 py-2">
           {unknownSelectedToolIds.map((toolId) => (
-            <button key={toolId} type="button" onClick={() => onChange(binding.tool_ids.filter((id) => id !== toolId))} className="rounded bg-amber-500/10 px-2 py-0.5 font-mono text-[11px] text-amber-300 hover:bg-amber-500/20">
+            <button key={toolId} type="button" onClick={() => onChange(binding.tool_ids.filter((id) => id !== toolId))} className="rounded bg-app-warning-surface px-2 py-0.5 font-mono text-[11px] text-app-warning hover:border-app-warning">
               {toolId} 
             </button>
           ))}
         </div>
       )}
       <div className="grid grid-cols-1 gap-1.5 xl:grid-cols-2">
-        {filtered.length === 0 && <div className="rounded border border-dashed border-app-border/80 px-3 py-2 text-xs text-slate-600 xl:col-span-2">没有匹配的工具</div>}
+        {filtered.length === 0 && <div className={cn(themeClassNames.resource.empty, "xl:col-span-2")}>没有匹配的工具</div>}
         {filtered.map((tool) => {
           const active = selected.has(tool.name)
           return (
@@ -259,14 +262,15 @@ function McpToolPermissionPanel({ binding, service, onChange }: { binding: McpTo
               key={tool.name}
               type="button"
               onClick={() => toggleTool(tool.name)}
-              className={[
-                "rounded border px-2.5 py-2 text-left transition",
-                active ? "border-blue-400/45 bg-blue-500/10" : "border-app-border/80 bg-app-surface/70 hover:border-app-border-strong hover:bg-app-surface-hover",
-              ].join(" ")}
+              className={cn(
+                themeClassNames.resource.card,
+                "px-2.5 py-2",
+                active && themeClassNames.resource.cardActive,
+              )}
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 truncate font-mono text-xs text-app-primary">{tool.name}</div>
-                <span className={["shrink-0 rounded px-1.5 py-0.5 text-[10px]", active ? "bg-blue-500/20 text-blue-200" : "bg-app-surface/70 text-app-muted"].join(" ")}>{active ? "已选" : "添加"}</span>
+                <span className={cn("shrink-0", active ? themeClassNames.badge.selected : themeClassNames.badge.neutral)}>{active ? "已选" : "添加"}</span>
               </div>
               {tool.description && <div className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-app-muted">{tool.description}</div>}
             </button>
@@ -286,7 +290,7 @@ function ManualMcpToolIdsField({ value, onChange }: { value: string[]; onChange:
 
   return (
     <div className="space-y-2">
-      <div className="rounded border border-amber-400/20 bg-amber-500/5 px-3 py-2 text-xs text-amber-200">
+      <div className={themeClassNames.state.warningAlert}>
         暂时无法读取可选工具列表，请手动填写允许的 Tool IDs。
       </div>
       <textarea
@@ -331,7 +335,7 @@ function ConnectionBadge({ service }: { service?: McpServiceSummary }) {
 
 function FilterButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: string }) {
   return (
-    <button type="button" onClick={onClick} className={["rounded px-2 py-1 text-xs transition", active ? "bg-app-selected text-app-primary" : "text-app-muted hover:bg-app-surface/70 hover:text-app-secondary"].join(" ")}>
+    <button type="button" onClick={onClick} className={cn("rounded px-2 py-1 text-xs transition", active ? themeClassNames.resource.filterButtonActive : themeClassNames.resource.filterButtonInactive)}>
       {children}
     </button>
   )
@@ -347,13 +351,13 @@ function McpGroupSection({ name, totalCount, selectedCount, onSelectAll, childre
           <svg viewBox="0 0 16 16" className={["h-3 w-3 shrink-0 text-app-muted transition-transform", collapsed ? "-rotate-90" : "rotate-0"].join(" ")} fill="none" stroke="currentColor" strokeWidth="1.8">
             <path d="M4 6l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
-          <span className="h-3 w-0.5 shrink-0 rounded-full bg-blue-400/50" />
+          <span className={cn("h-3 w-0.5 shrink-0 rounded-full", themeClassNames.resource.groupAccent)} />
           <span className="min-w-0 truncate text-[11px] font-medium text-app-secondary">
-            {name} <span className="font-mono text-slate-600">{selectedCount}/{totalCount}</span>
+            {name} <span className="font-mono text-app-muted">{selectedCount}/{totalCount}</span>
           </span>
-          <span className="h-px min-w-4 flex-1 bg-app-selected" />
+          <span className={cn("h-px min-w-4 flex-1", themeClassNames.resource.groupDivider)} />
         </button>
-        <button type="button" onClick={onSelectAll} disabled={allSelected} className={["shrink-0 rounded px-2 py-0.5 text-[11px] transition", allSelected ? "text-slate-700" : "text-blue-300 hover:bg-blue-500/10 hover:text-blue-200"].join(" ")}>
+        <button type="button" onClick={onSelectAll} disabled={allSelected} className={cn("shrink-0", allSelected ? "rounded px-2 py-0.5 text-[11px] text-app-subtle" : themeClassNames.button.accentLink)}>
           {allSelected ? "已全选" : "全选"}
         </button>
       </div>
@@ -363,8 +367,8 @@ function McpGroupSection({ name, totalCount, selectedCount, onSelectAll, childre
 }
 
 function McpBadge({ children, tone = "default" }: { children: ReactNode; tone?: "default" | "success" | "warning" }) {
-  const className = tone === "success" ? "bg-emerald-500/10 text-emerald-300" : tone === "warning" ? "bg-amber-500/10 text-amber-300" : "bg-app-surface/70 text-app-muted"
-  return <span className={`rounded px-1.5 py-0.5 text-[10px] ${className}`}>{children}</span>
+  const className = tone === "success" ? themeClassNames.badge.success : tone === "warning" ? themeClassNames.badge.warning : themeClassNames.badge.neutral
+  return <span className={className}>{children}</span>
 }
 
 function toggleId(ids: string[], id: string) {
@@ -380,5 +384,5 @@ function uniqueStrings(values: string[]) {
 }
 
 function inputClassName(extra = "") {
-  return `w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none placeholder:text-app-subtle focus:border-blue-500 ${extra}`
+  return cn("w-full px-3 py-1.5 text-sm", themeClassNames.form.input, extra)
 }

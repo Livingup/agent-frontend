@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react"
 import { createPortal } from "react-dom"
 
+import { cn, themeClassNames } from "@/shared/theme/classes"
+
 type SavePromptTemplateDialogProps = {
   text: string
   initialName: string
@@ -52,8 +54,8 @@ export function SavePromptTemplateDialog({
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 px-4 py-6" role="dialog" aria-modal="true" aria-labelledby="save-template-dialog-title">
-      <div className="w-full max-w-xl rounded-xl border border-app-border/80 bg-[#111315] p-5 shadow-2xl">
+    <div className={cn("fixed inset-0 z-50 flex items-center justify-center px-4 py-6", themeClassNames.layout.modalOverlay)} role="dialog" aria-modal="true" aria-labelledby="save-template-dialog-title">
+      <div className="w-full max-w-xl rounded-xl border border-app-border/80 bg-app-surface p-5 shadow-2xl shadow-app-overlay/12">
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
             <h3 id="save-template-dialog-title" className="text-base font-semibold text-app-primary">保存为提示词模板</h3>
@@ -77,12 +79,12 @@ export function SavePromptTemplateDialog({
           <span className="mb-1 block text-xs font-medium text-app-muted">文本预览</span>
           <textarea value={text} readOnly rows={8} className={textareaClassName("resize-none font-mono text-xs leading-relaxed text-app-secondary")} />
         </label>
-        {(localError || error) && <div className="mt-3 rounded border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-300">{localError || error}</div>}
+        {(localError || error) && <div className={cn("mt-3", themeClassNames.state.dangerAlert)}>{localError || error}</div>}
         <div className="mt-5 flex justify-end gap-2">
           <button type="button" onClick={onClose} disabled={saving} className="rounded px-3 py-1.5 text-xs text-app-secondary hover:bg-app-selected hover:text-app-primary disabled:opacity-50">
             取消
           </button>
-          <button type="button" onClick={handleSubmit} disabled={saving} className="rounded bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-50">
+          <button type="button" onClick={handleSubmit} disabled={saving} className={themeClassNames.button.primaryCompact}>
             {saving ? "保存中" : "保存并替换"}
           </button>
         </div>
@@ -93,9 +95,9 @@ export function SavePromptTemplateDialog({
 }
 
 function inputClassName(extra = "") {
-  return `w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none placeholder:text-app-subtle focus:border-blue-500 ${extra}`
+  return cn("w-full px-3 py-1.5 text-sm", themeClassNames.form.input, extra)
 }
 
 function textareaClassName(extra = "") {
-  return `w-full resize-y rounded border border-app-border/80 bg-app-surface/70 px-3 py-2 text-sm leading-relaxed text-app-primary outline-none placeholder:text-app-subtle focus:border-blue-500 ${extra}`
+  return cn("w-full resize-y px-3 py-2 text-sm leading-relaxed", themeClassNames.form.textarea, extra)
 }

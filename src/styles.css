@@ -21,6 +21,17 @@
   --app-accent: 38 58 99;
   --app-accent-hover: 48 72 117;
   --app-accent-muted: 79 111 150;
+  --app-overlay: 15 23 42;
+  --app-danger: 185 28 28;
+  --app-danger-hover: 153 27 27;
+  --app-danger-surface: 254 242 242;
+  --app-danger-border: 254 202 202;
+  --app-warning: 180 83 9;
+  --app-warning-surface: 255 251 235;
+  --app-warning-border: 253 230 138;
+  --app-success: 4 120 87;
+  --app-success-surface: 236 253 245;
+  --app-success-border: 167 243 208;
   --terminal-bg: #0d0f10;
   --terminal-fg: #e2e8f0;
   font-family:
