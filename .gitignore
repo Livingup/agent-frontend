@@ -11,3 +11,4 @@ release/
 .DS_Store
 *.log
 *.tmp
+/.spread-ai/
