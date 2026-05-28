@@ -413,7 +413,6 @@ function WebToolsSettingsPanel() {
       <div className="border-b border-app-border/80 px-6 py-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
           <div className="min-w-0">
-            <div className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-blue-300">web_search / read_url_context</div>
             <h2 className="text-2xl font-semibold tracking-tight">网络工具配置</h2>
             <p className="mt-1 max-w-4xl text-sm leading-6 text-app-secondary">
               网络搜索和 URL 上下文读取工具复用主 LLM 服务商配置；每次工具调用都是独立底层对话，完整调用失败后按候选顺序切换下一个服务商模型。
