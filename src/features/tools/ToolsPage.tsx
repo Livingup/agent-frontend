@@ -949,7 +949,7 @@ function ToolSchemaTabs({ schemas }: { schemas: NonNullable<ToolDetail["schemas"
               onClick={() => setActivePlatform(platform)}
               className={[
                 "rounded-md border px-2.5 py-1 font-mono text-xs transition",
-                active ? "border-blue-400/40 bg-blue-500/15 text-blue-100" : "border-app-border/80 bg-app-surface/80 text-app-muted hover:bg-app-surface-hover hover:text-app-secondary",
+                active ? "border-blue-200 bg-blue-50 text-blue-700" : "border-app-border/80 bg-app-surface/80 text-app-muted hover:bg-app-surface-hover hover:text-app-secondary",
               ].join(" ")}
             >
               {platform}

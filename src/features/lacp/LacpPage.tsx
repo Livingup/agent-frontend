@@ -144,7 +144,7 @@ function LacpSettingsPanel({
 
         <Field
           label="API Key"
-          hint={settings.api_key_configured ? "已配置，当前输入框显示已保存的 API Key；可直接编辑覆盖。" : "尚未配置。启用 LACP 前必须填写。"}
+          hint={settings.api_key_configured ? "已配置，可重新输入覆盖。" : "尚未配置。启用 LACP 前必须填写。"}
         >
           <input
             value={apiKey}
