@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query"
 import {
   Archive,
   AppWindow,
@@ -17,6 +18,7 @@ import {
 import { useEffect, useState } from "react"
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom"
 
+import { loadWorkspaceGitStatus } from "@/features/chat/api/workspacesApi"
 import { ChatPage } from "@/features/chat/components/ChatPage"
 import { useSceneUiStore } from "@/features/chat/model/sceneStore"
 import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
@@ -122,6 +124,17 @@ export function AppShell() {
   const currentProject = useSceneUiStore((state) => state.currentProject)
   const currentWorkspacePath = useSceneUiStore((state) => state.currentWorkspacePath)
   const hasOpenedProject = Boolean(currentProject && currentWorkspacePath)
+  const workspaceGitStatusQuery = useQuery({
+    queryKey: ["workspace", "git-status", currentWorkspacePath],
+    queryFn: () => loadWorkspaceGitStatus({ workspace_path: currentWorkspacePath ?? "" }),
+    enabled: Boolean(currentWorkspacePath),
+    retry: false,
+    staleTime: 5_000,
+    refetchInterval: hasOpenedProject ? 10_000 : false,
+  })
+  const workspaceGitStatusText = workspaceGitStatusQuery.data?.is_git_repository_root
+    ? workspaceGitStatusQuery.data.display_text
+    : null
   // inspectorOverlayActive：自动检测 IDE 注入的「选择元素」浮层是否处于选择模式。
   // 多数选择器浮层（Windsurf / Cascade / React DevTools 等）进入选择模式时会把 <html>
   // 或 <body> 的 cursor 切到 'crosshair'。我们用 MutationObserver 监听 style/class 变化，
@@ -403,7 +416,9 @@ export function AppShell() {
       <footer className={[
         "flex h-6 shrink-0 items-center justify-between border-t border-app-border/80 bg-app-shell px-3 text-[11px] text-app-muted",
       ].join(" ")}>
-        <div>main*</div>
+        <div title={workspaceGitStatusText ? `Git 分支: ${workspaceGitStatusText}` : undefined}>
+          {workspaceGitStatusText}
+        </div>
         <div className="flex items-center gap-4">
           <span className="text-emerald-600">Agent: Not selected</span>
           <span>MCP</span>

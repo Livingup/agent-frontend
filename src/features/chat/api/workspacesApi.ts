@@ -13,8 +13,28 @@ export type WorkspaceTreeResponse = {
   children: WorkspaceNode[]
 }
 
+export type WorkspaceGitStatusRequest = {
+  workspace_path: string
+}
+
+export type WorkspaceGitStatusResponse = {
+  workspace_path: string
+  is_git_repository_root: boolean
+  branch: string | null
+  dirty: boolean
+  display_text: string | null
+  reason: string | null
+}
+
 export function loadWorkspaceTree(body: WorkspaceTreeRequest) {
   return requestJson<WorkspaceTreeResponse>("/api/workspaces/tree", {
+    method: "POST",
+    body,
+  })
+}
+
+export function loadWorkspaceGitStatus(body: WorkspaceGitStatusRequest) {
+  return requestJson<WorkspaceGitStatusResponse>("/api/workspaces/git-status", {
     method: "POST",
     body,
   })
