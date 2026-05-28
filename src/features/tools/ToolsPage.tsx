@@ -190,7 +190,6 @@ function ImageGenerationSettingsPanel() {
       <div className="border-b border-app-border/80 px-6 pt-4">
         <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
           <div className="min-w-0">
-            <div className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-blue-300">generate_image</div>
             <h2 className="text-2xl font-semibold tracking-tight">图片生成工具配置</h2>
             <p className="mt-1 max-w-4xl text-sm leading-6 text-app-secondary">
               图片生成工具使用独立的图片生成 LLM 配置数据域；服务商、模型和策略的交互结构与业务 Agent LLM 配置一致，但不会混入业务 Agent 的 LLM Registry。
@@ -645,20 +644,20 @@ function WebToolsStatusCard({ data, loading, webBindingCount }: { data: WebTools
   const ok = data.status === "ok"
   const unset = data.status === "unset"
   const toneClass = ok
-    ? "border-emerald-400/25 bg-emerald-500/10 text-emerald-100"
+    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
     : unset
-      ? "border-amber-400/25 bg-amber-500/10 text-amber-100"
-      : "border-red-400/25 bg-red-500/10 text-red-100"
+      ? "border-amber-200 bg-amber-50 text-amber-800"
+      : "border-red-200 bg-red-50 text-red-700"
   const statusLabel = ok ? "可用" : unset ? "未配置" : data.status
   return (
     <section className={["rounded-2xl border p-4", toneClass].join(" ")}>
-      <div className="text-xs font-medium opacity-75">当前状态</div>
+      <div className="text-xs font-medium text-app-muted">当前状态</div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <span className="text-lg font-semibold">{statusLabel}</span>
-        <span className="rounded-full bg-app-surface-muted/90 px-2 py-0.5 text-xs">{data.candidates.filter((item) => item.enabled).length} 个启用候选</span>
+        <span className="rounded-full bg-white/70 px-2 py-0.5 text-xs text-app-primary">{data.candidates.filter((item) => item.enabled).length} 个启用候选</span>
       </div>
-      {data.status_message ? <div className="mt-2 text-sm leading-6 opacity-80">{data.status_message}</div> : null}
-      <div className="mt-3 grid gap-2 text-xs opacity-70 sm:grid-cols-3">
+      {data.status_message ? <div className="mt-2 text-sm leading-6 text-app-secondary">{data.status_message}</div> : null}
+      <div className="mt-3 grid gap-2 text-xs text-app-muted sm:grid-cols-3">
         <div>可选联网接入：{webBindingCount}</div>
         <div>失败切换：完整工具调用失败后切换</div>
         <div>更新时间：{data.updated_at ? new Date(data.updated_at).toLocaleString() : "从未保存"}</div>

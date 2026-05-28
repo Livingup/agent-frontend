@@ -458,7 +458,7 @@ function ImageModelTable({ models }: { models: LlmModelMetadata[] }) {
               <tr key={model.model_id} className="text-app-secondary">
                 <td className="max-w-[320px] truncate px-4 py-3 font-mono text-sm text-app-primary">{model.model_id}</td>
                 <td className="px-4 py-3"><span className="rounded border border-app-border/80 bg-app-surface/85 px-1.5 py-0.5 font-mono text-[11px] text-app-secondary">{model.group || "default"}</span></td>
-                <td className="px-4 py-3"><span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[11px] text-cyan-200">{model.source}</span></td>
+                <td className="px-4 py-3"><span className="rounded border border-cyan-200 bg-cyan-50 px-1.5 py-0.5 font-mono text-[11px] text-cyan-700">{model.source}</span></td>
                 <td className="px-4 py-3 font-mono text-[11px]">{model.supported_input_modalities.join(" / ") || "image"}</td>
                 <td className="px-4 py-3 text-xs text-app-muted">程序内置，只读</td>
               </tr>
