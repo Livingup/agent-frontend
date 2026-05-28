@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { AlertCircle, CheckCircle2, Loader2, RadioTower, Save } from "lucide-react"
+import { AlertCircle, CheckCircle2, Loader2, Save } from "lucide-react"
 
 import {
   getLacpClientStatus,
@@ -30,10 +30,6 @@ export function LacpPage() {
     <div className="h-full overflow-auto bg-app-bg px-8 py-7 text-app-primary">
       <header className="mb-7 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-cyan-400/20 bg-cyan-500/10 px-3 py-1 text-xs text-cyan-200">
-            <RadioTower size={13} />
-            LACP Registry Client
-          </div>
           <h1 className="text-3xl font-semibold tracking-tight">LACP 设置</h1>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-app-secondary">
             配置 AgentRuntime 进程级唯一的 LACP WebSocket 客户端。启用后，本地已注册的 Agent 实例可以被 Registry 发现并接收远程 Agent 消息。
@@ -230,7 +226,6 @@ function LacpHelpPanel({ settings, status }: { settings: LacpSettingsResponse | 
       <section className="rounded-2xl border border-app-border/80 bg-app-surface/80 p-5 text-sm leading-6 text-app-secondary">
         <h2 className="mb-2 text-sm font-semibold text-app-primary">说明</h2>
         <p>只有完成启用、Registry URL 和 API Key 配置后，前端或后端才允许注册 Agent 实例到 LACP Registry。</p>
-        <p className="mt-2">LACP WebSocket 状态是全局状态，不属于任何 scene，也不会通过 scene SSE 广播。</p>
       </section>
     </aside>
   )
