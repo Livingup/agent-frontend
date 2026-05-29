@@ -214,7 +214,7 @@ function ToolGroupSection({ name, totalCount, selectedCount, onSelectAll, childr
           {allSelected ? "已全选" : "全选"}
         </button>
       </div>
-      {!collapsed && <div className="ml-1.5 space-y-1.5 border-l border-app-border/80 pl-3">{children}</div>}
+      {!collapsed && <div className={themeClassNames.resource.groupList}>{children}</div>}
     </section>
   )
 }

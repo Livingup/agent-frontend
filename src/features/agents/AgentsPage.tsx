@@ -70,6 +70,8 @@ type EditorPanelDefinition = {
   value: string
 }
 
+type ResourceStatusFilter = "all" | "selected" | "unselected"
+
 type AgentFormPatch = (next: Partial<AgentFormState>) => void
 
 export function AgentsPage() {
@@ -814,8 +816,18 @@ function PromptTemplateLibrary({
   onInsertMany: (templateIds: string[]) => void
 }) {
   const [query, setQuery] = useState("")
-  const referenced = new Set(referencedTemplateIds)
-  const filtered = useMemo(() => snippets.filter((snippet) => matchesQuery([snippet.name, snippet.category, snippet.text], query)), [query, snippets])
+  const [statusFilter, setStatusFilter] = useState<ResourceStatusFilter>("all")
+  const referenced = useMemo(() => new Set(referencedTemplateIds), [referencedTemplateIds])
+  const filtered = useMemo(
+    () =>
+      snippets.filter((snippet) => {
+        const active = referenced.has(snippet.name)
+        if (statusFilter === "selected") return active && matchesQuery([snippet.name, snippet.category, snippet.text], query)
+        if (statusFilter === "unselected") return !active && matchesQuery([snippet.name, snippet.category, snippet.text], query)
+        return matchesQuery([snippet.name, snippet.category, snippet.text], query)
+      }),
+    [query, referenced, snippets, statusFilter],
+  )
   const groups = useMemo(() => groupItems(filtered, (snippet) => snippet.category || "default"), [filtered])
 
   function insertGroup(snippetsInGroup: PromptSnippet[]) {
@@ -825,6 +837,7 @@ function PromptTemplateLibrary({
   return (
     <ResourcePanelShell title="提示词模板">
       <ResourceSearch value={query} onChange={setQuery} />
+      <ResourceStatusFilterBar value={statusFilter} onChange={setStatusFilter} />
       <div className="mt-3 space-y-2">
         {filtered.length === 0 && <EmptyText />}
         {groups.map((group) => (
@@ -840,11 +853,15 @@ function PromptTemplateLibrary({
                 key={snippet.name}
                 type="button"
                 onClick={() => onInsert(snippet.name)}
-                className="w-full rounded border border-app-border/80 bg-app-surface/70 p-3 text-left transition hover:border-app-border-strong hover:bg-app-surface-hover"
+                className={cn(
+                  themeClassNames.resource.card,
+                  "p-3",
+                  referenced.has(snippet.name) && themeClassNames.resource.cardActive,
+                )}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="min-w-0 truncate font-mono text-xs text-app-primary">{snippet.name}</span>
-                  <span className="shrink-0 text-[10px] text-app-muted">{referenced.has(snippet.name) ? "已引用" : "插入"}</span>
+                  <span className={cn("shrink-0", referenced.has(snippet.name) ? themeClassNames.badge.selected : themeClassNames.badge.neutral)}>{referenced.has(snippet.name) ? "已引用" : "插入"}</span>
                 </div>
                 <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-app-muted">{snippet.text}</div>
               </button>
@@ -878,8 +895,18 @@ function ResourceLibraryList<TItem>({
   onChange: (ids: string[]) => void
 }) {
   const [query, setQuery] = useState("")
-  const selected = new Set(selectedIds)
-  const filtered = useMemo(() => items.filter((item) => matchesQuery([getId(item), getTitle(item), getMeta(item), getDescription(item)], query)), [getDescription, getId, getMeta, getTitle, items, query])
+  const [statusFilter, setStatusFilter] = useState<ResourceStatusFilter>("all")
+  const selected = useMemo(() => new Set(selectedIds), [selectedIds])
+  const filtered = useMemo(
+    () =>
+      items.filter((item) => {
+        const active = selected.has(getId(item))
+        if (statusFilter === "selected" && !active) return false
+        if (statusFilter === "unselected" && active) return false
+        return matchesQuery([getId(item), getTitle(item), getMeta(item), getDescription(item)], query)
+      }),
+    [getDescription, getId, getMeta, getTitle, items, query, selected, statusFilter],
+  )
   const groups = useMemo(() => groupItems(filtered, getGroup), [filtered, getGroup])
 
   function selectGroup(groupItems: TItem[]) {
@@ -889,6 +916,7 @@ function ResourceLibraryList<TItem>({
   return (
     <ResourcePanelShell title={title}>
       <ResourceSearch value={query} onChange={setQuery} />
+      <ResourceStatusFilterBar value={statusFilter} onChange={setStatusFilter} />
       <div className="mt-3 space-y-2">
         {filtered.length === 0 && <EmptyText />}
         {groups.map((group) => (
@@ -915,7 +943,7 @@ function ResourceLibraryList<TItem>({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="min-w-0 truncate text-xs font-medium text-app-primary">{getTitle(item)}</span>
-                    <span className="shrink-0 text-[10px] text-app-muted">{active ? "已选" : "添加"}</span>
+                    <span className={cn("shrink-0", active ? themeClassNames.badge.selected : themeClassNames.badge.neutral)}>{active ? "已选" : "添加"}</span>
                   </div>
                   <div className="mt-1 truncate text-[11px] text-app-muted">{getMeta(item)}</div>
                   {getDescription(item) && <div className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-app-muted">{getDescription(item)}</div>}
@@ -954,7 +982,7 @@ function ResourceGroupSection({ name, totalCount, selectedCount, onSelectAll, ch
           {allSelected ? "已全选" : "全选"}
         </button>
       </div>
-      {!collapsed && <div className="ml-1.5 space-y-1.5 border-l border-app-border/80 pl-3">{children}</div>}
+      {!collapsed && <div className={themeClassNames.resource.groupList}>{children}</div>}
     </section>
   )
 }
@@ -1016,6 +1044,24 @@ function ResourcePanelShell({ title, children }: { title: string; children: Reac
 
 function ResourceSearch({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   return <input value={value} onChange={(event) => onChange(event.target.value)} placeholder="搜索..." className={inputClassName("h-8 text-xs")} />
+}
+
+function ResourceStatusFilterBar({ value, onChange }: { value: ResourceStatusFilter; onChange: (value: ResourceStatusFilter) => void }) {
+  return (
+    <div className={cn("mt-2 grid grid-cols-3 gap-1", themeClassNames.resource.filterBar)}>
+      <ResourceStatusFilterButton active={value === "all"} onClick={() => onChange("all")}>全部</ResourceStatusFilterButton>
+      <ResourceStatusFilterButton active={value === "unselected"} onClick={() => onChange("unselected")}>未选</ResourceStatusFilterButton>
+      <ResourceStatusFilterButton active={value === "selected"} onClick={() => onChange("selected")}>已选</ResourceStatusFilterButton>
+    </div>
+  )
+}
+
+function ResourceStatusFilterButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: string }) {
+  return (
+    <button type="button" onClick={onClick} className={cn("rounded px-2 py-1 text-xs transition", active ? themeClassNames.resource.filterButtonActive : themeClassNames.resource.filterButtonInactive)}>
+      {children}
+    </button>
+  )
 }
 
 function ResourceSummaryRow({ label, value }: { label: string; value: ReactNode }) {
