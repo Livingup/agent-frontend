@@ -487,17 +487,17 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
   ])
 
   return (
-    <section className="rounded-xl border border-slate-200/80 bg-slate-50/[0.72] p-3">
+    <section className="rounded-xl border border-context-compression-border bg-context-compression-bg p-3 shadow-card-soft">
       <div className="flex min-w-0 items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-slate-950">
+          <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-context-compression-accent">
             {contextCompressionStatusIcon(compression.status)}
             <span>{compression.label}</span>
-            <span className="rounded-full bg-white/85 px-2 py-0.5 text-[11px] font-medium text-[#4f6f96]">
+            <span className="rounded-full border border-context-compression-border bg-summary-panel-body-bg px-2 py-0.5 text-[11px] font-medium text-summary-panel-header-text">
               {compression.stageLabel}
             </span>
           </div>
-          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500">
+          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-app-muted">
             {compression.sourceMessageCount !== null && compression.sourceMessageCount !== undefined ? <span>源消息 {compression.sourceMessageCount} 条</span> : null}
             {compression.inputMode ? <span>{compression.inputMode}</span> : null}
             {compression.compressedRangeStart !== null && compression.compressedRangeStart !== undefined && compression.compressedRangeEnd !== null && compression.compressedRangeEnd !== undefined ? <span>压缩范围 {compression.compressedRangeStart}-{compression.compressedRangeEnd}</span> : null}
@@ -507,7 +507,7 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
           </div>
         </div>
         {compression.compressionIndex !== null && compression.compressionIndex !== undefined ? (
-          <span className="shrink-0 rounded-full bg-[#e5eef5] px-2 py-0.5 text-xs font-medium text-[#4f6f96]">
+          <span className="shrink-0 rounded-full border border-context-compression-border bg-summary-panel-body-bg px-2 py-0.5 text-xs font-medium text-context-compression-accent">
             #{compression.compressionIndex}
           </span>
         ) : null}
@@ -526,23 +526,23 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
           {compression.rebindCompleted ? <ContextCompressionStagePill label="会话切换" completed={compression.rebindCompleted} /> : null}
         </div>
       ) : null}
-      {compression.errorMessage ? <div className="mt-3 text-xs text-red-700">{compression.errorMessage}</div> : null}
+      {compression.errorMessage ? <div className="mt-3 text-xs text-app-danger">{compression.errorMessage}</div> : null}
       {compression.status === "completed" ? (
-        <div className="mt-3 overflow-hidden rounded-xl border border-slate-200/80 bg-white/85">
-          <div className="border-b border-slate-200/80 px-3 py-2 text-xs font-medium text-slate-700">压缩后的完整 Markdown 摘要</div>
+        <div className="mt-3 overflow-hidden rounded-xl border border-summary-panel-header-border bg-summary-panel-body-bg">
+          <div className="border-b border-summary-panel-header-border bg-summary-panel-header-bg px-3 py-2 text-xs font-semibold text-summary-panel-header-text">压缩后的完整 Markdown 摘要</div>
           {loadStatus === "loading" ? (
-            <div className="flex items-center gap-2 px-3 py-3 text-sm text-slate-600">
-              <Loader2 size={14} className="animate-spin" />
+            <div className="flex items-center gap-2 bg-summary-panel-body-bg px-3 py-3 text-sm text-app-secondary">
+              <Loader2 size={14} className="animate-spin text-context-compression-accent" />
               正在读取压缩摘要...
             </div>
           ) : markdown ? (
-            <div className="max-h-[32rem] overflow-auto px-3 py-3">
+            <div className="max-h-[32rem] overflow-auto bg-summary-panel-body-bg px-3 py-3">
               <MarkdownContent text={markdown} format="markdown" />
             </div>
           ) : loadStatus === "failed" ? (
-            <div className="px-3 py-3 text-sm text-red-700">{loadError ?? "读取压缩摘要失败"}</div>
+            <div className="bg-summary-panel-body-bg px-3 py-3 text-sm text-app-danger">{loadError ?? "读取压缩摘要失败"}</div>
           ) : (
-            <div className="px-3 py-3 text-sm text-slate-600">
+            <div className="bg-summary-panel-body-bg px-3 py-3 text-sm text-app-secondary">
               {hasMarkdownReference ? "等待压缩摘要引用可读取..." : "本次完成事件未提供压缩摘要引用。"}
             </div>
           )}
@@ -563,15 +563,15 @@ function ContextCompressionWorkerRow({ worker }: { worker: ExecutionProcessConte
         ? (worker.reason ? contextCompressionWorkerReasonText(worker.reason) : "等待并发槽位")
         : null
   return (
-    <div className="min-w-0 rounded-lg border border-slate-200/80 bg-white/75 px-2.5 py-2 text-xs">
+    <div className="min-w-0 rounded-lg border border-context-compression-border bg-summary-panel-body-bg px-2.5 py-2 text-xs">
       <div className="flex min-w-0 items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5 font-medium text-slate-900">
+        <div className="flex min-w-0 items-center gap-1.5 font-medium text-app-primary">
           {contextCompressionWorkerStatusIcon(worker.status)}
           <span className="truncate">{worker.name}</span>
         </div>
-        <span className="shrink-0 text-slate-500">{statusParts.join(" · ")}</span>
+        <span className="shrink-0 text-app-muted">{statusParts.join(" · ")}</span>
       </div>
-      {secondaryText ? <div className={`mt-1 truncate ${worker.status === "failed" ? "text-red-700" : "text-slate-500"}`}>{secondaryText}</div> : null}
+      {secondaryText ? <div className={`mt-1 truncate ${worker.status === "failed" ? "text-app-danger" : "text-app-muted"}`}>{secondaryText}</div> : null}
     </div>
   )
 }
@@ -580,10 +580,10 @@ function ContextCompressionStagePill({ label, active = false, completed = false 
   return (
     <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ${
       completed
-        ? "bg-emerald-50 text-emerald-700"
+        ? "bg-app-success-surface text-app-success"
         : active
-          ? "bg-amber-50 text-amber-700"
-          : "bg-white/70 text-slate-500"
+          ? "bg-app-warning-surface text-app-warning"
+          : "bg-summary-panel-body-bg text-app-muted"
     }`}>
       {completed ? <Check size={11} /> : active ? <Loader2 size={11} className="animate-spin" /> : <Circle size={8} />}
       {label}
@@ -592,18 +592,18 @@ function ContextCompressionStagePill({ label, active = false, completed = false 
 }
 
 function contextCompressionStatusIcon(status: ExecutionProcessContextCompressionView["status"]) {
-  if (status === "running") return <Loader2 size={14} className="shrink-0 animate-spin text-[#4f6f96]" />
-  if (status === "completed") return <CheckCircle2 size={14} className="shrink-0 text-teal-600" />
-  if (status === "failed") return <XCircle size={14} className="shrink-0 text-red-600" />
-  return <XCircle size={14} className="shrink-0 text-slate-500" />
+  if (status === "running") return <Loader2 size={14} className="shrink-0 animate-spin text-context-compression-accent" />
+  if (status === "completed") return <CheckCircle2 size={14} className="shrink-0 text-context-compression-accent" />
+  if (status === "failed") return <XCircle size={14} className="shrink-0 text-app-danger" />
+  return <XCircle size={14} className="shrink-0 text-app-muted" />
 }
 
 function contextCompressionWorkerStatusIcon(status: ExecutionProcessContextCompressionView["workers"][number]["status"]) {
-  if (status === "running") return <Loader2 size={12} className="shrink-0 animate-spin text-[#4f6f96]" />
-  if (status === "completed") return <Check size={12} className="shrink-0 text-teal-600" />
-  if (status === "failed") return <XCircle size={12} className="shrink-0 text-red-600" />
-  if (status === "cancelled") return <X size={12} className="shrink-0 text-slate-500" />
-  return <Circle size={8} className="shrink-0 text-slate-400" />
+  if (status === "running") return <Loader2 size={12} className="shrink-0 animate-spin text-context-compression-accent" />
+  if (status === "completed") return <Check size={12} className="shrink-0 text-app-success" />
+  if (status === "failed") return <XCircle size={12} className="shrink-0 text-app-danger" />
+  if (status === "cancelled") return <X size={12} className="shrink-0 text-app-muted" />
+  return <Circle size={8} className="shrink-0 text-app-subtle" />
 }
 
 function contextCompressionWorkerStatusText(status: ExecutionProcessContextCompressionView["workers"][number]["status"]) {

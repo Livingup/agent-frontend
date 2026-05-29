@@ -38,6 +38,17 @@ const config: Config = {
           "success-surface": "rgb(var(--app-success-surface) / <alpha-value>)",
           "success-border": "rgb(var(--app-success-border) / <alpha-value>)",
         },
+        "context-compression": {
+          bg: "var(--context-compression-bg)",
+          border: "var(--context-compression-border)",
+          accent: "var(--context-compression-accent)",
+        },
+        "summary-panel": {
+          "header-bg": "var(--summary-panel-header-bg)",
+          "header-text": "var(--summary-panel-header-text)",
+          "header-border": "var(--summary-panel-header-border)",
+          "body-bg": "var(--summary-panel-body-bg)",
+        },
         terminal: {
           bg: "#0d0f10",
           fg: "#e2e8f0",

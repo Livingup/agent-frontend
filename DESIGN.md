@@ -32,6 +32,13 @@ colors:
   chat-user-bubble: "#263A63"
   chat-user-bubble-hover: "#304875"
   chat-accent-muted: "#4F6F96"
+  context-compression-bg: "#F5F1FF"
+  context-compression-border: "#DDD2FF"
+  context-compression-accent: "#6D4AFF"
+  summary-panel-header-bg: "#EEE8FF"
+  summary-panel-header-text: "#4F3BC9"
+  summary-panel-header-border: "#DDD2FF"
+  summary-panel-body-bg: "#FFFFFF"
 typography:
   page-title:
     fontFamily: Inter, ui-sans-serif, system-ui, sans-serif
@@ -159,6 +166,10 @@ Chat 区域相邻的轻量辅助导航 rail 不再只是 Chat 局部规则，而
 
 ## Chat Conversation Visual System
 Chat 对话区必须保持同一产品和功能结构，只做视觉层级收敛：顶部栏、场景 Tab、左侧工作目录树、中间消息流、右侧终端入口、右侧时间线和底部 Composer 都应保留原信息架构。页面底色使用 refined soft ivory 与 mist gray neutrals，例如 `#F6F8FB`、`#F8FAFC`、`#EEF2F6`；主消息卡片使用白色或近白色半透明表面，配合 1px 低对比边框、柔和圆角和轻阴影，不使用重边框、大面积渐变或高饱和装饰。用户消息气泡使用低饱和深靛蓝 / blue-gray，例如 `#263A63`，白色文字，允许轻微深度但不使用强烈霓虹、强渐变或亮蓝紫。Agent 回复、工具调用、诊断、附件和场景选择卡片使用高级浅色卡片体系，token、耗时、ID、retry、时间戳等调试元信息必须保留但降低对比度，成为清晰可读的二级信息。状态图标和右侧 dotted timeline 使用低饱和 teal / blue-gray，运行、成功、失败仍需可辨识，但不能抢占主视觉。底部输入区应呈现为 refined floating composer：柔和边框、细腻阴影、muted placeholder、克制发送按钮，保持附件、@、上传、发送和中断能力不变。
+
+## Context Compression Lifecycle Bubble
+
+上下文压缩完成、压缩中、失败或跳过等生命周期事件在 Chat 消息流中使用浅紫识别体系：外层事件气泡使用 `#F5F1FF` 背景和 `#DDD2FF` 边框，标题、整体状态图标和编号使用 `#6D4AFF` 作为“AI 记忆/上下文处理”的识别色。内部“压缩后的完整 Markdown 摘要”必须作为独立阅读面板呈现：面板 header 使用 `#EEE8FF` 浅紫标题条、`#4F3BC9` 标题文字和 `#DDD2FF` 下边线；正文区域保持 `#FFFFFF` 或极接近白色，避免紫色影响路径、代码和 Markdown 内容阅读。外层浅紫表示生命周期事件类型，内部 header 浅紫表示摘要区块标题，正文白底负责高可读内容。
 
 ## Navigation
 多级菜单采用奇偶交错策略，避免同一方向无限嵌套导致层级压迫。一级菜单使用左侧垂直图标栏，表达产品顶层业务域，例如 Agent、MCP、Skill、LLM、工具。二级菜单使用内容区顶部水平导航，表达当前业务域下的管理面，例如 Agent 业务域下的 Agent 定义和提示词模板。三级菜单如果未来出现，应回到局部垂直或侧向结构，继续保持方向交错。Agent 管理同时拥有 Agent 定义和提示词模板，因此它们应该作为 Agent 业务域下的顶部二级入口，而不是彼此无关的一级页面。

@@ -32,6 +32,13 @@
   --app-success: 4 120 87;
   --app-success-surface: 236 253 245;
   --app-success-border: 167 243 208;
+  --context-compression-bg: #F5F1FF;
+  --context-compression-border: #DDD2FF;
+  --context-compression-accent: #6D4AFF;
+  --summary-panel-header-bg: #EEE8FF;
+  --summary-panel-header-text: #4F3BC9;
+  --summary-panel-header-border: #DDD2FF;
+  --summary-panel-body-bg: #FFFFFF;
   --terminal-bg: #0d0f10;
   --terminal-fg: #e2e8f0;
   font-family:
