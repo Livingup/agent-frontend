@@ -690,9 +690,6 @@ function BasicInfoEditor({ isCreate, form, patch, policies }: { isCreate: boolea
       <FormField label="分组">
         <input value={form.group} onChange={(event) => patch({ group: event.target.value })} placeholder="default" className={inputClassName()} />
       </FormField>
-      <div className="flex items-end gap-4">
-        <Toggle checked={form.disabled} label="禁用" onChange={(checked) => patch({ disabled: checked })} />
-      </div>
       <FormField label="默认执行策略组">
         <DarkSelect
           value={form.default_llm_policy_group_id}
@@ -702,6 +699,9 @@ function BasicInfoEditor({ isCreate, form, patch, policies }: { isCreate: boolea
           mono
         />
       </FormField>
+      <div className="flex items-end gap-4">
+        <Toggle checked={form.disabled} label="禁用" onChange={(checked) => patch({ disabled: checked })} />
+      </div>
       <div className="lg:col-span-2">
         <FormField label="描述">
           <textarea value={form.description} onChange={(event) => patch({ description: event.target.value })} rows={5} placeholder="说明这个 Agent 的用途" className={textareaClassName()} />
