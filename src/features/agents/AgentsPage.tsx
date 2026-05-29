@@ -699,7 +699,7 @@ function BasicInfoEditor({ isCreate, form, patch, policies }: { isCreate: boolea
           mono
         />
       </FormField>
-      <div className="flex items-end gap-4">
+      <div className="flex items-center gap-4">
         <Toggle checked={form.disabled} label="禁用" onChange={(checked) => patch({ disabled: checked })} />
       </div>
       <div className="lg:col-span-2">
