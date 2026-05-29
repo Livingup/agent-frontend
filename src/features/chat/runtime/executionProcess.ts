@@ -107,6 +107,21 @@ const CONTEXT_COMPRESSION_SECTION_WORKER_NAMES: Record<string, string> = {
   todos_risks: "TodoRiskWorker",
 }
 
+const CONTEXT_COMPRESSION_WORKER_ORDER = [
+  "RequirementConstraintWorker",
+  "ProgressPlanWorker",
+  "CodeArchitectureWorker",
+  "ObservationEvidenceWorker",
+  "DecisionRationaleWorker",
+  "TodoRiskWorker",
+  "FinalAssemblerWorker",
+  "FinalVerifierWorker",
+] as const
+
+const CONTEXT_COMPRESSION_WORKER_ORDER_INDEX: ReadonlyMap<string, number> = new Map(
+  CONTEXT_COMPRESSION_WORKER_ORDER.map((id, index) => [id, index]),
+)
+
 const CONTEXT_COMPRESSION_WORKER_TITLES: Record<string, string> = {
   RequirementConstraintWorker: "用户需求与硬约束",
   ProgressPlanWorker: "任务计划与执行进度",
@@ -161,6 +176,31 @@ function contextCompressionWorkerDisplayName(worker: Record<string, unknown>, fa
 function contextCompressionWorkerId(event: AgentEvent, payload: ContextCompressionPayload): string {
   const worker = recordValue(payload.worker)
   return worker ? contextCompressionCanonicalWorkerId(worker, `worker-${event.message_id}`) : `worker-${event.message_id}`
+}
+
+function contextCompressionWorkerOrderIndex(workerId: string): number {
+  const normalizedId = CONTEXT_COMPRESSION_SECTION_WORKER_NAMES[workerId] ?? workerId
+  return CONTEXT_COMPRESSION_WORKER_ORDER_INDEX.get(normalizedId) ?? Number.MAX_SAFE_INTEGER
+}
+
+function compareContextCompressionWorkersByStableOrder(
+  left: { id: string; name: string },
+  right: { id: string; name: string },
+): number {
+  const leftOrder = contextCompressionWorkerOrderIndex(left.id)
+  const rightOrder = contextCompressionWorkerOrderIndex(right.id)
+  if (leftOrder !== rightOrder) return leftOrder - rightOrder
+
+  const idOrder = left.id.localeCompare(right.id)
+  if (idOrder !== 0) return idOrder
+
+  return left.name.localeCompare(right.name)
+}
+
+function sortContextCompressionWorkersByStableOrder<T extends { id: string; name: string }>(
+  workers: T[],
+): T[] {
+  return [...workers].sort(compareContextCompressionWorkersByStableOrder)
 }
 
 function llmAttemptLabel(
@@ -1529,11 +1569,11 @@ function upsertContextCompressionWorker(
 function normalizeContextCompressionWorkers(
   workers: ExecutionProcessContextCompressionWorkerMetadata[],
 ): ExecutionProcessContextCompressionWorkerMetadata[] {
-  const sorted = workers
+  const sortedByEventSeq = workers
     .map((worker) => normalizeContextCompressionWorker(worker))
     .sort((left, right) => left.communication_seq - right.communication_seq)
   const merged: ExecutionProcessContextCompressionWorkerMetadata[] = []
-  for (const worker of sorted) {
+  for (const worker of sortedByEventSeq) {
     const index = merged.findIndex((item) => item.id === worker.id)
     if (index < 0) {
       merged.push(worker)
@@ -1541,7 +1581,8 @@ function normalizeContextCompressionWorkers(
       merged[index] = mergeContextCompressionWorker(merged[index], worker)
     }
   }
-  return merged
+  // Worker 状态仍按事件序号合并，但展示顺序必须按业务流程固定，避免 activity/progress 刷新导致卡片跳位。
+  return sortContextCompressionWorkersByStableOrder(merged)
 }
 
 function normalizeContextCompressionWorker(
@@ -1777,7 +1818,7 @@ function normalizeContextCompressionWorkerViews(
     }
     merged[index] = mergeContextCompressionWorkerView(merged[index], normalizedWorker)
   }
-  return merged
+  return sortContextCompressionWorkersByStableOrder(merged)
 }
 
 function mergeContextCompressionWorkerView(
