@@ -350,9 +350,9 @@ function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
         </div>
         <article className={`${CHAT_CARD_CLASS} p-4`}>
-          <div className="space-y-3">
-            {iterations.length > 0 ? iterations.map((iteration) => (
-              <section key={iteration.id} className="space-y-2">
+          <div className="space-y-4">
+            {iterations.length > 0 ? iterations.map((iteration, index) => (
+              <section key={iteration.id} className={`space-y-2 ${index > 0 ? "border-t border-slate-200/80 pt-4" : ""}`}>
                 {iteration.llm ? (
                   <div className="flex min-w-0 items-center gap-2 text-sm font-medium text-slate-800">
                     {iteration.llm.status === "waiting" || iteration.llm.status === "thinking" ? <Loader2 size={14} className="shrink-0 animate-spin text-slate-500" /> : null}
@@ -1067,7 +1067,7 @@ function ToolCallRow({ tool }: { tool: ToolCallDisplay }) {
   const generatedImageResultText = generatedImages.length > 0 ? getGeneratedImageResultText(tool.resultPreview) : null
   const htmlDocument = getToolHtmlContent(tool)
   return (
-    <div className="relative min-w-0 rounded-xl border border-slate-200/70 bg-slate-50/[0.72] px-3 py-2 text-sm">
+    <div className="relative min-w-0 px-3 py-1 text-sm">
       <div className="flex min-w-0 items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           {tool.status === "running" ? <Circle size={10} className="shrink-0 text-[#4f6f96]" /> : null}
