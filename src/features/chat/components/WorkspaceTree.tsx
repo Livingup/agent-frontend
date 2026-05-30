@@ -131,77 +131,79 @@ export function WorkspaceTree({
 
   return (
     <aside className="flex min-h-0 flex-col border-r border-slate-200/80 bg-[#eef2f6] text-slate-900">
-      <div className="min-h-0 flex-1 overflow-auto">
-        <div className="min-w-max px-2 py-3 text-sm">
-          <div className="mb-2 flex w-full items-center gap-1">
+      <div className="shrink-0 px-2 pt-3">
+        <div className="mb-2 flex w-full items-center gap-1">
+          <button
+            type="button"
+            disabled={!hasWorkspace}
+            onClick={handleRootClick}
+            className={[
+              "flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-1 text-left text-xs font-semibold text-slate-600",
+              workspacePath && selectedPath === workspacePath
+                ? "bg-slate-200/60 text-slate-700 ring-1 ring-slate-300/40 shadow-none"
+                : "hover:bg-slate-200/55 hover:text-slate-800",
+            ].join(" ")}
+          >
+            {status === "loading" ? <Loader2 size={14} className="shrink-0 animate-spin" /> : <FolderOpen size={14} className="shrink-0" />}
+            <span className="min-w-0 truncate whitespace-nowrap">{workspaceName ?? "No workspace selected"}</span>
+          </button>
+          <div className="ml-auto flex shrink-0 items-center gap-0.5">
             <button
               type="button"
+              aria-label="刷新文件树"
+              title="刷新文件树"
+              disabled={!hasWorkspace || isTreeBusy || !onRefresh}
+              onClick={handleRefreshClick}
+              className="inline-flex size-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-200/55 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {isTreeBusy ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
+            </button>
+            <button
+              type="button"
+              aria-label={searchOpen ? "关闭快速搜索" : "打开快速搜索"}
+              aria-pressed={searchOpen}
+              title={searchOpen ? "关闭快速搜索" : "快速搜索"}
               disabled={!hasWorkspace}
-              onClick={handleRootClick}
+              onClick={handleSearchToggleClick}
               className={[
-                "flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-1 text-left text-xs font-semibold text-slate-600",
-                workspacePath && selectedPath === workspacePath
-                  ? "bg-slate-200/60 text-slate-700 ring-1 ring-slate-300/40 shadow-none"
-                  : "hover:bg-slate-200/55 hover:text-slate-800",
+                "inline-flex size-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-200/55 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-45",
+                searchOpen ? "bg-slate-200/60 text-slate-800 ring-1 ring-slate-300/40" : "",
               ].join(" ")}
             >
-              {status === "loading" ? <Loader2 size={14} className="shrink-0 animate-spin" /> : <FolderOpen size={14} className="shrink-0" />}
-              <span className="min-w-0 truncate whitespace-nowrap">{workspaceName ?? "No workspace selected"}</span>
+              <Search size={13} />
             </button>
-            <div className="ml-auto flex shrink-0 items-center gap-0.5">
-              <button
-                type="button"
-                aria-label="刷新文件树"
-                title="刷新文件树"
-                disabled={!hasWorkspace || isTreeBusy || !onRefresh}
-                onClick={handleRefreshClick}
-                className="inline-flex size-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-white/70 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                {isTreeBusy ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
-              </button>
-              <button
-                type="button"
-                aria-label={searchOpen ? "关闭快速搜索" : "打开快速搜索"}
-                aria-pressed={searchOpen}
-                title={searchOpen ? "关闭快速搜索" : "快速搜索"}
-                disabled={!hasWorkspace}
-                onClick={handleSearchToggleClick}
-                className={[
-                  "inline-flex size-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-white/70 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-45",
-                  searchOpen ? "bg-white/80 text-slate-900 shadow-sm ring-1 ring-slate-300/50" : "",
-                ].join(" ")}
-              >
-                <Search size={13} />
-              </button>
-            </div>
           </div>
-          {searchOpen ? (
-            <div className="mb-2 flex min-w-52 items-center gap-1 rounded-md border border-slate-200/80 bg-white/75 px-2 py-1 shadow-sm">
-              <Search size={13} className="shrink-0 text-slate-400" />
-              <input
-                ref={searchInputRef}
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key !== "Escape") return
-                  event.preventDefault()
-                  if (searchQuery) setSearchQuery("")
-                  else setSearchOpen(false)
-                }}
-                placeholder="快速搜索文件或目录"
-                className="h-6 min-w-40 flex-1 bg-transparent text-xs text-slate-700 outline-none placeholder:text-slate-400"
-              />
-              <button
-                type="button"
-                aria-label={searchQuery ? "清空搜索" : "关闭搜索"}
-                title={searchQuery ? "清空搜索" : "关闭搜索"}
-                onClick={handleSearchCloseClick}
-                className="inline-flex size-5 items-center justify-center rounded text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-              >
-                <X size={12} />
-              </button>
-            </div>
-          ) : null}
+        </div>
+        {searchOpen ? (
+          <div className="mb-2 flex items-center gap-1 rounded-md border border-slate-200/80 bg-white/75 px-2 py-1 shadow-sm">
+            <Search size={13} className="shrink-0 text-slate-400" />
+            <input
+              ref={searchInputRef}
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Escape") return
+                event.preventDefault()
+                if (searchQuery) setSearchQuery("")
+                else setSearchOpen(false)
+              }}
+              placeholder="搜索文件名"
+              className="h-6 min-w-0 flex-1 bg-transparent text-xs text-slate-700 outline-none placeholder:text-slate-400"
+            />
+            <button
+              type="button"
+              aria-label={searchQuery ? "清空搜索" : "关闭搜索"}
+              title={searchQuery ? "清空搜索" : "关闭搜索"}
+              onClick={handleSearchCloseClick}
+              className="inline-flex size-5 items-center justify-center rounded text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        ) : null}
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto">
+        <div className="min-w-max px-2 pb-3 pt-1 text-sm">
           {status === "empty" ? (
             <div className="px-2 py-8 text-xs leading-5 text-slate-500">Open a workspace to initialize the file tree.</div>
           ) : null}
@@ -213,7 +215,7 @@ export function WorkspaceTree({
           ) : null}
           {status === "ready" ? (
             normalizedSearchQuery && visibleNodes.length === 0 ? (
-              <div className="px-2 py-8 text-xs leading-5 text-slate-500">没有匹配的文件或目录。</div>
+              <div className="px-2 py-8 text-xs leading-5 text-slate-500">没有匹配的文件。</div>
             ) : (
               <div className="space-y-0.5">
                 {visibleNodes.map((node) => (
@@ -224,6 +226,7 @@ export function WorkspaceTree({
                     selectedPath={selectedPath ?? null}
                     selectedFilePaths={selectedFilePaths}
                     expandedPaths={visibleExpandedPaths}
+                    highlightQuery={normalizedSearchQuery}
                     onNodeClick={handleNodeClick}
                     onFileDragStart={handleFileDragStart}
                   />
@@ -243,6 +246,7 @@ function TreeNode({
   selectedPath,
   selectedFilePaths,
   expandedPaths,
+  highlightQuery,
   onNodeClick,
   onFileDragStart,
 }: {
@@ -251,6 +255,7 @@ function TreeNode({
   selectedPath: string | null
   selectedFilePaths: Set<string>
   expandedPaths: Set<string>
+  highlightQuery: string
   onNodeClick: (node: WorkspaceNode, event: MouseEvent<HTMLButtonElement>) => void
   onFileDragStart: (node: WorkspaceNode, event: DragEvent<HTMLButtonElement>) => void
 }) {
@@ -281,7 +286,9 @@ function TreeNode({
       >
         {isFolder ? isOpen ? <ChevronDown size={14} className="shrink-0" /> : <ChevronRight size={14} className="shrink-0" /> : <span className="w-3.5 shrink-0" />}
         {isFolder ? <Folder size={14} className="shrink-0 text-[#4f6f96]" /> : <FileText size={14} className="shrink-0 text-slate-500" />}
-        <span className="whitespace-nowrap">{node.name}</span>
+        <span className="whitespace-nowrap">
+          {isFolder || !highlightQuery ? node.name : <HighlightedFileName name={node.name} normalizedQuery={highlightQuery} />}
+        </span>
       </button>
       {isOpen ? (
         <div>
@@ -293,6 +300,7 @@ function TreeNode({
               selectedPath={selectedPath}
               selectedFilePaths={selectedFilePaths}
               expandedPaths={expandedPaths}
+              highlightQuery={highlightQuery}
               onNodeClick={onNodeClick}
               onFileDragStart={onFileDragStart}
             />
@@ -300,6 +308,22 @@ function TreeNode({
         </div>
       ) : null}
     </div>
+  )
+}
+
+function HighlightedFileName({ name, normalizedQuery }: { name: string; normalizedQuery: string }) {
+  const matchIndices = findFuzzyMatchIndices(name, normalizedQuery) ?? []
+  const parts = buildHighlightedNameParts(name, matchIndices)
+  return (
+    <>
+      {parts.map((part, index) => part.highlight ? (
+        <mark key={`${part.text}:${index}`} className="rounded-sm bg-app-accent-muted/15 px-0.5 font-semibold text-app-accent">
+          {part.text}
+        </mark>
+      ) : (
+        <span key={`${part.text}:${index}`}>{part.text}</span>
+      ))}
+    </>
   )
 }
 
@@ -322,14 +346,48 @@ function filterWorkspaceNodes(nodes: WorkspaceNode[], normalizedQuery: string): 
 }
 
 function filterWorkspaceNode(node: WorkspaceNode, normalizedQuery: string): WorkspaceNode | null {
-  const nodeMatches =
-    node.name.toLowerCase().includes(normalizedQuery) ||
-    node.path.toLowerCase().includes(normalizedQuery)
+  if (node.type === "file") {
+    return findFuzzyMatchIndices(node.name, normalizedQuery) ? node : null
+  }
+
   const matchedChildren = node.children
     ?.map((child) => filterWorkspaceNode(child, normalizedQuery))
     .filter((child): child is WorkspaceNode => child !== null) ?? []
 
-  if (nodeMatches) return { ...node, children: node.children }
   if (matchedChildren.length > 0) return { ...node, children: matchedChildren }
   return null
+}
+
+function findFuzzyMatchIndices(name: string, normalizedQuery: string): number[] | null {
+  if (!normalizedQuery) return []
+  const lowerName = name.toLowerCase()
+  const indices: number[] = []
+  let queryIndex = 0
+
+  for (let nameIndex = 0; nameIndex < lowerName.length && queryIndex < normalizedQuery.length; nameIndex += 1) {
+    if (lowerName[nameIndex] !== normalizedQuery[queryIndex]) continue
+    indices.push(nameIndex)
+    queryIndex += 1
+  }
+
+  return queryIndex === normalizedQuery.length ? indices : null
+}
+
+function buildHighlightedNameParts(name: string, matchIndices: number[]): Array<{ text: string; highlight: boolean }> {
+  if (matchIndices.length === 0) return [{ text: name, highlight: false }]
+  const indexSet = new Set(matchIndices)
+  const parts: Array<{ text: string; highlight: boolean }> = []
+  let cursor = 0
+
+  while (cursor < name.length) {
+    const highlight = indexSet.has(cursor)
+    let nextCursor = cursor + 1
+    while (nextCursor < name.length && indexSet.has(nextCursor) === highlight) {
+      nextCursor += 1
+    }
+    parts.push({ text: name.slice(cursor, nextCursor), highlight })
+    cursor = nextCursor
+  }
+
+  return parts
 }
