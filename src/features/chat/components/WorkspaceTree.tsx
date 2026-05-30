@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type DragEvent, type MouseEvent } from "react"
 import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen, Loader2 } from "lucide-react"
+
+const WORKSPACE_FILE_DRAG_MIME = "application/x-spread-ai-workspace-files"
 
 export type WorkspaceNode = {
   name: string
@@ -28,9 +30,11 @@ export function WorkspaceTree({
   onSelectNode?: (node: WorkspaceNode) => void
 }) {
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => collectExpandedPaths(nodes))
+  const [selectedFilePaths, setSelectedFilePaths] = useState<Set<string>>(() => new Set())
 
   useEffect(() => {
     setExpandedPaths(collectExpandedPaths(nodes))
+    setSelectedFilePaths(new Set())
   }, [nodes])
 
   const togglePath = (path: string) => {
@@ -42,6 +46,38 @@ export function WorkspaceTree({
     })
   }
 
+  const handleRootClick = () => {
+    if (workspaceName && workspacePath) {
+      onSelectNode?.({ name: workspaceName, path: workspacePath, type: "folder", children: nodes })
+    }
+    setSelectedFilePaths(new Set())
+  }
+
+  const handleNodeClick = (node: WorkspaceNode, event: MouseEvent<HTMLButtonElement>) => {
+    if (node.type === "file" && (event.ctrlKey || event.metaKey)) {
+      setSelectedFilePaths((current) => {
+        const next = new Set(current)
+        if (next.has(node.path)) next.delete(node.path)
+        else next.add(node.path)
+        return next
+      })
+      return
+    }
+
+    setSelectedFilePaths(node.type === "file" ? new Set([node.path]) : new Set())
+    onSelectNode?.(node)
+    if (node.type === "folder") togglePath(node.path)
+  }
+
+  const handleFileDragStart = (node: WorkspaceNode, event: DragEvent<HTMLButtonElement>) => {
+    if (node.type !== "file") return
+    const draggedPaths = selectedFilePaths.has(node.path) ? Array.from(selectedFilePaths) : [node.path]
+    const payload = draggedPaths.join("\n")
+    event.dataTransfer.effectAllowed = "copy"
+    event.dataTransfer.setData("text/plain", payload)
+    event.dataTransfer.setData(WORKSPACE_FILE_DRAG_MIME, JSON.stringify(draggedPaths.map((path) => ({ path }))))
+  }
+
   return (
     <aside className="flex min-h-0 flex-col border-r border-slate-200/80 bg-[#eef2f6] text-slate-900">
       <div className="min-h-0 flex-1 overflow-auto">
@@ -49,9 +85,7 @@ export function WorkspaceTree({
           <button
             type="button"
             disabled={!workspaceName || !workspacePath}
-            onClick={() => {
-              if (workspaceName && workspacePath) onSelectNode?.({ name: workspaceName, path: workspacePath, type: "folder", children: nodes })
-            }}
+            onClick={handleRootClick}
             className={[
               "mb-2 flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-xs font-semibold text-slate-600",
               workspacePath && selectedPath === workspacePath
@@ -79,9 +113,10 @@ export function WorkspaceTree({
                   node={node}
                   depth={0}
                   selectedPath={selectedPath ?? null}
+                  selectedFilePaths={selectedFilePaths}
                   expandedPaths={expandedPaths}
-                  onSelectNode={onSelectNode}
-                  onToggle={togglePath}
+                  onNodeClick={handleNodeClick}
+                  onFileDragStart={handleFileDragStart}
                 />
               ))}
             </div>
@@ -96,33 +131,41 @@ function TreeNode({
   node,
   depth,
   selectedPath,
+  selectedFilePaths,
   expandedPaths,
-  onSelectNode,
-  onToggle,
+  onNodeClick,
+  onFileDragStart,
 }: {
   node: WorkspaceNode
   depth: number
   selectedPath: string | null
+  selectedFilePaths: Set<string>
   expandedPaths: Set<string>
-  onSelectNode?: (node: WorkspaceNode) => void
-  onToggle: (path: string) => void
+  onNodeClick: (node: WorkspaceNode, event: MouseEvent<HTMLButtonElement>) => void
+  onFileDragStart: (node: WorkspaceNode, event: DragEvent<HTMLButtonElement>) => void
 }) {
   const isFolder = node.type === "folder"
   const isOpen = isFolder && expandedPaths.has(node.path)
-  const isSelected = selectedPath === node.path
+  const isMultiSelected = !isFolder && selectedFilePaths.has(node.path)
+  const isSelected = isFolder ? selectedPath === node.path : isMultiSelected
 
   return (
     <div>
       <button
         type="button"
         title={node.path}
-        onClick={() => {
-          onSelectNode?.(node)
-          if (isFolder) onToggle(node.path)
-        }}
+        aria-pressed={isSelected}
+        draggable={!isFolder}
+        onClick={(event) => onNodeClick(node, event)}
+        onDragStart={!isFolder ? (event) => onFileDragStart(node, event) : undefined}
         className={[
           "flex h-7 w-full items-center gap-1.5 rounded-md pr-2 text-left text-[13px]",
-          isSelected ? "bg-white/85 text-slate-950 shadow-sm" : "text-slate-600 hover:bg-white/65 hover:text-slate-950",
+          isMultiSelected
+            ? "bg-white/90 text-slate-950 shadow-sm ring-1 ring-[#4f6f96]/35"
+            : isSelected
+              ? "bg-white/85 text-slate-950 shadow-sm"
+              : "text-slate-600 hover:bg-white/65 hover:text-slate-950",
+          !isFolder ? "cursor-grab active:cursor-grabbing" : "",
         ].join(" ")}
         style={{ paddingLeft: `${depth * 14 + 8}px` }}
       >
@@ -138,9 +181,10 @@ function TreeNode({
               node={child}
               depth={depth + 1}
               selectedPath={selectedPath}
+              selectedFilePaths={selectedFilePaths}
               expandedPaths={expandedPaths}
-              onSelectNode={onSelectNode}
-              onToggle={onToggle}
+              onNodeClick={onNodeClick}
+              onFileDragStart={onFileDragStart}
             />
           ))}
         </div>

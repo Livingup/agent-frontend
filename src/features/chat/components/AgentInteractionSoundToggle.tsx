@@ -16,8 +16,8 @@ export function AgentInteractionSoundToggle({
   return (
     <button
       type="button"
-      className={`pointer-events-auto absolute left-3 top-[4.25rem] z-10 inline-flex items-center justify-center rounded-full p-1 transition-colors hover:bg-app-surface/80 hover:shadow-sm hover:backdrop-blur-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-app-accent-muted/20 ${
-        enabled ? "bg-app-surface/80 text-app-accent-hover shadow-sm backdrop-blur-sm" : "text-app-subtle"
+      className={`pointer-events-auto absolute left-3 top-[4.25rem] z-10 inline-flex items-center justify-center rounded-full p-1 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-app-accent-muted/20 ${
+        enabled ? "text-app-success hover:text-app-success/85" : "text-app-subtle hover:text-app-muted"
       }`}
       title={title}
       aria-label={title}
