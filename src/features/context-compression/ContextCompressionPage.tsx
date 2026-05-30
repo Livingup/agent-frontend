@@ -28,6 +28,20 @@ const WORKER_GROUP_ORDER: ContextCompressionWorkerGroup[] = [
   "final_verification",
 ]
 
+const INPUT_MODE_LABELS: Record<ContextCompressionInputMode, string> = {
+  transcript_snapshot: "Transcript Snapshot",
+  native_multimodal_history: "Native Multimodal History",
+}
+
+const INPUT_MODE_SELECT_OPTIONS: DarkSelectOption[] = [
+  { value: "transcript_snapshot", label: INPUT_MODE_LABELS.transcript_snapshot },
+  { value: "native_multimodal_history", label: INPUT_MODE_LABELS.native_multimodal_history },
+]
+
+function toInputMode(value: string): ContextCompressionInputMode {
+  return value === "native_multimodal_history" ? "native_multimodal_history" : "transcript_snapshot"
+}
+
 export function ContextCompressionPage() {
   const queryClient = useQueryClient()
 
@@ -55,12 +69,14 @@ export function ContextCompressionPage() {
     }
   }, [selectedWorkerName, workers])
 
-  const inputMode: ContextCompressionInputMode = settings?.input_mode ?? "transcript_snapshot"
+  const runtimeInputMode: ContextCompressionInputMode = settings?.input_mode ?? "transcript_snapshot"
+  const [selectedPromptEditMode, setSelectedPromptEditMode] = useState<ContextCompressionInputMode | null>(null)
+  const promptEditMode: ContextCompressionInputMode = selectedPromptEditMode ?? runtimeInputMode
 
   const promptQuery = useQuery({
-    queryKey: ["context-compression", "worker-prompt", selectedWorkerName, inputMode],
+    queryKey: ["context-compression", "worker-prompt", selectedWorkerName, promptEditMode],
     queryFn: () =>
-      getContextCompressionWorkerPrompt(selectedWorkerName as string, inputMode),
+      getContextCompressionWorkerPrompt(selectedWorkerName as string, promptEditMode),
     enabled: Boolean(selectedWorkerName),
   })
 
@@ -76,7 +92,7 @@ export function ContextCompressionPage() {
       setEditorBaseline(promptQuery.data.effective_text)
       setEditorMessage(null)
     }
-  }, [promptQuery.data, selectedWorkerName, inputMode])
+  }, [promptQuery.data, selectedWorkerName, promptEditMode])
 
   const settingsMutation = useMutation({
     mutationFn: updateContextCompressionSettings,
@@ -169,7 +185,7 @@ export function ContextCompressionPage() {
           workers={workers}
           selectedKey={selectedWorkerName ?? ""}
           onSelect={setSelectedWorkerName}
-          inputMode={inputMode}
+          inputMode={promptEditMode}
         />
       </aside>
       <section className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -180,8 +196,11 @@ export function ContextCompressionPage() {
           policiesError={policiesQuery.error}
           saving={settingsMutation.isPending}
           saveError={settingsMutation.error}
-          onSave={(policyGroupId) =>
-            settingsMutation.mutate({ llm_policy_group_id: policyGroupId })
+          onSave={(policyGroupId, nextInputMode) =>
+            settingsMutation.mutate({
+              llm_policy_group_id: policyGroupId,
+              input_mode: nextInputMode,
+            })
           }
         />
         <div className="min-h-0 flex-1 overflow-auto">
@@ -190,6 +209,9 @@ export function ContextCompressionPage() {
             promptDetail={promptQuery.data ?? null}
             promptLoading={promptQuery.isLoading}
             promptError={promptQuery.error}
+            runtimeInputMode={runtimeInputMode}
+            promptEditMode={promptEditMode}
+            onPromptEditModeChange={setSelectedPromptEditMode}
             draftText={draftText}
             onDraftChange={(v) => {
               setDraftText(v)
@@ -207,7 +229,7 @@ export function ContextCompressionPage() {
               }
               savePromptMutation.mutate({
                 worker: selectedWorker.name,
-                mode: inputMode,
+                mode: promptEditMode,
                 overrideText: draftText,
               })
             }}
@@ -215,7 +237,7 @@ export function ContextCompressionPage() {
               if (!selectedWorker) return
               resetPromptMutation.mutate({
                 worker: selectedWorker.name,
-                mode: inputMode,
+                mode: promptEditMode,
               })
             }}
             onDiscardEdit={() => {
@@ -316,14 +338,19 @@ function PolicyBindingBar({
   policiesError: unknown
   saving: boolean
   saveError: unknown
-  onSave: (policyGroupId: string | null) => void
+  onSave: (policyGroupId: string | null, inputMode: ContextCompressionInputMode) => void
 }) {
   const initial = settings.llm_policy_group_id ?? ""
+  const initialInputMode = settings.input_mode
   const [draft, setDraft] = useState<string>(initial)
+  const [inputModeDraft, setInputModeDraft] = useState<ContextCompressionInputMode>(initialInputMode)
   useEffect(() => {
     setDraft(initial)
   }, [initial])
-  const dirty = draft !== initial
+  useEffect(() => {
+    setInputModeDraft(initialInputMode)
+  }, [initialInputMode])
+  const dirty = draft !== initial || inputModeDraft !== initialInputMode
 
   const policyMissing = settings.llm_policy_group_status === "missing"
 
@@ -362,9 +389,17 @@ function PolicyBindingBar({
           containerClassName="min-w-[18rem]"
         />
       )}
+      <label className="text-xs text-app-secondary">运行输入模式</label>
+      <DarkSelect
+        value={inputModeDraft}
+        options={INPUT_MODE_SELECT_OPTIONS}
+        onChange={(next) => setInputModeDraft(toInputMode(next))}
+        disabled={saving}
+        containerClassName="min-w-[15rem]"
+      />
       <button
         type="button"
-        onClick={() => onSave(draft ? draft : null)}
+        onClick={() => onSave(draft ? draft : null, inputModeDraft)}
         disabled={!dirty || saving}
         className="inline-flex h-9 items-center gap-1 rounded-lg bg-blue-600 px-3 text-xs font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
       >
@@ -375,6 +410,9 @@ function PolicyBindingBar({
         status={settings.llm_policy_group_status}
         message={settings.llm_policy_group_status_message}
       />
+      <span className="text-xs text-app-muted">
+        当前运行模式：{INPUT_MODE_LABELS[settings.input_mode]}
+      </span>
       {saveError ? (
         <span className="text-xs text-red-400">
           {saveError instanceof Error ? saveError.message : "保存失败"}
@@ -408,6 +446,9 @@ function WorkerDetailPanel({
   promptDetail,
   promptLoading,
   promptError,
+  runtimeInputMode,
+  promptEditMode,
+  onPromptEditModeChange,
   draftText,
   onDraftChange,
   dirty,
@@ -422,6 +463,9 @@ function WorkerDetailPanel({
   promptDetail: ContextCompressionWorkerPromptDetail | null
   promptLoading: boolean
   promptError: unknown
+  runtimeInputMode: ContextCompressionInputMode
+  promptEditMode: ContextCompressionInputMode
+  onPromptEditModeChange: (mode: ContextCompressionInputMode) => void
   draftText: string
   onDraftChange: (value: string) => void
   dirty: boolean
@@ -445,6 +489,19 @@ function WorkerDetailPanel({
       <div>
         <h2 className="text-lg font-semibold text-app-primary">{worker.title}</h2>
         <p className="mt-1 text-xs leading-5 text-app-secondary">{worker.description}</p>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 rounded-md border border-app-border/80 bg-app-surface/70 px-3 py-2 text-xs text-app-secondary">
+        <label className="text-app-secondary">Prompt 编辑模式</label>
+        <DarkSelect
+          value={promptEditMode}
+          options={INPUT_MODE_SELECT_OPTIONS}
+          onChange={(next) => onPromptEditModeChange(toInputMode(next))}
+          containerClassName="min-w-[15rem]"
+        />
+        <span className="text-app-muted">
+          仅切换当前编辑的 prompt 变体；运行模式仍为 {INPUT_MODE_LABELS[runtimeInputMode]}。
+        </span>
       </div>
 
       {promptError ? (
@@ -471,6 +528,7 @@ function WorkerDetailPanel({
                 使用用户自定义
               </span>
             )}
+            <span>当前变体：{INPUT_MODE_LABELS[promptEditMode]}</span>
             <span>更新于 {formatDateTime(promptDetail.updated_at)}</span>
           </div>
 

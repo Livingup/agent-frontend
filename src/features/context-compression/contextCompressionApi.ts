@@ -36,6 +36,7 @@ export type ContextCompressionSettings = {
 
 export type ContextCompressionSettingsUpdateBody = {
   llm_policy_group_id: string | null
+  input_mode?: ContextCompressionInputMode | null
 }
 
 export type ContextCompressionWorkerPromptDetail = {
