@@ -7,7 +7,7 @@ import type { TextFormat } from "@/features/chat/model/agentEvents"
  * 渲染一个消息内容块。
  *
  * - `format="markdown"` 下使用 react-markdown + remark-gfm。
- * - `format="json"` / `"plain_text"` / `"diff"` 使用 <pre> 代码块。
+ * - `format="json"` 使用 <pre> 代码块；用户侧 `plain_text` / `diff` 直接显示原文本，不再套内层代码块。
  *
  * `inverted=true` 表示消息渲染在深色背景上（如品牌靖蓝用户气泡），
  * 样式翻转为浅色文字 + 白色 strong/code，避免深底深字不可读。
@@ -27,10 +27,10 @@ export function MarkdownContent({ text, format, inverted = false }: { text: stri
   }
 
   if (format === "plain_text" || format === "diff") {
-    const className = inverted
-      ? "overflow-auto whitespace-pre-wrap rounded-lg bg-[#1d3158]/55 p-3 text-sm leading-6 text-slate-50"
-      : "overflow-auto whitespace-pre-wrap rounded-lg bg-slate-100 p-3 text-sm leading-6 text-slate-800"
-    return <pre className={className}>{text}</pre>
+    if (inverted) {
+      return <div className="max-w-full whitespace-pre-wrap break-words text-sm leading-6 text-slate-50">{text}</div>
+    }
+    return <pre className="overflow-auto whitespace-pre-wrap rounded-lg bg-slate-100 p-3 text-sm leading-6 text-slate-800">{text}</pre>
   }
 
   const proseClassName = inverted
