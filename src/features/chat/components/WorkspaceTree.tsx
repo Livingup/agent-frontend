@@ -168,8 +168,8 @@ export function WorkspaceTree({
               disabled={!hasWorkspace}
               onClick={handleSearchToggleClick}
               className={[
-                "inline-flex size-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-300/35 hover:text-slate-800 focus-visible:bg-app-selected/80 focus-visible:text-app-accent focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45",
-                searchOpen ? "bg-app-selected/85 text-app-accent shadow-sm hover:bg-app-selected hover:text-app-accent" : "",
+                "inline-flex size-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-300/35 hover:text-slate-800 focus-visible:bg-app-surface/95 focus-visible:text-app-accent focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45",
+                searchOpen ? "bg-app-surface/95 text-app-accent shadow-sm shadow-app-overlay/10 hover:bg-app-surface hover:text-app-accent" : "",
               ].join(" ")}
             >
               <Search size={13} strokeWidth={searchOpen ? 2.75 : 2} className={searchOpen ? "drop-shadow-sm" : undefined} />
