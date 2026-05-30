@@ -1,5 +1,5 @@
-import { useEffect, useState, type DragEvent, type MouseEvent } from "react"
-import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen, Loader2 } from "lucide-react"
+import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react"
+import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen, Loader2, RefreshCw, Search, X } from "lucide-react"
 
 const WORKSPACE_FILE_DRAG_MIME = "application/x-spread-ai-workspace-files"
 
@@ -19,6 +19,8 @@ export function WorkspaceTree({
   status,
   selectedPath,
   error,
+  isRefreshing,
+  onRefresh,
   onSelectNode,
 }: {
   workspaceName: string | null
@@ -27,15 +29,43 @@ export function WorkspaceTree({
   status: WorkspaceTreeStatus
   selectedPath?: string | null
   error?: string | null
+  isRefreshing?: boolean
+  onRefresh?: () => void
   onSelectNode?: (node: WorkspaceNode) => void
 }) {
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => collectExpandedPaths(nodes))
   const [selectedFilePaths, setSelectedFilePaths] = useState<Set<string>>(() => new Set())
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState("")
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const hasWorkspace = Boolean(workspaceName && workspacePath)
+  const isTreeBusy = status === "loading" || Boolean(isRefreshing)
+  const normalizedSearchQuery = searchQuery.trim().toLowerCase()
+  const visibleNodes = useMemo(
+    () => filterWorkspaceNodes(nodes, normalizedSearchQuery),
+    [nodes, normalizedSearchQuery],
+  )
+  const visibleExpandedPaths = useMemo(
+    () => normalizedSearchQuery ? collectExpandedPaths(visibleNodes) : expandedPaths,
+    [expandedPaths, normalizedSearchQuery, visibleNodes],
+  )
 
   useEffect(() => {
     setExpandedPaths(collectExpandedPaths(nodes))
     setSelectedFilePaths(new Set())
   }, [nodes])
+
+  useEffect(() => {
+    if (!hasWorkspace) setSearchOpen(false)
+  }, [hasWorkspace])
+
+  useEffect(() => {
+    if (!searchOpen) {
+      setSearchQuery("")
+      return
+    }
+    searchInputRef.current?.focus()
+  }, [searchOpen])
 
   const togglePath = (path: string) => {
     setExpandedPaths((current) => {
@@ -51,6 +81,27 @@ export function WorkspaceTree({
       onSelectNode?.({ name: workspaceName, path: workspacePath, type: "folder", children: nodes })
     }
     setSelectedFilePaths(new Set())
+  }
+
+  const handleRefreshClick = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation()
+    if (!hasWorkspace || isTreeBusy || !onRefresh) return
+    onRefresh()
+  }
+
+  const handleSearchToggleClick = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation()
+    if (!hasWorkspace) return
+    setSearchOpen((current) => !current)
+  }
+
+  const handleSearchCloseClick = () => {
+    if (searchQuery) {
+      setSearchQuery("")
+      searchInputRef.current?.focus()
+      return
+    }
+    setSearchOpen(false)
   }
 
   const handleNodeClick = (node: WorkspaceNode, event: MouseEvent<HTMLButtonElement>) => {
@@ -82,20 +133,75 @@ export function WorkspaceTree({
     <aside className="flex min-h-0 flex-col border-r border-slate-200/80 bg-[#eef2f6] text-slate-900">
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="min-w-max px-2 py-3 text-sm">
-          <button
-            type="button"
-            disabled={!workspaceName || !workspacePath}
-            onClick={handleRootClick}
-            className={[
-              "mb-2 flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-xs font-semibold text-slate-600",
-              workspacePath && selectedPath === workspacePath
-                ? "bg-slate-200/60 text-slate-700 ring-1 ring-slate-300/40 shadow-none"
-                : "hover:bg-slate-200/55 hover:text-slate-800",
-            ].join(" ")}
-          >
-            {status === "loading" ? <Loader2 size={14} className="shrink-0 animate-spin" /> : <FolderOpen size={14} className="shrink-0" />}
-            <span className="whitespace-nowrap">{workspaceName ?? "No workspace selected"}</span>
-          </button>
+          <div className="mb-2 flex w-full items-center gap-1">
+            <button
+              type="button"
+              disabled={!hasWorkspace}
+              onClick={handleRootClick}
+              className={[
+                "flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-1 text-left text-xs font-semibold text-slate-600",
+                workspacePath && selectedPath === workspacePath
+                  ? "bg-slate-200/60 text-slate-700 ring-1 ring-slate-300/40 shadow-none"
+                  : "hover:bg-slate-200/55 hover:text-slate-800",
+              ].join(" ")}
+            >
+              {status === "loading" ? <Loader2 size={14} className="shrink-0 animate-spin" /> : <FolderOpen size={14} className="shrink-0" />}
+              <span className="min-w-0 truncate whitespace-nowrap">{workspaceName ?? "No workspace selected"}</span>
+            </button>
+            <div className="ml-auto flex shrink-0 items-center gap-0.5">
+              <button
+                type="button"
+                aria-label="刷新文件树"
+                title="刷新文件树"
+                disabled={!hasWorkspace || isTreeBusy || !onRefresh}
+                onClick={handleRefreshClick}
+                className="inline-flex size-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-white/70 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {isTreeBusy ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
+              </button>
+              <button
+                type="button"
+                aria-label={searchOpen ? "关闭快速搜索" : "打开快速搜索"}
+                aria-pressed={searchOpen}
+                title={searchOpen ? "关闭快速搜索" : "快速搜索"}
+                disabled={!hasWorkspace}
+                onClick={handleSearchToggleClick}
+                className={[
+                  "inline-flex size-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-white/70 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-45",
+                  searchOpen ? "bg-white/80 text-slate-900 shadow-sm ring-1 ring-slate-300/50" : "",
+                ].join(" ")}
+              >
+                <Search size={13} />
+              </button>
+            </div>
+          </div>
+          {searchOpen ? (
+            <div className="mb-2 flex min-w-52 items-center gap-1 rounded-md border border-slate-200/80 bg-white/75 px-2 py-1 shadow-sm">
+              <Search size={13} className="shrink-0 text-slate-400" />
+              <input
+                ref={searchInputRef}
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Escape") return
+                  event.preventDefault()
+                  if (searchQuery) setSearchQuery("")
+                  else setSearchOpen(false)
+                }}
+                placeholder="快速搜索文件或目录"
+                className="h-6 min-w-40 flex-1 bg-transparent text-xs text-slate-700 outline-none placeholder:text-slate-400"
+              />
+              <button
+                type="button"
+                aria-label={searchQuery ? "清空搜索" : "关闭搜索"}
+                title={searchQuery ? "清空搜索" : "关闭搜索"}
+                onClick={handleSearchCloseClick}
+                className="inline-flex size-5 items-center justify-center rounded text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          ) : null}
           {status === "empty" ? (
             <div className="px-2 py-8 text-xs leading-5 text-slate-500">Open a workspace to initialize the file tree.</div>
           ) : null}
@@ -106,20 +212,24 @@ export function WorkspaceTree({
             <div className="px-2 py-8 text-xs leading-5 text-red-700">{error ?? "Failed to initialize workspace tree."}</div>
           ) : null}
           {status === "ready" ? (
-            <div className="space-y-0.5">
-              {nodes.map((node) => (
-                <TreeNode
-                  key={node.path}
-                  node={node}
-                  depth={0}
-                  selectedPath={selectedPath ?? null}
-                  selectedFilePaths={selectedFilePaths}
-                  expandedPaths={expandedPaths}
-                  onNodeClick={handleNodeClick}
-                  onFileDragStart={handleFileDragStart}
-                />
-              ))}
-            </div>
+            normalizedSearchQuery && visibleNodes.length === 0 ? (
+              <div className="px-2 py-8 text-xs leading-5 text-slate-500">没有匹配的文件或目录。</div>
+            ) : (
+              <div className="space-y-0.5">
+                {visibleNodes.map((node) => (
+                  <TreeNode
+                    key={node.path}
+                    node={node}
+                    depth={0}
+                    selectedPath={selectedPath ?? null}
+                    selectedFilePaths={selectedFilePaths}
+                    expandedPaths={visibleExpandedPaths}
+                    onNodeClick={handleNodeClick}
+                    onFileDragStart={handleFileDragStart}
+                  />
+                ))}
+              </div>
+            )
           ) : null}
         </div>
       </div>
@@ -202,4 +312,24 @@ function collectExpandedPaths(nodes: WorkspaceNode[]): Set<string> {
   }
   nodes.forEach(visit)
   return paths
+}
+
+function filterWorkspaceNodes(nodes: WorkspaceNode[], normalizedQuery: string): WorkspaceNode[] {
+  if (!normalizedQuery) return nodes
+  return nodes
+    .map((node) => filterWorkspaceNode(node, normalizedQuery))
+    .filter((node): node is WorkspaceNode => node !== null)
+}
+
+function filterWorkspaceNode(node: WorkspaceNode, normalizedQuery: string): WorkspaceNode | null {
+  const nodeMatches =
+    node.name.toLowerCase().includes(normalizedQuery) ||
+    node.path.toLowerCase().includes(normalizedQuery)
+  const matchedChildren = node.children
+    ?.map((child) => filterWorkspaceNode(child, normalizedQuery))
+    .filter((child): child is WorkspaceNode => child !== null) ?? []
+
+  if (nodeMatches) return { ...node, children: node.children }
+  if (matchedChildren.length > 0) return { ...node, children: matchedChildren }
+  return null
 }

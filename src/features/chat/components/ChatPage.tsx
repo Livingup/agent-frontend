@@ -626,30 +626,32 @@ export function ChatPage() {
   })
 
   const workspaceMutation = useMutation({
-    mutationFn: (directoryPath: string) =>
+    mutationFn: ({ directoryPath }: { directoryPath: string; mode: "open" | "refresh" }) =>
       loadWorkspaceTree({
         directory_path: directoryPath,
         max_depth: 2,
         max_entries_per_directory: 80,
       }),
-    onSuccess: (data) => {
-      // workspace 切换 → 关闭所有场景 SSE + 停止心跳，清空 chat 各 Tab。
-      // 不主动 detach：后端 session 过期后会自动清理（can_expire 等待 running agent 完成）。
-      sceneCommunication.closeAllEventClients()
-      sceneCommunication.stopAllHeartbeats()
-      sceneCommunication.clearAllPendingEvents()
-      chatBubblePersistence.clearAll()
-      sceneCommunication.clearAllRecoveryRetries()
-      sceneCommunication.clearAllHeartbeatQuickRetries()
-      sceneCommunication.clearAllSceneWorkspaces()
-      sceneCommunication.unmarkAllReattaching()
-      sceneCommunication.clearAllCursors()
-      setCommunicationHealthStates({})
-      clearAllScenes()
+    onSuccess: (data, variables) => {
+      if (variables.mode === "open") {
+        // workspace 切换 → 关闭所有场景 SSE + 停止心跳，清空 chat 各 Tab。
+        // 不主动 detach：后端 session 过期后会自动清理（can_expire 等待 running agent 完成）。
+        sceneCommunication.closeAllEventClients()
+        sceneCommunication.stopAllHeartbeats()
+        sceneCommunication.clearAllPendingEvents()
+        chatBubblePersistence.clearAll()
+        sceneCommunication.clearAllRecoveryRetries()
+        sceneCommunication.clearAllHeartbeatQuickRetries()
+        sceneCommunication.clearAllSceneWorkspaces()
+        sceneCommunication.unmarkAllReattaching()
+        sceneCommunication.clearAllCursors()
+        setCommunicationHealthStates({})
+        clearAllScenes()
+      }
       setWorkspace(data)
       setWorkspacePathInput(data.path)
       setCurrentWorkspace({ name: data.name, path: data.path })
-      resetProject()
+      if (variables.mode === "open") resetProject()
     },
   })
 
@@ -1166,7 +1168,13 @@ export function ChatPage() {
     const path = directoryPath.trim()
     if (!path) return
     autoLoadedWorkspacePathRef.current = path
-    workspaceMutation.mutate(path)
+    workspaceMutation.mutate({ directoryPath: path, mode: "open" })
+  }
+
+  const refreshWorkspaceTree = (directoryPath: string | null | undefined) => {
+    const path = directoryPath?.trim()
+    if (!path) return
+    workspaceMutation.mutate({ directoryPath: path, mode: "refresh" })
   }
 
   // P1-6 抽取：recordHeartbeatResult / sendSceneHeartbeat / handleHeartbeatExpired / useEffect heartbeatExpiredHandlerRef
@@ -1452,7 +1460,7 @@ export function ChatPage() {
     if (workspace?.path === currentWorkspace.path) return
     if (autoLoadedWorkspacePathRef.current === currentWorkspace.path) return
     autoLoadedWorkspacePathRef.current = currentWorkspace.path
-    workspaceMutation.mutate(currentWorkspace.path)
+    workspaceMutation.mutate({ directoryPath: currentWorkspace.path, mode: "open" })
   }, [currentWorkspace?.path])
 
   // 把本 Tab 已打开的所有 scene 注册到占用清单；关闭 Tab / workspace 切换时自动释放。
@@ -1585,6 +1593,8 @@ export function ChatPage() {
             status={workspaceTreeStatus}
             selectedPath={selectedPath}
             error={workspaceMutation.error instanceof Error ? workspaceMutation.error.message : null}
+            isRefreshing={workspaceMutation.isPending && Boolean(workspace)}
+            onRefresh={() => refreshWorkspaceTree(workspace?.path ?? currentWorkspace?.path ?? null)}
             onSelectNode={(node) => setSelectedPath(node.path)}
           />
 
