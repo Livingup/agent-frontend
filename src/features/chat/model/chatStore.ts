@@ -600,6 +600,7 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
       createdAt: event.created_at,
       status: payload.loop_control.decision === "fail" ? "failed" : "completed",
       content: payload.frontend_message,
+      interactionState: payload.interaction_state ?? (payload.requires_user_response ? "pending" : "none"),
       agentInstanceId: eventAgentInstanceId,
     }
     return appendMessage(baseState, message)
@@ -607,7 +608,12 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
 
   if (event.type === "agent.interaction.requested") {
     const payload = event.payload as AskUserRequestedPayload
-    const pendingInteraction = { ...payload, eventId: event.message_id }
+    const pendingInteraction = {
+      ...payload,
+      requires_user_response: payload.requires_user_response ?? true,
+      interaction_state: payload.interaction_state ?? "pending",
+      eventId: event.message_id,
+    }
     const message: ChatMessage = {
       id: event.message_id,
       role: "assistant",
@@ -619,6 +625,7 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
         channel: "web",
       },
       interactionOptions: payload.options,
+      interactionState: pendingInteraction.interaction_state,
       agentInstanceId: eventAgentInstanceId,
     }
     return { ...appendMessage(baseState, message), pendingInteraction, runStatus: "paused" }
@@ -1034,6 +1041,7 @@ function chatBubbleToMessage(bubble: ChatBubbleMessageDto): ChatMessage {
         description: option.description ?? undefined,
       }))
       : undefined,
+    interactionState: bubble.interaction_state,
     selectedOptionId: bubble.selected_option_id ?? undefined,
     agentInstanceId: bubble.agent_instance_id ?? undefined,
   }
@@ -1043,8 +1051,8 @@ function restorePendingInteractionFromMessages(messages: ChatMessage[]): Pending
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
     if (message.role === "user") return null
-    if (!message.interactionOptions || message.interactionOptions.length === 0) continue
-    if (message.selectedOptionId) return null
+    if (message.interactionState !== "pending") continue
+
     const metadata = message.content.metadata ?? {}
     const interactionId = typeof metadata.interaction_id === "string" && metadata.interaction_id
       ? metadata.interaction_id
@@ -1056,8 +1064,10 @@ function restorePendingInteractionFromMessages(messages: ChatMessage[]): Pending
         text: message.content.text,
         text_format: message.content.text_format,
       },
-      options: message.interactionOptions,
+      options: message.interactionOptions ?? [],
       allow_free_text: metadata.allow_free_text === true,
+      requires_user_response: true,
+      interaction_state: "pending",
       loop_control: { decision: "pause" },
     }
   }
@@ -1065,16 +1075,23 @@ function restorePendingInteractionFromMessages(messages: ChatMessage[]): Pending
 }
 
 function finalizeUserSubmission(state: SceneSlice, interactionSelection?: InteractionSelection): SceneSlice {
-  if (!interactionSelection) {
+  const interactionMessageId = interactionSelection?.interactionMessageId ?? state.pendingInteraction?.eventId
+  if (!interactionMessageId) {
     return { ...state, pendingInteraction: null }
   }
-  const markSelected = (message: ChatMessage): ChatMessage =>
-    message.id === interactionSelection.interactionMessageId
-      ? { ...message, selectedOptionId: interactionSelection.optionId }
-      : message
+
+  const markAnswered = (message: ChatMessage): ChatMessage => {
+    if (message.id !== interactionMessageId) return message
+    return {
+      ...message,
+      interactionState: "answered",
+      selectedOptionId: interactionSelection?.optionId ?? message.selectedOptionId,
+    }
+  }
+
   return {
     ...state,
-    messages: state.messages.map(markSelected),
+    messages: state.messages.map(markAnswered),
     pendingInteraction: null,
   }
 }

@@ -759,7 +759,9 @@ function ChatBubble({
   const isInteractionActive = !!pendingInteraction && pendingInteraction.eventId === message.id
   const buttonsDisabled = !isInteractionActive || submitDisabled
   const selectedOptionId = message.selectedOptionId
-  const processedLabel = !isInteractionActive ? (selectedOptionId ? "已选择" : "已自定义回复") : null
+  const processedLabel = !isInteractionActive && message.interactionState === "answered"
+    ? (selectedOptionId ? "已选择" : "已自定义回复")
+    : null
   const [copySucceeded, setCopySucceeded] = useState(false)
   const copyFeedbackTimeoutRef = useRef<number | null>(null)
   useEffect(() => {
@@ -790,7 +792,7 @@ function ChatBubble({
     : "flex w-full min-w-0 flex-col items-stretch"
   const bubbleClassName = `min-w-0 rounded-2xl border p-4 ${isUser ? "w-fit max-w-full " : "w-full "}${
     isUser
-      ? "border-[#263a63] bg-[#263a63] text-white shadow-[0_14px_34px_rgba(38,58,99,0.24)]"
+      ? "border-[#304875] bg-[#304875] text-white shadow-[0_12px_28px_rgba(48,72,117,0.18)]"
       : `${CHAT_CARD_CLASS}`
   }`
   return (

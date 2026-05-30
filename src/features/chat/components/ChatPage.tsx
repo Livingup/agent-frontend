@@ -41,6 +41,7 @@ import type { InteractionSelection, QueuedUserMessage, TerminalSession } from "@
 import { loadWorkspaceTree, type WorkspaceTreeResponse } from "@/features/chat/api/workspacesApi"
 import { openOrCreateProject, type Scene } from "@/features/chat/api/sceneApi"
 import { AgentStatusBadge } from "@/features/chat/components/AgentStatusBadge"
+import { AgentInteractionSoundToggle } from "@/features/chat/components/AgentInteractionSoundToggle"
 import {
   ProjectLoadingPlaceholder,
   SceneAttachPlaceholder,
@@ -92,6 +93,7 @@ import {
   reduceExecutionProcessMetadata,
   type ExecutionProcessMetadata,
 } from "@/features/chat/runtime/executionProcess"
+import { useAgentInteractionSoundNotifications } from "@/features/chat/runtime/agentInteractionSound"
 import {
   CHAT_DEBUG_STORAGE_KEY,
   DEFAULT_TERMINAL_PANEL_WIDTH_PX,
@@ -399,6 +401,7 @@ function localChatBubbleFromRequest(sceneId: string, body: CreateChatBubbleMessa
     backend_message_id: body.backend_message_id ?? null,
     pending_message_id: body.pending_message_id ?? null,
     interaction_options: body.interaction_options ?? [],
+    interaction_state: body.interaction_state ?? "none",
     selected_option_id: body.selected_option_id ?? null,
     sort_order: body.sort_order ?? 0,
     created_at: createdAt,
@@ -434,6 +437,7 @@ export function ChatPage() {
   const claimedSceneKeysRef = useRef<Set<string>>(new Set())
   const chatBubblePersistence = useChatBubblePersistence()
   const lifecycleState = usePageLifecycleState()
+  useAgentInteractionSoundNotifications()
   const lifecycleStateRef = useRef(lifecycleState)
   // 延迟绑定的回调 ref：persistChatBubbleFromEvent / restoreSceneCommunication 函数在文件下方才声明，
   // 但 useSceneCommunication 创建 manager 时需要它们作为回调。用 ref 解耦：hook 内部捕获的是 ref.current 的最新闭包，
@@ -845,13 +849,18 @@ export function ChatPage() {
     onSuccess: (data, variables) => {
       if (variables.interactionSelection) {
         chatBubblePersistence.enqueue({
-          id: `patch-selection:${variables.interactionSelection.interactionMessageId}:${variables.interactionSelection.optionId}`,
+          id: `patch-selection:${variables.interactionSelection.interactionMessageId}:${variables.interactionSelection.optionId ?? "free-text"}`,
           sceneId: variables.sceneId,
           label: "interaction selection",
           run: (signal) => patchSceneChatBubble(
             variables.sceneId,
             variables.interactionSelection!.interactionMessageId,
-            { selected_option_id: variables.interactionSelection!.optionId },
+            {
+              interaction_state: "answered",
+              ...(variables.interactionSelection!.optionId
+                ? { selected_option_id: variables.interactionSelection!.optionId }
+                : {}),
+            },
             { signal },
           ).then(() => undefined),
         })
@@ -1132,9 +1141,15 @@ export function ChatPage() {
   const submitUserMessage = (message: string, attachmentsOrSelection?: UserMessageAttachment[] | InteractionSelection, maybeSelection?: InteractionSelection) => {
     const trimmed = message.trim()
     const attachments = Array.isArray(attachmentsOrSelection) ? attachmentsOrSelection : []
-    const interactionSelection = Array.isArray(attachmentsOrSelection) ? maybeSelection : attachmentsOrSelection
+    let interactionSelection = Array.isArray(attachmentsOrSelection) ? maybeSelection : attachmentsOrSelection
     if (!trimmed && attachments.length === 0) return
     if (!activeSceneId || !agentInstance) return
+    if (!interactionSelection) {
+      const pendingInteraction = useChatStore.getState().scenes[activeSceneId]?.pendingInteraction
+      if (pendingInteraction) {
+        interactionSelection = { interactionMessageId: pendingInteraction.eventId }
+      }
+    }
     const clientMessageId = `client-msg-${crypto.randomUUID()}`
     sendMessageMutation.mutate({
       sceneId: activeSceneId,
@@ -1231,11 +1246,14 @@ export function ChatPage() {
         text_format: payload.frontend_message.text_format,
         channel: payload.frontend_message.channel ?? "web",
         backend_message_id: event.message_id,
+        interaction_state: payload.interaction_state ?? (payload.requires_user_response ? "pending" : "none"),
         metadata: {
           ...(payload.frontend_message.metadata ?? {}),
           communication_message_id: event.message_id,
           communication_seq: event.seq,
           lifecycle_action: payload.lifecycle_action ?? null,
+          requires_user_response: payload.requires_user_response ?? false,
+          interaction_state: payload.interaction_state ?? (payload.requires_user_response ? "pending" : "none"),
           loop_decision: payload.loop_control.decision,
         },
       }
@@ -1257,11 +1275,14 @@ export function ChatPage() {
         channel: "web",
         backend_message_id: event.message_id,
         interaction_options: payload.options,
+        interaction_state: payload.interaction_state ?? "pending",
         metadata: {
           communication_message_id: event.message_id,
           communication_seq: event.seq,
           interaction_id: payload.interaction_id,
           allow_free_text: payload.allow_free_text,
+          requires_user_response: payload.requires_user_response ?? true,
+          interaction_state: payload.interaction_state ?? "pending",
         },
       }
     }
@@ -1694,6 +1715,7 @@ export function ChatPage() {
                 onRetry={retryActiveCommunication}
               />
               <LacpStatusOverlay status={lacpStatusQuery.data} />
+              <AgentInteractionSoundToggle agentInstanceId={agentInstance.instance_id} />
               <MessageList
                 sceneId={activeSceneId}
                 onSubmitUserMessage={submitUserMessage}

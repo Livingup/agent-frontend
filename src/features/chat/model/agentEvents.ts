@@ -4,6 +4,8 @@ export type AgentRuntimeStatus = "created" | "ready" | "running" | "paused" | "c
 
 export type LoopDecision = "continue" | "pause" | "complete" | "terminate" | "fail"
 
+export type InteractionState = "none" | "pending" | "answered"
+
 export const COMMUNICATION_SSE_EVENT_TYPE = "communication.message"
 
 export const KNOWN_AGENT_EVENT_TYPES = [
@@ -411,8 +413,10 @@ export type ToolCallCancelledPayload = {
 
 export type LifecycleFrontendMessagePayload = {
   tool_call_id?: string
-  lifecycle_action?: "notify" | "ask_user" | "pause" | "complete" | "terminate" | "fail" | null
+  lifecycle_action?: "notify" | "request_response" | "ask_user" | "pause" | "complete" | "terminate" | "fail" | null
   frontend_message: FrontendMessage
+  requires_user_response?: boolean
+  interaction_state?: InteractionState
   loop_control: {
     decision: LoopDecision
     reason?: string | null
@@ -432,6 +436,8 @@ export type AskUserRequestedPayload = {
     description?: string
   }>
   allow_free_text: boolean
+  requires_user_response: boolean
+  interaction_state: "pending"
   loop_control: {
     decision: "pause"
     reason?: string | null

@@ -1,4 +1,4 @@
-import type { AskUserRequestedPayload, FrontendMessage, TerminalOutputDeltaPayload, TextFormat } from "@/features/chat/model/agentEvents"
+import type { AskUserRequestedPayload, FrontendMessage, InteractionState, TerminalOutputDeltaPayload, TextFormat } from "@/features/chat/model/agentEvents"
 import type { UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 
 export type InteractionOption = {
@@ -9,7 +9,7 @@ export type InteractionOption = {
 
 export type InteractionSelection = {
   interactionMessageId: string
-  optionId: string
+  optionId?: string
 }
 
 export type ChatMessage = {
@@ -22,6 +22,7 @@ export type ChatMessage = {
   clientMessageId?: string
   backendMessageId?: string | null
   interactionOptions?: InteractionOption[]
+  interactionState?: InteractionState
   selectedOptionId?: string
   agentInstanceId?: string
 }

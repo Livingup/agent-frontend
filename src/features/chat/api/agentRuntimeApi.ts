@@ -97,6 +97,8 @@ export type ChatBubbleInteractionOptionDto = {
   description?: string | null
 }
 
+export type ChatBubbleInteractionState = "none" | "pending" | "answered"
+
 export type ChatBubbleMessageDto = {
   bubble_id: string
   scene_id: string
@@ -112,6 +114,7 @@ export type ChatBubbleMessageDto = {
   backend_message_id?: string | null
   pending_message_id?: string | null
   interaction_options: ChatBubbleInteractionOptionDto[]
+  interaction_state: ChatBubbleInteractionState
   selected_option_id?: string | null
   sort_order: number
   created_at: string
@@ -139,6 +142,7 @@ export type CreateChatBubbleMessageRequest = {
   backend_message_id?: string | null
   pending_message_id?: string | null
   interaction_options?: ChatBubbleInteractionOptionDto[]
+  interaction_state?: ChatBubbleInteractionState
   selected_option_id?: string | null
   sort_order?: number | null
   metadata?: Record<string, unknown>

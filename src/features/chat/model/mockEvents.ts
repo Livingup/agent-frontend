@@ -184,6 +184,8 @@ export const mockAgentEvents: AgentEvent[] = [
       channel: "web",
       metadata: { importance: "normal" },
     },
+    requires_user_response: false,
+    interaction_state: "none",
     loop_control: { decision: "continue", reason: null },
   }),
   event(14, "agent.interaction.requested", {
@@ -198,6 +200,8 @@ export const mockAgentEvents: AgentEvent[] = [
       { id: "pause", label: "Pause", description: "Wait for more requirements." },
     ],
     allow_free_text: true,
+    requires_user_response: true,
+    interaction_state: "pending",
     loop_control: { decision: "pause", reason: "waiting_for_user" },
   }),
 ]
