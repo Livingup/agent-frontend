@@ -132,29 +132,31 @@ export function WorkspaceTree({
   return (
     <aside className="flex min-h-0 flex-col border-r border-slate-200/80 bg-[#eef2f6] text-slate-900">
       <div className="shrink-0 px-2 pt-3">
-        <div className="mb-2 flex w-full items-center gap-1">
+        <div
+          className={[
+            "mb-2 flex h-7 w-full items-center rounded-md px-1 text-xs font-semibold text-slate-600",
+            workspacePath && selectedPath === workspacePath
+              ? "bg-slate-200/60 text-slate-700 ring-1 ring-slate-300/40"
+              : "hover:bg-slate-200/55 hover:text-slate-800",
+          ].join(" ")}
+        >
           <button
             type="button"
             disabled={!hasWorkspace}
             onClick={handleRootClick}
-            className={[
-              "flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-1 text-left text-xs font-semibold text-slate-600",
-              workspacePath && selectedPath === workspacePath
-                ? "bg-slate-200/60 text-slate-700 ring-1 ring-slate-300/40 shadow-none"
-                : "hover:bg-slate-200/55 hover:text-slate-800",
-            ].join(" ")}
+            className="flex h-full min-w-0 flex-1 items-center gap-1 rounded-md px-1 text-left disabled:cursor-not-allowed"
           >
             {status === "loading" ? <Loader2 size={14} className="shrink-0 animate-spin" /> : <FolderOpen size={14} className="shrink-0" />}
             <span className="min-w-0 truncate whitespace-nowrap">{workspaceName ?? "No workspace selected"}</span>
           </button>
-          <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          <div className="ml-auto flex h-full shrink-0 items-center gap-0.5">
             <button
               type="button"
               aria-label="刷新文件树"
               title="刷新文件树"
               disabled={!hasWorkspace || isTreeBusy || !onRefresh}
               onClick={handleRefreshClick}
-              className="inline-flex size-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-200/55 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex size-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-300/35 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-45"
             >
               {isTreeBusy ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
             </button>
@@ -166,8 +168,8 @@ export function WorkspaceTree({
               disabled={!hasWorkspace}
               onClick={handleSearchToggleClick}
               className={[
-                "inline-flex size-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-200/55 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-45",
-                searchOpen ? "bg-slate-200/60 text-slate-800 ring-1 ring-slate-300/40" : "",
+                "inline-flex size-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-300/35 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-45",
+                searchOpen ? "bg-slate-300/35 text-slate-800" : "",
               ].join(" ")}
             >
               <Search size={13} />
