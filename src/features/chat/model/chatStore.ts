@@ -83,6 +83,7 @@ export type SceneSlice = {
   terminalSessions: TerminalSession[]
   pendingInteraction: PendingInteraction | null
   composerDraft: string
+  composerDraftsByAgentInstanceId: Record<string, string>
   rawEvents: AgentEvent[]
   streamId: string | null
   lastSeq: number
@@ -105,7 +106,7 @@ export type ChatStore = {
   setAgentInstance: (sceneId: string, instance: AgentRuntimeInstance | null, options?: { syncRunStatus?: boolean }) => void
   setStreamId: (sceneId: string, streamId: string | null) => void
   setRootAgentInstanceId: (sceneId: string, rootAgentInstanceId: string | null) => void
-  setComposerDraft: (sceneId: string, draft: string) => void
+  setComposerDraft: (sceneId: string, draft: string, agentInstanceId?: string | null) => void
   appendUserMessage: (sceneId: string, text: string, clientMessageId: string, interactionSelection?: InteractionSelection, attachments?: UserMessageAttachment[]) => void
   enqueueUserMessage: (sceneId: string, message: QueuedUserMessage, interactionSelection?: InteractionSelection) => void
   markQueuedUserMessageFailed: (sceneId: string, clientMessageId: string, errorMessage: string) => void
@@ -144,6 +145,7 @@ function createEmptySceneSlice(sceneId: string, sceneName: string): SceneSlice {
     terminalSessions: [],
     pendingInteraction: null,
     composerDraft: "",
+    composerDraftsByAgentInstanceId: {},
     rawEvents: [],
     streamId: null,
     lastSeq: 0,
@@ -279,8 +281,8 @@ export const useChatStore = create<ChatStore>((set) => ({
     set((state) => patchSlice(state, sceneId, (slice) => ({ ...slice, streamId }))),
   setRootAgentInstanceId: (sceneId, rootAgentInstanceId) =>
     set((state) => patchSlice(state, sceneId, (slice) => ({ ...slice, rootAgentInstanceId }))),
-  setComposerDraft: (sceneId, draft) =>
-    set((state) => patchSlice(state, sceneId, (slice) => ({ ...slice, composerDraft: draft }))),
+  setComposerDraft: (sceneId, draft, agentInstanceId) =>
+    set((state) => patchSlice(state, sceneId, (slice) => applyComposerDraft(slice, agentInstanceId ?? slice.rootAgentInstanceId, draft))),
   appendUserMessage: (sceneId, text, clientMessageId, interactionSelection, attachments = []) =>
     set((state) =>
       patchSlice(state, sceneId, (slice) => {
@@ -292,7 +294,7 @@ export const useChatStore = create<ChatStore>((set) => ({
           role: "user",
           createdAt: new Date().toISOString(),
           status: "sending",
-          content: { text, text_format: "markdown", channel: "web" },
+          content: { text, text_format: "plain_text", channel: "web" },
           attachments,
           clientMessageId,
           agentInstanceId: slice.rootAgentInstanceId ?? undefined,
@@ -704,10 +706,11 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
 
   if (event.type === "frontend.debug.element.selected") {
     const payload = event.payload as FrontendDebugElementSelectedPayload
-    return {
-      ...baseState,
-      composerDraft: formatFrontendDebugElementDraft(payload),
-    }
+    return applyComposerDraft(
+      baseState,
+      event.metadata.agent_instance_id ?? state.rootAgentInstanceId,
+      formatFrontendDebugElementDraft(payload),
+    )
   }
 
   return baseState
@@ -997,6 +1000,18 @@ function messageIdentityKeys(message: ChatMessage): string[] {
   return keys
 }
 
+function applyComposerDraft(state: SceneSlice, agentInstanceId: string | null | undefined, draft: string): SceneSlice {
+  if (!agentInstanceId) return { ...state, composerDraft: draft }
+  return {
+    ...state,
+    composerDraft: state.rootAgentInstanceId === agentInstanceId ? draft : state.composerDraft,
+    composerDraftsByAgentInstanceId: {
+      ...(state.composerDraftsByAgentInstanceId ?? {}),
+      [agentInstanceId]: draft,
+    },
+  }
+}
+
 function chatBubbleToMessage(bubble: ChatBubbleMessageDto): ChatMessage {
   return {
     id: bubble.bubble_id,
@@ -1005,7 +1020,7 @@ function chatBubbleToMessage(bubble: ChatBubbleMessageDto): ChatMessage {
     status: bubble.status,
     content: {
       text: bubble.text,
-      text_format: bubble.text_format,
+      text_format: bubble.role === "user" ? "plain_text" : bubble.text_format,
       channel: bubble.channel ?? "web",
       metadata: bubble.metadata,
     },
@@ -1051,7 +1066,7 @@ function restorePendingInteractionFromMessages(messages: ChatMessage[]): Pending
 
 function finalizeUserSubmission(state: SceneSlice, interactionSelection?: InteractionSelection): SceneSlice {
   if (!interactionSelection) {
-    return { ...state, pendingInteraction: null, composerDraft: "" }
+    return { ...state, pendingInteraction: null }
   }
   const markSelected = (message: ChatMessage): ChatMessage =>
     message.id === interactionSelection.interactionMessageId
@@ -1061,7 +1076,6 @@ function finalizeUserSubmission(state: SceneSlice, interactionSelection?: Intera
     ...state,
     messages: state.messages.map(markSelected),
     pendingInteraction: null,
-    composerDraft: "",
   }
 }
 
@@ -1100,7 +1114,7 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
       role: "user",
       createdAt: event.created_at,
       status: "accepted",
-      content: { text: acceptedText || queuedMessage.text, text_format: "markdown", channel: messageChannel, metadata: messageMetadata },
+      content: { text: acceptedText || queuedMessage.text, text_format: "plain_text", channel: messageChannel, metadata: messageMetadata },
       attachments: acceptedAttachments,
       clientMessageId: queuedMessage.clientMessageId,
       backendMessageId: payload.user_message_id ?? null,
@@ -1136,7 +1150,7 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
       role: "user",
       createdAt: event.created_at,
       status: "accepted",
-      content: { text: acceptedText, text_format: "markdown", channel: messageChannel, metadata: messageMetadata },
+      content: { text: acceptedText, text_format: "plain_text", channel: messageChannel, metadata: messageMetadata },
       attachments: payload.attachments?.map(requestAttachmentToUiAttachment) ?? [],
       clientMessageId,
       backendMessageId: payload.user_message_id ?? null,

@@ -367,6 +367,22 @@ function findOpenContextCompressionMessage(sceneId: string, agentInstanceId: str
   return null
 }
 
+type PendingOperationCounts = Record<string, number>
+
+function incrementPendingOperationCount(counts: PendingOperationCounts, key: string): PendingOperationCounts {
+  return { ...counts, [key]: (counts[key] ?? 0) + 1 }
+}
+
+function decrementPendingOperationCount(counts: PendingOperationCounts, key: string): PendingOperationCounts {
+  const currentCount = counts[key] ?? 0
+  if (currentCount <= 1) {
+    const next = { ...counts }
+    delete next[key]
+    return next
+  }
+  return { ...counts, [key]: currentCount - 1 }
+}
+
 function localChatBubbleFromRequest(sceneId: string, body: CreateChatBubbleMessageRequest, createdAt: string): ChatBubbleMessageDto {
   return {
     bubble_id: body.bubble_id ?? `chat-bubble-${crypto.randomUUID()}`,
@@ -377,7 +393,7 @@ function localChatBubbleFromRequest(sceneId: string, body: CreateChatBubbleMessa
     role: body.role,
     status: body.status ?? "completed",
     text: body.text,
-    text_format: body.text_format ?? "markdown",
+    text_format: body.text_format ?? (body.role === "user" ? "plain_text" : "markdown"),
     channel: body.channel ?? "web",
     client_message_id: body.client_message_id ?? null,
     backend_message_id: body.backend_message_id ?? null,
@@ -489,6 +505,11 @@ export function ChatPage() {
   const [sceneTabsPortalElement, setSceneTabsPortalElement] = useState<HTMLElement | null>(null)
   const [diagnosticsReport, setDiagnosticsReport] = useState<SceneDiagnosticsResponse | null>(null)
   const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null)
+  const [sendPendingCountsByAgentInstanceId, setSendPendingCountsByAgentInstanceId] = useState<PendingOperationCounts>({})
+  const [interruptPendingCountsByAgentInstanceId, setInterruptPendingCountsByAgentInstanceId] = useState<PendingOperationCounts>({})
+  const activeAgentInstanceId = agentInstance?.instance_id ?? null
+  const isActiveAgentSendPending = activeAgentInstanceId ? (sendPendingCountsByAgentInstanceId[activeAgentInstanceId] ?? 0) > 0 : false
+  const isActiveAgentInterruptPending = activeAgentInstanceId ? (interruptPendingCountsByAgentInstanceId[activeAgentInstanceId] ?? 0) > 0 : false
   const communicationHealthStatesRef = useRef(communicationHealthStates)
   // header 上的 toggle 控制用户偏好；终端面板还要求至少有一个终端会话才会真的渲染。
   const workspacePanelVisible = usePanelVisibilityStore((state) => state.workspacePanelVisible)
@@ -815,6 +836,12 @@ export function ChatPage() {
           supported_text_formats: ["html", "markdown", "plain_text", "json"],
         },
       }),
+    onMutate: (variables) => {
+      setSendPendingCountsByAgentInstanceId((current) => incrementPendingOperationCount(current, variables.instanceId))
+    },
+    onSettled: (_data, _error, variables) => {
+      setSendPendingCountsByAgentInstanceId((current) => decrementPendingOperationCount(current, variables.instanceId))
+    },
     onSuccess: (data, variables) => {
       if (variables.interactionSelection) {
         chatBubblePersistence.enqueue({
@@ -894,6 +921,12 @@ export function ChatPage() {
   const interruptMutation = useMutation({
     mutationFn: (args: { sceneId: string; instanceId: string }) =>
       interruptAgentInstance(args.instanceId, { reason: "user_requested" }),
+    onMutate: (variables) => {
+      setInterruptPendingCountsByAgentInstanceId((current) => incrementPendingOperationCount(current, variables.instanceId))
+    },
+    onSettled: (_data, _error, variables) => {
+      setInterruptPendingCountsByAgentInstanceId((current) => decrementPendingOperationCount(current, variables.instanceId))
+    },
     onError: (error, variables) => {
       appendAssistantMessage(
         variables.sceneId,
@@ -1169,7 +1202,7 @@ export function ChatPage() {
         role: "user",
         status: "accepted",
         text: persistedText,
-        text_format: "markdown",
+        text_format: "plain_text",
         channel: payload.channel ?? "web",
         client_message_id: payload.client_message_id ?? null,
         backend_message_id: payload.user_message_id ?? null,
@@ -1665,15 +1698,15 @@ export function ChatPage() {
                 sceneId={activeSceneId}
                 onSubmitUserMessage={submitUserMessage}
                 onRecallQueuedUserMessage={recallQueuedUserMessage}
-                submitDisabled={sendMessageMutation.isPending}
+                submitDisabled={isActiveAgentSendPending}
               />
               <Composer
                 sceneId={activeSceneId}
                 agentInstanceId={agentInstance.instance_id}
-                disabled={sendMessageMutation.isPending}
+                disabled={isActiveAgentSendPending}
                 placeholder={`Send to ${agentInstance.agent_definition_id}, instance ${agentInstance.instance_id}`}
                 isRunning={runStatus === "running"}
-                isInterrupting={interruptMutation.isPending}
+                isInterrupting={isActiveAgentInterruptPending}
                 onInterrupt={() =>
                   interruptMutation.mutate({
                     sceneId: activeSceneId,

@@ -1,4 +1,22 @@
-const { contextBridge, ipcRenderer } = require("electron")
+const { contextBridge, ipcRenderer, webUtils } = require("electron")
+
+function pathToFileUri(filePath) {
+  if (typeof filePath !== "string" || filePath.trim().length === 0) return null
+  const normalizedPath = filePath.replace(/\\/g, "/")
+  const encodedPath = normalizedPath
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/")
+  if (normalizedPath.startsWith("//")) return `file:${encodedPath}`
+  if (/^[A-Za-z]:\//.test(normalizedPath)) return `file:///${encodedPath}`
+  if (normalizedPath.startsWith("/")) return `file://${encodedPath}`
+  return null
+}
+
+function getFileUri(file) {
+  const filePath = webUtils?.getPathForFile?.(file) || file?.path || null
+  return pathToFileUri(filePath)
+}
 
 contextBridge.exposeInMainWorld("spreadDesktop", {
   platform: process.platform,
@@ -7,6 +25,7 @@ contextBridge.exposeInMainWorld("spreadDesktop", {
   // 通知主进程创建一个新的 BrowserWindow；主进程会复用 createMainWindow() 流程，自动加载相同 renderer 入口。
   openNewWindow: () => ipcRenderer.invoke("spread:open-new-window"),
   openPdfWindow: (targetUrl) => ipcRenderer.invoke("spread:open-pdf-window", targetUrl),
+  getFileUri,
   appendLlmStreamLog: (line) => ipcRenderer.invoke("spread:append-llm-stream-log", line),
   appendNetworkLog: (records) => ipcRenderer.invoke("spread:append-network-log", records),
 })

@@ -16,6 +16,7 @@ import {
 import { useChatStore } from "@/features/chat/model/chatStore"
 
 const SUPPORTED_ATTACHMENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"])
+const FILE_URI_FALLBACK_NOTICE = "获取不到文本 URI，已插入文件名。"
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
 type ComposerAttachment = UserMessageAttachment & {
@@ -33,6 +34,12 @@ type CandidateFileInput = {
   name: string
   sizeInBytes: number
   pageCount: number | null
+}
+
+type ImagePreview = { title: string; url: string }
+
+type SpreadDesktopFileBridge = {
+  getFileUri?: (file: File) => string | null | Promise<string | null>
 }
 
 export const Composer = memo(function Composer({
@@ -54,25 +61,39 @@ export const Composer = memo(function Composer({
   onInterrupt?: () => void
   onSubmit: (message: string, attachments?: UserMessageAttachment[]) => void
 }) {
-  const value = useChatStore((state) => state.scenes[sceneId]?.composerDraft ?? "")
+  const composerScopeId = agentInstanceId ?? sceneId
+  const value = useChatStore((state) => {
+    const slice = state.scenes[sceneId]
+    if (!slice) return ""
+    if (!agentInstanceId) return slice.composerDraft
+    return slice.composerDraftsByAgentInstanceId?.[agentInstanceId] ?? ""
+  })
   const setComposerDraft = useChatStore((state) => state.setComposerDraft)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const noticeTimerRef = useRef<number | null>(null)
-  const [attachments, setAttachments] = useState<ComposerAttachment[]>([])
+  const textAreaRef = useRef<HTMLTextAreaElement>(null)
+  const noticeTimerByScopeIdRef = useRef<Map<string, number>>(new Map())
+  const [attachmentsByScopeId, setAttachmentsByScopeId] = useState<Record<string, ComposerAttachment[]>>({})
+  const attachmentsByScopeIdRef = useRef<Record<string, ComposerAttachment[]>>({})
   const attachmentsRef = useRef<ComposerAttachment[]>([])
   const fileValidationChainRef = useRef<Promise<void>>(Promise.resolve())
-  const [notice, setNotice] = useState<string | null>(null)
-  const [imagePreview, setImagePreview] = useState<{ title: string; url: string } | null>(null)
+  const [noticeByScopeId, setNoticeByScopeId] = useState<Record<string, string | null>>({})
+  const [imagePreviewByScopeId, setImagePreviewByScopeId] = useState<Record<string, ImagePreview | null>>({})
   const uploadCleanupByLocalIdRef = useRef<Map<string, () => void>>(new Map())
   const locallyCancelledUploadIdsRef = useRef<Set<string>>(new Set())
+  const attachments = attachmentsByScopeId[composerScopeId] ?? []
+  const notice = noticeByScopeId[composerScopeId] ?? null
+  const imagePreview = imagePreviewByScopeId[composerScopeId] ?? null
   const isUploading = attachments.some((attachment) => attachment.status === "uploading" || attachment.status === "cancelling")
   const readyAttachments = attachments.filter((attachment) => attachment.status === "ready")
 
   const applyAttachments = (updater: (current: ComposerAttachment[]) => ComposerAttachment[]) => {
-    setAttachments((current) => {
-      const next = updater(current)
+    const scopeId = composerScopeId
+    setAttachmentsByScopeId((currentByScope) => {
+      const next = updater(currentByScope[scopeId] ?? [])
+      const nextByScope = { ...currentByScope, [scopeId]: next }
+      attachmentsByScopeIdRef.current = nextByScope
       attachmentsRef.current = next
-      return next
+      return nextByScope
     })
   }
 
@@ -82,9 +103,14 @@ export const Composer = memo(function Composer({
 
   useEffect(() => {
     return () => {
-      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
-      for (const attachment of attachmentsRef.current) {
-        if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl)
+      for (const timerId of noticeTimerByScopeIdRef.current.values()) {
+        window.clearTimeout(timerId)
+      }
+      noticeTimerByScopeIdRef.current.clear()
+      for (const scopedAttachments of Object.values(attachmentsByScopeIdRef.current)) {
+        for (const attachment of scopedAttachments) {
+          if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl)
+        }
       }
       for (const cleanup of uploadCleanupByLocalIdRef.current.values()) {
         cleanup()
@@ -97,7 +123,7 @@ export const Composer = memo(function Composer({
     const text = value.trim()
     if ((!text && readyAttachments.length === 0) || disabled || isUploading) return
     onSubmit(text, readyAttachments)
-    setComposerDraft(sceneId, "")
+    setComposerDraft(sceneId, "", agentInstanceId)
     clearAttachments()
   }
 
@@ -114,20 +140,64 @@ export const Composer = memo(function Composer({
   }
 
   const showNotice = (message: string) => {
-    setNotice(message)
-    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
-    noticeTimerRef.current = window.setTimeout(() => {
-      setNotice(null)
-      noticeTimerRef.current = null
+    const scopeId = composerScopeId
+    setNoticeByScopeId((current) => ({ ...current, [scopeId]: message }))
+    const existingTimerId = noticeTimerByScopeIdRef.current.get(scopeId)
+    if (existingTimerId !== undefined) window.clearTimeout(existingTimerId)
+    const timerId = window.setTimeout(() => {
+      setNoticeByScopeId((current) => ({ ...current, [scopeId]: null }))
+      noticeTimerByScopeIdRef.current.delete(scopeId)
     }, 2600)
+    noticeTimerByScopeIdRef.current.set(scopeId, timerId)
+  }
+
+  const insertTextAtCursor = (text: string) => {
+    const selectionStart = textAreaRef.current?.selectionStart ?? value.length
+    const selectionEnd = textAreaRef.current?.selectionEnd ?? value.length
+    const result = insertTextBlockAtRange(value, text, selectionStart, selectionEnd)
+    setComposerDraft(sceneId, result.text, agentInstanceId)
+    window.requestAnimationFrame(() => {
+      textAreaRef.current?.focus()
+      textAreaRef.current?.setSelectionRange(result.cursorPosition, result.cursorPosition)
+    })
+  }
+
+  const insertFileReferenceText = async (files: File[]) => {
+    const scopedAgentInstanceId = agentInstanceId ?? null
+    const initialDraft = value
+    const selectionStart = textAreaRef.current?.selectionStart ?? initialDraft.length
+    const selectionEnd = textAreaRef.current?.selectionEnd ?? initialDraft.length
+    const references = await Promise.all(files.map(fileToTextReference))
+    const insertedText = references.map((reference) => reference.text).join("\n")
+    const latestSlice = useChatStore.getState().scenes[sceneId]
+    const latestDraft = scopedAgentInstanceId
+      ? latestSlice?.composerDraftsByAgentInstanceId?.[scopedAgentInstanceId] ?? ""
+      : latestSlice?.composerDraft ?? ""
+    const useOriginalSelection = latestDraft === initialDraft
+    const result = insertTextBlockAtRange(
+      latestDraft,
+      insertedText,
+      useOriginalSelection ? selectionStart : latestDraft.length,
+      useOriginalSelection ? selectionEnd : latestDraft.length,
+    )
+    setComposerDraft(sceneId, result.text, scopedAgentInstanceId)
+    if (references.some((reference) => !reference.uri)) {
+      showNotice(FILE_URI_FALLBACK_NOTICE)
+    }
+    window.requestAnimationFrame(() => {
+      textAreaRef.current?.focus()
+      if ((agentInstanceId ?? null) === scopedAgentInstanceId) {
+        textAreaRef.current?.setSelectionRange(result.cursorPosition, result.cursorPosition)
+      }
+    })
   }
 
   const handleFiles = (files: FileList | File[]) => {
     const candidates = Array.from(files)
-    const supported = candidates.filter((file) => SUPPORTED_ATTACHMENT_TYPES.has(file.type))
-    const unsupportedCount = candidates.length - supported.length
-    if (unsupportedCount > 0) {
-      showNotice(`已过滤 ${unsupportedCount} 个不支持的文件，仅支持 JPG/PNG/WebP 图片和 PDF。`)
+    const supported = candidates.filter(isSupportedAttachmentFile)
+    const fileReferenceCandidates = candidates.filter((file) => !isSupportedAttachmentFile(file))
+    if (fileReferenceCandidates.length > 0) {
+      void insertFileReferenceText(fileReferenceCandidates)
     }
     if (supported.length === 0) return
     fileValidationChainRef.current = fileValidationChainRef.current.then(
@@ -351,7 +421,7 @@ export const Composer = memo(function Composer({
     }
     const url = attachment.previewUrl ?? (attachment.resourceId ? fileResourceContentUrl(attachment.resourceId) : null)
     if (!url) return
-    setImagePreview({ title, url })
+    setImagePreviewByScopeId((current) => ({ ...current, [composerScopeId]: { title, url } }))
   }
 
   const clearAttachments = () => {
@@ -377,8 +447,15 @@ export const Composer = memo(function Composer({
   }
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    const files = Array.from(event.dataTransfer.files)
+    const droppedText = extractDroppedText(event.dataTransfer)
+    if (files.length === 0 && !droppedText) return
     event.preventDefault()
-    if (event.dataTransfer.files.length > 0) handleFiles(event.dataTransfer.files)
+    if (files.length > 0) {
+      handleFiles(files)
+      return
+    }
+    if (droppedText) insertTextAtCursor(droppedText)
   }
 
   const sendDisabled = disabled || isUploading || (!value.trim() && readyAttachments.length === 0)
@@ -409,8 +486,9 @@ export const Composer = memo(function Composer({
           </div>
         ) : null}
         <textarea
+          ref={textAreaRef}
           value={value}
-          onChange={(event) => setComposerDraft(sceneId, event.target.value)}
+          onChange={(event) => setComposerDraft(sceneId, event.target.value, agentInstanceId)}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           disabled={disabled}
@@ -432,7 +510,6 @@ export const Composer = memo(function Composer({
               ref={fileInputRef}
               type="file"
               multiple
-              accept="image/jpeg,image/png,image/webp,application/pdf"
               className="hidden"
               onChange={handleFileInputChange}
             />
@@ -466,11 +543,11 @@ export const Composer = memo(function Composer({
       </div>
       </div>
       {imagePreview ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-6" onClick={() => setImagePreview(null)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-6" onClick={() => setImagePreviewByScopeId((current) => ({ ...current, [composerScopeId]: null }))}>
           <div className="relative max-h-full max-w-5xl overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
             <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
               <div className="min-w-0 truncate text-sm font-medium text-slate-900">{imagePreview.title}</div>
-              <button type="button" onClick={() => setImagePreview(null)} className="inline-flex size-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900">
+              <button type="button" onClick={() => setImagePreviewByScopeId((current) => ({ ...current, [composerScopeId]: null }))} className="inline-flex size-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900">
                 <X size={16} />
               </button>
             </div>
@@ -675,6 +752,58 @@ function validatePredictedFileInput(
     return `无法上传：当前请求 PDF 总页数 ${predictedStats.total_pdf_pages} 页，超过上限 ${limits.max_total_pdf_pages_per_request} 页。`
   }
   return null
+}
+
+function isSupportedAttachmentFile(file: File): boolean {
+  return SUPPORTED_ATTACHMENT_TYPES.has(file.type)
+}
+
+function extractDroppedText(dataTransfer: DataTransfer): string {
+  const uriList = dataTransfer.getData("text/uri-list")?.trim()
+  if (uriList) {
+    return uriList
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith("#"))
+      .join("\n")
+  }
+  return dataTransfer.getData("text/plain")?.trim() ?? ""
+}
+
+function insertTextBlockAtRange(
+  source: string,
+  insertedText: string,
+  selectionStart: number,
+  selectionEnd: number,
+  ): { text: string; cursorPosition: number } {
+  const safeStart = Math.max(0, Math.min(source.length, selectionStart))
+  const safeEnd = Math.max(safeStart, Math.min(source.length, selectionEnd))
+  const before = source.slice(0, safeStart)
+  const after = source.slice(safeEnd)
+  const prefix = before.length > 0 && !before.endsWith("\n") ? "\n" : ""
+  const suffix = after.length > 0 && !after.startsWith("\n") ? "\n" : ""
+  const text = `${before}${prefix}${insertedText}${suffix}${after}`
+  return {
+    text,
+    cursorPosition: before.length + prefix.length + insertedText.length,
+  }
+}
+
+async function fileToTextReference(file: File): Promise<{ text: string; uri: string | null }> {
+  const uri = await getFileUri(file)
+  if (!uri) return { text: file.name, uri: null }
+  return { text: uri, uri }
+}
+
+async function getFileUri(file: File): Promise<string | null> {
+  const bridge = (window as Window & { spreadDesktop?: SpreadDesktopFileBridge }).spreadDesktop
+  try {
+    const uri = await bridge?.getFileUri?.(file)
+    return typeof uri === "string" && uri.trim().length > 0 ? uri : null
+  } catch (error) {
+    console.warn("[chat] get file uri failed:", error)
+    return null
+  }
 }
 
 function fileToBase64Content(file: File): Promise<string> {
