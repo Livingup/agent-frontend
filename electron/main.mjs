@@ -67,6 +67,8 @@ let packagedBackendProcess = null
 let packagedBackendBaseUrl = null
 let packagedBackendStartupPromise = null
 let packagedBackendCleanupStarted = false
+let packagedBackendCleanupFinished = false
+let packagedBackendCleanupPromise = null
 let packagedBackendClientRegistered = false
 let packagedBackendClientHeartbeatTimer = null
 
@@ -1486,14 +1488,22 @@ app.whenReady().then(async () => {
 })
 
 app.on("before-quit", (event) => {
-  appendElectronMainLog(`before-quit received cleanupStarted=${packagedBackendCleanupStarted}`)
+  appendElectronMainLog(
+    `before-quit received cleanupStarted=${packagedBackendCleanupStarted} cleanupFinished=${packagedBackendCleanupFinished}`,
+  )
   explicitQuitRequested = true
   stopNetworkSnapshotTimer()
   void flushNetworkLogQueue()
-  if (packagedBackendCleanupStarted) return
-  packagedBackendCleanupStarted = true
+  if (!app.isPackaged || devServerUrl || packagedBackendCleanupFinished) return
+
   event.preventDefault()
-  stopPackagedBackend()
+  if (packagedBackendCleanupPromise) {
+    appendElectronMainLog("before-quit ignored because packaged backend cleanup is already running")
+    return
+  }
+
+  packagedBackendCleanupStarted = true
+  packagedBackendCleanupPromise = stopPackagedBackend()
     .then(() => {
       appendElectronMainLog("before-quit packaged backend cleanup resolved")
     })
@@ -1502,8 +1512,9 @@ app.on("before-quit", (event) => {
       console.warn("Failed to stop packaged backend cleanly", error)
     })
     .finally(() => {
-      appendElectronMainLog("before-quit cleanup finished; quitting app")
-      app.quit()
+      packagedBackendCleanupFinished = true
+      appendElectronMainLog("before-quit cleanup finished; exiting app")
+      app.exit(0)
     })
 })
 

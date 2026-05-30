@@ -3,6 +3,7 @@ dist/
 build-resources/*
 !build-resources/icons/
 !build-resources/icons/**
+!build-resources/installer.nsh
 release/
 *.tsbuildinfo
 .env

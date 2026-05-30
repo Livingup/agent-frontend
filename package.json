@@ -87,7 +87,8 @@
       "deleteAppDataOnUninstall": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Spread AI"
+      "shortcutName": "Spread AI",
+      "include": "build-resources/installer.nsh"
     },
     "directories": {
       "output": "release"
