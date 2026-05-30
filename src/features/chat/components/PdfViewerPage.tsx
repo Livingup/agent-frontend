@@ -5,6 +5,7 @@ import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-d
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url"
 
 import { fileResourceContentUrl } from "@/features/chat/api/fileResourceApi"
+import { ResourceLocatorPanel, useResourceLocatorDetails } from "@/features/chat/components/ResourceLocatorPanel"
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
@@ -17,6 +18,7 @@ export function PdfViewerPage() {
   const [scale, setScale] = useState(1.2)
   const [status, setStatus] = useState<"idle" | "loading" | "ready" | "failed">("idle")
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const locatorDetails = useResourceLocatorDetails(resourceId)
   const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map())
   const pages = useMemo(() => Array.from({ length: pageCount }, (_, index) => index + 1), [pageCount])
   const isDesktopShell = typeof window !== "undefined" && "spreadDesktop" in window
@@ -82,6 +84,7 @@ export function PdfViewerPage() {
           </button>
         </div>
       </header>
+      <ResourceLocatorPanel details={locatorDetails} tone="stone" />
       {status === "loading" ? (
         <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-stone-300">
           <Loader2 size={18} className="animate-spin" />

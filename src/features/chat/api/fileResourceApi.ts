@@ -3,6 +3,8 @@ import { requestJson } from "@/shared/api/httpClient"
 export type UserMessageAttachment = {
   kind: "image" | "pdf"
   resourceId: string
+  objectStorageUrl?: string | null
+  localStoragePath?: string | null
   name?: string | null
   mimeType?: string | null
   sizeInBytes?: number | null
@@ -17,6 +19,7 @@ export type FileResourceDto = {
   mime_type: string
   size_in_bytes: number
   object_storage_url: string
+  local_storage_path: string
   width?: number | null
   height?: number | null
   page_count?: number | null
@@ -100,11 +103,17 @@ export function fileResourceContentUrl(resourceId: string): string {
   return `/api/file-resources/${encodeURIComponent(resourceId)}/content`
 }
 
+export function getFileResource(resourceId: string) {
+  return requestJson<FileResourceDto>(`/api/file-resources/${encodeURIComponent(resourceId)}`)
+}
+
 export function fileResourceToAttachment(resource: FileResourceDto, fallbackName?: string | null): UserMessageAttachment {
   const category = typeof resource.metadata?.resource_category === "string" ? resource.metadata.resource_category : undefined
   return {
     kind: category === "pdf" || resource.mime_type === "application/pdf" ? "pdf" : "image",
     resourceId: resource.resource_id,
+    objectStorageUrl: resource.object_storage_url,
+    localStoragePath: resource.local_storage_path,
     name: resource.name ?? fallbackName ?? null,
     mimeType: resource.mime_type,
     sizeInBytes: resource.size_in_bytes,

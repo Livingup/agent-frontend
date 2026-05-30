@@ -8,6 +8,7 @@ import { useShallow } from "zustand/react/shallow"
 import { MarkdownContent } from "@/features/chat/components/MarkdownContent"
 import { getContextCompressionMarkdown } from "@/features/chat/api/contextCompressionApi"
 import { fileResourceContentUrl, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
+import { ResourceLocatorPanel, useResourceLocatorDetails } from "@/features/chat/components/ResourceLocatorPanel"
 import type { ChatMessage, InteractionSelection, PendingInteraction, QueuedUserMessage } from "@/features/chat/model/chatTypes"
 import { useChatStore } from "@/features/chat/model/chatStore"
 import {
@@ -991,6 +992,8 @@ function ImagePreviewDialog({
   resourceId: string
   onClose: () => void
 }) {
+  const locatorDetails = useResourceLocatorDetails(resourceId)
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose()
@@ -1013,8 +1016,9 @@ function ImagePreviewDialog({
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-auto bg-black p-4">
-          <img src={fileResourceContentUrl(resourceId)} alt={title} className="mx-auto max-h-[calc(100vh-10rem)] max-w-full object-contain" />
+          <img src={fileResourceContentUrl(resourceId)} alt={title} className="mx-auto max-h-[calc(100vh-13rem)] max-w-full object-contain" />
         </div>
+        <ResourceLocatorPanel details={locatorDetails} />
       </div>
     </div>,
     document.body,

@@ -13,6 +13,7 @@ import {
   type FileResourceUploadTaskEvent,
   type UserMessageAttachment,
 } from "@/features/chat/api/fileResourceApi"
+import { ResourceLocatorPanel, useResourceLocatorDetails } from "@/features/chat/components/ResourceLocatorPanel"
 import { useChatStore } from "@/features/chat/model/chatStore"
 
 const SUPPORTED_ATTACHMENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"])
@@ -36,7 +37,7 @@ type CandidateFileInput = {
   pageCount: number | null
 }
 
-type ImagePreview = { title: string; url: string }
+type ImagePreview = { title: string; url: string; resourceId?: string | null }
 
 type SpreadDesktopFileBridge = {
   getFileUri?: (file: File) => string | null | Promise<string | null>
@@ -83,6 +84,7 @@ export const Composer = memo(function Composer({
   const attachments = attachmentsByScopeId[composerScopeId] ?? []
   const notice = noticeByScopeId[composerScopeId] ?? null
   const imagePreview = imagePreviewByScopeId[composerScopeId] ?? null
+  const imagePreviewLocatorDetails = useResourceLocatorDetails(imagePreview?.resourceId)
   const isUploading = attachments.some((attachment) => attachment.status === "uploading" || attachment.status === "cancelling")
   const readyAttachments = attachments.filter((attachment) => attachment.status === "ready")
 
@@ -421,7 +423,10 @@ export const Composer = memo(function Composer({
     }
     const url = attachment.previewUrl ?? (attachment.resourceId ? fileResourceContentUrl(attachment.resourceId) : null)
     if (!url) return
-    setImagePreviewByScopeId((current) => ({ ...current, [composerScopeId]: { title, url } }))
+    setImagePreviewByScopeId((current) => ({
+      ...current,
+      [composerScopeId]: { title, url, resourceId: attachment.resourceId || null },
+    }))
   }
 
   const clearAttachments = () => {
@@ -551,9 +556,10 @@ export const Composer = memo(function Composer({
                 <X size={16} />
               </button>
             </div>
-            <div className="max-h-[calc(100vh-8rem)] overflow-auto bg-slate-100 p-4">
-              <img src={imagePreview.url} alt={imagePreview.title} className="mx-auto max-h-[calc(100vh-10rem)] max-w-full rounded-lg object-contain" />
+            <div className="max-h-[calc(100vh-10rem)] overflow-auto bg-slate-100 p-4">
+              <img src={imagePreview.url} alt={imagePreview.title} className="mx-auto max-h-[calc(100vh-12rem)] max-w-full rounded-lg object-contain" />
             </div>
+            <ResourceLocatorPanel details={imagePreviewLocatorDetails} tone="light" />
           </div>
         </div>
       ) : null}
