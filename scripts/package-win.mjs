@@ -50,8 +50,8 @@ await fs.copyFile(
 run("python", ["-m", "pip", "install", "pyinstaller>=6.0,<7.0"], { cwd: runtimeRoot })
 run("python", ["scripts/build_desktop_runtime.py", "--output", backendOutputDir], { cwd: runtimeRoot })
 const electronBuilderCliPath = path.join(projectRoot, "node_modules", "electron-builder", "cli.js")
-const nsisDiagnosticsPatchScript = path.join(projectRoot, "scripts", "patch-nsis-diagnostics.mjs")
+const nsisInstallerFlowPatchScript = path.join(projectRoot, "scripts", "patch-nsis-installer-flow.mjs")
 
 run(process.execPath, [npmCliPath(), "run", "build"], { cwd: projectRoot })
-run(process.execPath, [nsisDiagnosticsPatchScript], { cwd: projectRoot })
+run(process.execPath, [nsisInstallerFlowPatchScript], { cwd: projectRoot })
 run(process.execPath, [electronBuilderCliPath, "--win"], { cwd: projectRoot })
