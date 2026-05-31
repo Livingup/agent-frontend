@@ -9,9 +9,16 @@
 
 !include "getProcessInfo.nsh"
 Var pid
+Var SpreadAiPowerShellPath
 Var SpreadAiInstallerLogPath
 
+!macro spreadAiEnsureLogPath
+  StrCmp $SpreadAiInstallerLogPath "" 0 +2
+  StrCpy $SpreadAiInstallerLogPath "$TEMP\spread-ai-installer-diagnostics.log"
+!macroend
+
 !macro spreadAiLog _MESSAGE
+  !insertmacro spreadAiEnsureLogPath
   ClearErrors
   FileOpen $R5 "$SpreadAiInstallerLogPath" a
   IfErrors +3
@@ -19,8 +26,17 @@ Var SpreadAiInstallerLogPath
   FileClose $R5
 !macroend
 
+!macro preInit
+  StrCpy $SpreadAiInstallerLogPath "$TEMP\spread-ai-installer-diagnostics.log"
+  !insertmacro spreadAiLog "---- installer preInit ----"
+  !insertmacro spreadAiLog "preInit INSTDIR=$INSTDIR TEMP=$TEMP EXEDIR=$EXEDIR"
+!macroend
+
 !macro spreadAiWriteProcessSnapshot _LABEL
-  nsExec::Exec `"$PowerShellPath" -NoProfile -ExecutionPolicy Bypass -Command "$$ErrorActionPreference = 'SilentlyContinue'; $$logPath = '$SpreadAiInstallerLogPath'; $$installDir = [System.IO.Path]::GetFullPath('$INSTDIR').TrimEnd('\'); $$appPath = [System.IO.Path]::Combine($$installDir, '${APP_EXECUTABLE_FILENAME}'); $$backendDir = [System.IO.Path]::Combine($$installDir, 'resources\backend') + [System.IO.Path]::DirectorySeparatorChar; Add-Content -LiteralPath $$logPath -Encoding UTF8 -Value ('[' + (Get-Date).ToString('o') + '] snapshot=${_LABEL} installDir=' + $$installDir + ' appPath=' + $$appPath + ' backendDir=' + $$backendDir); $$processes = @(Get-CimInstance -ClassName Win32_Process | Where-Object { $$_.Path -and ($$_.Path.Equals($$appPath, [System.StringComparison]::OrdinalIgnoreCase) -or $$_.Path.StartsWith($$backendDir, [System.StringComparison]::OrdinalIgnoreCase)) } | Sort-Object ProcessId); Add-Content -LiteralPath $$logPath -Encoding UTF8 -Value ('[' + (Get-Date).ToString('o') + '] snapshot=${_LABEL} matchCount=' + $$processes.Count); foreach ($$p in $$processes) { Add-Content -LiteralPath $$logPath -Encoding UTF8 -Value ('[' + (Get-Date).ToString('o') + '] snapshot=${_LABEL} pid=' + $$p.ProcessId + ' ppid=' + $$p.ParentProcessId + ' name=' + $$p.Name + ' path=' + $$p.Path + ' created=' + $$p.CreationDate + ' cmd=' + $$p.CommandLine) }"`
+  !insertmacro spreadAiEnsureLogPath
+  StrCmp $SpreadAiPowerShellPath "" 0 +2
+  StrCpy $SpreadAiPowerShellPath "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+  nsExec::Exec `"$SpreadAiPowerShellPath" -NoProfile -ExecutionPolicy Bypass -Command "$$ErrorActionPreference = 'SilentlyContinue'; $$logPath = '$SpreadAiInstallerLogPath'; $$installDir = [System.IO.Path]::GetFullPath('$INSTDIR').TrimEnd('\'); $$appPath = [System.IO.Path]::Combine($$installDir, '${APP_EXECUTABLE_FILENAME}'); $$backendDir = [System.IO.Path]::Combine($$installDir, 'resources\backend') + [System.IO.Path]::DirectorySeparatorChar; Add-Content -LiteralPath $$logPath -Encoding UTF8 -Value ('[' + (Get-Date).ToString('o') + '] snapshot=${_LABEL} installDir=' + $$installDir + ' appPath=' + $$appPath + ' backendDir=' + $$backendDir); $$processes = @(Get-CimInstance -ClassName Win32_Process | Where-Object { $$_.Path -and ($$_.Path.Equals($$appPath, [System.StringComparison]::OrdinalIgnoreCase) -or $$_.Path.StartsWith($$backendDir, [System.StringComparison]::OrdinalIgnoreCase)) } | Sort-Object ProcessId); Add-Content -LiteralPath $$logPath -Encoding UTF8 -Value ('[' + (Get-Date).ToString('o') + '] snapshot=${_LABEL} matchCount=' + $$processes.Count); foreach ($$p in $$processes) { Add-Content -LiteralPath $$logPath -Encoding UTF8 -Value ('[' + (Get-Date).ToString('o') + '] snapshot=${_LABEL} pid=' + $$p.ProcessId + ' ppid=' + $$p.ParentProcessId + ' name=' + $$p.Name + ' path=' + $$p.Path + ' created=' + $$p.CreationDate + ' cmd=' + $$p.CommandLine) }"`
   Pop $R4
   !insertmacro spreadAiLog "process snapshot ${_LABEL} exitCode=$R4"
 !macroend
@@ -53,7 +69,7 @@ Var SpreadAiInstallerLogPath
 !macroend
 
 !macro customCheckAppRunning
-  StrCpy $SpreadAiInstallerLogPath "$TEMP\spread-ai-installer-diagnostics.log"
+  !insertmacro spreadAiEnsureLogPath
   !insertmacro spreadAiLog "---- customCheckAppRunning enter ----"
   !insertmacro spreadAiLog "INSTDIR=$INSTDIR APP_EXECUTABLE_FILENAME=${APP_EXECUTABLE_FILENAME} PowerShellPath=$PowerShellPath"
   !insertmacro IS_POWERSHELL_AVAILABLE
