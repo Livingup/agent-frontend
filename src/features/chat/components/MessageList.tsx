@@ -23,7 +23,8 @@ const EMPTY_MESSAGES: ChatMessage[] = []
 const EMPTY_QUEUED_USER_MESSAGES: QueuedUserMessage[] = []
 const BOTTOM_VISIBILITY_THRESHOLD_PX = 96
 const COPY_FEEDBACK_DURATION_MS = 1200
-const CHAT_CARD_CLASS = "min-w-0 rounded-2xl border border-slate-200/80 bg-white/[0.88] text-slate-950 shadow-[0_14px_38px_rgba(15,23,42,0.07)] backdrop-blur"
+const CHAT_SURFACE_CARD_CLASS = "min-w-0 rounded-2xl border border-slate-200/80 bg-white/[0.88] text-slate-950 shadow-[0_14px_38px_rgba(15,23,42,0.07)] backdrop-blur"
+const AGENT_FLAT_BUBBLE_CLASS = "min-w-0 text-slate-950"
 const CHAT_META_CLASS = "mb-2 flex items-center gap-2 text-xs text-slate-500"
 const CHAT_META_LABEL_CLASS = "font-medium text-slate-800"
 
@@ -354,7 +355,7 @@ function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
           <span className={CHAT_META_LABEL_CLASS}>Agent</span>
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
         </div>
-        <article className={`${CHAT_CARD_CLASS} p-4`}>
+        <article className={`${AGENT_FLAT_BUBBLE_CLASS} p-4`}>
           <div className="space-y-4">
             {iterations.length > 0 ? iterations.map((iteration, index) => (
               <section key={iteration.id} className={`space-y-2 ${index > 0 ? "border-t border-slate-200/80 pt-4" : ""}`}>
@@ -425,7 +426,7 @@ function ContextCompressionBubble({ message }: { message: ChatMessage }) {
         {compression ? (
           <ContextCompressionStageBubble compression={compression} />
         ) : (
-          <article className={`${CHAT_CARD_CLASS} p-4`}>
+          <article className={`${CHAT_SURFACE_CARD_CLASS} p-4`}>
             <div className="text-sm text-slate-600">{message.content.text}</div>
           </article>
         )}
@@ -737,7 +738,7 @@ function RemoteAgentBubble({ message }: { message: ChatMessage }) {
             {copySucceeded ? <Check size={13} /> : <Copy size={13} />}
           </button>
         </div>
-        <article className={`${CHAT_CARD_CLASS} max-w-full p-4`}>
+        <article className={`${AGENT_FLAT_BUBBLE_CLASS} max-w-full p-4`}>
           {workspace ? <div className="mb-2 max-w-full truncate text-[11px] text-slate-500" title={workspace}>工作区 {workspace}</div> : null}
           <MessageContent text={displayText} format={message.content.text_format} />
           {message.attachments && message.attachments.length > 0 ? (
@@ -796,11 +797,9 @@ function ChatBubble({
   const bubbleContainerClassName = isUser
     ? "flex max-w-[72%] min-w-0 flex-col items-end"
     : "flex w-full min-w-0 flex-col items-stretch"
-  const bubbleClassName = `min-w-0 rounded-2xl border p-4 ${isUser ? "w-fit max-w-full " : "w-full "}${
-    isUser
-      ? "border-[#304875] bg-[#304875] text-white shadow-[0_12px_28px_rgba(48,72,117,0.18)]"
-      : `${CHAT_CARD_CLASS}`
-  }`
+  const bubbleClassName = isUser
+    ? "min-w-0 w-fit max-w-full rounded-2xl border border-[#304875] bg-[#304875] p-4 text-white shadow-[0_12px_28px_rgba(48,72,117,0.18)]"
+    : `${AGENT_FLAT_BUBBLE_CLASS} w-full p-4`
   return (
     <div className={`flex px-6 py-3 ${isUser ? "justify-end" : "justify-start"}`}>
       <div className={bubbleContainerClassName}>
@@ -1057,7 +1056,7 @@ function ToolCallBubble({ message }: { message: ChatMessage }) {
           <span className={CHAT_META_LABEL_CLASS}>Tool</span>
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
         </div>
-        <article className={`${CHAT_CARD_CLASS} p-4`}>
+        <article className={`${AGENT_FLAT_BUBBLE_CLASS} p-4`}>
           <ToolCallRow tool={tool} />
         </article>
       </div>

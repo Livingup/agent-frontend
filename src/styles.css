@@ -132,22 +132,10 @@ select {
 }
 
 .html-document h2 {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
   color: rgb(var(--app-text-primary));
   font-size: 0.86rem;
   font-weight: 760;
   letter-spacing: 0.02em;
-}
-
-.html-document h2::before {
-  display: inline-block;
-  width: 0.42rem;
-  height: 0.42rem;
-  border-radius: 999px;
-  background: rgb(var(--app-accent-muted));
-  content: "";
 }
 
 .html-document header dl {
