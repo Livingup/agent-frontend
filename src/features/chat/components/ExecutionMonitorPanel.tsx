@@ -1,10 +1,11 @@
 import { Check, Circle, Copy, Loader2, XCircle } from "lucide-react"
 import { createPortal } from "react-dom"
 import { Link } from "react-router-dom"
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 
 import type { ChatMessage } from "@/features/chat/model/chatTypes"
 import { useChatStore } from "@/features/chat/model/chatStore"
+import { MAX_EXECUTION_MONITOR_BLOCKS } from "@/features/chat/runtime/runtimeConfig"
 import {
   isExecutionProcessMessage,
   parseExecutionProcessIterations,
@@ -15,6 +16,12 @@ import {
 
 const EMPTY_MESSAGES: ChatMessage[] = []
 const COPY_FEEDBACK_DURATION_MS = 1200
+const DEFAULT_MONITOR_WIDTH_CH = 32
+const MIN_MONITOR_WIDTH_CH = 28
+const MAX_MONITOR_WIDTH_CH = 64
+const MIN_MONITOR_WIDTH_PX = 280
+const MAX_MONITOR_WIDTH_VW = 58
+const MONITOR_STATUS_LINE_CHROME_PX = 52
 
 type ToolParameterTab = "request" | "response"
 
@@ -25,7 +32,7 @@ type ExecutionMonitorBlock = {
 }
 
 /**
- * 右侧执行监控面板。
+ * 工具流水面板。
  *
  * 该组件只从已存在的 execution_process 气泡 metadata 派生只读时间线，
  * 不创建第二套执行状态模型；左侧仍负责渲染用户可消费消息和工具结果内容。
@@ -39,9 +46,26 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
 }) {
   const messages = useChatStore((state) => state.scenes[sceneId]?.messages ?? EMPTY_MESSAGES)
   const scrollRef = useRef<HTMLDivElement | null>(null)
-  const blocks = useMemo(() => buildExecutionMonitorBlocks(messages), [messages])
-  const timelineCount = useMemo(() => countTimelineRows(blocks), [blocks])
+  const widthSizerRef = useRef<HTMLDivElement | null>(null)
+  const [measuredMonitorWidthPx, setMeasuredMonitorWidthPx] = useState<number | null>(null)
+  const allBlocks = useMemo(() => buildExecutionMonitorBlocks(messages), [messages])
+  const hiddenBlockCount = Math.max(0, allBlocks.length - MAX_EXECUTION_MONITOR_BLOCKS)
+  const blocks = useMemo(() => {
+    if (hiddenBlockCount <= 0) return allBlocks
+    return allBlocks.slice(-MAX_EXECUTION_MONITOR_BLOCKS)
+  }, [allBlocks, hiddenBlockCount])
+  const totalToolCallCount = useMemo(() => countToolCalls(allBlocks), [allBlocks])
+  const visibleToolCallCount = useMemo(() => countToolCalls(blocks), [blocks])
   const latestFingerprint = useMemo(() => latestTimelineFingerprint(blocks), [blocks])
+  const llmStatusLines = useMemo(() => executionMonitorLlmStatusLines(blocks), [blocks])
+  const monitorWidthCh = useMemo(() => estimateMonitorWidthCh(blocks), [blocks])
+  const fallbackPanelWidth = `clamp(${MIN_MONITOR_WIDTH_CH}ch, ${monitorWidthCh}ch, min(${MAX_MONITOR_WIDTH_CH}ch, ${MAX_MONITOR_WIDTH_VW}vw))`
+  const panelStyle: CSSProperties | undefined = hasTerminalPanel
+    ? undefined
+    : {
+        inlineSize: measuredMonitorWidthPx !== null ? `${measuredMonitorWidthPx}px` : fallbackPanelWidth,
+        maxInlineSize: `${MAX_MONITOR_WIDTH_VW}vw`,
+      }
 
   useLayoutEffect(() => {
     const element = scrollRef.current
@@ -49,30 +73,65 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
     element.scrollTop = element.scrollHeight
   }, [latestFingerprint])
 
+  useLayoutEffect(() => {
+    const element = widthSizerRef.current
+    if (!element || llmStatusLines.length === 0) {
+      setMeasuredMonitorWidthPx(null)
+      return
+    }
+    const maxLineWidth = Array.from(element.children).reduce((max, child) => {
+      return Math.max(max, (child as HTMLElement).getBoundingClientRect().width)
+    }, 0)
+    const viewportMaxWidth = Math.max(MIN_MONITOR_WIDTH_PX, Math.floor(window.innerWidth * (MAX_MONITOR_WIDTH_VW / 100)))
+    const nextWidth = Math.max(
+      MIN_MONITOR_WIDTH_PX,
+      Math.min(viewportMaxWidth, Math.ceil(maxLineWidth + MONITOR_STATUS_LINE_CHROME_PX)),
+    )
+    setMeasuredMonitorWidthPx((current) => current === nextWidth ? current : nextWidth)
+  }, [llmStatusLines])
+
   return (
     <aside
       className={[
-        "flex min-h-0 min-w-0 flex-col bg-app-bg text-app-primary",
-        hasTerminalPanel ? "basis-[42%] shrink-0" : "flex-1",
+        "flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-app-bg text-app-primary",
+        hasTerminalPanel ? "basis-[42%] shrink-0" : "shrink-0",
       ].join(" ")}
-      aria-label="执行监控"
+      style={panelStyle}
+      aria-label="工具流水"
     >
-      <header className="flex h-10 shrink-0 items-center justify-between gap-3 border-b border-app-border/80 bg-app-shell/70 px-3">
-        <div className="min-w-0">
-          <div className="text-xs font-semibold text-app-primary">执行监控</div>
-          <div className="truncate text-[11px] text-app-muted">LLM / Tool timeline</div>
+      {!hasTerminalPanel && llmStatusLines.length > 0 ? (
+        <div ref={widthSizerRef} aria-hidden="true" className="pointer-events-none absolute -left-[9999px] top-0 h-0 overflow-hidden whitespace-nowrap text-xs font-medium">
+          {llmStatusLines.map((line, index) => (
+            <span key={`${index}:${line}`} className="block">
+              {line}
+            </span>
+          ))}
         </div>
-        <span className="shrink-0 rounded bg-app-surface/80 px-2 py-0.5 text-[11px] text-app-muted">
-          {timelineCount > 0 ? `${timelineCount} 条` : "等待事件"}
+      ) : null}
+      <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-app-border/80 bg-app-shell/70 px-2">
+        <div className="min-w-0">
+          <div className="truncate text-xs font-semibold text-app-primary">LLM / Tool timeline</div>
+        </div>
+        <span className="shrink-0 rounded bg-app-surface/80 px-1.5 py-0.5 text-[11px] text-app-muted">
+          {totalToolCallCount > 0
+            ? hiddenBlockCount > 0
+              ? `工具 ${visibleToolCallCount}/${totalToolCallCount} · 最近 ${MAX_EXECUTION_MONITOR_BLOCKS} 组`
+              : `工具 ${totalToolCallCount}`
+            : "等待工具"}
         </span>
       </header>
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
+      <div ref={scrollRef} className="execution-monitor-scrollbar min-h-0 flex-1 overflow-y-scroll py-2 pl-1.5 pr-2.5 [scrollbar-gutter:stable]">
         {blocks.length === 0 ? (
           <div className="flex h-full min-h-[10rem] items-center justify-center text-center text-xs leading-5 text-app-muted">
             <div>执行过程会在这里以紧凑流水展示。<br />左侧只保留用户可消费内容。</div>
           </div>
         ) : (
           <div className="space-y-0.5">
+            {hiddenBlockCount > 0 ? (
+              <div className="mb-1 rounded-md border border-app-border/70 bg-app-shell/70 px-2 py-1 text-center text-[11px] text-app-muted">
+                已隐藏更早 {hiddenBlockCount} 组，仅显示最近 {MAX_EXECUTION_MONITOR_BLOCKS} 组
+              </div>
+            ) : null}
             {blocks.map((block) => (
               <ExecutionMonitorBlockView key={block.messageId} block={block} />
             ))}
@@ -104,7 +163,7 @@ function ExecutionMonitorIteration({ iteration }: { iteration: ExecutionProcessI
     <section className="min-w-0">
       {iteration.llm ? <LlmTimelineRow llm={iteration.llm} iterationIndex={iteration.index} /> : null}
       {iteration.tools.length > 0 ? (
-        <div className="ml-4 border-l border-dashed border-app-border/80 pl-3">
+        <div className="ml-2 border-l border-dashed border-app-border/80 pl-2">
           {iteration.tools.map((tool) => (
             <ToolTimelineRow key={tool.toolCallId} tool={tool} />
           ))}
@@ -115,14 +174,20 @@ function ExecutionMonitorIteration({ iteration }: { iteration: ExecutionProcessI
 }
 
 function LlmTimelineRow({ llm, iterationIndex }: { llm: ExecutionProcessLlmView; iterationIndex: number }) {
-  const title = llm.durationMs !== undefined ? `${llm.label} · ${formatDuration(llm.durationMs)}` : llm.label
+  const durationLabel = llm.durationMs !== undefined ? formatDuration(llm.durationMs) : null
   return (
-    <div className="flex min-w-0 items-start gap-2 rounded px-1.5 py-1 text-xs text-app-secondary">
+    <div className="flex min-w-0 items-start gap-1.5 rounded px-1 py-1 text-xs text-app-secondary">
       <StatusIcon status={llm.status} />
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-1.5">
-          {llm.modelAlias ? <span className="shrink-0 text-app-accent">{llm.modelAlias}</span> : null}
-          <span className="min-w-0 truncate font-medium text-app-primary">{title}</span>
+        <div className="flex min-w-max items-center gap-x-1.5 whitespace-nowrap">
+          {llm.modelAlias ? (
+            <>
+              <span className="shrink-0 text-app-accent">{llm.modelAlias}</span>
+              <span className="shrink-0 font-medium text-app-primary">·</span>
+            </>
+          ) : null}
+          <span className="shrink-0 font-medium text-app-primary">{llm.label}</span>
+          {durationLabel ? <span className="shrink-0 font-medium text-app-primary">· {durationLabel}</span> : null}
         </div>
         <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-app-muted">
           <span>第 {iterationIndex} 轮</span>
@@ -140,7 +205,7 @@ function ToolTimelineRow({ tool }: { tool: ExecutionProcessToolView }) {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<ToolParameterTab>("request")
   return (
-    <div className="flex min-w-0 items-start gap-2 rounded px-1.5 py-1 text-xs text-app-secondary">
+    <div className="flex min-w-0 items-start gap-1.5 rounded px-1 py-1 text-xs text-app-secondary">
       <StatusIcon status={tool.status} compact />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center justify-between gap-2">
@@ -357,6 +422,47 @@ function StatusIcon({
   return <Circle size={size} className="mt-0.5 shrink-0 text-app-muted" />
 }
 
+function executionMonitorLlmStatusLines(blocks: ExecutionMonitorBlock[]): string[] {
+  return blocks.flatMap((block) => block.iterations.flatMap((iteration) => {
+    return iteration.llm ? [llmStatusLineText(iteration.llm)] : []
+  }))
+}
+
+function estimateMonitorWidthCh(blocks: ExecutionMonitorBlock[]): number {
+  const maxLineWidth = blocks.reduce((blockMax, block) => {
+    const iterationMax = block.iterations.reduce((max, iteration) => {
+      if (!iteration.llm) return max
+      return Math.max(max, estimateTextWidthCh(llmStatusLineText(iteration.llm)))
+    }, 0)
+    return Math.max(blockMax, iterationMax)
+  }, 0)
+  if (maxLineWidth <= 0) return DEFAULT_MONITOR_WIDTH_CH
+  return Math.max(MIN_MONITOR_WIDTH_CH, Math.min(MAX_MONITOR_WIDTH_CH, Math.ceil(maxLineWidth + 5)))
+}
+
+function llmStatusLineText(llm: ExecutionProcessLlmView): string {
+  const durationLabel = llm.durationMs !== undefined ? formatDuration(llm.durationMs) : null
+  return [llm.modelAlias, llm.label, durationLabel]
+    .filter((part): part is string => Boolean(part))
+    .join(" · ")
+}
+
+function estimateTextWidthCh(value: string): number {
+  let width = 0
+  for (const char of value) {
+    if (/\s/.test(char)) {
+      width += 0.5
+    } else if (/[-.:/·]/.test(char)) {
+      width += 0.6
+    } else if (/[^\x00-\xff]/.test(char)) {
+      width += 1.85
+    } else {
+      width += 0.95
+    }
+  }
+  return width
+}
+
 function buildExecutionMonitorBlocks(messages: ChatMessage[]): ExecutionMonitorBlock[] {
   return messages.flatMap((message) => {
     if (!isExecutionProcessMessage(message)) return []
@@ -370,10 +476,10 @@ function buildExecutionMonitorBlocks(messages: ChatMessage[]): ExecutionMonitorB
   })
 }
 
-function countTimelineRows(blocks: ExecutionMonitorBlock[]): number {
+function countToolCalls(blocks: ExecutionMonitorBlock[]): number {
   return blocks.reduce((sum, block) => {
     return sum + block.iterations.reduce((iterationSum, iteration) => {
-      return iterationSum + (iteration.llm ? 1 : 0) + iteration.tools.length
+      return iterationSum + iteration.tools.length
     }, 0)
   }, 0)
 }

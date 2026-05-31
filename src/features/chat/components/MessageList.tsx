@@ -7,6 +7,7 @@ import { useShallow } from "zustand/react/shallow"
 
 import { MessageContent } from "@/features/chat/components/MessageContent"
 import { getContextCompressionMarkdown } from "@/features/chat/api/contextCompressionApi"
+import { MAX_CONVERSATION_VISIBLE_MESSAGES } from "@/features/chat/runtime/runtimeConfig"
 import { fileResourceContentUrl, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 import { ResourceLocatorPanel, useResourceLocatorDetails } from "@/features/chat/components/ResourceLocatorPanel"
 import type { ChatMessage, InteractionSelection, PendingInteraction, QueuedUserMessage } from "@/features/chat/model/chatTypes"
@@ -77,7 +78,12 @@ export const MessageList = memo(function MessageList({
       pendingInteraction: slice?.pendingInteraction ?? null,
     }
   }))
-  const visibleMessages = useMemo(() => messages.filter(isConversationVisibleMessage), [messages])
+  const allVisibleMessages = useMemo(() => messages.filter(isConversationVisibleMessage), [messages])
+  const hiddenConversationMessageCount = Math.max(0, allVisibleMessages.length - MAX_CONVERSATION_VISIBLE_MESSAGES)
+  const visibleMessages = useMemo(() => {
+    if (hiddenConversationMessageCount <= 0) return allVisibleMessages
+    return allVisibleMessages.slice(-MAX_CONVERSATION_VISIBLE_MESSAGES)
+  }, [allVisibleMessages, hiddenConversationMessageCount])
   const containerRef = useRef<HTMLDivElement>(null)
   const virtuosoRef = useRef<VirtuosoHandle>(null)
   // 滚动状态按 sceneId 持有：跨 scene 切换时保留各自阅读位置；MessageList 实例由
@@ -216,6 +222,13 @@ export const MessageList = memo(function MessageList({
         totalListHeightChanged={setTotalListHeight}
         className="rounded-xl"
         components={{
+          Header: () => hiddenConversationMessageCount > 0 ? (
+            <div className="px-6 pb-1 pt-3">
+              <div className="rounded-full border border-slate-200/80 bg-white/70 px-3 py-1 text-center text-[11px] text-slate-500 shadow-[0_4px_14px_rgba(15,23,42,0.04)]">
+                已隐藏更早 {hiddenConversationMessageCount} 条消息，仅显示最近 {MAX_CONVERSATION_VISIBLE_MESSAGES} 条
+              </div>
+            </div>
+          ) : null,
           EmptyPlaceholder: () => (
             <div className="flex h-full items-center justify-center p-8">
               <div className="max-w-md text-center">

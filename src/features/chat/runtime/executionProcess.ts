@@ -221,39 +221,45 @@ function llmAttemptLabel(
 
 function llmLabelFromState({
   status,
+  responseStarted,
   thinkingStarted,
   thinkingCompleted,
   contentStarted,
   contentCompleted,
+  latestOutputKind,
   tokenUsage,
 }: {
   status: "waiting" | "thinking" | "completed" | "failed" | "cancelled"
+  responseStarted: boolean
   thinkingStarted: boolean
   thinkingCompleted: boolean
   contentStarted: boolean
   contentCompleted: boolean
+  latestOutputKind?: "text" | "tool"
   tokenUsage: unknown
 }): string {
   if (status === "cancelled") return "LLM 请求已取消"
   if (status === "failed") return "LLM 请求失败"
   const tokens = reasoningTokenCount(tokenUsage)
-  const thinkingLabel = thinkingStarted
-    ? tokens !== undefined
-      ? `思考 ${tokens} tokens`
-      : thinkingCompleted
-        ? "思考完成"
-        : "思考中..."
-    : null
-  if (status === "waiting") return thinkingLabel ?? "等待 LLM 响应..."
+  const hasThinkingPhase = thinkingStarted || tokens !== undefined
+  const thinkingDoneLabel = tokens !== undefined ? `思考结束 ${tokens} tokens` : "思考结束"
+  const finalThinkingLabel = tokens !== undefined ? `思考 ${tokens} tokens` : hasThinkingPhase ? "思考" : null
   if (status === "completed") {
-    const responseLabel = contentStarted ? "LLM 回复用时" : "LLM 响应用时"
-    return thinkingLabel ? `${thinkingLabel} · ${responseLabel}` : responseLabel
+    return finalThinkingLabel ? `${finalThinkingLabel} · 响应结束` : "响应结束"
   }
-  if (contentStarted) {
-    const responseLabel = contentCompleted ? "LLM 回复完成" : "LLM 回复中..."
-    return thinkingLabel ? `${thinkingLabel} · ${responseLabel}` : responseLabel
+  if (latestOutputKind === "tool") {
+    return hasThinkingPhase ? `${thinkingDoneLabel} · LLM开始回复工具调用...` : "LLM开始回复工具调用..."
   }
-  return thinkingLabel ?? "LLM 响应中..."
+  if (latestOutputKind === "text" && contentStarted) {
+    if (contentCompleted) {
+      return hasThinkingPhase ? `${thinkingDoneLabel} · 普通回复完成，等待响应结束...` : "普通回复完成，等待响应结束..."
+    }
+    return hasThinkingPhase ? `${thinkingDoneLabel} · LLM开始普通回复...` : "LLM开始普通回复..."
+  }
+  if (thinkingStarted && !thinkingCompleted) return "思考中..."
+  if (thinkingStarted && thinkingCompleted) return `${thinkingDoneLabel} · 等待后续输出...`
+  if (responseStarted) return "LLM开始响应..."
+  return "开始请求LLM等待响应..."
 }
 
 // ── 持久化 metadata 类型（snake_case，对齐 chat bubble metadata 语义） ─
@@ -270,10 +276,12 @@ export type ExecutionProcessLlmMetadata = {
   error_message?: string
   token_usage?: unknown
   context_window_max?: number
+  response_started?: boolean
   thinking_started?: boolean
   thinking_completed?: boolean
   content_started?: boolean
   content_completed?: boolean
+  latest_output_kind?: "text" | "tool"
   content_text?: string
   generated_tool_call_count?: number
   llm_call_id?: string
@@ -413,10 +421,12 @@ export type ExecutionProcessLlmView = {
   durationMs?: number
   errorMessage?: string
   contentText?: string
+  responseStarted: boolean
   thinkingStarted: boolean
   thinkingCompleted: boolean
   contentStarted: boolean
   contentCompleted: boolean
+  latestOutputKind?: "text" | "tool"
   attemptLabel?: string
   llmRequestId?: string
 }
@@ -626,10 +636,12 @@ function normalizeExecutionProcessLlm(value: unknown): ExecutionProcessLlmMetada
     error_message: textValue(llm.error_message) ?? undefined,
     token_usage: llm.token_usage,
     context_window_max: numberValue(llm.context_window_max),
+    response_started: llm.response_started === true,
     thinking_started: llm.thinking_started === true,
     thinking_completed: llm.thinking_completed === true,
     content_started: llm.content_started === true,
     content_completed: llm.content_completed === true,
+    latest_output_kind: llm.latest_output_kind === "tool" ? "tool" : llm.latest_output_kind === "text" ? "text" : undefined,
     content_text: textValue(llm.content_text) ?? undefined,
     generated_tool_call_count: numberValue(llm.generated_tool_call_count),
     llm_call_id: textValue(llm.llm_call_id) ?? undefined,
@@ -801,8 +813,9 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
     return upsertExecutionProcessLlm(metadata, {
       id: llmId,
       status: "waiting",
-      label: "等待 LLM 响应...",
+      label: "开始请求LLM等待响应...",
       model_alias: payload.model_alias,
+      response_started: false,
       started_at: event.created_at,
       llm_call_id: payload.llm_call_id,
       llm_request_id: payload.llm_request_id,
@@ -821,8 +834,9 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
     return upsertExecutionProcessLlm(metadata, {
       id: llmId,
       status: "thinking",
-      label: "LLM 响应中...",
+      label: "LLM开始响应...",
       model_alias: payload.model_alias,
+      response_started: true,
       llm_call_id: payload.llm_call_id,
       llm_request_id: payload.llm_request_id,
       candidate_index: payload.candidate_index,
@@ -842,6 +856,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       status: "thinking",
       label: "思考中...",
       model_alias: payload.model_alias,
+      response_started: true,
       thinking_started: true,
       llm_call_id: payload.llm_call_id,
       llm_request_id: payload.llm_request_id,
@@ -862,6 +877,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       status: "thinking",
       label: "思考中...",
       model_alias: payload.model_alias,
+      response_started: true,
       thinking_started: true,
       llm_call_id: payload.llm_call_id,
       llm_request_id: payload.llm_request_id,
@@ -880,8 +896,9 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
     return upsertExecutionProcessLlm(metadata, {
       id: llmId,
       status: "thinking",
-      label: "思考完成，等待输出...",
+      label: "思考结束，等待后续输出...",
       model_alias: payload.model_alias,
+      response_started: true,
       thinking_started: true,
       thinking_completed: true,
       llm_call_id: payload.llm_call_id,
@@ -901,9 +918,12 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
     return upsertExecutionProcessLlm(metadata, {
       id: llmId,
       status: "thinking",
-      label: "生成回复中...",
+      label: "LLM开始普通回复...",
       model_alias: payload.model_alias,
+      response_started: true,
+      thinking_completed: true,
       content_started: true,
+      latest_output_kind: "text",
       llm_call_id: payload.llm_call_id,
       llm_request_id: payload.llm_request_id,
       candidate_index: payload.candidate_index,
@@ -921,9 +941,12 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
     return upsertExecutionProcessLlm(metadata, {
       id: llmId,
       status: "thinking",
-      label: "LLM 回复中...",
+      label: "LLM开始普通回复...",
       model_alias: payload.model_alias,
+      response_started: true,
+      thinking_completed: true,
       content_started: true,
+      latest_output_kind: "text",
       content_text: `${currentLlmContentText(metadata, llmId)}${payload.delta}`,
       llm_call_id: payload.llm_call_id,
       llm_request_id: payload.llm_request_id,
@@ -942,10 +965,13 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
     return upsertExecutionProcessLlm(metadata, {
       id: llmId,
       status: "thinking",
-      label: "回复生成完成",
+      label: "普通回复完成，等待响应结束...",
       model_alias: payload.model_alias,
+      response_started: true,
+      thinking_completed: true,
       content_started: true,
       content_completed: true,
+      latest_output_kind: "text",
       llm_call_id: payload.llm_call_id,
       llm_request_id: payload.llm_request_id,
       candidate_index: payload.candidate_index,
@@ -959,8 +985,28 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
   }
   if (event.type === "llm.tool_call.started") {
     const payload = event.payload as LlmToolCallStartedPayload
+    const llmId = llmIdFromPayload(event, payload)
+    const currentLlm = findExecutionProcessLlm(metadata, llmId)
+    const metadataWithLlm = upsertExecutionProcessLlm(metadata, {
+      id: llmId,
+      status: "thinking",
+      label: "LLM开始回复工具调用...",
+      model_alias: payload.model_alias,
+      response_started: true,
+      thinking_completed: currentLlm?.thinking_started || undefined,
+      latest_output_kind: "tool",
+      llm_call_id: payload.llm_call_id,
+      llm_request_id: payload.llm_request_id,
+      candidate_index: payload.candidate_index,
+      api_key_index: payload.api_key_index ?? null,
+      api_key_label: payload.api_key_label ?? null,
+      retry_index: payload.retry_index ?? null,
+      attempt_count: payload.attempt_count,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
     const toolName = payload.tool_name || payload.tool_call_id
-    return upsertExecutionProcessTool(metadata, {
+    return upsertExecutionProcessTool(metadataWithLlm, {
       tool_call_id: payload.tool_call_id,
       tool_name: toolName,
       title: toolName,
@@ -974,8 +1020,28 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
   }
   if (event.type === "llm.tool_call.arguments.delta") {
     const payload = event.payload as LlmToolCallArgumentsPayload
+    const llmId = llmIdFromPayload(event, payload)
+    const currentLlm = findExecutionProcessLlm(metadata, llmId)
+    const metadataWithLlm = upsertExecutionProcessLlm(metadata, {
+      id: llmId,
+      status: "thinking",
+      label: "LLM开始回复工具调用...",
+      model_alias: payload.model_alias,
+      response_started: true,
+      thinking_completed: currentLlm?.thinking_started || undefined,
+      latest_output_kind: "tool",
+      llm_call_id: payload.llm_call_id,
+      llm_request_id: payload.llm_request_id,
+      candidate_index: payload.candidate_index,
+      api_key_index: payload.api_key_index ?? null,
+      api_key_label: payload.api_key_label ?? null,
+      retry_index: payload.retry_index ?? null,
+      attempt_count: payload.attempt_count,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
     const toolName = payload.tool_name || payload.tool_call_id
-    return upsertExecutionProcessTool(metadata, {
+    return upsertExecutionProcessTool(metadataWithLlm, {
       tool_call_id: payload.tool_call_id,
       tool_name: toolName,
       title: toolName,
@@ -988,8 +1054,28 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
   }
   if (event.type === "llm.tool_call.completed") {
     const payload = event.payload as LlmToolCallArgumentsPayload
+    const llmId = llmIdFromPayload(event, payload)
+    const currentLlm = findExecutionProcessLlm(metadata, llmId)
+    const metadataWithLlm = upsertExecutionProcessLlm(metadata, {
+      id: llmId,
+      status: "thinking",
+      label: "LLM开始回复工具调用...",
+      model_alias: payload.model_alias,
+      response_started: true,
+      thinking_completed: currentLlm?.thinking_started || undefined,
+      latest_output_kind: "tool",
+      llm_call_id: payload.llm_call_id,
+      llm_request_id: payload.llm_request_id,
+      candidate_index: payload.candidate_index,
+      api_key_index: payload.api_key_index ?? null,
+      api_key_label: payload.api_key_label ?? null,
+      retry_index: payload.retry_index ?? null,
+      attempt_count: payload.attempt_count,
+      communication_message_id: event.message_id,
+      communication_seq: event.seq,
+    })
     const toolName = payload.tool_name || payload.tool_call_id
-    return upsertExecutionProcessTool(metadata, {
+    return upsertExecutionProcessTool(metadataWithLlm, {
       tool_call_id: payload.tool_call_id,
       tool_name: toolName,
       title: toolName,
@@ -1007,8 +1093,9 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
     return upsertExecutionProcessLlm(metadata, {
       id: llmId,
       status: "completed",
-      label: currentLlm?.content_started ? "LLM 回复用时" : "LLM 响应用时",
+      label: "响应结束",
       model_alias: payload.model_alias,
+      response_started: true,
       completed_at: event.created_at,
       duration_ms: payload.duration_ms,
       tool_use_count: payload.tool_use_part_count,
@@ -1454,10 +1541,12 @@ function mergeExecutionProcessLlm(
     tool_use_count: patch.tool_use_count ?? current.tool_use_count,
     token_usage: patch.token_usage ?? current.token_usage,
     context_window_max: patch.context_window_max ?? current.context_window_max,
+    response_started: current.response_started || patch.response_started,
     thinking_started: current.thinking_started || patch.thinking_started,
     thinking_completed: current.thinking_completed || patch.thinking_completed,
     content_started: current.content_started || patch.content_started,
     content_completed: current.content_completed || patch.content_completed,
+    latest_output_kind: patch.latest_output_kind ?? current.latest_output_kind,
     content_text: patch.content_text ?? current.content_text,
     generated_tool_call_count: patch.generated_tool_call_count ?? current.generated_tool_call_count,
     error_message: patch.error_message ?? current.error_message,
@@ -1858,10 +1947,12 @@ function parseExecutionProcessLlm(value: unknown): ExecutionProcessLlmView | und
         : llm.status === "thinking"
           ? "thinking"
           : "waiting"
+  const responseStarted = llm.response_started === true
   const thinkingStarted = llm.thinking_started === true
   const thinkingCompleted = llm.thinking_completed === true
   const contentStarted = llm.content_started === true
   const contentCompleted = llm.content_completed === true
+  const latestOutputKind = llm.latest_output_kind === "tool" ? "tool" : llm.latest_output_kind === "text" ? "text" : undefined
   const tokenUsage = llm.token_usage
   const apiKeyIndex = numberValue(llm.api_key_index)
   const apiKeyLabel = textValue(llm.api_key_label)
@@ -1871,20 +1962,24 @@ function parseExecutionProcessLlm(value: unknown): ExecutionProcessLlmView | und
     status,
     label: llmLabelFromState({
       status,
+      responseStarted,
       thinkingStarted,
       thinkingCompleted,
       contentStarted,
       contentCompleted,
+      latestOutputKind,
       tokenUsage,
     }),
     modelAlias: textValue(llm.model_alias) ?? undefined,
     durationMs: numberValue(llm.duration_ms),
     errorMessage: textValue(llm.error_message) ?? undefined,
     contentText: textValue(llm.content_text) ?? undefined,
+    responseStarted,
     thinkingStarted,
     thinkingCompleted,
     contentStarted,
     contentCompleted,
+    latestOutputKind,
     attemptLabel: llmAttemptLabel(apiKeyIndex, apiKeyLabel, retryIndex),
     llmRequestId: textValue(llm.llm_request_id) ?? undefined,
   }

@@ -99,6 +99,11 @@ export const MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL = 1000
 export const MAX_WARM_TERMINAL_LINES = 300
 export const MAX_COLD_TERMINAL_LINES = 50
 
+// ── Chat UI 投影展示上限 ─────────────────────────────────────────────
+
+export const MAX_CONVERSATION_VISIBLE_MESSAGES = 100
+export const MAX_EXECUTION_MONITOR_BLOCKS = 20
+
 // ── 调试 ───────────────────────────────────────────────────────────
 
 export const CHAT_DEBUG_STORAGE_KEY = "chat.debug"

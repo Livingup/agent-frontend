@@ -394,6 +394,27 @@ select {
   background-clip: content-box;
 }
 
+.execution-monitor-scrollbar {
+  scrollbar-color: rgba(148, 163, 184, 0.32) transparent;
+  scrollbar-width: thin;
+}
+
+.execution-monitor-scrollbar::-webkit-scrollbar-track,
+.execution-monitor-scrollbar::-webkit-scrollbar-track-piece {
+  background: transparent;
+}
+
+.execution-monitor-scrollbar::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  background: rgba(148, 163, 184, 0.32);
+  background-clip: content-box;
+}
+
+.execution-monitor-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.46);
+  background-clip: content-box;
+}
+
 .xterm .xterm-scrollable-element > .scrollbar {
   background: transparent !important;
 }

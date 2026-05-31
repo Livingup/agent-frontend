@@ -520,9 +520,9 @@ export function ChatPage() {
   const workspacePanelVisible = usePanelVisibilityStore((state) => state.workspacePanelVisible)
   const terminalPanelVisible = usePanelVisibilityStore((state) => state.terminalPanelVisible)
   const showWorkspacePanel = workspacePanelVisible
-  const rightPanelSceneId = activeSceneId && terminalPanelVisible ? activeSceneId : null
-  const showRightPanel = rightPanelSceneId !== null
-  const showTerminalPanel = showRightPanel && activeSceneSummary.terminalCount > 0
+  const executionMonitorSceneId = activeSceneId
+  const terminalPanelSceneId = activeSceneId && terminalPanelVisible && activeSceneSummary.terminalCount > 0 ? activeSceneId : null
+  const showTerminalPanel = terminalPanelSceneId !== null
   const activeCommunicationHealthState = activeSceneId
     ? communicationHealthStates[activeSceneId] ?? IDLE_COMMUNICATION_HEALTH_STATE
     : null
@@ -1400,7 +1400,7 @@ export function ChatPage() {
 
   const clampWorkspacePanelWidth = useCallback((value: number) => {
     const container = workspaceSplitContainerRef.current
-    const mainReservedWidth = showRightPanel
+    const mainReservedWidth = showTerminalPanel
       ? MIN_CHAT_PANEL_WIDTH_PX + SPLIT_SEPARATOR_WIDTH_PX + terminalPanelWidth
       : MIN_CHAT_PANEL_WIDTH_PX
     const maxByContainer = container
@@ -1408,20 +1408,20 @@ export function ChatPage() {
       : MAX_WORKSPACE_PANEL_WIDTH_PX
     const maxWidth = Math.max(MIN_WORKSPACE_PANEL_WIDTH_PX, Math.min(MAX_WORKSPACE_PANEL_WIDTH_PX, maxByContainer))
     return clamp(value, MIN_WORKSPACE_PANEL_WIDTH_PX, maxWidth)
-  }, [showRightPanel, terminalPanelWidth])
+  }, [showTerminalPanel, terminalPanelWidth])
 
-  // 拼装当前栅格列模板：左侧目录树和右侧终端各自的可见性独立控制，避免出现空列或 separator 错位。
+  // 拼装当前栅格列模板：左侧目录树和右侧终端各自独立控制；工具流水固定在中间对话面板内部右侧。
   const gridTemplateColumns = useMemo(() => {
     const segments: string[] = []
     if (showWorkspacePanel) {
       segments.push(`${workspacePanelWidth}px`, `${SPLIT_SEPARATOR_WIDTH_PX}px`)
     }
     segments.push(`minmax(${MIN_CHAT_PANEL_WIDTH_PX}px,1fr)`)
-    if (showRightPanel) {
+    if (showTerminalPanel) {
       segments.push(`${SPLIT_SEPARATOR_WIDTH_PX}px`, `${terminalPanelWidth}px`)
     }
     return segments.join(" ")
-  }, [showWorkspacePanel, showRightPanel, workspacePanelWidth, terminalPanelWidth])
+  }, [showWorkspacePanel, showTerminalPanel, workspacePanelWidth, terminalPanelWidth])
 
   const handleWorkspaceSplitDragStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const container = workspaceSplitContainerRef.current
@@ -1729,12 +1729,24 @@ export function ChatPage() {
               />
               <LacpStatusOverlay status={lacpStatusQuery.data} />
               <AgentInteractionSoundToggle agentInstanceId={agentInstance.instance_id} />
-              <MessageList
-                sceneId={activeSceneId}
-                onSubmitUserMessage={submitUserMessage}
-                onRecallQueuedUserMessage={recallQueuedUserMessage}
-                submitDisabled={isActiveAgentSendPending}
-              />
+              <div className="flex min-h-0 flex-1 overflow-hidden gap-3">
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                  <MessageList
+                    sceneId={activeSceneId}
+                    onSubmitUserMessage={submitUserMessage}
+                    onRecallQueuedUserMessage={recallQueuedUserMessage}
+                    submitDisabled={isActiveAgentSendPending}
+                  />
+                </div>
+                {executionMonitorSceneId ? (
+                  <aside
+                    className="flex h-full min-h-0 shrink-0 flex-col overflow-hidden rounded-2xl border border-app-border/80 bg-app-bg shadow-[0_12px_34px_rgba(15,23,42,0.08)]"
+                    aria-label="工具流水"
+                  >
+                    <ExecutionMonitorPanel sceneId={executionMonitorSceneId} hasTerminalPanel={false} />
+                  </aside>
+                ) : null}
+              </div>
               <Composer
                 sceneId={activeSceneId}
                 agentInstanceId={agentInstance.instance_id}
@@ -1755,17 +1767,17 @@ export function ChatPage() {
         </div>
       </section>
 
-      {rightPanelSceneId ? (
+      {terminalPanelSceneId ? (
         <>
           <div
             role="separator"
-            aria-label="调整对话区和右侧执行区宽度"
+            aria-label="调整对话区和右侧终端宽度"
             aria-orientation="vertical"
             aria-valuemin={MIN_TERMINAL_PANEL_WIDTH_PX}
             aria-valuemax={MAX_TERMINAL_PANEL_WIDTH_PX}
             aria-valuenow={Math.round(terminalPanelWidth)}
             tabIndex={0}
-            title="拖动调整对话区和右侧执行区宽度，双击恢复默认宽度"
+            title="拖动调整对话区和右侧终端宽度，双击恢复默认宽度"
             onDoubleClick={() => setTerminalPanelWidth(clampTerminalPanelWidth(DEFAULT_TERMINAL_PANEL_WIDTH_PX))}
             onKeyDown={(event) => {
               if (!["ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(event.key)) return
@@ -1783,12 +1795,7 @@ export function ChatPage() {
           </div>
 
           <div className="flex min-h-0 min-w-0 flex-col border-l border-app-border/80 bg-app-bg">
-            <ExecutionMonitorPanel sceneId={rightPanelSceneId} hasTerminalPanel={showTerminalPanel} />
-            {showTerminalPanel ? (
-              <div className="min-h-0 flex-1 border-t border-app-border/80">
-                <TerminalPanelContainer sceneId={rightPanelSceneId} workspacePath={currentWorkspacePath} />
-              </div>
-            ) : null}
+            <TerminalPanelContainer sceneId={terminalPanelSceneId} workspacePath={currentWorkspacePath} />
           </div>
         </>
       ) : null}
