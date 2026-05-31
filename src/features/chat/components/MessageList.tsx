@@ -1,5 +1,5 @@
 import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso"
-import { ArrowDown, Check, CheckCircle2, Circle, Clock3, Copy, FileText, ImageIcon, Loader2, X, XCircle } from "lucide-react"
+import { ArrowDown, Check, CheckCircle2, Circle, Copy, FileText, Hourglass, ImageIcon, Loader2, X, XCircle } from "lucide-react"
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { Link } from "react-router-dom"
@@ -264,41 +264,46 @@ export const MessageList = memo(function MessageList({
 function QueuedUserMessagePanel({ messages, onRecall }: { messages: QueuedUserMessage[]; onRecall: (message: QueuedUserMessage) => void }) {
   if (messages.length === 0) return null
   return (
-    <aside className="absolute bottom-4 right-4 z-20 flex max-h-[min(28rem,calc(100%-2rem))] w-80 max-w-[calc(100%-2rem)] flex-col overflow-hidden rounded-2xl border border-amber-200 bg-amber-50/95 p-3 shadow-xl backdrop-blur">
-      <div className="mb-2 flex shrink-0 items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-sm font-semibold text-amber-900">
-          <Clock3 size={15} className="text-amber-700" />
-          <span>待发送队列</span>
+    <aside className="absolute bottom-4 right-4 z-20 flex max-h-[min(28rem,calc(100%-2rem))] w-[25rem] max-w-[calc(100%-2rem)] flex-col overflow-hidden rounded-lg border-t-2 border-t-app-warning bg-app-warning-surface shadow-[0_18px_48px_rgb(15_23_42_/_0.16)]">
+      <div className="flex shrink-0 items-center justify-between gap-3 px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2 text-app-primary">
+          <Hourglass size={18} className="shrink-0 text-app-warning" />
+          <span className="shrink-0 text-base font-semibold">待发送队列</span>
+          <span className="truncate text-xs font-normal text-app-secondary">当前LLM请求结束后发送</span>
         </div>
-        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
+        <span className="shrink-0 rounded-full border border-app-warning-border bg-app-warning-surface px-3 py-1 text-sm text-app-secondary shadow-sm">
           {messages.length} 条
         </span>
       </div>
-      <div className="min-h-0 space-y-2 overflow-y-auto pr-1">
-        {messages.map((message) => (
-          <div key={message.id} className="rounded-xl border border-amber-200 bg-white/80 px-3 py-2">
-            <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-amber-700">
-              <span className="flex items-center gap-1">
-                {message.status === "queued" ? <Loader2 size={12} className="animate-spin" /> : <XCircle size={12} />}
-                {message.status === "queued" ? "等待 Agent 当前轮次结束后发送" : "发送失败"}
-              </span>
-              <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
+      <div className="h-px shrink-0 bg-app-warning-border/70" />
+      <div className="min-h-0 overflow-y-auto">
+        {messages.map((message, index) => (
+          <div key={message.id} className={`px-4 py-3 ${index > 0 ? "border-t border-app-border/75" : ""}`}>
+            <div className="flex items-start gap-2">
+              {message.status === "queued" ? <Loader2 size={14} className="mt-0.5 shrink-0 animate-spin text-app-warning" /> : <XCircle size={14} className="mt-0.5 shrink-0 text-app-danger" />}
+              <div className="min-w-0 flex-1">
+                {message.status !== "queued" ? <div className="mb-1 text-sm text-app-danger">发送失败</div> : null}
+                <div className="line-clamp-2 text-sm leading-5 text-app-primary">{message.text}</div>
+              </div>
             </div>
-            <div className="line-clamp-2 text-sm text-slate-900">{message.text}</div>
             {message.attachments && message.attachments.length > 0 ? (
-              <AttachmentGrid attachments={message.attachments} compact />
+              <div>
+                <AttachmentGrid attachments={message.attachments} compact />
+              </div>
             ) : null}
-            {message.errorMessage ? <div className="mt-1 line-clamp-2 text-xs text-red-700">{message.errorMessage}</div> : null}
+            {message.errorMessage ? <div className="mt-1.5 line-clamp-2 text-xs text-app-danger">{message.errorMessage}</div> : null}
             {message.status === "queued" ? (
-              <button
-                type="button"
-                onClick={() => onRecall(message)}
-                className="mt-2 inline-flex items-center rounded-full border border-amber-200 px-2 py-0.5 text-xs font-medium text-amber-800 transition hover:border-amber-300 hover:bg-amber-50 hover:text-amber-950 focus:outline-none focus:ring-2 focus:ring-amber-500"
-                title="从等待发送队列撤回这条消息"
-                aria-label="从等待发送队列撤回这条消息"
-              >
-                撤回
-              </button>
+              <div className="mt-3 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => onRecall(message)}
+                  className="inline-flex items-center rounded-full border border-app-warning-border bg-app-warning-border/35 px-3 py-1.5 text-sm font-medium text-app-secondary shadow-sm transition hover:border-app-warning hover:bg-app-warning-border/55 hover:text-app-primary focus:outline-none focus:ring-2 focus:ring-app-warning/20"
+                  title="从等待发送队列撤回这条消息"
+                  aria-label="从等待发送队列撤回这条消息"
+                >
+                  撤回
+                </button>
+              </div>
             ) : null}
           </div>
         ))}
