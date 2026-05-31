@@ -1,7 +1,5 @@
 import { AtSign, FileText, ImageIcon, Loader2, Paperclip, Send, X, XCircle } from "lucide-react"
 import { memo, useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react"
-import { getDocument, GlobalWorkerOptions } from "pdfjs-dist"
-import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url"
 
 import { getAgentInstanceFileInputState, type FileInputLimits, type FileInputStats } from "@/features/chat/api/agentRuntimeApi"
 import {
@@ -18,7 +16,6 @@ import { useChatStore } from "@/features/chat/model/chatStore"
 
 const SUPPORTED_ATTACHMENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"])
 const FILE_URI_FALLBACK_NOTICE = "获取不到文本 URI，已插入文件名。"
-GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
 type ComposerAttachment = UserMessageAttachment & {
   localId: string
@@ -216,24 +213,8 @@ export const Composer = memo(function Composer({
     }
     try {
       const inputState = await getAgentInstanceFileInputState(agentInstanceId)
-      const basicCandidates = files.map(toBasicCandidateFileInput)
+      const candidates = files.map(toCandidateFileInput)
       const composerStats = statsFromAttachments(attachmentsRef.current)
-      const basicCandidateStats = statsFromCandidates(basicCandidates)
-      const basicPredictedStats = mergeFileInputStats(
-        inputState.next_request_file_stats,
-        composerStats,
-        basicCandidateStats,
-      )
-      const basicRejection = validatePredictedFileInput(
-        inputState.limits,
-        basicPredictedStats,
-        basicCandidates,
-      )
-      if (basicRejection) {
-        showNotice(basicRejection)
-        return
-      }
-      const candidates = await Promise.all(files.map(toCandidateFileInput))
       const candidateStats = statsFromCandidates(candidates)
       const predictedStats = mergeFileInputStats(
         inputState.next_request_file_stats,
@@ -648,37 +629,12 @@ function formatBytes(value?: number | null): string {
   return `${(value / 1024 / 1024).toFixed(1)} MB`
 }
 
-async function toCandidateFileInput(file: File): Promise<CandidateFileInput> {
-  const kind = file.type === "application/pdf" ? "pdf" : "image"
-  return {
-    kind,
-    name: file.name,
-    sizeInBytes: file.size,
-    pageCount: kind === "pdf" ? await readPdfPageCount(file) : null,
-  }
-}
-
-function toBasicCandidateFileInput(file: File): CandidateFileInput {
+function toCandidateFileInput(file: File): CandidateFileInput {
   return {
     kind: file.type === "application/pdf" ? "pdf" : "image",
     name: file.name,
     sizeInBytes: file.size,
     pageCount: null,
-  }
-}
-
-async function readPdfPageCount(file: File): Promise<number> {
-  const task = getDocument({ data: await file.arrayBuffer() })
-  try {
-    const pdf = await task.promise
-    try {
-      return pdf.numPages
-    } finally {
-      await pdf.destroy()
-    }
-  } catch (error) {
-    task.destroy()
-    throw new Error(`无法读取 PDF 页数：${file.name}。`)
   }
 }
 
@@ -706,6 +662,8 @@ function emptyFileInputStats(): FileInputStats {
     pdf_file_count: 0,
     image_file_count: 0,
     total_pdf_pages: 0,
+    total_image_bytes: 0,
+    total_input_file_bytes: 0,
   }
 }
 
@@ -715,14 +673,17 @@ function addFileInputStats(
   sizeInBytes: number,
   pageCount: number,
 ) {
+  const safeSize = Math.max(0, sizeInBytes)
   stats.file_count += 1
-  stats.total_file_bytes += Math.max(0, sizeInBytes)
+  stats.total_file_bytes += safeSize
   if (kind === "pdf") {
     stats.pdf_file_count += 1
     stats.total_pdf_pages += Math.max(0, pageCount)
+    stats.total_input_file_bytes += safeSize
     return
   }
   stats.image_file_count += 1
+  stats.total_image_bytes += safeSize
 }
 
 function mergeFileInputStats(...items: FileInputStats[]): FileInputStats {
@@ -732,6 +693,8 @@ function mergeFileInputStats(...items: FileInputStats[]): FileInputStats {
     pdf_file_count: merged.pdf_file_count + item.pdf_file_count,
     image_file_count: merged.image_file_count + item.image_file_count,
     total_pdf_pages: merged.total_pdf_pages + item.total_pdf_pages,
+    total_image_bytes: merged.total_image_bytes + item.total_image_bytes,
+    total_input_file_bytes: merged.total_input_file_bytes + item.total_input_file_bytes,
   }), emptyFileInputStats())
 }
 
@@ -741,21 +704,18 @@ function validatePredictedFileInput(
   candidates: CandidateFileInput[],
 ): string | null {
   for (const candidate of candidates) {
-    if (candidate.sizeInBytes > limits.max_single_file_bytes) {
-      return `无法上传：${candidate.name} 大小为 ${formatBytes(candidate.sizeInBytes)}，超过单文件上限 ${formatBytes(limits.max_single_file_bytes)}。`
-    }
-    if (candidate.kind === "pdf" && (candidate.pageCount ?? 0) > limits.max_single_pdf_pages) {
-      return `无法上传：${candidate.name} 共 ${candidate.pageCount} 页，超过单个 PDF 上限 ${limits.max_single_pdf_pages} 页。`
+    if (candidate.kind === "pdf" && candidate.sizeInBytes >= limits.max_single_input_file_bytes) {
+      return `无法上传：${candidate.name} 大小为 ${formatBytes(candidate.sizeInBytes)}，单个 PDF/文件必须小于 ${formatBytes(limits.max_single_input_file_bytes)}。`
     }
   }
-  if (predictedStats.file_count > limits.max_files_per_request) {
-    return `无法上传：当前请求将包含 ${predictedStats.file_count} 个文件，超过上限 ${limits.max_files_per_request} 个。`
+  if (predictedStats.image_file_count > limits.max_image_inputs_per_request) {
+    return `无法上传：当前请求将包含 ${predictedStats.image_file_count} 张图片，超过上限 ${limits.max_image_inputs_per_request} 张。`
   }
-  if (predictedStats.total_file_bytes > limits.max_total_file_bytes_per_request) {
-    return `无法上传：当前请求文件总大小 ${formatBytes(predictedStats.total_file_bytes)}，超过上限 ${formatBytes(limits.max_total_file_bytes_per_request)}。`
+  if (predictedStats.total_image_bytes > limits.max_total_image_bytes_per_request) {
+    return `无法上传：当前请求图片总大小 ${formatBytes(predictedStats.total_image_bytes)}，超过上限 ${formatBytes(limits.max_total_image_bytes_per_request)}。`
   }
-  if (predictedStats.total_pdf_pages > limits.max_total_pdf_pages_per_request) {
-    return `无法上传：当前请求 PDF 总页数 ${predictedStats.total_pdf_pages} 页，超过上限 ${limits.max_total_pdf_pages_per_request} 页。`
+  if (predictedStats.total_input_file_bytes > limits.max_total_input_file_bytes_per_request) {
+    return `无法上传：当前请求 PDF/文件总大小 ${formatBytes(predictedStats.total_input_file_bytes)}，超过上限 ${formatBytes(limits.max_total_input_file_bytes_per_request)}。`
   }
   return null
 }

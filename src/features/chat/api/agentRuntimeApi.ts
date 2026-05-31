@@ -52,11 +52,10 @@ export type AgentContextUsage = {
 }
 
 export type FileInputLimits = {
-  max_files_per_request: number
-  max_total_file_bytes_per_request: number
-  max_single_file_bytes: number
-  max_total_pdf_pages_per_request: number
-  max_single_pdf_pages: number
+  max_image_inputs_per_request: number
+  max_total_image_bytes_per_request: number
+  max_single_input_file_bytes: number
+  max_total_input_file_bytes_per_request: number
 }
 
 export type FileInputStats = {
@@ -65,6 +64,8 @@ export type FileInputStats = {
   pdf_file_count: number
   image_file_count: number
   total_pdf_pages: number
+  total_image_bytes: number
+  total_input_file_bytes: number
 }
 
 export type AgentFileInputState = {
