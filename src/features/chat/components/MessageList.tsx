@@ -77,6 +77,7 @@ export const MessageList = memo(function MessageList({
       pendingInteraction: slice?.pendingInteraction ?? null,
     }
   }))
+  const visibleMessages = useMemo(() => messages.filter(isConversationVisibleMessage), [messages])
   const containerRef = useRef<HTMLDivElement>(null)
   const virtuosoRef = useRef<VirtuosoHandle>(null)
   // 滚动状态按 sceneId 持有：跨 scene 切换时保留各自阅读位置；MessageList 实例由
@@ -90,27 +91,27 @@ export const MessageList = memo(function MessageList({
       topMessageId: patch.topMessageId !== undefined ? patch.topMessageId : existing?.topMessageId ?? null,
     })
   }, [])
-  const previousRenderRef = useRef({ sceneId, messageCount: messages.length })
+  const previousRenderRef = useRef({ sceneId, messageCount: visibleMessages.length })
   const [isAtBottom, setIsAtBottom] = useState(true)
   const [viewportHeight, setViewportHeight] = useState(0)
   const [totalListHeight, setTotalListHeight] = useState(0)
   const savedScrollState = scrollStatesRef.current.get(sceneId)
   const shouldRestorePreviousPosition = savedScrollState?.isAtBottom === false
-  const savedTopMessageIndex = shouldRestorePreviousPosition && savedScrollState?.topMessageId && messages.length > 0
-    ? messages.findIndex((message) => message.id === savedScrollState.topMessageId)
+  const savedTopMessageIndex = shouldRestorePreviousPosition && savedScrollState?.topMessageId && visibleMessages.length > 0
+    ? visibleMessages.findIndex((message) => message.id === savedScrollState.topMessageId)
     : -1
-  const initialTopMostItemIndex = messages.length === 0
+  const initialTopMostItemIndex = visibleMessages.length === 0
     ? undefined
     : savedTopMessageIndex >= 0
       ? { index: savedTopMessageIndex, align: "start" as const, behavior: "auto" as const }
-      : { index: messages.length - 1, align: "end" as const, behavior: "auto" as const }
+      : { index: visibleMessages.length - 1, align: "end" as const, behavior: "auto" as const }
   const previousRender = previousRenderRef.current
   const isSceneSwitchRender = previousRender.sceneId !== sceneId
-  const isInitialHydrationRender = previousRender.sceneId === sceneId && previousRender.messageCount === 0 && messages.length > 0
+  const isInitialHydrationRender = previousRender.sceneId === sceneId && previousRender.messageCount === 0 && visibleMessages.length > 0
   const hasScrollableMessages = viewportHeight > 0 && totalListHeight > viewportHeight + 1
   const userMessageAnchors = useMemo(() => {
-    const maxIndex = Math.max(1, messages.length - 1)
-    return messages.flatMap((message, index) => {
+    const maxIndex = Math.max(1, visibleMessages.length - 1)
+    return visibleMessages.flatMap((message, index) => {
       if (message.role !== "user" || isRemoteAgentMessage(message)) return []
       const sentAt = new Date(message.createdAt).toLocaleTimeString()
       const textPreview = message.content.text.trim().replace(/\s+/g, " ").slice(0, 80)
@@ -121,13 +122,13 @@ export const MessageList = memo(function MessageList({
         title: textPreview ? `跳转到 ${sentAt} 发送的消息：${textPreview}` : `跳转到 ${sentAt} 发送的消息`,
       }]
     })
-  }, [messages])
+  }, [visibleMessages])
   const scrollToIndex = (index: number, align: "center" | "end" = "center") => {
     virtuosoRef.current?.scrollToIndex({ index, align, behavior: "smooth" })
   }
   const scrollToBottom = () => {
-    if (messages.length === 0) return
-    scrollToIndex(messages.length - 1, "end")
+    if (visibleMessages.length === 0) return
+    scrollToIndex(visibleMessages.length - 1, "end")
   }
   const followOutput = useCallback((atBottom: boolean) => {
     if (isSceneSwitchRender) return false
@@ -141,7 +142,7 @@ export const MessageList = memo(function MessageList({
     })
   }, [patchScrollState, sceneId])
   const handleRangeChanged = useCallback((range: ListRange) => {
-    const messagesNow = useChatStore.getState().scenes[sceneId]?.messages ?? EMPTY_MESSAGES
+    const messagesNow = (useChatStore.getState().scenes[sceneId]?.messages ?? EMPTY_MESSAGES).filter(isConversationVisibleMessage)
     const startIdx = range.startIndex
     const topMessageId = startIdx >= 0 && startIdx < messagesNow.length
       ? messagesNow[startIdx]?.id ?? null
@@ -170,7 +171,7 @@ export const MessageList = memo(function MessageList({
     const rafId = requestAnimationFrame(() => {
       const handle = virtuosoRef.current
       if (!handle) return
-      const messagesNow = useChatStore.getState().scenes[sceneId]?.messages ?? EMPTY_MESSAGES
+      const messagesNow = (useChatStore.getState().scenes[sceneId]?.messages ?? EMPTY_MESSAGES).filter(isConversationVisibleMessage)
       if (messagesNow.length === 0) return
       const saved = scrollStatesRef.current.get(sceneId)
       const shouldBeAtBottom = saved?.isAtBottom !== false
@@ -187,25 +188,25 @@ export const MessageList = memo(function MessageList({
   }, [sceneId])
 
   useEffect(() => {
-    if (messages.length === 0) {
+    if (visibleMessages.length === 0) {
       scrollStatesRef.current.delete(sceneId)
       return
     }
     patchScrollState(sceneId, {
       isAtBottom,
     })
-  }, [isAtBottom, messages.length, patchScrollState, sceneId])
+  }, [isAtBottom, visibleMessages.length, patchScrollState, sceneId])
 
   useEffect(() => {
-    previousRenderRef.current = { sceneId, messageCount: messages.length }
-  }, [messages.length, sceneId])
+    previousRenderRef.current = { sceneId, messageCount: visibleMessages.length }
+  }, [visibleMessages.length, sceneId])
 
   return (
     <div ref={containerRef} className="relative min-h-0 flex-1 overflow-hidden">
       <Virtuoso
         key={sceneId}
         ref={virtuosoRef}
-        data={messages}
+        data={visibleMessages}
         initialTopMostItemIndex={initialTopMostItemIndex}
         followOutput={followOutput}
         computeItemKey={(_, message) => message.id}
@@ -250,7 +251,7 @@ export const MessageList = memo(function MessageList({
           ))}
         </div>
       ) : null}
-      {!isAtBottom && messages.length > 0 ? (
+      {!isAtBottom && visibleMessages.length > 0 ? (
         <button
           type="button"
           onClick={scrollToBottom}
@@ -332,7 +333,7 @@ function MessageItemView({
     return <ContextCompressionBubble message={message} />
   }
   if (isExecutionProcessMessage(message)) {
-    return <ExecutionProcessBubble message={message} />
+    return <ExecutionProcessContentBubble message={message} />
   }
   if (message.content.metadata?.bubble_kind === "tool_call") {
     return <ToolCallBubble message={message} />
@@ -347,6 +348,77 @@ function MessageItemView({
       onSubmitUserMessage={onSubmitUserMessage}
       submitDisabled={submitDisabled}
     />
+  )
+}
+
+function isConversationVisibleMessage(message: ChatMessage): boolean {
+  if (isExecutionProcessMessage(message)) return hasExecutionProcessConversationContent(message)
+  if (message.content.metadata?.bubble_kind === "tool_call") return hasToolCallConversationContent(message)
+  return true
+}
+
+function hasExecutionProcessConversationContent(message: ChatMessage): boolean {
+  const iterations = parseExecutionProcessIterations(message.content.metadata ?? {})
+  return iterations.some((iteration) => {
+    if (iteration.llm?.contentText?.trim()) return true
+    return iteration.tools.some(hasToolConversationContent)
+  })
+}
+
+function hasToolCallConversationContent(message: ChatMessage): boolean {
+  return hasToolConversationContent(buildLegacyToolDisplay(message))
+}
+
+function ExecutionProcessContentBubble({ message }: { message: ChatMessage }) {
+  const iterations = parseExecutionProcessIterations(message.content.metadata ?? {})
+  const hasContent = iterations.some((iteration) => {
+    if (iteration.llm?.contentText?.trim()) return true
+    return iteration.tools.some(hasToolConversationContent)
+  })
+  if (!hasContent) return null
+
+  return (
+    <div className={AGENT_MESSAGE_ROW_CLASS}>
+      <div className={AGENT_MESSAGE_GROUP_CLASS}>
+        <div className={CHAT_META_CLASS}>
+          <span className={CHAT_META_LABEL_CLASS}>Agent</span>
+          <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
+        </div>
+        <article className={AGENT_FLAT_BUBBLE_CLASS}>
+          <div className="space-y-4">
+            {iterations.map((iteration) => (
+              <section key={iteration.id} className="space-y-4">
+                {iteration.llm?.contentText?.trim() ? (
+                  <MessageContent text={iteration.llm.contentText} format="markdown" />
+                ) : null}
+                {iteration.tools.filter(hasToolConversationContent).map((tool) => (
+                  <ToolContentProjection key={tool.toolCallId} tool={tool} />
+                ))}
+              </section>
+            ))}
+          </div>
+        </article>
+      </div>
+    </div>
+  )
+}
+
+function hasToolConversationContent(tool: ToolCallDisplay): boolean {
+  const generatedImages = getGeneratedImageResources(tool.uiPreview)
+  return generatedImages.length > 0 || !!getToolHtmlContent(tool)
+}
+
+function ToolContentProjection({ tool }: { tool: ToolCallDisplay }) {
+  const generatedImages = getGeneratedImageResources(tool.uiPreview)
+  const generatedImageResultText = generatedImages.length > 0 ? getGeneratedImageResultText(tool.resultPreview) : null
+  const htmlDocument = getToolHtmlContent(tool)
+  if (!generatedImageResultText && generatedImages.length === 0 && !htmlDocument) return null
+  return (
+    <div className="min-w-0">
+      {generatedImageResultText ? <div className="whitespace-pre-wrap text-sm leading-6 text-slate-700">{generatedImageResultText}</div> : null}
+      {generatedImages.length > 0 ? <GeneratedImageGrid images={generatedImages} /> : null}
+      {htmlDocument ? <HtmlDocumentResult htmlContent={htmlDocument} /> : null}
+    </div>
   )
 }
 
@@ -1035,6 +1107,24 @@ function ImagePreviewDialog({
 }
 
 function ToolCallBubble({ message }: { message: ChatMessage }) {
+  const tool = buildLegacyToolDisplay(message)
+  if (!hasToolConversationContent(tool)) return null
+  return (
+    <div className={AGENT_MESSAGE_ROW_CLASS}>
+      <div className={AGENT_MESSAGE_GROUP_CLASS}>
+        <div className={CHAT_META_CLASS}>
+          <span className={CHAT_META_LABEL_CLASS}>Tool</span>
+          <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
+        </div>
+        <article className={AGENT_FLAT_BUBBLE_CLASS}>
+          <ToolContentProjection tool={tool} />
+        </article>
+      </div>
+    </div>
+  )
+}
+
+function buildLegacyToolDisplay(message: ChatMessage): ToolCallDisplay {
   const metadata = message.content.metadata ?? {}
   const toolName = textMetadata(metadata.tool_name) ?? textMetadata(metadata.title) ?? message.content.text
   const title = textMetadata(metadata.title) ?? toolName
@@ -1042,7 +1132,7 @@ function ToolCallBubble({ message }: { message: ChatMessage }) {
   const status = rawStatus === "cancelled" ? "cancelled" : rawStatus === "failed" ? "failed" : rawStatus === "running" || rawStatus === "streaming" ? "running" : "completed"
   const durationMs = numberMetadata(metadata.duration_ms)
   const errorMessage = textMetadata(metadata.error_message)
-  const tool: ToolCallDisplay = {
+  return {
     toolCallId: textMetadata(metadata.tool_call_id) ?? message.id,
     toolName,
     title,
@@ -1054,19 +1144,6 @@ function ToolCallBubble({ message }: { message: ChatMessage }) {
     uiPreview: recordMetadata(metadata.ui_preview) ?? null,
     source: textMetadata(metadata.source),
   }
-  return (
-    <div className={AGENT_MESSAGE_ROW_CLASS}>
-      <div className={AGENT_MESSAGE_GROUP_CLASS}>
-        <div className={CHAT_META_CLASS}>
-          <span className={CHAT_META_LABEL_CLASS}>Tool</span>
-          <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
-        </div>
-        <article className={AGENT_FLAT_BUBBLE_CLASS}>
-          <ToolCallRow tool={tool} />
-        </article>
-      </div>
-    </div>
-  )
 }
 
 function ToolCallRow({ tool }: { tool: ToolCallDisplay }) {

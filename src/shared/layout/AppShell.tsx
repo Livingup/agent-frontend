@@ -300,8 +300,8 @@ export function AppShell() {
               <button
                 type="button"
                 onClick={toggleTerminalPanel}
-                title={terminalPanelVisible ? "隐藏右侧终端" : "显示右侧终端"}
-                aria-label={terminalPanelVisible ? "隐藏右侧终端" : "显示右侧终端"}
+                title={terminalPanelVisible ? "隐藏右侧执行区" : "显示右侧执行区"}
+                aria-label={terminalPanelVisible ? "隐藏右侧执行区" : "显示右侧执行区"}
                 aria-pressed={terminalPanelVisible}
                 className={[
                   "inline-flex h-7 w-7 items-center justify-center rounded-md transition",

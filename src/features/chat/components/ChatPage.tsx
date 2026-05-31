@@ -49,6 +49,7 @@ import {
 } from "@/features/chat/components/ChatPlaceholders"
 import { CommunicationStatusOverlay } from "@/features/chat/components/CommunicationStatusOverlay"
 import { Composer } from "@/features/chat/components/Composer"
+import { ExecutionMonitorPanel } from "@/features/chat/components/ExecutionMonitorPanel"
 import { LacpInstanceRegistrationToggle } from "@/features/chat/components/LacpInstanceRegistrationToggle"
 import { LacpStatusOverlay } from "@/features/chat/components/LacpStatusOverlay"
 import { MessageList } from "@/features/chat/components/MessageList"
@@ -519,7 +520,9 @@ export function ChatPage() {
   const workspacePanelVisible = usePanelVisibilityStore((state) => state.workspacePanelVisible)
   const terminalPanelVisible = usePanelVisibilityStore((state) => state.terminalPanelVisible)
   const showWorkspacePanel = workspacePanelVisible
-  const showTerminalPanel = activeSceneSummary.terminalCount > 0 && terminalPanelVisible
+  const rightPanelSceneId = activeSceneId && terminalPanelVisible ? activeSceneId : null
+  const showRightPanel = rightPanelSceneId !== null
+  const showTerminalPanel = showRightPanel && activeSceneSummary.terminalCount > 0
   const activeCommunicationHealthState = activeSceneId
     ? communicationHealthStates[activeSceneId] ?? IDLE_COMMUNICATION_HEALTH_STATE
     : null
@@ -1397,7 +1400,7 @@ export function ChatPage() {
 
   const clampWorkspacePanelWidth = useCallback((value: number) => {
     const container = workspaceSplitContainerRef.current
-    const mainReservedWidth = showTerminalPanel
+    const mainReservedWidth = showRightPanel
       ? MIN_CHAT_PANEL_WIDTH_PX + SPLIT_SEPARATOR_WIDTH_PX + terminalPanelWidth
       : MIN_CHAT_PANEL_WIDTH_PX
     const maxByContainer = container
@@ -1405,7 +1408,7 @@ export function ChatPage() {
       : MAX_WORKSPACE_PANEL_WIDTH_PX
     const maxWidth = Math.max(MIN_WORKSPACE_PANEL_WIDTH_PX, Math.min(MAX_WORKSPACE_PANEL_WIDTH_PX, maxByContainer))
     return clamp(value, MIN_WORKSPACE_PANEL_WIDTH_PX, maxWidth)
-  }, [showTerminalPanel, terminalPanelWidth])
+  }, [showRightPanel, terminalPanelWidth])
 
   // 拼装当前栅格列模板：左侧目录树和右侧终端各自的可见性独立控制，避免出现空列或 separator 错位。
   const gridTemplateColumns = useMemo(() => {
@@ -1414,11 +1417,11 @@ export function ChatPage() {
       segments.push(`${workspacePanelWidth}px`, `${SPLIT_SEPARATOR_WIDTH_PX}px`)
     }
     segments.push(`minmax(${MIN_CHAT_PANEL_WIDTH_PX}px,1fr)`)
-    if (showTerminalPanel) {
+    if (showRightPanel) {
       segments.push(`${SPLIT_SEPARATOR_WIDTH_PX}px`, `${terminalPanelWidth}px`)
     }
     return segments.join(" ")
-  }, [showWorkspacePanel, showTerminalPanel, workspacePanelWidth, terminalPanelWidth])
+  }, [showWorkspacePanel, showRightPanel, workspacePanelWidth, terminalPanelWidth])
 
   const handleWorkspaceSplitDragStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const container = workspaceSplitContainerRef.current
@@ -1752,17 +1755,17 @@ export function ChatPage() {
         </div>
       </section>
 
-      {showTerminalPanel ? (
+      {rightPanelSceneId ? (
         <>
           <div
             role="separator"
-            aria-label="调整对话区和终端区宽度"
+            aria-label="调整对话区和右侧执行区宽度"
             aria-orientation="vertical"
             aria-valuemin={MIN_TERMINAL_PANEL_WIDTH_PX}
             aria-valuemax={MAX_TERMINAL_PANEL_WIDTH_PX}
             aria-valuenow={Math.round(terminalPanelWidth)}
             tabIndex={0}
-            title="拖动调整对话区和终端区宽度，双击恢复默认宽度"
+            title="拖动调整对话区和右侧执行区宽度，双击恢复默认宽度"
             onDoubleClick={() => setTerminalPanelWidth(clampTerminalPanelWidth(DEFAULT_TERMINAL_PANEL_WIDTH_PX))}
             onKeyDown={(event) => {
               if (!["ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(event.key)) return
@@ -1779,8 +1782,13 @@ export function ChatPage() {
             <div className="my-2 w-px rounded-full bg-slate-400/45 transition-colors group-hover:bg-slate-500/70" />
           </div>
 
-          <div className="flex min-h-0 min-w-0">
-            {activeSceneId ? <TerminalPanelContainer sceneId={activeSceneId} workspacePath={currentWorkspacePath} /> : null}
+          <div className="flex min-h-0 min-w-0 flex-col border-l border-app-border/80 bg-app-bg">
+            <ExecutionMonitorPanel sceneId={rightPanelSceneId} hasTerminalPanel={showTerminalPanel} />
+            {showTerminalPanel ? (
+              <div className="min-h-0 flex-1 border-t border-app-border/80">
+                <TerminalPanelContainer sceneId={rightPanelSceneId} workspacePath={currentWorkspacePath} />
+              </div>
+            ) : null}
           </div>
         </>
       ) : null}
