@@ -248,13 +248,13 @@ function llmLabelFromState({
     return finalThinkingLabel ? `${finalThinkingLabel} · 响应结束` : "响应结束"
   }
   if (latestOutputKind === "tool") {
-    return hasThinkingPhase ? `${thinkingDoneLabel} · LLM开始回复工具调用...` : "LLM开始回复工具调用..."
+    return hasThinkingPhase ? `${thinkingDoneLabel} · 回复中...` : "回复中..."
   }
   if (latestOutputKind === "text" && contentStarted) {
     if (contentCompleted) {
       return hasThinkingPhase ? `${thinkingDoneLabel} · 普通回复完成，等待响应结束...` : "普通回复完成，等待响应结束..."
     }
-    return hasThinkingPhase ? `${thinkingDoneLabel} · LLM开始普通回复...` : "LLM开始普通回复..."
+    return hasThinkingPhase ? `${thinkingDoneLabel} · 回复中...` : "回复中..."
   }
   if (thinkingStarted && !thinkingCompleted) return "思考中..."
   if (thinkingStarted && thinkingCompleted) return `${thinkingDoneLabel} · 等待后续输出...`
