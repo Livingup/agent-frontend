@@ -95,7 +95,7 @@ select {
 }
 
 .html-document {
-  color: #1e293b;
+  color: rgb(var(--app-text-primary));
 }
 
 .html-document article {
@@ -106,7 +106,7 @@ select {
 
 .html-document header {
   padding-bottom: 0.85rem;
-  border-bottom: 1px solid rgba(203, 213, 225, 0.72);
+  border-bottom: 1px solid rgb(var(--app-border) / 0.72);
 }
 
 .html-document h1,
@@ -125,7 +125,7 @@ select {
 }
 
 .html-document h1 {
-  color: #0f172a;
+  color: rgb(var(--app-text-primary));
   font-size: 1rem;
   font-weight: 760;
   line-height: 1.35;
@@ -135,7 +135,7 @@ select {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  color: #1e293b;
+  color: rgb(var(--app-text-primary));
   font-size: 0.86rem;
   font-weight: 760;
   letter-spacing: 0.02em;
@@ -146,7 +146,7 @@ select {
   width: 0.42rem;
   height: 0.42rem;
   border-radius: 999px;
-  background: #4f6f96;
+  background: rgb(var(--app-accent-muted));
   content: "";
 }
 
@@ -156,14 +156,14 @@ select {
 
 .html-document dt {
   margin-bottom: 0.25rem;
-  color: #64748b;
+  color: rgb(var(--app-text-muted));
   font-size: 0.72rem;
   font-weight: 700;
   text-transform: uppercase;
 }
 
 .html-document dd {
-  color: #263a63;
+  color: rgb(var(--app-accent));
   overflow-wrap: anywhere;
 }
 
@@ -175,7 +175,7 @@ select {
 .html-document section + section,
 .html-document section + footer {
   margin-top: 0.85rem;
-  border-top: 1px solid rgba(226, 232, 240, 0.88);
+  border-top: 1px solid rgb(var(--app-border) / 0.55);
 }
 
 .html-document section > p,
@@ -190,7 +190,45 @@ select {
 
 .html-document ol,
 .html-document ul {
-  padding-left: 1.15rem;
+  padding-left: 1.25rem;
+  list-style-position: outside;
+}
+
+.html-document ul {
+  list-style-type: disc;
+}
+
+.html-document ol {
+  list-style-type: decimal;
+}
+
+.html-document li > ol,
+.html-document li > ul {
+  margin-top: 0.35rem;
+}
+
+.html-document ul ul {
+  padding-left: 1.1rem;
+  list-style: none;
+}
+
+.html-document ul ul > li {
+  position: relative;
+}
+
+.html-document ul ul > li::before {
+  position: absolute;
+  left: -0.95rem;
+  color: rgb(var(--app-text-muted));
+  content: "–";
+}
+
+.html-document ol ol {
+  list-style-type: lower-alpha;
+}
+
+.html-document ol ol ol {
+  list-style-type: lower-roman;
 }
 
 .html-document li + li {
@@ -198,26 +236,26 @@ select {
 }
 
 .html-document blockquote {
-  border-left: 3px solid #cbd5e1;
+  border-left: 3px solid rgb(var(--app-border));
   padding: 0.75rem 0.9rem;
-  color: #334155;
+  color: rgb(var(--app-text-secondary));
 }
 
 .html-document pre {
   overflow: auto;
   border-radius: 0.75rem;
-  background: #0f172a;
+  background: rgb(var(--app-overlay));
   padding: 0.85rem;
-  color: #f8fafc;
+  color: rgb(var(--app-surface));
   font-size: 0.8rem;
   line-height: 1.6;
 }
 
 .html-document code {
   border-radius: 0.35rem;
-  background: #f1f5f9;
+  background: rgb(var(--app-surface-muted));
   padding: 0.08rem 0.28rem;
-  color: #1e293b;
+  color: rgb(var(--app-text-primary));
   font-size: 0.86em;
 }
 
@@ -233,22 +271,22 @@ select {
   border-collapse: separate;
   border-spacing: 0;
   overflow: hidden;
-  border: 1px solid #e2e8f0;
+  border: 1px solid rgb(var(--app-border) / 0.7);
   border-radius: 0.75rem;
   font-size: 0.82rem;
 }
 
 .html-document th,
 .html-document td {
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid rgb(var(--app-border) / 0.7);
   padding: 0.55rem 0.65rem;
   text-align: left;
   vertical-align: top;
 }
 
 .html-document th {
-  background: #f8fafc;
-  color: #1e293b;
+  background: rgb(var(--app-surface-muted));
+  color: rgb(var(--app-text-primary));
   font-weight: 700;
 }
 
@@ -264,7 +302,7 @@ select {
 
 .html-document hr {
   border: 0;
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid rgb(var(--app-border) / 0.7);
   margin: 0.85rem 0;
 }
 
@@ -283,8 +321,8 @@ select {
   justify-content: center;
   min-width: 1.35rem;
   border-radius: 999px;
-  background: #e5eef5;
-  color: #263a63;
+  background: rgb(var(--app-selected));
+  color: rgb(var(--app-accent));
   font-size: 0.72rem;
   font-weight: 760;
   line-height: 1.35rem;
@@ -292,8 +330,8 @@ select {
 }
 
 .html-document sup a:hover {
-  background: #d9e5ee;
-  color: #1d3158;
+  background: rgb(var(--app-surface-hover));
+  color: rgb(var(--app-accent-hover));
 }
 
 .html-document footer > ol {
@@ -314,18 +352,18 @@ select {
 }
 
 .html-document a {
-  color: #263a63;
+  color: rgb(var(--app-accent));
   text-decoration: none;
   overflow-wrap: anywhere;
 }
 
 .html-document a:hover {
-  color: #4f6f96;
+  color: rgb(var(--app-accent-muted));
   text-decoration: underline;
 }
 
 .html-document small {
-  color: #64748b;
+  color: rgb(var(--app-text-muted));
   font-size: 0.76rem;
 }
 

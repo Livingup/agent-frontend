@@ -5,7 +5,7 @@ import { createPortal } from "react-dom"
 import { Link } from "react-router-dom"
 import { useShallow } from "zustand/react/shallow"
 
-import { MarkdownContent } from "@/features/chat/components/MarkdownContent"
+import { MessageContent } from "@/features/chat/components/MessageContent"
 import { getContextCompressionMarkdown } from "@/features/chat/api/contextCompressionApi"
 import { fileResourceContentUrl, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 import { ResourceLocatorPanel, useResourceLocatorDetails } from "@/features/chat/components/ResourceLocatorPanel"
@@ -543,7 +543,7 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
             </div>
           ) : markdown ? (
             <div className="max-h-[32rem] overflow-auto bg-summary-panel-body-bg px-3 py-3">
-              <MarkdownContent text={markdown} format="markdown" />
+              <MessageContent text={markdown} format="markdown" />
             </div>
           ) : loadStatus === "failed" ? (
             <div className="bg-summary-panel-body-bg px-3 py-3 text-sm text-app-danger">{loadError ?? "读取压缩摘要失败"}</div>
@@ -739,7 +739,7 @@ function RemoteAgentBubble({ message }: { message: ChatMessage }) {
         </div>
         <article className={`${CHAT_CARD_CLASS} max-w-full p-4`}>
           {workspace ? <div className="mb-2 max-w-full truncate text-[11px] text-slate-500" title={workspace}>工作区 {workspace}</div> : null}
-          <MarkdownContent text={displayText} format={message.content.text_format} />
+          <MessageContent text={displayText} format={message.content.text_format} />
           {message.attachments && message.attachments.length > 0 ? (
             <AttachmentGrid attachments={message.attachments} />
           ) : null}
@@ -824,7 +824,7 @@ function ChatBubble({
           </button>
         </div>
         <article className={bubbleClassName}>
-          <MarkdownContent text={message.content.text} format={message.content.text_format} inverted={isUser} />
+          <MessageContent text={message.content.text} format={message.content.text_format} inverted={isUser} />
           {message.attachments && message.attachments.length > 0 ? (
             <AttachmentGrid attachments={message.attachments} inverted={isUser} />
           ) : null}
