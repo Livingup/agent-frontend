@@ -92,6 +92,11 @@ await patchFile("include/extractAppPackage.nsh", [
     replace: "    DetailPrint `Can't modify \"${PRODUCT_NAME}\"'s files.`\n    !ifmacrodef spreadAiLog\n      !insertmacro spreadAiLog \"spread-ai-diagnostics: extractUsing7za CopyFiles failed iteration=$R1 outDir=$OUTDIR instDir=$INSTDIR\"\n      !insertmacro spreadAiWriteProcessSnapshot \"extractUsing7za-copy-failed-$R1\"\n    !endif\n    ${if} $R1 < 5",
   },
   {
+    marker: "spreadAiWriteExtractFailureDetails \"extractUsing7za-copy-failed-$R1\"",
+    search: "      !insertmacro spreadAiLog \"spread-ai-diagnostics: extractUsing7za CopyFiles failed iteration=$R1 outDir=$OUTDIR instDir=$INSTDIR\"\n      !insertmacro spreadAiWriteProcessSnapshot \"extractUsing7za-copy-failed-$R1\"",
+    replace: "      !insertmacro spreadAiLog \"spread-ai-diagnostics: extractUsing7za CopyFiles failed iteration=$R1 outDir=$OUTDIR instDir=$INSTDIR\"\n      !ifmacrodef spreadAiWriteExtractFailureDetails\n        !insertmacro spreadAiWriteExtractFailureDetails \"extractUsing7za-copy-failed-$R1\"\n      !endif\n      !insertmacro spreadAiWriteProcessSnapshot \"extractUsing7za-copy-failed-$R1\"",
+  },
+  {
     marker: "spread-ai-diagnostics: extractUsing7za showing appCannotBeClosed",
     search: "      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION \"$(appCannotBeClosed)\" /SD IDRETRY IDCANCEL AbortExtract7za",
     replace: "      !ifmacrodef spreadAiLog\n        !insertmacro spreadAiLog \"spread-ai-diagnostics: extractUsing7za showing appCannotBeClosed iteration=$R1\"\n        !insertmacro spreadAiWriteProcessSnapshot \"extractUsing7za-before-appCannotBeClosed\"\n      !endif\n      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION \"$(appCannotBeClosed)\" /SD IDRETRY IDCANCEL AbortExtract7za",

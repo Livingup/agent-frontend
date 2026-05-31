@@ -11,6 +11,9 @@
 Var pid
 Var SpreadAiPowerShellPath
 Var SpreadAiInstallerLogPath
+Var SpreadAiLogHandle
+Var SpreadAiNsExecExitCode
+Var SpreadAiStopForceFlag
 
 !macro spreadAiEnsureLogPath
   StrCmp $SpreadAiInstallerLogPath "" 0 +2
@@ -20,14 +23,18 @@ Var SpreadAiInstallerLogPath
 !macro spreadAiLog _MESSAGE
   !insertmacro spreadAiEnsureLogPath
   ClearErrors
-  FileOpen $R5 "$SpreadAiInstallerLogPath" a
+  FileOpen $SpreadAiLogHandle "$SpreadAiInstallerLogPath" a
   IfErrors +3
-  FileWrite $R5 "${_MESSAGE}$\r$\n"
-  FileClose $R5
+  FileWrite $SpreadAiLogHandle "${_MESSAGE}$\r$\n"
+  FileClose $SpreadAiLogHandle
 !macroend
 
 !macro preInit
   StrCpy $SpreadAiInstallerLogPath "$TEMP\spread-ai-installer-diagnostics.log"
+  ClearErrors
+  FileOpen $SpreadAiLogHandle "$SpreadAiInstallerLogPath" w
+  IfErrors +2
+  FileClose $SpreadAiLogHandle
   !insertmacro spreadAiLog "---- installer preInit ----"
   !insertmacro spreadAiLog "preInit INSTDIR=$INSTDIR TEMP=$TEMP EXEDIR=$EXEDIR"
 !macroend
@@ -37,8 +44,17 @@ Var SpreadAiInstallerLogPath
   StrCmp $SpreadAiPowerShellPath "" 0 +2
   StrCpy $SpreadAiPowerShellPath "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
   nsExec::Exec `"$SpreadAiPowerShellPath" -NoProfile -ExecutionPolicy Bypass -Command "$$ErrorActionPreference = 'SilentlyContinue'; $$logPath = '$SpreadAiInstallerLogPath'; $$installDir = [System.IO.Path]::GetFullPath('$INSTDIR').TrimEnd('\'); $$appPath = [System.IO.Path]::Combine($$installDir, '${APP_EXECUTABLE_FILENAME}'); $$backendDir = [System.IO.Path]::Combine($$installDir, 'resources\backend') + [System.IO.Path]::DirectorySeparatorChar; Add-Content -LiteralPath $$logPath -Encoding UTF8 -Value ('[' + (Get-Date).ToString('o') + '] snapshot=${_LABEL} installDir=' + $$installDir + ' appPath=' + $$appPath + ' backendDir=' + $$backendDir); $$processes = @(Get-CimInstance -ClassName Win32_Process | Where-Object { $$_.Path -and ($$_.Path.Equals($$appPath, [System.StringComparison]::OrdinalIgnoreCase) -or $$_.Path.StartsWith($$backendDir, [System.StringComparison]::OrdinalIgnoreCase)) } | Sort-Object ProcessId); Add-Content -LiteralPath $$logPath -Encoding UTF8 -Value ('[' + (Get-Date).ToString('o') + '] snapshot=${_LABEL} matchCount=' + $$processes.Count); foreach ($$p in $$processes) { Add-Content -LiteralPath $$logPath -Encoding UTF8 -Value ('[' + (Get-Date).ToString('o') + '] snapshot=${_LABEL} pid=' + $$p.ProcessId + ' ppid=' + $$p.ParentProcessId + ' name=' + $$p.Name + ' path=' + $$p.Path + ' created=' + $$p.CreationDate + ' cmd=' + $$p.CommandLine) }"`
-  Pop $R4
-  !insertmacro spreadAiLog "process snapshot ${_LABEL} exitCode=$R4"
+  Pop $SpreadAiNsExecExitCode
+  !insertmacro spreadAiLog "process snapshot ${_LABEL} exitCode=$SpreadAiNsExecExitCode"
+!macroend
+
+!macro spreadAiWriteExtractFailureDetails _LABEL
+  !insertmacro spreadAiEnsureLogPath
+  StrCmp $SpreadAiPowerShellPath "" 0 +2
+  StrCpy $SpreadAiPowerShellPath "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+  nsExec::Exec `"$SpreadAiPowerShellPath" -NoProfile -ExecutionPolicy Bypass -Command "$$ErrorActionPreference = 'Continue'; $$logPath = '$SpreadAiInstallerLogPath'; $$sourceDir = [System.IO.Path]::GetFullPath('$PLUGINSDIR\7z-out'); $$targetDir = [System.IO.Path]::GetFullPath('$OUTDIR'); function Write-Log([string]$$message) { Add-Content -LiteralPath $$logPath -Encoding UTF8 -Value ('[' + (Get-Date).ToString('o') + '] extractFailure=${_LABEL} ' + $$message) }; Write-Log ('sourceDir=' + $$sourceDir + ' targetDir=' + $$targetDir + ' instDir=$INSTDIR'); $$identity = [Security.Principal.WindowsIdentity]::GetCurrent(); $$principal = New-Object Security.Principal.WindowsPrincipal($$identity); Write-Log ('user=' + $$identity.Name + ' isAdmin=' + $$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)); $$sourceFiles = @(Get-ChildItem -LiteralPath $$sourceDir -Recurse -File -ErrorAction SilentlyContinue); Write-Log ('sourceFileCount=' + $$sourceFiles.Count + ' targetExists=' + (Test-Path -LiteralPath $$targetDir -PathType Container)); $$probePath = Join-Path $$targetDir ('.spread-ai-installer-write-probe-' + [Guid]::NewGuid().ToString('N') + '.tmp'); try { [System.IO.File]::WriteAllText($$probePath, 'probe'); Remove-Item -LiteralPath $$probePath -Force -ErrorAction Stop; Write-Log 'targetRootWriteProbe=ok' } catch { Write-Log ('targetRootWriteProbe=failed type=' + $$_.Exception.GetType().FullName + ' message=' + $$_.Exception.Message) }; $$blocked = 0; foreach ($$source in $$sourceFiles) { $$relative = $$source.FullName.Substring($$sourceDir.Length).TrimStart([char]92,[char]47); $$target = Join-Path $$targetDir $$relative; if (Test-Path -LiteralPath $$target -PathType Leaf) { $$item = Get-Item -LiteralPath $$target -Force -ErrorAction SilentlyContinue; try { $$stream = [System.IO.File]::Open($$target, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None); $$stream.Close() } catch { $$blocked++; Write-Log ('blockedTarget=' + $$target + ' relative=' + $$relative + ' attrs=' + $$item.Attributes + ' length=' + $$item.Length + ' errorType=' + $$_.Exception.GetType().FullName + ' message=' + $$_.Exception.Message); if ($$blocked -ge 50) { break } } } }; Write-Log ('blockedTargetCountLogged=' + $$blocked)"`
+  Pop $SpreadAiNsExecExitCode
+  !insertmacro spreadAiLog "extract failure details ${_LABEL} exitCode=$SpreadAiNsExecExitCode"
 !macroend
 
 !macro spreadAiFindInstalledProcesses _RESULT _APP_RESULT
@@ -56,16 +72,16 @@ Var SpreadAiInstallerLogPath
 
 !macro spreadAiStopInstalledProcesses _FORCE
   ${if} ${_FORCE} == 1
-    StrCpy $R3 "True"
+    StrCpy $SpreadAiStopForceFlag "True"
   ${else}
-    StrCpy $R3 "False"
+    StrCpy $SpreadAiStopForceFlag "False"
   ${endIf}
-  !insertmacro spreadAiLog "stop begin force=$R3"
-  !insertmacro spreadAiWriteProcessSnapshot "before-stop-force-$R3"
-  nsExec::Exec `"$PowerShellPath" -NoProfile -ExecutionPolicy Bypass -Command "$$ErrorActionPreference = 'SilentlyContinue'; $$logPath = '$SpreadAiInstallerLogPath'; $$force = [System.Boolean]::Parse('$R3'); $$installDir = [System.IO.Path]::GetFullPath('$INSTDIR').TrimEnd('\'); $$appPath = [System.IO.Path]::Combine($$installDir, '${APP_EXECUTABLE_FILENAME}'); $$backendDir = [System.IO.Path]::Combine($$installDir, 'resources\backend') + [System.IO.Path]::DirectorySeparatorChar; $$targets = @(Get-CimInstance -ClassName Win32_Process | Where-Object { $$_.Path -and ($$_.Path.Equals($$appPath, [System.StringComparison]::OrdinalIgnoreCase) -or $$_.Path.StartsWith($$backendDir, [System.StringComparison]::OrdinalIgnoreCase)) } | Sort-Object ProcessId); Add-Content -LiteralPath $$logPath -Encoding UTF8 -Value ('[' + (Get-Date).ToString('o') + '] stop command force=' + $$force + ' targetCount=' + $$targets.Count); foreach ($$p in $$targets) { Add-Content -LiteralPath $$logPath -Encoding UTF8 -Value ('[' + (Get-Date).ToString('o') + '] stop target pid=' + $$p.ProcessId + ' ppid=' + $$p.ParentProcessId + ' name=' + $$p.Name + ' path=' + $$p.Path); try { Stop-Process -Id $$p.ProcessId -Force:$$force -ErrorAction Stop; Add-Content -LiteralPath $$logPath -Encoding UTF8 -Value ('[' + (Get-Date).ToString('o') + '] stop issued pid=' + $$p.ProcessId) } catch { Add-Content -LiteralPath $$logPath -Encoding UTF8 -Value ('[' + (Get-Date).ToString('o') + '] stop error pid=' + $$p.ProcessId + ' message=' + $$_.Exception.Message) } }"`
-  Pop $R4
-  !insertmacro spreadAiLog "stop command exitCode=$R4 force=$R3"
-  !insertmacro spreadAiWriteProcessSnapshot "after-stop-force-$R3"
+  !insertmacro spreadAiLog "stop begin force=$SpreadAiStopForceFlag"
+  !insertmacro spreadAiWriteProcessSnapshot "before-stop-force-$SpreadAiStopForceFlag"
+  nsExec::Exec `"$PowerShellPath" -NoProfile -ExecutionPolicy Bypass -Command "$$ErrorActionPreference = 'SilentlyContinue'; $$logPath = '$SpreadAiInstallerLogPath'; $$force = [System.Boolean]::Parse('$SpreadAiStopForceFlag'); $$installDir = [System.IO.Path]::GetFullPath('$INSTDIR').TrimEnd('\'); $$appPath = [System.IO.Path]::Combine($$installDir, '${APP_EXECUTABLE_FILENAME}'); $$backendDir = [System.IO.Path]::Combine($$installDir, 'resources\backend') + [System.IO.Path]::DirectorySeparatorChar; $$targets = @(Get-CimInstance -ClassName Win32_Process | Where-Object { $$_.Path -and ($$_.Path.Equals($$appPath, [System.StringComparison]::OrdinalIgnoreCase) -or $$_.Path.StartsWith($$backendDir, [System.StringComparison]::OrdinalIgnoreCase)) } | Sort-Object ProcessId); Add-Content -LiteralPath $$logPath -Encoding UTF8 -Value ('[' + (Get-Date).ToString('o') + '] stop command force=' + $$force + ' targetCount=' + $$targets.Count); foreach ($$p in $$targets) { Add-Content -LiteralPath $$logPath -Encoding UTF8 -Value ('[' + (Get-Date).ToString('o') + '] stop target pid=' + $$p.ProcessId + ' ppid=' + $$p.ParentProcessId + ' name=' + $$p.Name + ' path=' + $$p.Path); try { Stop-Process -Id $$p.ProcessId -Force:$$force -ErrorAction Stop; Add-Content -LiteralPath $$logPath -Encoding UTF8 -Value ('[' + (Get-Date).ToString('o') + '] stop issued pid=' + $$p.ProcessId) } catch { Add-Content -LiteralPath $$logPath -Encoding UTF8 -Value ('[' + (Get-Date).ToString('o') + '] stop error pid=' + $$p.ProcessId + ' message=' + $$_.Exception.Message) } }"`
+  Pop $SpreadAiNsExecExitCode
+  !insertmacro spreadAiLog "stop command exitCode=$SpreadAiNsExecExitCode force=$SpreadAiStopForceFlag"
+  !insertmacro spreadAiWriteProcessSnapshot "after-stop-force-$SpreadAiStopForceFlag"
 !macroend
 
 !macro customCheckAppRunning
