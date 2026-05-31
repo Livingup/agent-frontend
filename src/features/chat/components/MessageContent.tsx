@@ -35,12 +35,12 @@ export function MessageContent({ text, format, inverted = false }: MessageConten
     if (inverted) {
       return <div className="max-w-full whitespace-pre-wrap break-words text-sm leading-6 text-white">{text}</div>
     }
-    return <pre className="overflow-auto whitespace-pre-wrap rounded-lg bg-app-surface-muted p-3 text-sm leading-6 text-app-secondary">{text}</pre>
+    return <pre className="overflow-auto whitespace-pre-wrap rounded-lg bg-app-surface-muted p-3 text-sm leading-6 text-app-primary">{text}</pre>
   }
 
   const proseClassName = inverted
     ? "prose-stream prose prose-invert max-w-none text-sm leading-6 text-white prose-p:my-2 prose-ul:my-2 prose-li:my-1 prose-strong:text-white prose-code:text-slate-100 prose-a:text-white hover:prose-a:text-white"
-    : "prose-stream prose max-w-none text-sm leading-6 text-app-secondary prose-p:my-2 prose-ul:my-2 prose-li:my-1 prose-strong:text-app-primary"
+    : "prose-stream prose max-w-none text-sm leading-6 text-app-primary prose-p:my-2 prose-ul:my-2 prose-li:my-1 prose-strong:text-app-primary prose-headings:text-app-primary prose-a:text-app-accent hover:prose-a:text-app-accent-hover"
   return (
     <div className={proseClassName}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>

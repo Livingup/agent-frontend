@@ -25,8 +25,12 @@ const BOTTOM_VISIBILITY_THRESHOLD_PX = 96
 const COPY_FEEDBACK_DURATION_MS = 1200
 const CHAT_SURFACE_CARD_CLASS = "min-w-0 rounded-2xl border border-slate-200/80 bg-white/[0.88] text-slate-950 shadow-[0_14px_38px_rgba(15,23,42,0.07)] backdrop-blur"
 const AGENT_FLAT_BUBBLE_CLASS = "min-w-0 text-slate-950"
-const CHAT_META_CLASS = "mb-2 flex items-center gap-2 text-xs text-slate-500"
-const CHAT_META_LABEL_CLASS = "font-medium text-slate-800"
+const AGENT_MESSAGE_ROW_CLASS = "flex justify-start px-6 py-4"
+const AGENT_MESSAGE_GROUP_CLASS = "flex w-full min-w-0 flex-col items-stretch"
+const CHAT_META_CLASS = "mb-1.5 flex min-w-0 items-center gap-2 text-[12px] font-medium leading-5 text-slate-600"
+const CHAT_META_LABEL_CLASS = "font-semibold text-slate-950"
+const CHAT_META_BUTTON_BASE_CLASS = "inline-flex size-6 items-center justify-center rounded-md transition focus:outline-none focus:ring-2"
+const CHAT_META_BUTTON_IDLE_CLASS = "text-slate-600 hover:bg-slate-200/70 hover:text-slate-950 focus:ring-[#4f6f96]/30"
 
 type ToolParameterTab = "request" | "response"
 
@@ -349,13 +353,13 @@ function MessageItemView({
 function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
   const iterations = parseExecutionProcessIterations(message.content.metadata ?? {})
   return (
-    <div className="flex justify-start px-6 py-3">
-      <div className="flex w-full min-w-0 flex-col items-stretch">
+    <div className={AGENT_MESSAGE_ROW_CLASS}>
+      <div className={AGENT_MESSAGE_GROUP_CLASS}>
         <div className={CHAT_META_CLASS}>
           <span className={CHAT_META_LABEL_CLASS}>Agent</span>
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
         </div>
-        <article className={`${AGENT_FLAT_BUBBLE_CLASS} p-4`}>
+        <article className={AGENT_FLAT_BUBBLE_CLASS}>
           <div className="space-y-4">
             {iterations.length > 0 ? iterations.map((iteration, index) => (
               <section key={iteration.id} className={`space-y-2 ${index > 0 ? "border-t border-slate-200/80 pt-4" : ""}`}>
@@ -417,8 +421,8 @@ function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
 function ContextCompressionBubble({ message }: { message: ChatMessage }) {
   const compression = parseContextCompressionBubble(message.content.metadata ?? {})
   return (
-    <div className="flex justify-start px-6 py-3">
-      <div className="flex w-full min-w-0 flex-col items-stretch">
+    <div className={AGENT_MESSAGE_ROW_CLASS}>
+      <div className={AGENT_MESSAGE_GROUP_CLASS}>
         <div className={CHAT_META_CLASS}>
           <span className={CHAT_META_LABEL_CLASS}>Agent</span>
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
@@ -716,21 +720,21 @@ function RemoteAgentBubble({ message }: { message: ChatMessage }) {
       })
   }
   return (
-    <div className="flex justify-start px-6 py-3">
-      <div className="flex max-w-[78%] min-w-0 flex-col items-start">
-        <div className="mb-1.5 flex min-w-0 items-center gap-2 text-xs text-slate-500">
-          <span className="rounded-full bg-[#e5eef5] px-2 py-0.5 font-semibold text-[#4f6f96]">Remote Agent</span>
-          <span className="max-w-40 truncate font-medium text-slate-800" title={name}>{name}</span>
-          {instanceId ? <span className="max-w-36 truncate text-slate-500" title={instanceId}>{instanceId}</span> : null}
+    <div className={AGENT_MESSAGE_ROW_CLASS}>
+      <div className={AGENT_MESSAGE_GROUP_CLASS}>
+        <div className={CHAT_META_CLASS}>
+          <span className="rounded-full bg-[#e5eef5] px-2 py-0.5 font-semibold text-[#263a63]">Remote Agent</span>
+          <span className="max-w-40 truncate font-semibold text-slate-900" title={name}>{name}</span>
+          {instanceId ? <span className="max-w-36 truncate text-slate-600" title={instanceId}>{instanceId}</span> : null}
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
           {message.status === "accepted" ? <span>已接收</span> : null}
           <button
             type="button"
             onClick={handleCopyMessage}
-            className={`inline-flex size-6 items-center justify-center rounded-md transition focus:outline-none focus:ring-2 ${
+            className={`${CHAT_META_BUTTON_BASE_CLASS} ${
               copySucceeded
                 ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 focus:ring-emerald-400"
-                : "text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 focus:ring-[#4f6f96]/30"
+                : CHAT_META_BUTTON_IDLE_CLASS
             }`}
             title={copySucceeded ? "已复制" : "复制消息内容"}
             aria-label={copySucceeded ? "已复制消息内容" : "复制消息内容"}
@@ -738,8 +742,8 @@ function RemoteAgentBubble({ message }: { message: ChatMessage }) {
             {copySucceeded ? <Check size={13} /> : <Copy size={13} />}
           </button>
         </div>
-        <article className={`${AGENT_FLAT_BUBBLE_CLASS} max-w-full p-4`}>
-          {workspace ? <div className="mb-2 max-w-full truncate text-[11px] text-slate-500" title={workspace}>工作区 {workspace}</div> : null}
+        <article className={`${AGENT_FLAT_BUBBLE_CLASS} max-w-full`}>
+          {workspace ? <div className="mb-2 max-w-full truncate text-xs font-medium text-slate-600" title={workspace}>工作区 {workspace}</div> : null}
           <MessageContent text={displayText} format={message.content.text_format} />
           {message.attachments && message.attachments.length > 0 ? (
             <AttachmentGrid attachments={message.attachments} />
@@ -796,12 +800,13 @@ function ChatBubble({
   }
   const bubbleContainerClassName = isUser
     ? "flex max-w-[72%] min-w-0 flex-col items-end"
-    : "flex w-full min-w-0 flex-col items-stretch"
+    : AGENT_MESSAGE_GROUP_CLASS
   const bubbleClassName = isUser
     ? "min-w-0 w-fit max-w-full rounded-2xl border border-[#304875] bg-[#304875] p-4 text-white shadow-[0_12px_28px_rgba(48,72,117,0.18)]"
-    : `${AGENT_FLAT_BUBBLE_CLASS} w-full p-4`
+    : AGENT_FLAT_BUBBLE_CLASS
+  const messageRowClassName = isUser ? "flex justify-end px-6 py-3" : AGENT_MESSAGE_ROW_CLASS
   return (
-    <div className={`flex px-6 py-3 ${isUser ? "justify-end" : "justify-start"}`}>
+    <div className={messageRowClassName}>
       <div className={bubbleContainerClassName}>
         <div className={CHAT_META_CLASS}>
           {!isUser ? <span className={CHAT_META_LABEL_CLASS}>Agent</span> : null}
@@ -811,10 +816,10 @@ function ChatBubble({
           <button
             type="button"
             onClick={handleCopyMessage}
-            className={`inline-flex size-6 items-center justify-center rounded-md transition focus:outline-none focus:ring-2 ${
+            className={`${CHAT_META_BUTTON_BASE_CLASS} ${
               copySucceeded
                 ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 focus:ring-emerald-400"
-                : "text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 focus:ring-[#4f6f96]/30"
+                : CHAT_META_BUTTON_IDLE_CLASS
             }`}
             title={copySucceeded ? "已复制" : "复制消息内容"}
             aria-label={copySucceeded ? "已复制消息内容" : "复制消息内容"}
@@ -828,14 +833,14 @@ function ChatBubble({
             <AttachmentGrid attachments={message.attachments} inverted={isUser} />
           ) : null}
           {options.length > 0 ? (
-            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200/80 pt-3">
+            <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-200/70 pt-3.5">
               {options.map((option) => {
                 const isSelected = selectedOptionId === option.id
                 const className = isInteractionActive
-                  ? "rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-left text-sm text-slate-900 transition hover:border-[#4f6f96]/55 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  ? "rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-left text-sm text-slate-950 shadow-sm transition hover:border-[#4f6f96]/55 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                   : isSelected
                     ? "cursor-not-allowed rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-left text-sm text-emerald-800 shadow-sm"
-                    : "cursor-not-allowed rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-1.5 text-left text-sm text-slate-400"
+                    : "cursor-not-allowed rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-1.5 text-left text-sm text-slate-500"
                 return (
                   <button
                     key={option.id}
@@ -851,7 +856,7 @@ function ChatBubble({
                     {option.description ? (
                       <span
                         className={`mt-0.5 block text-xs ${
-                          isInteractionActive ? "text-slate-500" : isSelected ? "text-emerald-700" : "text-slate-400"
+                          isInteractionActive ? "text-slate-600" : isSelected ? "text-emerald-700" : "text-slate-500"
                         }`}
                       >
                         {option.description}
@@ -862,7 +867,7 @@ function ChatBubble({
               })}
               {processedLabel ? (
                 <span
-                  className={`ml-auto text-xs ${selectedOptionId ? "text-emerald-700" : "text-slate-400"}`}
+                  className={`ml-auto text-xs ${selectedOptionId ? "text-emerald-700" : "text-slate-500"}`}
                 >
                   {processedLabel}
                 </span>
@@ -1050,13 +1055,13 @@ function ToolCallBubble({ message }: { message: ChatMessage }) {
     source: textMetadata(metadata.source),
   }
   return (
-    <div className="flex justify-start px-6 py-3">
-      <div className="flex w-full min-w-0 flex-col items-stretch">
+    <div className={AGENT_MESSAGE_ROW_CLASS}>
+      <div className={AGENT_MESSAGE_GROUP_CLASS}>
         <div className={CHAT_META_CLASS}>
           <span className={CHAT_META_LABEL_CLASS}>Tool</span>
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
         </div>
-        <article className={`${AGENT_FLAT_BUBBLE_CLASS} p-4`}>
+        <article className={AGENT_FLAT_BUBBLE_CLASS}>
           <ToolCallRow tool={tool} />
         </article>
       </div>
@@ -1088,11 +1093,11 @@ function ToolCallRow({ tool }: { tool: ToolCallDisplay }) {
             >
               {tool.toolName}
             </button>
-            {tool.title !== tool.toolName ? <div className="truncate text-xs text-slate-500">{tool.title}</div> : null}
+            {tool.title !== tool.toolName ? <div className="truncate text-xs text-slate-600">{tool.title}</div> : null}
             {tool.errorMessage ? <div className="truncate text-xs text-red-600">{tool.errorMessage}</div> : null}
           </div>
         </div>
-        <div className="shrink-0 text-xs text-slate-500">{toolDurationLabel(tool)}</div>
+        <div className="shrink-0 text-xs text-slate-600">{toolDurationLabel(tool)}</div>
       </div>
       {generatedImageResultText ? <div className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">{generatedImageResultText}</div> : null}
       {generatedImages.length > 0 ? <GeneratedImageGrid images={generatedImages} /> : null}

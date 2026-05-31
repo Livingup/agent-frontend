@@ -95,13 +95,15 @@ select {
 }
 
 .html-document {
+  max-width: 100%;
   color: rgb(var(--app-text-primary));
+  overflow-wrap: anywhere;
 }
 
 .html-document article {
-  padding: 0.25rem 0.25rem 0.35rem;
-  font-size: 0.875rem;
-  line-height: 1.65;
+  padding: 0;
+  font-size: 0.925rem;
+  line-height: 1.72;
 }
 
 .html-document header {
@@ -126,16 +128,16 @@ select {
 
 .html-document h1 {
   color: rgb(var(--app-text-primary));
-  font-size: 1rem;
-  font-weight: 760;
+  font-size: 1.04rem;
+  font-weight: 780;
   line-height: 1.35;
 }
 
 .html-document h2 {
   color: rgb(var(--app-text-primary));
-  font-size: 0.86rem;
+  font-size: 0.94rem;
   font-weight: 760;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
 }
 
 .html-document header dl {
@@ -144,9 +146,9 @@ select {
 
 .html-document dt {
   margin-bottom: 0.25rem;
-  color: rgb(var(--app-text-muted));
-  font-size: 0.72rem;
-  font-weight: 700;
+  color: rgb(var(--app-text-secondary));
+  font-size: 0.74rem;
+  font-weight: 720;
   text-transform: uppercase;
 }
 
@@ -240,11 +242,13 @@ select {
 }
 
 .html-document code {
-  border-radius: 0.35rem;
-  background: rgb(var(--app-surface-muted));
-  padding: 0.08rem 0.28rem;
-  color: rgb(var(--app-text-primary));
-  font-size: 0.86em;
+  border-radius: 0;
+  background: transparent;
+  padding: 0 0.08rem;
+  color: #0f4c81;
+  font-size: 0.88em;
+  font-weight: 720;
+  letter-spacing: 0.005em;
 }
 
 .html-document pre code {
@@ -255,27 +259,31 @@ select {
 }
 
 .html-document table {
-  width: 100%;
+  display: block;
+  width: max-content;
+  min-width: min(34rem, 100%);
+  max-width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  overflow: hidden;
-  border: 1px solid rgb(var(--app-border) / 0.7);
+  overflow: auto;
+  border: 1px solid rgb(var(--app-border) / 0.76);
   border-radius: 0.75rem;
-  font-size: 0.82rem;
+  font-size: 0.84rem;
 }
 
 .html-document th,
 .html-document td {
-  border-bottom: 1px solid rgb(var(--app-border) / 0.7);
-  padding: 0.55rem 0.65rem;
+  border-bottom: 1px solid rgb(var(--app-border) / 0.72);
+  padding: 0.6rem 0.7rem;
+  color: rgb(var(--app-text-primary));
   text-align: left;
   vertical-align: top;
 }
 
 .html-document th {
-  background: rgb(var(--app-surface-muted));
+  background: rgb(var(--app-surface-hover));
   color: rgb(var(--app-text-primary));
-  font-weight: 700;
+  font-weight: 740;
 }
 
 .html-document tr:last-child > th,
@@ -340,19 +348,20 @@ select {
 }
 
 .html-document a {
-  color: rgb(var(--app-accent));
+  color: #2563eb;
   text-decoration: none;
+  text-underline-offset: 0.16em;
   overflow-wrap: anywhere;
 }
 
 .html-document a:hover {
-  color: rgb(var(--app-accent-muted));
+  color: #1d4ed8;
   text-decoration: underline;
 }
 
 .html-document small {
-  color: rgb(var(--app-text-muted));
-  font-size: 0.76rem;
+  color: rgb(var(--app-text-secondary));
+  font-size: 0.78rem;
 }
 
 *::-webkit-scrollbar {
