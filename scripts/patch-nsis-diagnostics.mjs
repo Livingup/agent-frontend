@@ -97,9 +97,19 @@ await patchFile("include/extractAppPackage.nsh", [
     replace: "      !insertmacro spreadAiLog \"spread-ai-diagnostics: extractUsing7za CopyFiles failed iteration=$R1 outDir=$OUTDIR instDir=$INSTDIR\"\n      !ifmacrodef spreadAiWriteExtractFailureDetails\n        !insertmacro spreadAiWriteExtractFailureDetails \"extractUsing7za-copy-failed-$R1\"\n      !endif\n      !insertmacro spreadAiWriteProcessSnapshot \"extractUsing7za-copy-failed-$R1\"",
   },
   {
-    marker: "spread-ai-diagnostics: extractUsing7za showing appCannotBeClosed",
+    marker: "spread-ai-diagnostics: extractUsing7za auto fallback after CopyFiles failures",
     search: "      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION \"$(appCannotBeClosed)\" /SD IDRETRY IDCANCEL AbortExtract7za",
-    replace: "      !ifmacrodef spreadAiLog\n        !insertmacro spreadAiLog \"spread-ai-diagnostics: extractUsing7za showing appCannotBeClosed iteration=$R1\"\n        !insertmacro spreadAiWriteProcessSnapshot \"extractUsing7za-before-appCannotBeClosed\"\n      !endif\n      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION \"$(appCannotBeClosed)\" /SD IDRETRY IDCANCEL AbortExtract7za",
+    replace: "      !ifmacrodef spreadAiLog\n        !insertmacro spreadAiLog \"spread-ai-diagnostics: extractUsing7za auto fallback after CopyFiles failures iteration=$R1\"\n        !insertmacro spreadAiWriteProcessSnapshot \"extractUsing7za-before-auto-fallback\"\n      !endif\n      Goto FallbackExtract7za",
+  },
+  {
+    marker: "FallbackExtract7za:",
+    search: "    # As an absolutely last resort after a few automatic attempts and user\n    # intervention - we will just overwrite everything with `Nsis7z::Extract`",
+    replace: "  FallbackExtract7za:\n    # As an automatic fallback after repeated CopyFiles failures, overwrite everything with `Nsis7z::Extract`\n    # even though it is not atomic and will ignore errors.",
+  },
+  {
+    marker: "spread-ai-diagnostics: extractUsing7za removed unused AbortExtract7za label",
+    search: "  AbortExtract7za:\n    Quit\n\n  RetryExtract7za:",
+    replace: "  # spread-ai-diagnostics: extractUsing7za removed unused AbortExtract7za label\n\n  RetryExtract7za:",
   },
   {
     marker: "spread-ai-diagnostics: extractUsing7za done",
