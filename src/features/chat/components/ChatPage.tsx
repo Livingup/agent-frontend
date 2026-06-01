@@ -39,7 +39,7 @@ import type {
 } from "@/features/chat/model/agentEvents"
 import type { InteractionSelection, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
 import { loadWorkspaceTree, type WorkspaceTreeResponse } from "@/features/chat/api/workspacesApi"
-import { openOrCreateProject, type Scene } from "@/features/chat/api/sceneApi"
+import { listRecentWorkspaces, openOrCreateProject, type Scene } from "@/features/chat/api/sceneApi"
 import { AgentStatusBadge } from "@/features/chat/components/AgentStatusBadge"
 import { AgentInteractionSoundToggle } from "@/features/chat/components/AgentInteractionSoundToggle"
 import {
@@ -660,6 +660,11 @@ export function ChatPage() {
     queryKey: ["chat", "lacp-status"],
     queryFn: getLacpClientStatus,
     refetchInterval: 3000,
+  })
+  const recentWorkspacesQuery = useQuery({
+    queryKey: ["chat", "recent-workspaces"],
+    queryFn: listRecentWorkspaces,
+    enabled: !workspace,
   })
 
   const workspaceMutation = useMutation({
@@ -1714,6 +1719,10 @@ export function ChatPage() {
               isLoading={workspaceMutation.isPending}
               error={workspaceMutation.error instanceof Error ? workspaceMutation.error.message : null}
               onOpen={() => openWorkspace(workspacePathInput)}
+              recentWorkspaces={recentWorkspacesQuery.data ?? []}
+              isRecentLoading={recentWorkspacesQuery.isFetching}
+              recentError={recentWorkspacesQuery.error instanceof Error ? recentWorkspacesQuery.error.message : null}
+              onSelectRecent={openWorkspace}
             />
           ) : !currentProject || !currentWorkspacePath ? (
             <ProjectLoadingPlaceholder

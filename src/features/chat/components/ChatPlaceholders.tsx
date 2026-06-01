@@ -1,4 +1,7 @@
+import { useMemo, useState, type KeyboardEvent } from "react"
 import { FolderOpen, Loader2, RefreshCcw } from "lucide-react"
+
+import { cn, themeClassNames } from "@/shared/theme/classes"
 
 /**
  * Chat 工作台主区域在「workspace 未选 / project 未加载 / scene 未连接」三种空态下
@@ -6,54 +9,193 @@ import { FolderOpen, Loader2, RefreshCcw } from "lucide-react"
  * 以减少文件数。
  */
 
+export type WorkspaceHistoryItem = {
+  workspace_path: string
+  project_name: string
+  last_opened_at: string
+}
+
 export function WorkspacePicker({
   value,
   onChange,
   isLoading,
   error,
   onOpen,
+  recentWorkspaces = [],
+  isRecentLoading = false,
+  recentError = null,
+  onSelectRecent,
 }: {
   value: string
   onChange: (value: string) => void
   isLoading: boolean
   error: string | null
   onOpen: () => void
+  recentWorkspaces?: WorkspaceHistoryItem[]
+  isRecentLoading?: boolean
+  recentError?: string | null
+  onSelectRecent?: (workspacePath: string) => void
 }) {
+  const [recentOpen, setRecentOpen] = useState(false)
+  const [activeRecentIndex, setActiveRecentIndex] = useState<number | null>(null)
+  const filteredRecentWorkspaces = useMemo(() => {
+    const query = value.trim().toLocaleLowerCase()
+    const candidates = query
+      ? recentWorkspaces.filter((workspace) => {
+        const projectName = workspace.project_name.toLocaleLowerCase()
+        const workspacePath = workspace.workspace_path.toLocaleLowerCase()
+        return projectName.includes(query) || workspacePath.includes(query)
+      })
+      : recentWorkspaces
+    return candidates.slice(0, 8)
+  }, [recentWorkspaces, value])
+  const showRecentPanel = recentOpen
+
+  const selectRecentWorkspace = (workspacePath: string) => {
+    setRecentOpen(false)
+    setActiveRecentIndex(null)
+    onChange(workspacePath)
+    onSelectRecent?.(workspacePath)
+  }
+
+  const openCurrentWorkspace = () => {
+    setRecentOpen(false)
+    setActiveRecentIndex(null)
+    onOpen()
+  }
+
+  const handleWorkspaceInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "ArrowDown" && filteredRecentWorkspaces.length > 0) {
+      event.preventDefault()
+      setRecentOpen(true)
+      setActiveRecentIndex((current) => (current === null || current >= filteredRecentWorkspaces.length - 1 ? 0 : current + 1))
+      return
+    }
+    if (event.key === "ArrowUp" && filteredRecentWorkspaces.length > 0) {
+      event.preventDefault()
+      setRecentOpen(true)
+      setActiveRecentIndex((current) => (current === null || current <= 0 ? filteredRecentWorkspaces.length - 1 : current - 1))
+      return
+    }
+    if (event.key === "Escape") {
+      setRecentOpen(false)
+      setActiveRecentIndex(null)
+      return
+    }
+    if (event.key === "Enter") {
+      const activeWorkspace = activeRecentIndex === null ? null : filteredRecentWorkspaces[activeRecentIndex]
+      if (recentOpen && activeWorkspace) {
+        event.preventDefault()
+        selectRecentWorkspace(activeWorkspace.workspace_path)
+        return
+      }
+      openCurrentWorkspace()
+    }
+  }
+
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center">
-      <div className="w-full max-w-xl rounded-2xl border border-slate-200/80 bg-white/[0.88] p-6 shadow-[0_18px_46px_rgba(15,23,42,0.07)]">
+      <div className={cn(themeClassNames.surface.card, "w-full max-w-xl p-6")}>
         <div className="flex items-center gap-3">
-          <div className="flex size-10 items-center justify-center rounded-xl bg-[#263a63] text-white shadow-[0_10px_24px_rgba(38,58,99,0.20)]">
+          <div className="flex size-10 items-center justify-center rounded-xl bg-app-accent text-white shadow-[0_10px_24px_rgba(38,58,99,0.20)]">
             <FolderOpen size={20} />
           </div>
           <div>
-            <div className="text-base font-semibold text-slate-950">Open workspace</div>
-            <div className="mt-1 text-sm text-slate-500">Enter a project path accessible by the backend service.</div>
+            <div className="text-base font-semibold text-app-primary">Open workspace</div>
+            <div className="mt-1 text-sm text-app-muted">Enter a project path accessible by the backend service.</div>
           </div>
         </div>
         <div className="mt-5 flex gap-2">
-          <input
-            value={value}
-            onChange={(event) => onChange(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") onOpen()
-            }}
-            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#4f6f96]/55 focus:ring-2 focus:ring-[#4f6f96]/10"
-            placeholder="Example: G:\\project\\AgentRuntime"
-          />
+          <div className="relative min-w-0 flex-1">
+            <input
+              value={value}
+              onFocus={() => setRecentOpen(true)}
+              onClick={() => setRecentOpen(true)}
+              onBlur={() => {
+                setRecentOpen(false)
+                setActiveRecentIndex(null)
+              }}
+              onChange={(event) => {
+                onChange(event.target.value)
+                setRecentOpen(true)
+                setActiveRecentIndex(null)
+              }}
+              onKeyDown={handleWorkspaceInputKeyDown}
+              className={cn(themeClassNames.form.input, "w-full px-3 py-2 text-sm")}
+              placeholder="Example: G:\\project\\AgentRuntime"
+              aria-autocomplete="list"
+              aria-expanded={showRecentPanel}
+            />
+            {showRecentPanel ? (
+              <div className={cn(themeClassNames.form.popup, "absolute left-0 right-0 top-[calc(100%+0.5rem)] z-20 max-h-72 overflow-auto")}>
+                <div className="px-3 py-2 text-xs font-medium text-app-muted">最近打开</div>
+                {isRecentLoading ? (
+                  <div className="flex items-center gap-2 px-3 py-2.5 text-xs text-app-muted">
+                    <Loader2 size={12} className="animate-spin" />
+                    加载历史项目...
+                  </div>
+                ) : recentError ? (
+                  <div className="px-3 py-2.5 text-xs text-app-danger">历史项目加载失败：{recentError}</div>
+                ) : filteredRecentWorkspaces.length > 0 ? (
+                  filteredRecentWorkspaces.map((workspace, index) => {
+                    const lastOpenedText = formatRecentWorkspaceTime(workspace.last_opened_at)
+                    const active = activeRecentIndex === index
+                    return (
+                      <button
+                        type="button"
+                        key={workspace.workspace_path}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onMouseEnter={() => setActiveRecentIndex(index)}
+                        onClick={() => selectRecentWorkspace(workspace.workspace_path)}
+                        className={cn(
+                          "flex w-full flex-col rounded px-3 py-2.5 text-left transition",
+                          active
+                            ? themeClassNames.form.optionActive
+                            : "text-app-secondary hover:bg-app-surface-hover hover:text-app-primary",
+                        )}
+                      >
+                        <span className="flex w-full items-center justify-between gap-3">
+                          <span className="truncate text-sm font-medium">{workspace.project_name || "Untitled project"}</span>
+                          {lastOpenedText ? <span className="shrink-0 text-[11px] text-app-muted">{lastOpenedText}</span> : null}
+                        </span>
+                        <span className="mt-1 block max-w-full truncate font-mono text-[11px] text-app-muted">
+                          {workspace.workspace_path}
+                        </span>
+                      </button>
+                    )
+                  })
+                ) : (
+                  <div className="px-3 py-2.5 text-xs text-app-muted">
+                    {recentWorkspaces.length > 0 ? "没有匹配的历史项目" : "暂无历史项目，打开项目后会自动记录。"}
+                  </div>
+                )}
+              </div>
+            ) : null}
+          </div>
           <button
-            onClick={onOpen}
+            onClick={openCurrentWorkspace}
             disabled={isLoading || !value.trim()}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#263a63] px-4 py-2 text-sm font-medium text-white shadow-[0_10px_22px_rgba(38,58,99,0.18)] transition hover:bg-[#304875] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
+            className={cn(themeClassNames.button.primary, "gap-2 px-4 py-2 shadow-[0_10px_22px_rgba(38,58,99,0.18)]")}
           >
             {isLoading ? <Loader2 size={16} className="animate-spin" /> : <FolderOpen size={16} />}
             Open
           </button>
         </div>
-        {error ? <div className="mt-3 text-sm text-red-700">{error}</div> : null}
+        {error ? <div className="mt-3 text-sm text-app-danger">{error}</div> : null}
       </div>
     </div>
   )
+}
+
+function formatRecentWorkspaceTime(value: string): string | null {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return null
+  return new Intl.DateTimeFormat(undefined, {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date)
 }
 
 export function ProjectLoadingPlaceholder({
