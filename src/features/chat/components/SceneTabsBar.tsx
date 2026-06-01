@@ -5,12 +5,14 @@ export type SceneTabViewModel = {
   sceneName: string
   messageCount: number
   runStatus: string
+  hasPendingInteraction: boolean
 }
 
 const ACTIVE_SCENE_TAB_CLASS = "relative z-10 h-8 rounded-t-lg bg-[#f8fafc] font-semibold text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_-1px_0_rgba(148,163,184,0.16)] before:pointer-events-none before:absolute before:-left-[10px] before:bottom-0 before:size-[10px] before:bg-[radial-gradient(circle_at_top_left,transparent_9.5px,#f8fafc_10.5px)] before:content-[''] after:pointer-events-none after:absolute after:-right-[10px] after:bottom-0 after:size-[10px] after:bg-[radial-gradient(circle_at_top_right,transparent_9.5px,#f8fafc_10.5px)] after:content-['']"
 const INACTIVE_SCENE_TAB_CLASS = "h-7 rounded-md text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
 const ACTIVE_SCENE_TAB_CLOSE_CLASS = "text-slate-500 opacity-70 hover:bg-slate-900/10 hover:text-slate-900 group-hover:opacity-100"
 const INACTIVE_SCENE_TAB_CLOSE_CLASS = "text-slate-400 opacity-80 hover:bg-slate-200/80 hover:text-slate-900 group-hover:opacity-100"
+const BACKGROUND_PENDING_INTERACTION_DOT_CLASS = "inline-block size-2 shrink-0 rounded-full bg-app-warning ring-2 ring-app-warning-surface"
 
 /**
  * Scene Tabs Bar：通过 createPortal 挂载到 AppShell `#chat-scene-tabs-header-slot`
@@ -49,6 +51,8 @@ export function SceneTabsBar({
       </button>
       {openedScenes.map((slice) => {
         const isActive = slice.sceneId === activeSceneId
+        const isBackgroundPendingInteraction = !isActive && slice.hasPendingInteraction
+        const pendingInteractionLabel = isBackgroundPendingInteraction ? "\n等待用户输入" : ""
         return (
           <div
             key={slice.sceneId}
@@ -61,8 +65,14 @@ export function SceneTabsBar({
               type="button"
               onClick={() => onSelectTab(slice.sceneId)}
               className="electron-no-drag flex min-w-0 max-w-48 items-center gap-1.5"
-              title={`${slice.sceneName}\nID ${slice.sceneId}\n${slice.messageCount} 条消息·${slice.runStatus}`}
+              title={`${slice.sceneName}\nID ${slice.sceneId}\n${slice.messageCount} 条消息·${slice.runStatus}${pendingInteractionLabel}`}
             >
+              {isBackgroundPendingInteraction ? (
+                <span
+                  className={BACKGROUND_PENDING_INTERACTION_DOT_CLASS}
+                  aria-hidden="true"
+                />
+              ) : null}
               <span className="truncate">{slice.sceneName}</span>
             </button>
             <button

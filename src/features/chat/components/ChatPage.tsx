@@ -509,6 +509,7 @@ export function ChatPage() {
       slice.sceneName,
       slice.messageCount || slice.messages.length,
       slice.runStatus,
+      Boolean(slice.pendingInteraction),
     ])),
   ))
   const sceneCacheStateKeys = useChatStore(useShallow((state) =>
@@ -521,8 +522,14 @@ export function ChatPage() {
   ))
   const openedSceneTabs = useMemo<SceneTabViewModel[]>(
     () => openedSceneTabKeys.map((key) => {
-      const [sceneId, sceneName, messageCount, runStatus] = JSON.parse(key) as [string, string, number, string]
-      return { sceneId, sceneName, messageCount, runStatus }
+      const [sceneId, sceneName, messageCount, runStatus, hasPendingInteraction] = JSON.parse(key) as [
+        string,
+        string,
+        number,
+        string,
+        boolean,
+      ]
+      return { sceneId, sceneName, messageCount, runStatus, hasPendingInteraction }
     }),
     [openedSceneTabKeys],
   )
