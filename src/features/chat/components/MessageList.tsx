@@ -123,11 +123,13 @@ export const MessageList = memo(function MessageList({
       if (message.role !== "user" || isRemoteAgentMessage(message)) return []
       const sentAt = new Date(message.createdAt).toLocaleTimeString()
       const textPreview = message.content.text.trim().replace(/\s+/g, " ").slice(0, 80)
+      const navigationLabel = `跳转到 ${sentAt} 发送的消息`
       return [{
         id: message.id,
         index,
         positionPercent: (index / maxIndex) * 100,
-        title: textPreview ? `跳转到 ${sentAt} 发送的消息：${textPreview}` : `跳转到 ${sentAt} 发送的消息`,
+        tooltipTitle: textPreview || `${sentAt} 发送的消息`,
+        ariaLabel: textPreview ? `${navigationLabel}：${textPreview}` : navigationLabel,
       }]
     })
   }, [visibleMessages])
@@ -256,8 +258,8 @@ export const MessageList = memo(function MessageList({
               key={anchor.id}
               type="button"
               onClick={() => scrollToIndex(anchor.index)}
-              title={anchor.title}
-              aria-label={anchor.title}
+              title={anchor.tooltipTitle}
+              aria-label={anchor.ariaLabel}
               className="group pointer-events-auto absolute right-0 flex size-4 -translate-y-1/2 items-center justify-center rounded-full transition focus:outline-none"
               style={{ top: `${anchor.positionPercent}%` }}
             >
