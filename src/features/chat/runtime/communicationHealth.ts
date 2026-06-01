@@ -150,8 +150,16 @@ export function getCommunicationView(state: CommunicationHealthState): StatusVie
       canRetry: true,
     }
   }
-  // 7. SSE 长连接自动重连中
+  // 7. SSE 长连接自动重连中。若控制面与 heartbeat 均正常，只是物理 SSE 刷新，不显示强断开 banner。
   if (state.sseStatus === "reconnecting") {
+    if (state.backendStatus === "ok" && state.heartbeatStatus === "ok") {
+      return {
+        label: "实时流刷新中",
+        detail: "后端与会话保活正常，实时事件流正在后台刷新；消息会继续按通信游标同步。",
+        tone: "neutral",
+        isBusy: true,
+      }
+    }
     return {
       label: "重连中",
       detail: `SSE 实时事件流连接异常，正在第 ${state.reconnectAttempt} 次重连。`,

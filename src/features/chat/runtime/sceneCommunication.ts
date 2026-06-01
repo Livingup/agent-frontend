@@ -216,6 +216,18 @@ export function createSceneCommunicationManager(
   // === Scene metadata 资源 ===
   const sceneWorkspace = new Map<string, string>()
 
+  function settleRecoveredCommunication(sceneId: string, options: { markClean?: boolean } = {}): void {
+    clearRecoveryRetry(sceneId)
+    clearHeartbeatQuickRetry(sceneId)
+    resetReattachAttempt(sceneId)
+    unmarkReattaching(sceneId)
+    if (options.markClean) callbacks.markSceneDirty(sceneId, false)
+  }
+
+  function idleRestoreStatus(current: CommunicationHealthState): CommunicationHealthState["restoreStatus"] {
+    return current.restoreStatus === "failed" ? "failed" : "idle"
+  }
+
   // -------------------------------------------------------------------
   // SSE Lifecycle
   // -------------------------------------------------------------------
@@ -234,10 +246,12 @@ export function createSceneCommunicationManager(
       (event) => {
         const previousSeq = communicationSeqCursor.get(sceneId) ?? 0
         const hasSeqGap = previousSeq > 0 && event.seq > previousSeq + 1
+        if (!hasSeqGap) settleRecoveredCommunication(sceneId, { markClean: true })
         callbacks.updateCommunicationHealth(sceneId, (current) => ({
           ...current,
           backendStatus: "ok",
           sseStatus: hasSeqGap ? "reconnecting" : "connected",
+          restoreStatus: hasSeqGap ? current.restoreStatus : idleRestoreStatus(current),
           lastEventAt: event.created_at,
           reconnectAttempt: hasSeqGap ? current.reconnectAttempt + 1 : 0,
           errorMessage: hasSeqGap
@@ -260,10 +274,12 @@ export function createSceneCommunicationManager(
       {
         getAfterSeq: () => communicationSeqCursor.get(sceneId) ?? 0,
         onOpen: () => {
+          settleRecoveredCommunication(sceneId, { markClean: true })
           callbacks.updateCommunicationHealth(sceneId, (current) => ({
             ...current,
             backendStatus: "ok",
             sseStatus: "connected",
+            restoreStatus: idleRestoreStatus(current),
             reconnectAttempt: 0,
             errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
           }))
@@ -536,11 +552,12 @@ export function createSceneCommunicationManager(
           throw new Error(`communication replay incomplete: expected ${lastAppliedSeq + 1}, buffered ${nextBufferedSeq}`)
         }
       }
-      callbacks.markSceneDirty(sceneId, false)
+      settleRecoveredCommunication(sceneId, { markClean: true })
       callbacks.updateCommunicationHealth(sceneId, (current) => ({
         ...current,
         backendStatus: "ok",
         sseStatus: "connected",
+        restoreStatus: idleRestoreStatus(current),
         errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
       }))
     } catch (error) {
@@ -602,13 +619,15 @@ export function createSceneCommunicationManager(
   function recordHeartbeatResult(sceneId: string, result: HeartbeatResult): void {
     const now = new Date().toISOString()
     if (result === "ok") {
-      clearHeartbeatQuickRetry(sceneId)
+      const before = callbacks.getCommunicationHealth(sceneId)
+      settleRecoveredCommunication(sceneId, { markClean: before.sseStatus !== "stale" })
       callbacks.updateCommunicationHealth(sceneId, (current) => ({
         ...current,
         backendStatus: "ok",
         sseStatus: current.sseStatus === "stale" || (current.sseStatus === "error" && current.heartbeatStatus === "error")
           ? "connected"
           : current.sseStatus,
+        restoreStatus: idleRestoreStatus(current),
         heartbeatStatus: "ok",
         lastHeartbeatAt: now,
         consecutiveHeartbeatErrors: 0,
