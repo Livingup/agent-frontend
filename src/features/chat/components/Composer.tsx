@@ -1,4 +1,4 @@
-import { AtSign, FileText, ImageIcon, Loader2, Paperclip, Send, X, XCircle } from "lucide-react"
+import { FileText, ImageIcon, Loader2, Paperclip, Send, X, XCircle } from "lucide-react"
 import { memo, useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react"
 
 import { getAgentInstanceFileInputState, type FileInputLimits, type FileInputStats } from "@/features/chat/api/agentRuntimeApi"
@@ -483,7 +483,6 @@ export const Composer = memo(function Composer({
         />
         <div className="mt-2 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-slate-500">
-            <button type="button" className="rounded-lg p-1.5 transition hover:bg-slate-100 hover:text-slate-900"><AtSign size={16} /></button>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
