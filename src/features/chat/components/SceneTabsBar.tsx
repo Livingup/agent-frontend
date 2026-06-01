@@ -1,5 +1,7 @@
 import { Plus, X } from "lucide-react"
 
+import { statusToneClasses } from "@/features/chat/components/statusTone"
+
 export type SceneTabViewModel = {
   sceneId: string
   sceneName: string
@@ -12,7 +14,11 @@ const ACTIVE_SCENE_TAB_CLASS = "relative z-10 h-8 rounded-t-lg bg-[#f8fafc] font
 const INACTIVE_SCENE_TAB_CLASS = "h-7 rounded-md text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
 const ACTIVE_SCENE_TAB_CLOSE_CLASS = "text-slate-500 opacity-70 hover:bg-slate-900/10 hover:text-slate-900 group-hover:opacity-100"
 const INACTIVE_SCENE_TAB_CLOSE_CLASS = "text-slate-400 opacity-80 hover:bg-slate-200/80 hover:text-slate-900 group-hover:opacity-100"
-const BACKGROUND_PENDING_INTERACTION_DOT_CLASS = "inline-block size-2 shrink-0 rounded-full bg-app-warning ring-2 ring-app-warning-surface"
+const BACKGROUND_PENDING_INTERACTION_DOT_CLASS = [
+  "inline-block size-2 shrink-0 rounded-full",
+  statusToneClasses("warning").dot,
+  "ring-2 ring-app-warning-surface",
+].join(" ")
 
 /**
  * Scene Tabs Bar：通过 createPortal 挂载到 AppShell `#chat-scene-tabs-header-slot`
