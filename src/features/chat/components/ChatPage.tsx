@@ -119,6 +119,7 @@ import {
 import { listLlmExecutionPolicies, type LlmExecutionPolicy } from "@/features/settings/settingsApi"
 import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
 import { usePageLifecycleState } from "@/shared/hooks/usePageLifecycleState"
+import { HttpError } from "@/shared/api/httpClient"
 import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
 import { useShallow } from "zustand/react/shallow"
 
@@ -137,6 +138,20 @@ function chatDebug(label: string, payload?: unknown) {
     return
   }
   console.debug(`[chat] ${label}`, payload)
+}
+
+function isBackendStartupConnectionError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  const message = error.message.toLocaleLowerCase()
+  const hasConnectionRefused = message.includes("err_connection_refused") || message.includes("econnrefused")
+  if (error instanceof HttpError) {
+    return error.status === 502 && hasConnectionRefused
+  }
+  return hasConnectionRefused
+}
+
+function shouldRetryRecentWorkspacesQuery(failureCount: number, error: unknown): boolean {
+  return failureCount < 30 && isBackendStartupConnectionError(error)
 }
 
 function payloadValue(payload: unknown, key: string): unknown {
@@ -665,6 +680,8 @@ export function ChatPage() {
     queryKey: ["chat", "recent-workspaces"],
     queryFn: listRecentWorkspaces,
     enabled: !workspace,
+    retry: shouldRetryRecentWorkspacesQuery,
+    retryDelay: 1000,
   })
 
   const workspaceMutation = useMutation({
