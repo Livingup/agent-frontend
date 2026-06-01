@@ -79,6 +79,7 @@ import {
 } from "@/features/chat/runtime/communicationHealth"
 import {
   buildInitialContextCompressionBubbleMetadata,
+  buildTaskBoundaryMetadata,
   contextCompressionBubbleStatus,
   contextCompressionBubbleText,
   contextCompressionEventJobId,
@@ -88,11 +89,14 @@ import {
   isContextCompressionMessage,
   isExecutionProcessEvent,
   isExecutionProcessMessage,
+  isTaskBoundaryEvent,
   normalizeContextCompressionBubbleMetadata,
   normalizeExecutionProcessMetadata,
   reduceContextCompressionBubbleMetadata,
   reduceExecutionProcessMetadata,
+  taskBoundaryBubbleText,
   type ExecutionProcessMetadata,
+  type TaskBoundaryMetadata,
 } from "@/features/chat/runtime/executionProcess"
 import { useAgentInteractionSoundNotifications } from "@/features/chat/runtime/agentInteractionSound"
 import {
@@ -251,6 +255,29 @@ function numberValue(value: unknown): number | undefined {
 
 function recordValue(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+}
+
+function buildTaskBoundaryBubbleBody(
+  event: AgentEvent,
+  agentInstanceId: string | null,
+  taskId: string | null,
+  conversationId: string | null,
+): CreateChatBubbleMessageRequest | null {
+  const metadata: TaskBoundaryMetadata | null = buildTaskBoundaryMetadata(event, agentInstanceId, taskId, conversationId)
+  if (!metadata) return null
+  return {
+    bubble_id: `task-boundary-${event.message_id}`,
+    agent_instance_id: agentInstanceId,
+    task_id: taskId,
+    conversation_id: conversationId,
+    role: "assistant",
+    status: metadata.task_status === "failed" ? "failed" : "completed",
+    text: taskBoundaryBubbleText(metadata),
+    text_format: "plain_text",
+    channel: "tool",
+    backend_message_id: event.message_id,
+    metadata,
+  }
 }
 
 function buildExecutionProcessBubbleBody(
@@ -1323,7 +1350,11 @@ export function ChatPage() {
       }
     }
 
-    if (isContextCompressionEvent(event)) {
+    if (isTaskBoundaryEvent(event)) {
+      label = "task boundary bubble"
+      hydrateLocalBubble = true
+      body = buildTaskBoundaryBubbleBody(event, agentInstanceId, taskId, conversationId)
+    } else if (isContextCompressionEvent(event)) {
       label = "context compression bubble"
       hydrateLocalBubble = true
       body = buildContextCompressionBubbleBody(sceneId, event, agentInstanceId, taskId, conversationId)

@@ -8,10 +8,13 @@ import { useChatStore } from "@/features/chat/model/chatStore"
 import { MAX_EXECUTION_MONITOR_BLOCKS } from "@/features/chat/runtime/runtimeConfig"
 import {
   isExecutionProcessMessage,
+  isTaskBoundaryMessage,
   parseExecutionProcessIterations,
+  parseTaskBoundary,
   type ExecutionProcessIterationView,
   type ExecutionProcessLlmView,
   type ExecutionProcessToolView,
+  type TaskBoundaryView,
 } from "@/features/chat/runtime/executionProcess"
 
 const EMPTY_MESSAGES: ChatMessage[] = []
@@ -25,11 +28,21 @@ const MONITOR_STATUS_LINE_CHROME_PX = 52
 
 type ToolParameterTab = "request" | "response"
 
-type ExecutionMonitorBlock = {
+type ExecutionMonitorExecutionBlock = {
+  kind: "execution"
   messageId: string
   createdAt: string
   iterations: ExecutionProcessIterationView[]
 }
+
+type ExecutionMonitorTaskBoundaryBlock = {
+  kind: "task_boundary"
+  messageId: string
+  createdAt: string
+  boundary: TaskBoundaryView
+}
+
+type ExecutionMonitorBlock = ExecutionMonitorExecutionBlock | ExecutionMonitorTaskBoundaryBlock
 
 /**
  * 工具流水面板。
@@ -133,7 +146,9 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
               </div>
             ) : null}
             {blocks.map((block) => (
-              <ExecutionMonitorBlockView key={block.messageId} block={block} />
+              block.kind === "task_boundary"
+                ? <ExecutionMonitorTaskBoundaryView key={block.messageId} block={block} />
+                : <ExecutionMonitorBlockView key={block.messageId} block={block} />
             ))}
           </div>
         )}
@@ -142,7 +157,7 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
   )
 })
 
-function ExecutionMonitorBlockView({ block }: { block: ExecutionMonitorBlock }) {
+function ExecutionMonitorBlockView({ block }: { block: ExecutionMonitorExecutionBlock }) {
   return (
     <div className="border-b border-app-border/70 py-2 last:border-b-0">
       <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-[10px] uppercase tracking-[0.14em] text-app-subtle">
@@ -154,6 +169,23 @@ function ExecutionMonitorBlockView({ block }: { block: ExecutionMonitorBlock }) 
           <ExecutionMonitorIteration key={iteration.id} iteration={iteration} />
         ))}
       </div>
+    </div>
+  )
+}
+
+function ExecutionMonitorTaskBoundaryView({ block }: { block: ExecutionMonitorTaskBoundaryBlock }) {
+  const failed = block.boundary.status === "failed"
+  return (
+    <div className="border-b border-app-border/70 py-2 last:border-b-0" role="separator" aria-label={block.boundary.label}>
+      <div className={`flex items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-[11px] ${
+        failed
+          ? "border-app-danger-border bg-app-danger-surface text-app-danger"
+          : "border-app-success-border bg-app-success-surface text-app-success"
+      }`}>
+        <span className="font-medium">{block.boundary.label}</span>
+        <span className="shrink-0 text-app-subtle">{formatTime(block.createdAt)}</span>
+      </div>
+      {block.boundary.failureMessage ? <div className="mt-1 break-words px-1 text-[11px] text-app-danger">{block.boundary.failureMessage}</div> : null}
     </div>
   )
 }
@@ -423,13 +455,15 @@ function StatusIcon({
 }
 
 function executionMonitorLlmStatusLines(blocks: ExecutionMonitorBlock[]): string[] {
-  return blocks.flatMap((block) => block.iterations.flatMap((iteration) => {
-    return iteration.llm ? [llmStatusLineText(iteration.llm)] : []
-  }))
+  return blocks.flatMap((block) => {
+    if (block.kind === "task_boundary") return []
+    return block.iterations.flatMap((iteration) => iteration.llm ? [llmStatusLineText(iteration.llm)] : [])
+  })
 }
 
 function estimateMonitorWidthCh(blocks: ExecutionMonitorBlock[]): number {
   const maxLineWidth = blocks.reduce((blockMax, block) => {
+    if (block.kind === "task_boundary") return Math.max(blockMax, estimateTextWidthCh(block.boundary.label))
     const iterationMax = block.iterations.reduce((max, iteration) => {
       if (!iteration.llm) return max
       return Math.max(max, estimateTextWidthCh(llmStatusLineText(iteration.llm)))
@@ -464,11 +498,22 @@ function estimateTextWidthCh(value: string): number {
 }
 
 function buildExecutionMonitorBlocks(messages: ChatMessage[]): ExecutionMonitorBlock[] {
-  return messages.flatMap((message) => {
+  return messages.flatMap((message): ExecutionMonitorBlock[] => {
+    if (isTaskBoundaryMessage(message)) {
+      const boundary = parseTaskBoundary(message.content.metadata ?? {})
+      if (!boundary) return []
+      return [{
+        kind: "task_boundary" as const,
+        messageId: message.id,
+        createdAt: message.createdAt,
+        boundary,
+      }]
+    }
     if (!isExecutionProcessMessage(message)) return []
     const iterations = parseExecutionProcessIterations(message.content.metadata ?? {})
     if (iterations.length === 0) return []
     return [{
+      kind: "execution" as const,
       messageId: message.id,
       createdAt: message.createdAt,
       iterations,
@@ -478,6 +523,7 @@ function buildExecutionMonitorBlocks(messages: ChatMessage[]): ExecutionMonitorB
 
 function countToolCalls(blocks: ExecutionMonitorBlock[]): number {
   return blocks.reduce((sum, block) => {
+    if (block.kind === "task_boundary") return sum
     return sum + block.iterations.reduce((iterationSum, iteration) => {
       return iterationSum + iteration.tools.length
     }, 0)
@@ -486,10 +532,14 @@ function countToolCalls(blocks: ExecutionMonitorBlock[]): number {
 
 function latestTimelineFingerprint(blocks: ExecutionMonitorBlock[]): string {
   const block = blocks[blocks.length - 1]
-  const iteration = block?.iterations[block.iterations.length - 1]
+  if (!block) return "empty"
+  if (block.kind === "task_boundary") {
+    return [block.messageId, block.boundary.status, block.boundary.completedAt].join(":")
+  }
+  const iteration = block.iterations[block.iterations.length - 1]
   const lastTool = iteration?.tools[iteration.tools.length - 1]
   return [
-    block?.messageId ?? "empty",
+    block.messageId,
     iteration?.id ?? "none",
     iteration?.llm?.status ?? "no-llm",
     iteration?.llm?.durationMs ?? "",

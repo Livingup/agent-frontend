@@ -84,6 +84,10 @@ function contextCompressionLabel(status: ExecutionProcessContextCompressionMetad
   return "上下文压缩中..."
 }
 
+function taskBoundaryLabel(status: TaskBoundaryStatus): string {
+  return status === "failed" ? "任务失败" : "任务完成"
+}
+
 function contextCompressionStageLabel(stage: string): string {
   if (stage === "started") return "准备上下文压缩"
   if (stage === "range_planned") return "规划压缩范围"
@@ -411,6 +415,29 @@ export type ContextCompressionBubbleMetadata = Record<string, unknown> & {
   compression: ExecutionProcessContextCompressionMetadata
 }
 
+export type TaskBoundaryStatus = "completed" | "failed"
+
+/**
+ * 任务终态边界气泡 metadata。
+ *
+ * 任务边界是独立 bubble_kind=task_boundary，用 agent.task.completed / agent.task.failed
+ * 终态事件在共享聊天流中落一个硬隔断点，避免同一 scene / agent instance 的后续任务继续
+ * 合并到上一个 execution_process 气泡。
+ */
+export type TaskBoundaryMetadata = Record<string, unknown> & {
+  bubble_kind: "task_boundary"
+  boundary_kind: "task_terminal"
+  task_status: TaskBoundaryStatus
+  label: string
+  completed_at: string
+  task_id?: string | null
+  agent_instance_id?: string | null
+  conversation_id?: string | null
+  failure_message?: string | null
+  communication_message_id: string
+  communication_seq: number
+}
+
 // ── 渲染视图类型（camelCase，metadata 的渲染投影） ────────────────────
 
 export type ExecutionProcessLlmView = {
@@ -499,6 +526,16 @@ export type ExecutionProcessContextCompressionView = {
   errorMessage?: string | null
 }
 
+export type TaskBoundaryView = {
+  status: TaskBoundaryStatus
+  label: string
+  completedAt: string
+  taskId?: string | null
+  agentInstanceId?: string | null
+  conversationId?: string | null
+  failureMessage?: string | null
+}
+
 // ── 事件归属判断 ──────────────────────────────────────────────────────
 
 /** 判断 AgentEvent 是否属于「执行过程」类（LLM/工具调用），属于则进入 execution_process metadata reducer。
@@ -539,6 +576,16 @@ export function isContextCompressionEvent(event: AgentEvent): boolean {
 /** 判断 ChatMessage 的 metadata.bubble_kind 是否为独立的上下文压缩气泡。 */
 export function isContextCompressionMessage(message: ChatMessage): boolean {
   return message.content.metadata?.bubble_kind === "context_compression"
+}
+
+/** 判断 AgentEvent 是否为任务终态事件，属于则进入独立 task_boundary bubble。 */
+export function isTaskBoundaryEvent(event: AgentEvent): boolean {
+  return event.type === "agent.task.completed" || event.type === "agent.task.failed"
+}
+
+/** 判断 ChatMessage 的 metadata.bubble_kind 是否为任务终态边界气泡。 */
+export function isTaskBoundaryMessage(message: ChatMessage): boolean {
+  return message.content.metadata?.bubble_kind === "task_boundary"
 }
 
 /** 从 `context_compression.*` 事件 payload 中解析出 job_id；不存在时回退到 correlation_id / message_id。 */
@@ -605,6 +652,41 @@ export function normalizeContextCompressionBubbleMetadata(metadata: unknown): Co
         ? "completed"
         : "streaming",
     compression: compressions[0],
+  }
+}
+
+function taskBoundaryStatusFromEvent(eventType: string): TaskBoundaryStatus | null {
+  if (eventType === "agent.task.completed") return "completed"
+  if (eventType === "agent.task.failed") return "failed"
+  return null
+}
+
+export function buildTaskBoundaryMetadata(
+  event: AgentEvent,
+  agentInstanceId: string | null,
+  taskId: string | null,
+  conversationId: string | null,
+  ): TaskBoundaryMetadata | null {
+  const status = taskBoundaryStatusFromEvent(event.type)
+  if (!status) return null
+  const payload = recordValue(event.payload) ?? {}
+  const boundaryTaskId = taskId ?? textValue(payload.task_id) ?? textValue(event.metadata.task_id)
+  const boundaryAgentInstanceId = agentInstanceId ?? textValue(payload.agent_instance_id) ?? textValue(event.metadata.agent_instance_id)
+  const boundaryConversationId = conversationId ?? textValue(payload.conversation_id) ?? textValue(event.metadata.conversation_id)
+  return {
+    bubble_kind: "task_boundary",
+    boundary_kind: "task_terminal",
+    task_status: status,
+    label: taskBoundaryLabel(status),
+    completed_at: event.created_at,
+    task_id: boundaryTaskId,
+    agent_instance_id: boundaryAgentInstanceId,
+    conversation_id: boundaryConversationId,
+    failure_message: status === "failed"
+      ? textValue(payload.failure_message) ?? textValue(payload.error_message) ?? textValue(payload.reason)
+      : null,
+    communication_message_id: event.message_id,
+    communication_seq: event.seq,
   }
 }
 
@@ -1764,6 +1846,10 @@ export function contextCompressionBubbleText(metadata: ContextCompressionBubbleM
   return `${metadata.compression.label}${indexLabel}`
 }
 
+export function taskBoundaryBubbleText(metadata: TaskBoundaryMetadata): string {
+  return metadata.failure_message ? `${metadata.label}：${metadata.failure_message}` : metadata.label
+}
+
 // ── metadata → view-model parser（渲染用） ────────────────────────────
 
 /** 把 chat bubble metadata 解析为 MessageList 渲染需要的迭代视图列表。 */
@@ -1794,6 +1880,22 @@ export function parseContextCompressionBubble(metadata: Record<string, unknown>)
   const compressions = parseContextCompressionFromRecord(metadata.compression)
   if (compressions.length === 0) return null
   return compressions[0]
+}
+
+export function parseTaskBoundary(metadata: Record<string, unknown>): TaskBoundaryView | null {
+  const status = metadata.task_status === "failed" ? "failed" : metadata.task_status === "completed" ? "completed" : null
+  if (!status) return null
+  const completedAt = textValue(metadata.completed_at)
+  if (!completedAt) return null
+  return {
+    status,
+    label: textValue(metadata.label) ?? taskBoundaryLabel(status),
+    completedAt,
+    taskId: textValue(metadata.task_id),
+    agentInstanceId: textValue(metadata.agent_instance_id),
+    conversationId: textValue(metadata.conversation_id),
+    failureMessage: textValue(metadata.failure_message),
+  }
 }
 
 function parseContextCompressionFromRecord(rawCompression: unknown): ExecutionProcessContextCompressionView[] {
