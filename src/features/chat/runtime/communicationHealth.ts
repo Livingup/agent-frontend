@@ -77,16 +77,18 @@ export const IDLE_COMMUNICATION_HEALTH_STATE: CommunicationHealthState = {
  * 重叠的状态浮层。
  */
 export function getCommunicationView(state: CommunicationHealthState): StatusViewModel {
-  if (state.backendStatus === "unhealthy") {
+  // 1. 正在恢复：scene 存活期间 transient 故障优先展示为后台自动恢复，而不是手动-only 失败。
+  if (state.restoreStatus === "reattaching") {
     return {
-      label: "后端无响应",
-      detail: state.errorMessage ?? "后端控制面无响应，诊断、重连和心跳请求暂时无法处理。",
-      tone: "danger",
-      bannerText: state.errorMessage ?? "后端控制面无响应，请等待后端恢复或重启运行时。",
+      label: "自动恢复中",
+      detail: state.errorMessage ?? "前后端通信会话恢复中，正在后台重新连接并按通信游标同步消息。",
+      tone: state.backendStatus === "unhealthy" ? "warning" : "pending",
+      bannerText: state.errorMessage ?? "前后端通信会话恢复中，正在后台重新连接并同步消息。",
+      isBusy: true,
       canRetry: true,
     }
   }
-  // 1. 自动恢复失败：需要用户介入手动「重新连接」
+  // 2. 致命恢复失败：只有缺 scene/stream、权限或协议不兼容等不可自动恢复错误才应进入。
   if (state.restoreStatus === "failed") {
     return {
       label: "连接失败",
@@ -96,14 +98,14 @@ export function getCommunicationView(state: CommunicationHealthState): StatusVie
       canRetry: true,
     }
   }
-  // 2. 正在恢复：用户手动重连或 heartbeat 过期触发的自动重连
-  if (state.restoreStatus === "reattaching") {
+  if (state.backendStatus === "unhealthy") {
     return {
-      label: "恢复中",
-      detail: "前后端通信会话恢复中，正在重新连接并同步消息。",
-      tone: "pending",
-      bannerText: "前后端通信会话恢复中，正在重新连接并同步消息。",
+      label: "后端暂不可用",
+      detail: state.errorMessage ?? "后端控制面暂时无响应，系统会在通信恢复链路中继续自动重试。",
+      tone: "warning",
+      bannerText: state.errorMessage ?? "后端控制面暂时无响应，正在等待恢复；恢复后会自动同步消息。",
       isBusy: true,
+      canRetry: true,
     }
   }
   // 3. heartbeat 已过期但 reattach 尚未启动的短暂窗口期
@@ -116,13 +118,14 @@ export function getCommunicationView(state: CommunicationHealthState): StatusVie
       isBusy: true,
     }
   }
-  // 4. heartbeat 通信失败：后端不可达或返回非 404 错误
+  // 4. heartbeat 通信失败：先按瞬时本地卡顿处理，由快重试/恢复 supervisor 自动推进。
   if (state.heartbeatStatus === "error") {
     return {
-      label: "通信异常",
-      detail: state.errorMessage ?? "前后端通信保活失败，连接已判定为异常。",
-      tone: "danger",
-      bannerText: state.errorMessage ?? "前后端通信保活失败，请重新连接。",
+      label: "通信波动",
+      detail: state.errorMessage ?? "前后端通信保活暂时失败，正在自动检查并恢复。",
+      tone: "warning",
+      bannerText: state.errorMessage ?? "前后端通信保活暂时失败，正在自动检查并恢复。",
+      isBusy: true,
       canRetry: true,
     }
   }
@@ -136,13 +139,14 @@ export function getCommunicationView(state: CommunicationHealthState): StatusVie
       canRetry: true,
     }
   }
-  // 6. SSE 状态不可信（heartbeat 短暂报错或 SSE gap 回放失败）
+  // 6. SSE 状态不可信（heartbeat 短暂报错或 SSE gap 回放失败）：等待 supervisor 自动恢复。
   if (state.sseStatus === "stale") {
     return {
-      label: "待恢复",
-      detail: state.errorMessage ?? "SSE 实时事件流状态不再可信，请重新连接。",
+      label: "待自动恢复",
+      detail: state.errorMessage ?? "SSE 实时事件流状态不再可信，正在等待自动恢复。",
       tone: "warning",
-      bannerText: state.errorMessage ?? "SSE 实时事件流状态不再可信，请重新连接。",
+      bannerText: state.errorMessage ?? "SSE 实时事件流状态不再可信，恢复后会自动同步消息。",
+      isBusy: true,
       canRetry: true,
     }
   }

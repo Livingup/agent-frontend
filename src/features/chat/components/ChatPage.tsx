@@ -799,14 +799,15 @@ export function ChatPage() {
       }
       // 重连开始：清理 heartbeat error 快重试定时器（如果还有）。
       sceneCommunication.clearHeartbeatQuickRetry(args.sceneId)
-      // 用户手动 retry / sse_gap / 初始 attach 都是新一轮尝试，重置 re-attach 退避预算；
-      // 只有 heartbeat_expired 自动重试链需要保留累计 attempt 让退避能逐步增大、总时长能正确判定。
-      if (args.restoreReason !== "heartbeat_expired") {
+      // 用户手动 retry / sse_gap / cold 是新一轮恢复链路，重置 re-attach 退避计数；
+      // heartbeat_expired 的后台自动恢复链路需要保留累计 attempt 让退避逐步增大。
+      if (args.restoreReason && args.restoreReason !== "heartbeat_expired") {
         sceneCommunication.resetReattachAttempt(args.sceneId)
       }
       updateCommunicationHealthState(args.sceneId, (current) => ({
         ...current,
-        sseStatus: "connecting",
+        // 恢复 attach 期间不主动关闭仍可用的现有 SSE；UI 层也不把它降级成已断开。
+        sseStatus: isRestoring && current.sseStatus === "connected" ? "connected" : "connecting",
         backendStatus: "unknown",
         restoreStatus: isRestoring ? "reattaching" : "idle",
         // 重连开始则重置连续错误计数，避免累计旧值干扰后续判定。
@@ -860,29 +861,33 @@ export function ChatPage() {
     onError: (error, variables) => {
       const errorMessage = error instanceof Error ? error.message : "前后端通信连接失败"
       const backendUnhealthy = errorMessage.startsWith("后端控制面无响应")
+      const restoreAttempt = Boolean(variables.restoreReason)
+      const fatalRestoreError = /(?:\b(?:401|403|404|410|426)\b|not found|not_found|unauthorized|forbidden|permission|权限|不存在|已关闭|protocol|协议)/i.test(errorMessage)
       markSceneRestoring(variables.sceneId, false)
-      // 仅 heartbeat_expired 路径才自动重试：handleHeartbeatExpired 调起的 re-attach 采用 scheduleCommunicationRecoveryRetry
-      // 取退避。初始 attach 和用户手动 retry 都走 failed 终态，由用户下一次点击决定。
-      const shouldAutoRetry = variables.restoreReason === "heartbeat_expired"
+      // scene 存活期间，恢复 attach 的健康检查超时、临时后端无响应、普通网络/代理错误都视为瞬时故障，
+      // 继续交给 supervisor 后台退避恢复；只有缺 scene/stream、权限、协议不兼容等致命错误才进入 failed。
+      const shouldAutoRetry = restoreAttempt && !fatalRestoreError
       updateCommunicationHealthState(variables.sceneId, (current) => ({
         ...current,
         backendStatus: backendUnhealthy ? "unhealthy" : current.backendStatus,
-        sseStatus: backendUnhealthy || current.backendStatus === "unhealthy" ? current.sseStatus : "error",
-        // attach 失败时把 heartbeat 的过渡态（expired/ok）折叠为明确的 error，
-        // 避免同时命中 expired/error/failed 多个分支造成多浮层。
-        heartbeatStatus: current.heartbeatStatus === "expired" || current.heartbeatStatus === "ok"
-          ? "error"
-          : current.heartbeatStatus,
-        // 自动重试路径保持 "reattaching"，让 scheduleCommunicationRecoveryRetry 决定下一步（重试 / failed）。
-        restoreStatus: backendUnhealthy || current.backendStatus === "unhealthy"
-          ? "failed"
-          : shouldAutoRetry
-            ? "reattaching"
-            : current.restoreStatus === "reattaching" ? "failed" : current.restoreStatus,
+        sseStatus: shouldAutoRetry
+          ? current.sseStatus === "connected" ? "connected" : "reconnecting"
+          : backendUnhealthy || current.backendStatus === "unhealthy" ? current.sseStatus : "error",
+        // 自动恢复路径保留 heartbeat 状态作为诊断事实；致命/初始 attach 失败才折叠为明确 error。
+        heartbeatStatus: shouldAutoRetry
+          ? current.heartbeatStatus
+          : current.heartbeatStatus === "expired" || current.heartbeatStatus === "ok"
+            ? "error"
+            : current.heartbeatStatus,
+        restoreStatus: shouldAutoRetry
+          ? "reattaching"
+          : current.restoreStatus === "reattaching" ? "failed" : current.restoreStatus,
         lastErrorAt: new Date().toISOString(),
-        errorMessage,
+        errorMessage: shouldAutoRetry
+          ? `${errorMessage}，正在后台自动重试。`
+          : errorMessage,
       }))
-      if (shouldAutoRetry && !backendUnhealthy) {
+      if (shouldAutoRetry) {
         sceneCommunication.scheduleRecoveryRetry(variables.sceneId)
       }
     },
@@ -1042,10 +1047,10 @@ export function ChatPage() {
     if (!activeSceneId) return
     const wsPath = sceneCommunication.getSceneWorkspace(activeSceneId) ?? currentWorkspacePath
     if (!wsPath) return
-    sceneCommunication.closeEventClient(activeSceneId)
+    sceneCommunication.clearRecoveryRetry(activeSceneId)
     updateCommunicationHealthState(activeSceneId, (current) => ({
       ...current,
-      sseStatus: "connecting",
+      sseStatus: current.sseStatus === "connected" ? "connected" : "connecting",
       restoreStatus: "reattaching",
       errorMessage: undefined,
     }))
@@ -1095,8 +1100,8 @@ export function ChatPage() {
       return
     }
     sceneCommunication.clearRecoveryRetry(sceneId)
-    sceneCommunication.closeEventClient(sceneId)
-    sceneCommunication.stopHeartbeat(sceneId)
+    // 不在新 attach 成功前关闭现有 SSE / heartbeat：它们可能仍能维持消息与 watchdog 覆盖。
+    // attach 成功后的 connectEventStream/startHeartbeat 会原子替换旧资源；关闭 tab 才显式清理。
     // 通信链路不可信（心跳过期/SSE gap）→ 标脏 scene，避免 re-attach 中途失败时
     // UI 仍认为它是 clean。manual（用户主动 retry）和 cold（首次唤起）不标脏。
     if (reason === "heartbeat_expired" || reason === "sse_gap") {
@@ -1105,7 +1110,7 @@ export function ChatPage() {
     markSceneRestoring(sceneId, true, reason)
     updateCommunicationHealthState(sceneId, (current) => ({
       ...current,
-      sseStatus: "connecting",
+      sseStatus: current.sseStatus === "connected" ? "connected" : "connecting",
       restoreStatus: "reattaching",
       errorMessage: undefined,
     }))

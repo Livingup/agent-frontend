@@ -71,10 +71,11 @@ export const HEARTBEAT_ERROR_REATTACH_THRESHOLD = 2
 /**
  * re-attach 退避阶梯（毫秒）。多次失败后退避到 30s；超过阶梯取末尾。
  * 策略：后端重启通常 5-30s，退避节奏要能跨过重启窗口但不能太慢让用户等不住。
+ * 自动恢复不会因为达到阶梯末尾而停止，只会继续按末尾间隔后台重试。
  */
 export const COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS = [2_000, 5_000, 10_000, 20_000, 30_000] as const
-/** re-attach 总时长上限 2min；超过后停止自动重试、进入 failed 终态等待用户手动。 */
-export const COMMUNICATION_RECOVERY_TOTAL_TIMEOUT_MS = 2 * 60 * 1000
+/** 自动恢复持续超过该阈值后升级提示文案；不停止后台重试。 */
+export const COMMUNICATION_RECOVERY_LONG_RUNNING_NOTICE_MS = 2 * 60 * 1000
 
 // ── Scene 缓存策略 ────────────────────────────────────────────────
 

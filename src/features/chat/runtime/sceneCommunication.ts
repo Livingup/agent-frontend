@@ -18,7 +18,7 @@
  *   排序合并 → 继续 apply。
  * - SSE/replay 事件融合：apply 走单调递增 cursor 路径，replay 完毕后 drain buffer。
  * - 重试退避：heartbeat 首次 error 后 5s 快重试，连续 error 升级为 re-attach；
- *   re-attach 失败走 backoff 退避，总时长超限进入 failed 终态等待用户手动。
+ *   re-attach 失败走 backoff 退避，scene 存活期间持续后台自动恢复。
  * - 内存安全：所有 setInterval / setTimeout / SseClient 都有显式 cleanup 路径，
  *   cleanupScene / cleanupAll 提供综合清理入口。
  */
@@ -35,8 +35,8 @@ import type { CommunicationHealthState } from "@/features/chat/runtime/communica
 import {
   BACKGROUND_EVENT_FLUSH_DELAY_MS,
   COMMUNICATION_GAP_REPLAY_LIMIT,
+  COMMUNICATION_RECOVERY_LONG_RUNNING_NOTICE_MS,
   COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS,
-  COMMUNICATION_RECOVERY_TOTAL_TIMEOUT_MS,
   FOREGROUND_EVENT_FLUSH_DELAY_MS,
   HEARTBEAT_ERROR_QUICK_RETRY_DELAY_MS,
   HEARTBEAT_ERROR_REATTACH_THRESHOLD,
@@ -737,9 +737,9 @@ export function createSceneCommunicationManager(
 
   /**
    * 调度 re-attach 退避重试。阶梯 COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS（后端重启通常 5-30s），
-   * 总时长超过 COMMUNICATION_RECOVERY_TOTAL_TIMEOUT_MS 进入 failed 终态等待用户手动。
-   * 每次调用递增 attempt 计数；使用阶梯上限 30s 包容后端启动较慢场景。
-   * 成功重连（外部 attach mutation 的 onSuccess）应调用 resetReattachAttempt 重置 attempt。
+   * 达到阶梯末尾后继续按末尾间隔后台重试，不把瞬时本地卡顿升级成 manual-only failed。
+   * 每次调用递增 attempt 计数；成功重连（外部 attach mutation 的 onSuccess）应调用
+   * resetReattachAttempt 重置 attempt。
    */
   function scheduleRecoveryRetry(sceneId: string): void {
     if (recoveryRetryTimers.has(sceneId)) return
@@ -747,23 +747,22 @@ export function createSceneCommunicationManager(
     const previous = reattachAttempts.get(sceneId)
     const nowMs = Date.now()
     const startedAt = previous?.startedAt ?? nowMs
-    // 总时长超限 → 不再重试，将状态定在 failed 等待用户手动点击重连。
-    if (nowMs - startedAt > COMMUNICATION_RECOVERY_TOTAL_TIMEOUT_MS) {
-      reattachAttempts.delete(sceneId)
-      callbacks.updateCommunicationHealth(sceneId, (current) => ({
-        ...current,
-        sseStatus: "error",
-        restoreStatus: "failed",
-        lastErrorAt: new Date().toISOString(),
-        errorMessage: "前后端通信多次重连失败，请手动重新连接。",
-      }))
-      console.warn("[chat] re-attach 总时长超限，进入 failed 终态：", sceneId)
-      return
-    }
     const nextAttempt = (previous?.attempt ?? 0) + 1
     const stepIndex = Math.min(nextAttempt - 1, COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS.length - 1)
     const delay = COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS[stepIndex]
+    const isLongRunningRecovery = nowMs - startedAt > COMMUNICATION_RECOVERY_LONG_RUNNING_NOTICE_MS
+    const scheduledAt = new Date().toISOString()
     reattachAttempts.set(sceneId, { attempt: nextAttempt, startedAt })
+    callbacks.updateCommunicationHealth(sceneId, (current) => ({
+      ...current,
+      sseStatus: current.sseStatus === "connected" ? "connected" : current.sseStatus === "idle" ? "connecting" : "reconnecting",
+      restoreStatus: "reattaching",
+      lastErrorAt: current.lastErrorAt ?? scheduledAt,
+      reconnectAttempt: nextAttempt,
+      errorMessage: isLongRunningRecovery
+        ? "前后端通信恢复时间较长，仍在后台自动重试；恢复后会按通信游标自动同步消息。"
+        : current.errorMessage ?? "前后端通信会话恢复中，正在自动重试。",
+    }))
     console.info(`[chat] schedule re-attach retry #${nextAttempt} in ${delay}ms for scene:`, sceneId)
     const timer = setTimeout(() => {
       recoveryRetryTimers.delete(sceneId)
