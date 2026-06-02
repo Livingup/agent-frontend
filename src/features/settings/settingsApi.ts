@@ -101,6 +101,21 @@ export type CodexOAuthAccount = {
   last_used_at: string | null
 }
 
+export type PersistenceInventoryItem = {
+  item_id: string
+  title: string
+  scope: "user_global_reusable_config" | "machine_local_config" | "project_workspace_data" | "runtime_history_diagnostic_state" | string
+  storage_medium: string
+  storage_location: string
+  persisted_data: string[]
+  config_sections: string[]
+  server_sync_candidate: boolean
+  sync_recommendation: string
+  rationale: string
+  secret_handling: string | null
+  migration_notes: string | null
+}
+
 export type SystemSettingsSnapshot = {
   config_path: string
   env_file_path: string | null
@@ -109,6 +124,7 @@ export type SystemSettingsSnapshot = {
   section_names: string[]
   loaded_section_names: string[]
   watch_enabled: boolean
+  persistence_inventory: PersistenceInventoryItem[]
 }
 
 export type ObjectStorageSettings = {

@@ -26,6 +26,7 @@ import {
   updateSkillSettings,
   type ObjectStorageSettings,
   type ObjectStorageSettingsBody,
+  type PersistenceInventoryItem,
   type SkillSettings,
   type SystemSettingsSnapshot,
 } from "@/features/settings/settingsApi"
@@ -157,14 +158,14 @@ const SERVICE_DOMAINS: ServiceDomainDefinition[] = [
   },
   {
     title: "LLM 模型注册表",
-    description: "配置模型元数据和服务商定义文件的存储根目录。",
+    description: "配置模型元数据、服务商定义和执行策略 SQLite 数据库的存储根目录。",
     modules: [
       {
         section: "llm_model_registry",
-        title: "LLM Registry 文件仓储",
-        purpose: "这组配置告诉系统从哪里读取和保存模型元数据与服务商定义。",
+        title: "LLM Registry SQLite 仓储",
+        purpose: "这组配置告诉系统从哪里读取和保存模型元数据、服务商定义和执行策略。运行期权威数据是 SQLite，legacy YAML 只作为一次性迁移输入。",
         icon: Database,
-        fields: [{ path: ["registry_dir"], label: "注册表根目录", hint: "系统从这里读取和保存 LLM 模型与服务商配置。模型文件在 models/ 下，服务商文件在 providers/ 下。", kind: "path" }],
+        fields: [{ path: ["registry_dir"], label: "注册表根目录", hint: "系统在这里维护 llm_model_registry.sqlite3 和图像生成专用注册表数据库；模型、服务商和策略以 SQLite 为运行期权威数据。", kind: "path" }],
       },
     ],
   },
@@ -553,10 +554,147 @@ function SystemSettingsContent({ data }: { data: SystemSettingsSnapshot }) {
         <span className="truncate font-mono text-app-primary">{data.config_path}</span>
       </div>
 
+      <PersistenceInventoryPanel items={data.persistence_inventory ?? []} />
+
       <div className="space-y-5">
         {SERVICE_DOMAINS.map((domain) => (
           <ServiceDomainSection key={domain.title} domain={domain} config={config} sectionNames={data.section_names} homeDir={homeDir} />
         ))}
+      </div>
+    </article>
+  )
+}
+
+const PERSISTENCE_SCOPE_ORDER = [
+  "user_global_reusable_config",
+  "machine_local_config",
+  "project_workspace_data",
+  "runtime_history_diagnostic_state",
+]
+
+const PERSISTENCE_SCOPE_LABELS: Record<string, string> = {
+  user_global_reusable_config: "用户级可复用配置",
+  machine_local_config: "机器本地配置",
+  project_workspace_data: "项目/工作区数据",
+  runtime_history_diagnostic_state: "运行历史/诊断状态",
+}
+
+const SYNC_RECOMMENDATION_LABELS: Record<string, string> = {
+  server_sync_candidate: "建议服务端同步",
+  field_level_review: "需字段级评审",
+  local_only: "仅本机保留",
+  project_bound_local_state: "项目绑定本地状态",
+  local_runtime_history: "本机运行历史",
+  local_runtime_artifacts: "本机运行产物",
+  security_local_or_dedicated_identity: "本地安全态/独立身份体系",
+  diagnostic_local_only: "诊断本地保留",
+  browser_local_only: "浏览器本地保留",
+}
+
+function PersistenceInventoryPanel({ items }: { items: PersistenceInventoryItem[] }) {
+  if (items.length === 0) {
+    return (
+      <section className="rounded-2xl border border-app-border/80 bg-app-surface/80 p-5 text-sm text-app-secondary">
+        当前后端没有返回持久化清单。
+      </section>
+    )
+  }
+
+  const candidateCount = items.filter((item) => item.server_sync_candidate).length
+  const reviewCount = items.filter((item) => item.sync_recommendation === "field_level_review").length
+  const localOnlyCount = items.length - candidateCount
+  const groupedItems = PERSISTENCE_SCOPE_ORDER.map((scope) => ({
+    scope,
+    items: items.filter((item) => item.scope === scope),
+  })).filter((group) => group.items.length > 0)
+
+  return (
+    <section className="overflow-hidden rounded-2xl border border-app-border/80 bg-app-surface/80">
+      <div className="border-b border-app-border/80 px-5 py-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold text-app-primary">持久化与跨设备同步边界</h2>
+            <p className="mt-1 text-sm leading-6 text-app-secondary">
+              这份清单把当前本地 SQLite、YAML、JSON/JSONL、文件缓存和浏览器存储划分为用户级可复用配置、机器本地配置、项目/工作区数据，以及运行历史/诊断状态。
+            </p>
+          </div>
+          <div className="grid min-w-52 grid-cols-3 gap-2 text-center text-xs">
+            <InventoryMetric label="可同步候选" value={candidateCount} />
+            <InventoryMetric label="需评审" value={reviewCount} />
+            <InventoryMetric label="本地/项目态" value={localOnlyCount} />
+          </div>
+        </div>
+      </div>
+      <div className="divide-y divide-white/10">
+        {groupedItems.map((group) => (
+          <div key={group.scope} className="px-5 py-4">
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-semibold text-app-primary">{PERSISTENCE_SCOPE_LABELS[group.scope] ?? group.scope}</h3>
+              <span className="rounded-full border border-app-border/80 bg-app-surface/85 px-2 py-0.5 text-[11px] text-app-muted">{group.items.length} 项</span>
+            </div>
+            <div className="grid gap-3 xl:grid-cols-2">
+              {group.items.map((item) => (
+                <PersistenceInventoryItemCard key={item.item_id} item={item} />
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function InventoryMetric({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="rounded-xl border border-app-border/80 bg-app-surface/85 px-3 py-2">
+      <div className="text-base font-semibold text-app-primary">{value}</div>
+      <div className="text-app-muted">{label}</div>
+    </div>
+  )
+}
+
+function PersistenceInventoryItemCard({ item }: { item: PersistenceInventoryItem }) {
+  return (
+    <article className="min-w-0 rounded-xl border border-app-border/80 bg-app-surface/70 p-4">
+      <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h4 className="truncate text-sm font-semibold text-app-primary">{item.title}</h4>
+          <div className="mt-1 break-all font-mono text-[11px] text-app-muted">{item.storage_location}</div>
+        </div>
+        <span className="shrink-0 rounded-full border border-app-border/80 bg-app-surface/85 px-2 py-0.5 text-[11px] text-app-muted">
+          {SYNC_RECOMMENDATION_LABELS[item.sync_recommendation] ?? item.sync_recommendation}
+        </span>
+      </div>
+      <div className="mb-3 flex flex-wrap gap-2 text-[11px] text-app-muted">
+        <span className="rounded-full border border-app-border/80 px-2 py-0.5">{item.storage_medium}</span>
+        {item.server_sync_candidate ? <span className="rounded-full border border-app-border/80 px-2 py-0.5">服务端同步候选</span> : null}
+        {item.config_sections.map((section) => (
+          <span key={section} className="rounded-full border border-app-border/80 px-2 py-0.5 font-mono">{section}</span>
+        ))}
+      </div>
+      <div className="space-y-3 text-xs leading-5 text-app-secondary">
+        <div>
+          <div className="mb-1 font-medium text-app-primary">实际持久化内容</div>
+          <ul className="list-disc space-y-1 pl-4">
+            {item.persisted_data.map((text) => <li key={text}>{text}</li>)}
+          </ul>
+        </div>
+        <div>
+          <div className="mb-1 font-medium text-app-primary">分类依据</div>
+          <p>{item.rationale}</p>
+        </div>
+        {item.secret_handling ? (
+          <div>
+            <div className="mb-1 font-medium text-app-primary">敏感数据边界</div>
+            <p>{item.secret_handling}</p>
+          </div>
+        ) : null}
+        {item.migration_notes ? (
+          <div>
+            <div className="mb-1 font-medium text-app-primary">迁移提示</div>
+            <p>{item.migration_notes}</p>
+          </div>
+        ) : null}
       </div>
     </article>
   )
