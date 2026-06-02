@@ -13,6 +13,7 @@ import { SettingsPage } from "@/features/settings/SettingsPage"
 import { SkillsPage } from "@/features/skills/SkillsPage"
 import { ToolsPage } from "@/features/tools/ToolsPage"
 import { AppShell } from "@/shared/layout/AppShell"
+import { RuntimeAuthGate } from "@/shared/runtime/RuntimeAuthGate"
 
 export const router = createBrowserRouter([
   {
@@ -21,7 +22,7 @@ export const router = createBrowserRouter([
   },
   {
     path: "/",
-    element: <AppShell />,
+    element: <RuntimeAuthGate><AppShell /></RuntimeAuthGate>,
     children: [
       { index: true, element: <Navigate to="/chat" replace /> },
       { path: "chat", element: null },

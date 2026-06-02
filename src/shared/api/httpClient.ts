@@ -1,3 +1,4 @@
+import { resolveRuntimeApiUrl, runtimeAuthHeaders } from "@/shared/api/runtimeAccess"
 import {
   createNetworkTraceId,
   networkOperationFromPath,
@@ -56,9 +57,12 @@ export async function requestJson<TResponse>(
     timeout_ms: timeoutMs,
   })
   try {
-    const headers: Record<string, string> = { "x-network-trace-id": traceId }
+    const headers: Record<string, string> = {
+      "x-network-trace-id": traceId,
+      ...runtimeAuthHeaders(),
+    }
     if (options.body !== undefined) headers["Content-Type"] = "application/json"
-    const response = await fetch(path, {
+    const response = await fetch(resolveRuntimeApiUrl(path), {
       method: options.method ?? "GET",
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),

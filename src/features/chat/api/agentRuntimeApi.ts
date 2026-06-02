@@ -1,5 +1,12 @@
 import { requestJson } from "@/shared/api/httpClient"
 import { SseClient } from "@/shared/api/sseClient"
+import {
+  appendRuntimeAccessToken,
+  detectRuntimeClientKind,
+  getOrCreateRuntimeDeviceId,
+  resolveRuntimeApiUrl,
+  runtimeAuthHeaders,
+} from "@/shared/api/runtimeAccess"
 import { COMMUNICATION_SSE_EVENT_TYPE, type AgentEvent } from "@/features/chat/model/agentEvents"
 import type { TokenUsage } from "@/features/chat/model/agentEvents"
 
@@ -10,6 +17,47 @@ const SCENE_DIAGNOSTICS_TIMEOUT_MS = 15000
 export type BackendHealthResponse = {
   status: string
   event_loop?: Record<string, unknown>
+}
+
+export type RuntimeAuthStatusResponse = {
+  configured: boolean
+  bootstrap_required: boolean
+  auth_required: boolean
+}
+
+export type RuntimeAuthAccount = {
+  account_id: string
+  username: string
+  status: string
+  created_at: string
+  updated_at: string
+}
+
+export type RuntimeAuthDeviceSession = {
+  session_id: string
+  device_id?: string | null
+  client_kind: string
+  created_at: string
+  last_seen_at: string
+  expires_at: string
+}
+
+export type RuntimeAuthLoginResponse = {
+  access_token: string
+  token_type: "bearer" | string
+  account: RuntimeAuthAccount
+  session: RuntimeAuthDeviceSession
+}
+
+export type RuntimeAuthMeResponse = {
+  authenticated: boolean
+  account?: RuntimeAuthAccount | null
+  session?: RuntimeAuthDeviceSession | null
+}
+
+export type RuntimeAuthRequest = {
+  username: string
+  password: string
 }
 
 export type AgentRuntimeTask = {
@@ -267,6 +315,9 @@ export type AttachSceneRequest = {
   llm_policy_group_id?: string | null
   llm_provider_id?: string | null
   llm_model_binding_id?: string | null
+  client_session_id?: string | null
+  device_id?: string | null
+  client_kind?: string | null
 }
 
 export type AttachSceneResponse = {
@@ -276,6 +327,8 @@ export type AttachSceneResponse = {
   root_agent_instance: AgentRuntimeInstance
   communication_stream_id: string
   event_stream_url: string
+  client_session_id?: string | null
+  active_client_count?: number
 }
 
 export type SceneDiagnosticsRequest = {
@@ -380,6 +433,43 @@ export function healthCheck() {
   })
 }
 
+export function getRuntimeAuthStatus() {
+  return requestJson<RuntimeAuthStatusResponse>("/api/auth/status")
+}
+
+export function getRuntimeAuthMe() {
+  return requestJson<RuntimeAuthMeResponse>("/api/auth/me")
+}
+
+export function runtimeAuthLogin(body: RuntimeAuthRequest) {
+  return requestJson<RuntimeAuthLoginResponse>("/api/auth/login", {
+    method: "POST",
+    body: runtimeAuthRequestBody(body),
+  })
+}
+
+export function runtimeAuthBootstrap(body: RuntimeAuthRequest) {
+  return requestJson<RuntimeAuthLoginResponse>("/api/auth/bootstrap", {
+    method: "POST",
+    body: runtimeAuthRequestBody(body),
+  })
+}
+
+export function runtimeAuthLogout() {
+  return requestJson<null>("/api/auth/logout", {
+    method: "POST",
+  })
+}
+
+function runtimeAuthRequestBody(body: RuntimeAuthRequest) {
+  return {
+    username: body.username,
+    password: body.password,
+    device_id: getOrCreateRuntimeDeviceId(),
+    client_kind: detectRuntimeClientKind(),
+  }
+}
+
 /** 后端 scene session 心跳超时秒数（与 DEFAULT_STALE_TIMEOUT_SECONDS 一致）。 */
 export const SCENE_HEARTBEAT_STALE_TIMEOUT_SECONDS = 120
 
@@ -395,12 +485,17 @@ export type HeartbeatResult = "ok" | "expired" | "error"
  * - "expired"：session 不存在（404），前端应重新 attach；
  * - "error"：网络异常或其他 HTTP 错误，不触发 re-attach。
  */
-export async function sceneHeartbeat(sceneId: string): Promise<HeartbeatResult> {
+export async function sceneHeartbeat(sceneId: string, clientSessionId?: string | null): Promise<HeartbeatResult> {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), SCENE_HEARTBEAT_REQUEST_TIMEOUT_MS)
   try {
-    const response = await fetch(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/heartbeat`, {
+    const search = new URLSearchParams()
+    if (clientSessionId) search.set("client_session_id", clientSessionId)
+    const queryString = search.toString()
+    const path = `/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/heartbeat${queryString ? `?${queryString}` : ""}`
+    const response = await fetch(resolveRuntimeApiUrl(path), {
       method: "POST",
+      headers: runtimeAuthHeaders(),
       signal: controller.signal,
     })
     if (response.ok) return "ok"
@@ -415,6 +510,7 @@ export async function sceneHeartbeat(sceneId: string): Promise<HeartbeatResult> 
 
 export type DetachSceneRequest = {
   workspace_path: string
+  client_session_id?: string | null
 }
 
 export type DetachSceneResponse = {
@@ -423,8 +519,8 @@ export type DetachSceneResponse = {
 }
 
 /**
- * 主动断开 scene：移除后端 session 注册 + 取消非终态 task/instances。
- * 用于前端关闭 Tab 或 beforeunload 时调用。
+ * 当前客户端离开 scene：仅释放对应 client_session_id 的 presence，不取消任务。
+ * 用于关闭前端 Tab、workspace 切换或 beforeunload；显式取消任务请使用 stopScene()。
  */
 export function detachScene(sceneId: string, body: DetachSceneRequest) {
   return requestJson<DetachSceneResponse>(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/detach`, {
@@ -434,13 +530,24 @@ export function detachScene(sceneId: string, body: DetachSceneRequest) {
 }
 
 /**
- * 通过 sendBeacon 发送 detach 请求（用于 beforeunload，不保证响应）。
- * sendBeacon 在页面卸载时仍能可靠发送请求。
+ * 通过 sendBeacon 发送当前客户端 detach 请求（用于 beforeunload，不保证响应）。
+ * sendBeacon 不能设置 Authorization header，所以使用 query-token 传输；该操作不取消任务。
  */
-export function detachSceneBeacon(sceneId: string, workspacePath: string): boolean {
-  const url = `/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/detach`
-  const blob = new Blob([JSON.stringify({ workspace_path: workspacePath })], { type: "application/json" })
+export function detachSceneBeacon(sceneId: string, workspacePath: string, clientSessionId?: string | null): boolean {
+  const url = appendRuntimeAccessToken(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/detach`)
+  const blob = new Blob([JSON.stringify({
+    workspace_path: workspacePath,
+    client_session_id: clientSessionId ?? null,
+  })], { type: "application/json" })
   return navigator.sendBeacon(url, blob)
+}
+
+/** 显式停止 scene：用于用户主动取消/停止任务，不等同于客户端关闭或离开。 */
+export function stopScene(sceneId: string, body: DetachSceneRequest) {
+  return requestJson<DetachSceneResponse>(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/stop`, {
+    method: "POST",
+    body,
+  })
 }
 
 export function getLacpInstanceRegistration(instanceId: string): Promise<LacpRegistrationResponse> {
@@ -588,11 +695,9 @@ export function patchSceneChatBubble(
 }
 
 export function deleteSceneChatBubble(sceneId: string, bubbleId: string) {
-  return fetch(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/chat-bubbles/${encodeURIComponent(bubbleId)}`, {
+  return requestJson<null>(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/chat-bubbles/${encodeURIComponent(bubbleId)}`, {
     method: "DELETE",
-  }).then((response) => {
-    if (!response.ok) throw new Error(response.statusText || "Delete chat bubble failed")
-  })
+  }).then(() => undefined)
 }
 
 export function createAgentCommunicationClient(

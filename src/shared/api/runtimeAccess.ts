@@ -1,0 +1,115 @@
+export const RUNTIME_ACCESS_TOKEN_STORAGE_KEY = "spread-ai.runtime-access-token"
+export const RUNTIME_API_BASE_URL_STORAGE_KEY = "spread-ai.runtime-api-base-url"
+export const RUNTIME_DEVICE_ID_STORAGE_KEY = "spread-ai.runtime-device-id"
+
+export type RuntimeClientKind = "electron-desktop" | "desktop-web" | "mobile-web"
+
+type SpreadDesktopBridge = {
+  isElectron?: boolean
+}
+
+export function getRuntimeAccessToken(): string | null {
+  if (typeof window === "undefined") return null
+  return window.localStorage.getItem(RUNTIME_ACCESS_TOKEN_STORAGE_KEY)
+}
+
+export function setRuntimeAccessToken(token: string | null): void {
+  if (typeof window === "undefined") return
+  if (token && token.trim()) {
+    window.localStorage.setItem(RUNTIME_ACCESS_TOKEN_STORAGE_KEY, token.trim())
+    return
+  }
+  window.localStorage.removeItem(RUNTIME_ACCESS_TOKEN_STORAGE_KEY)
+}
+
+export function getRuntimeApiBaseUrl(): string | null {
+  if (typeof window === "undefined") return null
+  const stored = window.localStorage.getItem(RUNTIME_API_BASE_URL_STORAGE_KEY)?.trim()
+  if (stored) return trimTrailingSlash(stored)
+  const envValue = typeof import.meta !== "undefined"
+    ? (import.meta.env.VITE_RUNTIME_API_BASE_URL || import.meta.env.VITE_API_BASE_URL || "").trim()
+    : ""
+  return envValue ? trimTrailingSlash(envValue) : null
+}
+
+export function setRuntimeApiBaseUrl(value: string | null): void {
+  if (typeof window === "undefined") return
+  const normalized = normalizeRuntimeApiBaseUrl(value)
+  if (normalized) {
+    window.localStorage.setItem(RUNTIME_API_BASE_URL_STORAGE_KEY, normalized)
+    return
+  }
+  window.localStorage.removeItem(RUNTIME_API_BASE_URL_STORAGE_KEY)
+}
+
+export function normalizeRuntimeApiBaseUrl(value: string | null | undefined): string | null {
+  const trimmed = value?.trim() ?? ""
+  if (!trimmed) return null
+  try {
+    const url = new URL(trimmed)
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null
+    url.hash = ""
+    url.search = ""
+    return trimTrailingSlash(url.toString())
+  } catch {
+    return null
+  }
+}
+
+export function resolveRuntimeApiUrl(pathOrUrl: string): string {
+  if (isAbsoluteHttpUrl(pathOrUrl) || pathOrUrl.startsWith("data:")) return pathOrUrl
+  const baseUrl = getRuntimeApiBaseUrl()
+  if (!baseUrl) return pathOrUrl
+  const normalizedPath = pathOrUrl.startsWith("/") ? pathOrUrl : `/${pathOrUrl}`
+  return `${baseUrl}${normalizedPath}`
+}
+
+export function runtimeAuthHeaders(): Record<string, string> {
+  const token = getRuntimeAccessToken()
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
+export function appendRuntimeAccessToken(pathOrUrl: string): string {
+  const resolved = resolveRuntimeApiUrl(pathOrUrl)
+  const token = getRuntimeAccessToken()
+  if (!token) return resolved
+  const separator = resolved.includes("?") ? "&" : "?"
+  return `${resolved}${separator}access_token=${encodeURIComponent(token)}`
+}
+
+export function getOrCreateRuntimeDeviceId(): string {
+  if (typeof window === "undefined") return `device-${randomId()}`
+  const existing = window.localStorage.getItem(RUNTIME_DEVICE_ID_STORAGE_KEY)?.trim()
+  if (existing) return existing
+  const next = `device-${randomId()}`
+  window.localStorage.setItem(RUNTIME_DEVICE_ID_STORAGE_KEY, next)
+  return next
+}
+
+export function detectRuntimeClientKind(): RuntimeClientKind {
+  if (typeof window !== "undefined" && "spreadDesktop" in window) {
+    const bridge = (window as Window & { spreadDesktop?: SpreadDesktopBridge }).spreadDesktop
+    if (bridge?.isElectron !== false) return "electron-desktop"
+  }
+  if (typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) {
+    return "mobile-web"
+  }
+  return "desktop-web"
+}
+
+export function isMobileRuntimeClient(): boolean {
+  return detectRuntimeClientKind() === "mobile-web"
+}
+
+function trimTrailingSlash(value: string): string {
+  return value.replace(/\/+$/, "")
+}
+
+function isAbsoluteHttpUrl(value: string): boolean {
+  return /^https?:\/\//i.test(value)
+}
+
+function randomId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID()
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+}

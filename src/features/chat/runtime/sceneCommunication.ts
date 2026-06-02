@@ -128,7 +128,8 @@ export type SceneCommunicationManager = {
   hasEventClient: (sceneId: string) => boolean
 
   // === Heartbeat Lifecycle ===
-  startHeartbeat: (sceneId: string, workspacePath: string | null) => void
+  startHeartbeat: (sceneId: string, workspacePath: string | null, clientSessionId?: string | null) => void
+  getClientSessionId: (sceneId: string) => string | null
   stopHeartbeat: (sceneId: string) => void
   stopAllHeartbeats: () => void
   hasHeartbeat: (sceneId: string) => boolean
@@ -215,6 +216,7 @@ export function createSceneCommunicationManager(
 
   // === Scene metadata 资源 ===
   const sceneWorkspace = new Map<string, string>()
+  const sceneClientSessions = new Map<string, string>()
 
   function settleRecoveredCommunication(sceneId: string, options: { markClean?: boolean } = {}): void {
     clearRecoveryRetry(sceneId)
@@ -593,7 +595,7 @@ export function createSceneCommunicationManager(
     heartbeatInFlight.add(sceneId)
     lastHeartbeatAttemptAt.set(sceneId, now)
     try {
-      const result: HeartbeatResult = await sceneHeartbeat(sceneId)
+      const result: HeartbeatResult = await sceneHeartbeat(sceneId, sceneClientSessions.get(sceneId) ?? null)
       if ((heartbeatGenerations.get(sceneId) ?? 0) !== generation) return
       recordHeartbeatResult(sceneId, result)
       if (result === "expired") {
@@ -670,8 +672,9 @@ export function createSceneCommunicationManager(
     }
   }
 
-  function startHeartbeat(sceneId: string, workspacePath: string | null): void {
+  function startHeartbeat(sceneId: string, workspacePath: string | null, clientSessionId?: string | null): void {
     stopHeartbeat(sceneId)
+    if (clientSessionId) sceneClientSessions.set(sceneId, clientSessionId)
     isReattachingScenes.delete(sceneId)
     clearRecoveryRetry(sceneId)
     const generation = (heartbeatGenerations.get(sceneId) ?? 0) + 1
@@ -684,6 +687,10 @@ export function createSceneCommunicationManager(
     if (workspacePath) {
       sceneWorkspace.set(sceneId, workspacePath)
     }
+  }
+
+  function getClientSessionId(sceneId: string): string | null {
+    return sceneClientSessions.get(sceneId) ?? null
   }
 
   function stopHeartbeat(sceneId: string): void {
@@ -699,6 +706,7 @@ export function createSceneCommunicationManager(
     if (!heartbeatInFlight.has(sceneId)) {
       heartbeatGenerations.delete(sceneId)
     }
+    sceneClientSessions.delete(sceneId)
   }
 
   function stopAllHeartbeats(): void {
@@ -716,6 +724,7 @@ export function createSceneCommunicationManager(
       }
     }
     heartbeatInFlight.clear()
+    sceneClientSessions.clear()
   }
 
   function hasHeartbeat(sceneId: string): boolean {
@@ -914,6 +923,7 @@ export function createSceneCommunicationManager(
     closeAllEventClients,
     hasEventClient,
     startHeartbeat,
+    getClientSessionId,
     stopHeartbeat,
     stopAllHeartbeats,
     hasHeartbeat,

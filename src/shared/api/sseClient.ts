@@ -1,3 +1,4 @@
+import { appendRuntimeAccessToken } from "@/shared/api/runtimeAccess"
 import {
   afterSeqFromUrl,
   appendNetworkTraceQuery,
@@ -66,7 +67,7 @@ export class SseClient<TEvent> {
     this.currentMessageCount = 0
     this.currentFirstEventRecorded = false
     const rawUrl = this.options.buildUrl ? this.options.buildUrl() : this.options.url!
-    const url = appendNetworkTraceQuery(rawUrl, this.currentTraceId)
+    const url = appendNetworkTraceQuery(appendRuntimeAccessToken(rawUrl), this.currentTraceId)
     const safePath = safeNetworkPath(rawUrl)
     const operation = networkOperationFromPath(rawUrl)
     const afterSeq = afterSeqFromUrl(rawUrl)

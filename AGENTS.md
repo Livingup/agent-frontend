@@ -41,6 +41,7 @@
 - **状态更新批处理**：高频事件不得逐条触发大范围 Zustand/React 更新。需要先在本地队列或缓冲区聚合，再按前台/后台节奏 flush；超过安全阈值时才强制 flush，避免主线程长任务和输入阻塞。
 - **订阅粒度最小化**：组件只能订阅自己真正需要的 store slice。禁止在大父组件中订阅大型对象或高频变化字段后向整棵树传递。新增 UI 时优先把订阅下沉到子组件，并使用稳定 selector、浅比较或局部 memo 降低重渲染面积。
 - **Chat 页面常驻**：Chat 主工作台、终端面板、Composer、事件流和本地队列不能因为切换到设置/资源管理页面而被卸载。非 Chat 路由应隐藏 ChatPage，而不是销毁运行中的对话上下文。
+- **Runtime 访问与 Scene Presence**：前端只面向一个当前选中的 Runtime base URL；普通 REST 使用 Bearer `Authorization` header，EventSource 和 sendBeacon detach 才能把 Runtime token 放入 query。Scene attach 返回的 `client_session_id` 是后续 heartbeat/detach 的权威 presence 身份；关闭窗口、unload、workspace switch 和普通 detach 只能释放当前 presence，不得映射为停止 task/Agent。显式停止必须继续走 stopScene 或 per-Agent interrupt/stop。
 - **终端输出专用通道**：命令输出流必须按 `terminal_session_id` 进入终端展示通道，不进入 Markdown 聊天气泡。高频输出应通过 xterm/presentation buffer 增量写入，不允许把每一行终端输出都变成 React 节点或全局状态大数组。
 - **持久化队列**：ChatBubble 创建和 patch 必须走按 scene 串行的持久化队列，具备 timeout、有限 retry、场景清理取消和 resync 协调能力。禁止无序 fire-and-forget 写入导致乱序覆盖、重复写或后台恢复不一致。
 - **渲染稳定性**：消息列表、工具活动、大输出 preview 等必须使用稳定 key、增量更新和虚拟化/截断策略。禁止因为 token、终端行、工具事件等高频输入导致整页重排、整列表重建或滚动位置抖动。

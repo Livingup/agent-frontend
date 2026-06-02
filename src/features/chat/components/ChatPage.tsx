@@ -8,6 +8,8 @@ import {
   attachScene,
   createSceneChatBubble,
   deleteSceneTerminal,
+  detachScene,
+  detachSceneBeacon,
   diagnoseScene,
   getLacpClientStatus,
   healthCheck,
@@ -64,10 +66,8 @@ import { useSceneUiStore } from "@/features/chat/model/sceneStore"
 import { useWorkspaceUiStore } from "@/features/chat/model/workspaceStore"
 import {
   claimScene,
-  isClaimedByOther,
   releaseScene,
   subscribeOccupiedKeys,
-  verifyClaimAlive,
 } from "@/features/chat/sceneClaimRegistry"
 import { useChatBubblePersistence } from "@/features/chat/hooks/useChatBubblePersistence"
 import { useSceneCommunication } from "@/features/chat/hooks/useSceneCommunication"
@@ -120,6 +120,7 @@ import { listLlmExecutionPolicies, type LlmExecutionPolicy } from "@/features/se
 import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
 import { usePageLifecycleState } from "@/shared/hooks/usePageLifecycleState"
 import { HttpError } from "@/shared/api/httpClient"
+import { detectRuntimeClientKind, getOrCreateRuntimeDeviceId } from "@/shared/api/runtimeAccess"
 import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
 import { useShallow } from "zustand/react/shallow"
 
@@ -646,11 +647,30 @@ export function ChatPage() {
     chatDebug: (label, payload) => chatDebug(label, payload),
   })
 
-  // 同浏览器多 Tab 重复打开同 scene 的拦截信息。仅在 SceneSelector 上点击被占用 scene 时设置。
+  const detachScenePresence = useCallback(
+    (sceneId: string, options: { transport?: "fetch" | "beacon" } = {}) => {
+      const workspacePath = sceneCommunication.getSceneWorkspace(sceneId) ?? currentWorkspacePath
+      if (!workspacePath) return
+      const clientSessionId = sceneCommunication.getClientSessionId(sceneId)
+      if (options.transport === "beacon") {
+        detachSceneBeacon(sceneId, workspacePath, clientSessionId)
+        return
+      }
+      void detachScene(sceneId, {
+        workspace_path: workspacePath,
+        client_session_id: clientSessionId,
+      }).catch((error) => {
+        console.warn("[chat] detach scene presence failed:", { sceneId, clientSessionId, error })
+      })
+    },
+    [currentWorkspacePath, sceneCommunication],
+  )
+
+  // 同浏览器多 Tab 重复打开同 scene 的非阻塞提示。仅在 SceneSelector 上点击被占用 scene 时设置。
   const [sceneOccupiedError, setSceneOccupiedError] = useState<string | null>(null)
-  // 当前被其他 Tab 占用的 claim key 集合（全部 workspace）。由 sceneClaimRegistry 订阅推送。
+  // 当前被其他 Tab 感知为已打开的 claim key 集合（全部 workspace）。由 sceneClaimRegistry 订阅推送。
   const [occupiedClaimKeys, setOccupiedClaimKeys] = useState<Set<string>>(() => new Set())
-  // 推导出"在当前 workspace 下被其他 Tab 占用的 scene_id 集合"，供 SceneSelector 置灰占用卡片。
+  // 推导出"在当前 workspace 下被其他 Tab 打开的 scene_id 集合"，供 SceneSelector 展示 presence 提示。
   const occupiedSceneIds = useMemo<Set<string>>(() => {
     if (!currentWorkspacePath) return new Set()
     const prefix = `${currentWorkspacePath}::`
@@ -693,8 +713,8 @@ export function ChatPage() {
       }),
     onSuccess: (data, variables) => {
       if (variables.mode === "open") {
-        // workspace 切换 → 关闭所有场景 SSE + 停止心跳，清空 chat 各 Tab。
-        // 不主动 detach：后端 session 过期后会自动清理（can_expire 等待 running agent 完成）。
+        // workspace 切换 → 当前客户端离开所有已打开场景，先主动 detach presence，再关闭本地 SSE/心跳资源。
+        for (const sceneId of openedSceneIds) detachScenePresence(sceneId)
         sceneCommunication.closeAllEventClients()
         sceneCommunication.stopAllHeartbeats()
         sceneCommunication.clearAllPendingEvents()
@@ -743,6 +763,9 @@ export function ChatPage() {
       const response = await attachScene(args.sceneId, {
         workspace_path: args.workspacePath,
         llm_policy_group_id: args.fallbackLlm?.llm_policy_group_id ?? null,
+        client_session_id: sceneCommunication.getClientSessionId(args.sceneId),
+        device_id: getOrCreateRuntimeDeviceId(),
+        client_kind: detectRuntimeClientKind(),
       })
       // 补水请求（历史气泡 / 最近通信游标 / 终端会话）改为 Promise.allSettled 并行化：
       // 任何一个失败 / 超时都不再阻塞其他补水路径，也不会让 mutation 永远 pending。
@@ -855,8 +878,8 @@ export function ChatPage() {
         response.root_agent_instance.instance_id,
       )
       sceneCommunication.connectEventStream(sceneId, response.event_stream_url)
-      // 启动心跳定时器，维持后端 scene session 活跃。
-      sceneCommunication.startHeartbeat(sceneId, currentWorkspacePath ?? null)
+      // 启动心跳定时器，维持后端按 client_session_id 区分的 scene presence 活跃。
+      sceneCommunication.startHeartbeat(sceneId, currentWorkspacePath ?? null, response.client_session_id ?? null)
     },
     onError: (error, variables) => {
       const errorMessage = error instanceof Error ? error.message : "前后端通信连接失败"
@@ -1144,7 +1167,7 @@ export function ChatPage() {
     }
   }
 
-  const handleSceneSelected = async (scene: Scene, fallbackLlm: SceneFallbackLlm | null) => {
+  const handleSceneSelected = (scene: Scene, fallbackLlm: SceneFallbackLlm | null) => {
     if (!currentWorkspacePath) return
     const claimKey = `${currentWorkspacePath}::${scene.scene_id}`
     if (openedSceneIds.includes(scene.scene_id) || claimedSceneKeysRef.current.has(claimKey)) {
@@ -1152,17 +1175,11 @@ export function ChatPage() {
       activateScene(scene.scene_id)
       return
     }
-    const occupied = isClaimedByOther(claimKey)
-    if (occupied.claimed) {
-      // BroadcastChannel ping-pong 验证 owner 是否存活（500ms 超时）。
-      // 若 owner 无响应（crash / HMR 残留）→ 自动清理 → 继续打开。
-      const alive = await verifyClaimAlive(claimKey)
-      if (alive) {
-        setSceneOccupiedError(`场景"${scene.name}"已在另一个标签页打开，请先关闭原标签页再继续。`)
-        return
-      }
+    if (occupiedSceneIds.has(scene.scene_id)) {
+      setSceneOccupiedError(`场景"${scene.name}"已在另一个标签页打开；当前窗口会作为新的客户端加入，不会关闭或接管原标签页。`)
+    } else {
+      setSceneOccupiedError(null)
     }
-    setSceneOccupiedError(null)
     claimScene(claimKey)
     claimedSceneKeysRef.current.add(claimKey)
     openSceneInChatStore(scene.scene_id, scene.name)
@@ -1180,13 +1197,13 @@ export function ChatPage() {
       releaseScene(claimKey)
       claimedSceneKeysRef.current.delete(claimKey)
     }
+    detachScenePresence(sceneId)
     sceneCommunication.closeEventClient(sceneId)
     sceneCommunication.stopHeartbeat(sceneId)
     sceneCommunication.clearPendingEvents(sceneId)
     chatBubblePersistence.clearScene(sceneId)
     sceneCommunication.clearRecoveryRetry(sceneId)
     sceneCommunication.clearHeartbeatQuickRetry(sceneId)
-    // 不主动 detach：后端 session 过期后自动清理（can_expire 等待 running agent 完成）。
     sceneCommunication.deleteSceneWorkspace(sceneId)
     sceneCommunication.unmarkReattaching(sceneId)
     sceneCommunication.clearCursor(sceneId)
@@ -1625,10 +1642,13 @@ export function ChatPage() {
     return () => clearInterval(intervalId)
   }, [sceneCommunication])
 
-  // ChatPage unmount cleanup：sceneCommunication manager 自身在 useSceneCommunication 内部 unmount 时
-  // 已清理 SseClient / setInterval / setTimeout / buffer / cursor / workspace / reattaching set，
-  // 这里只清 ChatPage 自己持有的资源：chat bubble 持久化队列、claim registry、split drag 监听器。
+  // ChatPage unmount cleanup：先用 beacon 释放当前客户端 scene presence；sceneCommunication manager 自身在
+  // useSceneCommunication 内部 unmount 时会清理 SseClient / setInterval / setTimeout / buffer / cursor / workspace / reattaching set。
+  // 这里只额外清 ChatPage 自己持有的资源：chat bubble 持久化队列、claim registry、split drag 监听器。
   useEffect(() => () => {
+    for (const sceneId of Object.keys(useChatStore.getState().scenes)) {
+      detachScenePresence(sceneId, { transport: "beacon" })
+    }
     chatBubblePersistence.clearAll()
     for (const claimKey of claimedSceneKeysRef.current) releaseScene(claimKey)
     claimedSceneKeysRef.current.clear()
