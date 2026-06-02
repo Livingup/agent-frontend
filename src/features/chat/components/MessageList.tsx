@@ -5,7 +5,8 @@ import { createPortal } from "react-dom"
 import { Link } from "react-router-dom"
 import { useShallow } from "zustand/react/shallow"
 
-import { MessageContent } from "@/features/chat/components/MessageContent"
+import { CopyablePreviewImage } from "@/features/chat/components/CopyablePreviewImage"
+import { HtmlDocumentContent, MessageContent } from "@/features/chat/components/MessageContent"
 import { getContextCompressionMarkdown } from "@/features/chat/api/contextCompressionApi"
 import { MAX_CONVERSATION_VISIBLE_MESSAGES } from "@/features/chat/runtime/runtimeConfig"
 import { fileResourceContentUrl, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
@@ -1070,6 +1071,7 @@ function AttachmentCard({
             title={title}
             meta={meta}
             resourceId={attachment.resourceId}
+            preferredMimeType={attachment.mimeType}
             onClose={() => setPreviewOpen(false)}
           />
         ) : null}
@@ -1115,11 +1117,13 @@ function ImagePreviewDialog({
   title,
   meta,
   resourceId,
+  preferredMimeType,
   onClose,
 }: {
   title: string
   meta: string
   resourceId: string
+  preferredMimeType?: string | null
   onClose: () => void
 }) {
   const locatorDetails = useResourceLocatorDetails(resourceId)
@@ -1146,7 +1150,12 @@ function ImagePreviewDialog({
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-auto bg-black p-4">
-          <img src={fileResourceContentUrl(resourceId)} alt={title} className="mx-auto max-h-[calc(100vh-13rem)] max-w-full object-contain" />
+          <CopyablePreviewImage
+            src={fileResourceContentUrl(resourceId)}
+            alt={title}
+            preferredMimeType={preferredMimeType}
+            className="mx-auto max-h-[calc(100vh-13rem)] max-w-full object-contain"
+          />
         </div>
         <ResourceLocatorPanel details={locatorDetails} />
       </div>
@@ -1241,12 +1250,7 @@ function ToolCallRow({ tool }: { tool: ToolCallDisplay }) {
 }
 
 function HtmlDocumentResult({ htmlContent }: { htmlContent: string }) {
-  return (
-    <div
-      className="html-document mt-3 min-w-0 overflow-auto"
-      dangerouslySetInnerHTML={{ __html: htmlContent }}
-    />
-  )
+  return <HtmlDocumentContent html={htmlContent} className="html-document mt-3 min-w-0 overflow-auto" />
 }
 
 function GeneratedImageGrid({ images }: { images: GeneratedImageResourcePreview[] }) {
@@ -1278,7 +1282,7 @@ function GeneratedImageCard({ image, index }: { image: GeneratedImageResourcePre
         </div>
       </button>
       {previewOpen ? (
-        <ImagePreviewDialog title={title} meta={meta} resourceId={image.resourceId} onClose={() => setPreviewOpen(false)} />
+        <ImagePreviewDialog title={title} meta={meta} resourceId={image.resourceId} preferredMimeType={image.mimeType} onClose={() => setPreviewOpen(false)} />
       ) : null}
     </>
   )

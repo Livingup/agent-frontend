@@ -11,6 +11,7 @@ import {
   type FileResourceUploadTaskEvent,
   type UserMessageAttachment,
 } from "@/features/chat/api/fileResourceApi"
+import { CopyablePreviewImage } from "@/features/chat/components/CopyablePreviewImage"
 import { ResourceLocatorPanel, useResourceLocatorDetails } from "@/features/chat/components/ResourceLocatorPanel"
 import { useChatStore } from "@/features/chat/model/chatStore"
 
@@ -34,7 +35,7 @@ type CandidateFileInput = {
   pageCount: number | null
 }
 
-type ImagePreview = { title: string; url: string; resourceId?: string | null }
+type ImagePreview = { title: string; url: string; resourceId?: string | null; preferredMimeType?: string | null }
 
 type SpreadDesktopFileBridge = {
   getFileUri?: (file: File) => string | null | Promise<string | null>
@@ -406,7 +407,7 @@ export const Composer = memo(function Composer({
     if (!url) return
     setImagePreviewByScopeId((current) => ({
       ...current,
-      [composerScopeId]: { title, url, resourceId: attachment.resourceId || null },
+      [composerScopeId]: { title, url, resourceId: attachment.resourceId || null, preferredMimeType: attachment.mimeType },
     }))
   }
 
@@ -537,7 +538,12 @@ export const Composer = memo(function Composer({
               </button>
             </div>
             <div className="max-h-[calc(100vh-10rem)] overflow-auto bg-slate-100 p-4">
-              <img src={imagePreview.url} alt={imagePreview.title} className="mx-auto max-h-[calc(100vh-12rem)] max-w-full rounded-lg object-contain" />
+              <CopyablePreviewImage
+                src={imagePreview.url}
+                alt={imagePreview.title}
+                preferredMimeType={imagePreview.preferredMimeType}
+                className="mx-auto max-h-[calc(100vh-12rem)] max-w-full rounded-lg object-contain"
+              />
             </div>
             <ResourceLocatorPanel details={imagePreviewLocatorDetails} tone="light" />
           </div>

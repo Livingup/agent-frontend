@@ -1457,6 +1457,22 @@ app.whenReady().then(async () => {
     createMainWindow(targetUrl)
     return { ok: true }
   })
+  ipcMain.handle("spread:open-external-url", async (_event, targetUrl) => {
+    if (typeof targetUrl !== "string") {
+      return { ok: false, error: "targetUrl must be string" }
+    }
+    let parsedUrl
+    try {
+      parsedUrl = new URL(targetUrl)
+    } catch {
+      return { ok: false, error: "invalid targetUrl" }
+    }
+    if (!["http:", "https:", "mailto:"].includes(parsedUrl.protocol)) {
+      return { ok: false, error: "unsupported targetUrl protocol" }
+    }
+    await shell.openExternal(parsedUrl.toString())
+    return { ok: true }
+  })
   ipcMain.handle("spread:append-llm-stream-log", async (_event, line) => {
     if (typeof line !== "string") return { ok: false, error: "line must be string" }
     const filePath = llmStreamLogFilePath()

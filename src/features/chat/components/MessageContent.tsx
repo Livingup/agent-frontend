@@ -1,4 +1,5 @@
-import ReactMarkdown from "react-markdown"
+import ReactMarkdown, { type Components } from "react-markdown"
+import { useEffect, useRef, type MouseEvent } from "react"
 import remarkGfm from "remark-gfm"
 
 import type { TextFormat } from "@/features/chat/model/agentEvents"
@@ -7,6 +8,31 @@ type MessageContentProps = {
   text: string
   format: TextFormat
   inverted?: boolean
+}
+
+const BROWSER_URL_PROTOCOLS = new Set(["http:", "https:", "mailto:"])
+
+const markdownComponents: Components = {
+  a({ href, children, node: _node, ...props }) {
+    const browserUrl = resolveBrowserUrl(href)
+    if (!browserUrl) {
+      return <a {...props} href={href}>{children}</a>
+    }
+    return (
+      <a
+        {...props}
+        href={browserUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(event) => {
+          event.preventDefault()
+          openUrlInBrowser(browserUrl)
+        }}
+      >
+        {children}
+      </a>
+    )
+  },
 }
 
 /**
@@ -21,7 +47,7 @@ type MessageContentProps = {
  */
 export function MessageContent({ text, format, inverted = false }: MessageContentProps) {
   if (format === "html") {
-    return <HtmlMessageContent html={text} />
+    return <HtmlDocumentContent html={text} />
   }
 
   if (format === "json") {
@@ -43,7 +69,7 @@ export function MessageContent({ text, format, inverted = false }: MessageConten
     : "prose-stream prose max-w-none text-sm leading-6 text-app-primary prose-p:my-2 prose-ul:my-2 prose-li:my-1 prose-strong:text-app-primary prose-headings:text-app-primary prose-a:text-app-accent hover:prose-a:text-app-accent-hover"
   return (
     <div className={proseClassName}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={markdownComponents}>
         {text}
       </ReactMarkdown>
     </div>
@@ -51,9 +77,76 @@ export function MessageContent({ text, format, inverted = false }: MessageConten
 }
 
 /**
- * HTML 消息内容渲染器。React 会把普通字符串子节点作为文本转义，
+ * HTML 文档内容渲染器。React 会把普通字符串子节点作为文本转义，
  * 因此 HTML fragment 必须通过 dangerouslySetInnerHTML 注入为真实 DOM。
+ *
+ * HTML/Markdown 里外部 URL 统一在浏览器打开，避免当前 Chat renderer 被链接导航覆盖。
  */
-function HtmlMessageContent({ html }: { html: string }) {
-  return <div className="html-document" dangerouslySetInnerHTML={{ __html: html }} />
+export function HtmlDocumentContent({ html, className = "html-document" }: { html: string; className?: string }) {
+  const containerRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+    container.querySelectorAll("a[href]").forEach((anchor) => {
+      const browserUrl = resolveBrowserUrl(anchor.getAttribute("href"))
+      if (!browserUrl) return
+      anchor.setAttribute("href", browserUrl)
+      anchor.setAttribute("target", "_blank")
+      anchor.setAttribute("rel", "noopener noreferrer")
+    })
+  }, [html])
+
+  return (
+    <div
+      ref={containerRef}
+      className={className}
+      onClick={handleHtmlDocumentLinkClick}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  )
+}
+
+function handleHtmlDocumentLinkClick(event: MouseEvent<HTMLDivElement>) {
+  const target = event.target
+  if (!(target instanceof Element)) return
+  const anchor = target.closest("a[href]")
+  if (!(anchor instanceof HTMLAnchorElement) || !event.currentTarget.contains(anchor)) return
+
+  const browserUrl = resolveBrowserUrl(anchor.getAttribute("href"))
+  if (!browserUrl) return
+
+  event.preventDefault()
+  event.stopPropagation()
+  openUrlInBrowser(browserUrl)
+}
+
+function resolveBrowserUrl(href: string | null | undefined): string | null {
+  const trimmed = href?.trim()
+  if (!trimmed || trimmed.startsWith("#")) return null
+
+  try {
+    const parsed = new URL(trimmed, window.location.href)
+    if (!BROWSER_URL_PROTOCOLS.has(parsed.protocol)) return null
+    return parsed.toString()
+  } catch {
+    return null
+  }
+}
+
+function openUrlInBrowser(url: string) {
+  const bridge = window.spreadDesktop
+  if (bridge?.openExternalUrl) {
+    void bridge.openExternalUrl(url).catch((error) => {
+      console.warn("[chat] open external url failed:", error)
+      openUrlWithWindowOpen(url)
+    })
+    return
+  }
+  openUrlWithWindowOpen(url)
+}
+
+function openUrlWithWindowOpen(url: string) {
+  const opened = window.open(url, "_blank", "noopener,noreferrer")
+  if (opened) opened.opener = null
 }
