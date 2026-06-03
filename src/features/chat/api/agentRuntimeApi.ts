@@ -63,19 +63,12 @@ export type RuntimeAuthRequest = {
 export type RuntimeBootstrapCloudDatabaseStatus = {
   configured: boolean
   active_at_start: boolean
-  host: string
-  port: number
-  database: string
-  username: string
-  sslmode: string
-  bootstrap_storage_location: string
   updated_at?: string | null
   error_message?: string | null
 }
 
 export type RuntimeBootstrapObjectStorageStatus = {
   configured: boolean
-  storage_location: string
   updated_at?: string | null
   error_message?: string | null
 }
@@ -91,7 +84,7 @@ export type RuntimeBootstrapStatusResponse = {
 }
 
 export type RuntimeBootstrapConfigureRequest = {
-  cloud_user_config_database: {
+  cloud_user_config_database?: {
     enabled: boolean
     backend: string
     host: string
@@ -101,7 +94,7 @@ export type RuntimeBootstrapConfigureRequest = {
     password: string
     sslmode: string
     connect_timeout_seconds: number
-  }
+  } | null
   object_storage_settings?: {
     gateway_provider: string
     object_storage_endpoint: string

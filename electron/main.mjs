@@ -1333,15 +1333,35 @@ function ensurePackagedBackendStarted() {
   return packagedBackendStartupPromise
 }
 
-async function stopPackagedBackend() {
+async function restartPackagedBackendForBootstrap() {
+  if (!app.isPackaged || devServerUrl) {
+    return { ok: false, error: "Runtime 自动重启仅支持正式桌面版。" }
+  }
+  try {
+    appendElectronMainLog("bootstrap requested packaged backend restart")
+    packagedBackendStartupPromise = null
+    await stopPackagedBackend({ ignoreActiveClients: true })
+    packagedBackendCleanupStarted = false
+    packagedBackendCleanupFinished = false
+    packagedBackendCleanupPromise = null
+    await startPackagedBackend()
+    return { ok: true }
+  } catch (error) {
+    appendElectronMainLog("bootstrap packaged backend restart failed", error)
+    return { ok: false, error: error?.message ?? String(error) }
+  }
+}
+
+async function stopPackagedBackend(options = {}) {
   if (!app.isPackaged || devServerUrl) {
     appendElectronMainLog("stopPackagedBackend skipped outside packaged runtime")
     return
   }
 
   appendElectronMainLog("stopPackagedBackend enter")
-  await unregisterPackagedBackendClient()
-  const activeClientPids = await listActivePackagedBackendClientPids()
+  const ignoreActiveClients = Boolean(options.ignoreActiveClients)
+  if (!ignoreActiveClients) await unregisterPackagedBackendClient()
+  const activeClientPids = ignoreActiveClients ? [] : await listActivePackagedBackendClientPids()
   if (activeClientPids.length > 0) {
     appendElectronMainLog(`stopPackagedBackend skipped because active clients remain: ${activeClientPids.join(",")}`)
     return
@@ -1564,6 +1584,7 @@ app.whenReady().then(async () => {
     return { ok: true, filePath }
   })
   ipcMain.handle("spread:append-network-log", (_event, records) => recordRendererNetworkEvents(records))
+  ipcMain.handle("spread:restart-runtime", () => restartPackagedBackendForBootstrap())
   ipcMain.on("spread:get-runtime-api-base-url", (event) => {
     event.returnValue = desktopApiBaseUrl()
   })

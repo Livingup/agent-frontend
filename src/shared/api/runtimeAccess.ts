@@ -4,9 +4,15 @@ export const RUNTIME_DEVICE_ID_STORAGE_KEY = "spread-ai.runtime-device-id"
 
 export type RuntimeClientKind = "electron-desktop" | "desktop-web" | "mobile-web"
 
+type SpreadDesktopRestartResult = {
+  ok?: boolean
+  error?: string
+}
+
 type SpreadDesktopBridge = {
   isElectron?: boolean
   getRuntimeApiBaseUrl?: () => string | null
+  restartRuntime?: () => Promise<SpreadDesktopRestartResult>
 }
 
 export function getRuntimeAccessToken(): string | null {
@@ -91,6 +97,21 @@ export function getOrCreateRuntimeDeviceId(): string {
 
 export function isRuntimeApiBaseUrlManagedByDesktop(): boolean {
   return typeof getDesktopBridge()?.getRuntimeApiBaseUrl === "function"
+}
+
+export function canRestartRuntimeFromDesktop(): boolean {
+  return typeof getDesktopBridge()?.restartRuntime === "function"
+}
+
+export async function restartRuntimeFromDesktop(): Promise<void> {
+  const bridge = getDesktopBridge()
+  if (typeof bridge?.restartRuntime !== "function") {
+    throw new Error("当前环境不支持自动重启 Runtime，请手动重启后继续。")
+  }
+  const result = await bridge.restartRuntime()
+  if (!result?.ok) {
+    throw new Error(result?.error || "Runtime 自动重启失败，请手动重启后继续。")
+  }
 }
 
 export function detectRuntimeClientKind(): RuntimeClientKind {

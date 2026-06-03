@@ -13,15 +13,21 @@ import {
   type RuntimeBootstrapStatusResponse,
 } from "@/features/chat/api/agentRuntimeApi"
 import {
+  canRestartRuntimeFromDesktop,
   getRuntimeAccessToken,
   getRuntimeApiBaseUrl,
   isRuntimeApiBaseUrlManagedByDesktop,
   normalizeRuntimeApiBaseUrl,
+  restartRuntimeFromDesktop,
   setRuntimeAccessToken,
   setRuntimeApiBaseUrl,
 } from "@/shared/api/runtimeAccess"
 
 type RuntimeAuthMode = "loading" | "ready" | "login" | "auth-bootstrap" | "runtime-bootstrap" | "offline"
+
+type RuntimeBootstrapStep = "postgresql" | "oss"
+
+type RuntimeBootstrapCompletionAction = "save-oss" | "skip-oss"
 
 type CloudDatabaseBootstrapForm = {
   host: string
@@ -39,12 +45,12 @@ type ObjectStorageBootstrapForm = {
 }
 
 const DEFAULT_CLOUD_DATABASE_FORM: CloudDatabaseBootstrapForm = {
-  host: "db.mindloop.chat",
-  port: "25432",
-  database: "agent_runtime",
-  username: "agent_runtime_client",
+  host: "",
+  port: "",
+  database: "",
+  username: "",
   password: "",
-  sslmode: "require",
+  sslmode: "",
   connectTimeoutSeconds: "10",
 }
 
@@ -65,6 +71,7 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
   const [password, setPassword] = useState("")
   const [cloudDatabaseForm, setCloudDatabaseForm] = useState<CloudDatabaseBootstrapForm>(DEFAULT_CLOUD_DATABASE_FORM)
   const [objectStorageForm, setObjectStorageForm] = useState<ObjectStorageBootstrapForm>(DEFAULT_OBJECT_STORAGE_FORM)
+  const [runtimeBootstrapStep, setRuntimeBootstrapStep] = useState<RuntimeBootstrapStep>("postgresql")
   const [submitPending, setSubmitPending] = useState(false)
   const runtimeBaseLocked = isRuntimeApiBaseUrlManagedByDesktop()
 
@@ -73,28 +80,70 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
     return baseUrl || "同源 Runtime"
   }, [runtimeBaseVersion])
 
-  const applyBootstrapDefaults = useCallback((nextStatus: RuntimeBootstrapStatusResponse) => {
+  const applyBootstrapStatus = useCallback((nextStatus: RuntimeBootstrapStatusResponse) => {
     setBootstrapStatus(nextStatus)
-    setCloudDatabaseForm((current) => ({
-      host: current.host || nextStatus.cloud_user_config_database.host || DEFAULT_CLOUD_DATABASE_FORM.host,
-      port: current.port || String(nextStatus.cloud_user_config_database.port || DEFAULT_CLOUD_DATABASE_FORM.port),
-      database: current.database || nextStatus.cloud_user_config_database.database || DEFAULT_CLOUD_DATABASE_FORM.database,
-      username: current.username || nextStatus.cloud_user_config_database.username || DEFAULT_CLOUD_DATABASE_FORM.username,
-      password: current.password,
-      sslmode: current.sslmode || nextStatus.cloud_user_config_database.sslmode || DEFAULT_CLOUD_DATABASE_FORM.sslmode,
-      connectTimeoutSeconds: current.connectTimeoutSeconds || DEFAULT_CLOUD_DATABASE_FORM.connectTimeoutSeconds,
-    }))
   }, [])
 
   const refreshRuntimeBootstrap = useCallback(async (): Promise<boolean> => {
     const nextBootstrapStatus = await getRuntimeBootstrapStatus()
-    applyBootstrapDefaults(nextBootstrapStatus)
+    applyBootstrapStatus(nextBootstrapStatus)
+    if (!nextBootstrapStatus.cloud_user_config_database.configured) {
+      setRuntimeBootstrapStep("postgresql")
+      setMode("runtime-bootstrap")
+      return false
+    }
     if (nextBootstrapStatus.ready) {
       return true
     }
+    setRuntimeBootstrapStep("oss")
     setMode("runtime-bootstrap")
     return false
-  }, [applyBootstrapDefaults])
+  }, [applyBootstrapStatus])
+
+  const completeRuntimeBootstrap = useCallback(async (
+    latestStatus: RuntimeBootstrapStatusResponse,
+    action: RuntimeBootstrapCompletionAction,
+  ) => {
+    applyBootstrapStatus(latestStatus)
+    setObjectStorageForm(DEFAULT_OBJECT_STORAGE_FORM)
+    setErrorMessage(null)
+    if (latestStatus.ready) {
+      setMode("ready")
+      return
+    }
+    if (!latestStatus.cloud_user_config_database.configured) {
+      setRuntimeBootstrapStep("postgresql")
+      setMode("runtime-bootstrap")
+      return
+    }
+    if (latestStatus.restart_required && canRestartRuntimeFromDesktop()) {
+      setErrorMessage("必填初始化已完成，正在重启本机 Runtime 以启用 PostgreSQL 共享配置库...")
+      await restartRuntimeFromDesktop()
+      setRuntimeBaseVersion((value) => value + 1)
+      const refreshedStatus = await getRuntimeBootstrapStatus()
+      applyBootstrapStatus(refreshedStatus)
+      if (refreshedStatus.ready) {
+        setMode("ready")
+        setErrorMessage(null)
+        return
+      }
+      setRuntimeBootstrapStep(refreshedStatus.cloud_user_config_database.configured ? "oss" : "postgresql")
+      setMode("runtime-bootstrap")
+      return
+    }
+    if (latestStatus.restart_required) {
+      setRuntimeBootstrapStep("oss")
+      setMode("runtime-bootstrap")
+      setErrorMessage("必填初始化已完成，但当前环境无法自动重启 Runtime。请手动重启 Runtime 后重新打开，后续不会再进入初始化引导。")
+      return
+    }
+    if (action === "skip-oss" || latestStatus.object_storage.configured) {
+      setMode("ready")
+      return
+    }
+    setRuntimeBootstrapStep("oss")
+    setMode("runtime-bootstrap")
+  }, [applyBootstrapStatus])
 
   const refreshRuntimeAuth = useCallback(async () => {
     setMode("loading")
@@ -194,61 +243,93 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
   }
 
   const submitRuntimeBootstrap = async () => {
-    const port = Number.parseInt(cloudDatabaseForm.port, 10)
-    const connectTimeoutSeconds = Number.parseInt(cloudDatabaseForm.connectTimeoutSeconds, 10)
-    if (!cloudDatabaseForm.host.trim() || !cloudDatabaseForm.database.trim() || !cloudDatabaseForm.username.trim() || !cloudDatabaseForm.password.trim()) {
-      setErrorMessage("请填写 PostgreSQL Host、Database、Username 和 Password。")
+    if (runtimeBootstrapStep === "postgresql") {
+      const port = Number.parseInt(cloudDatabaseForm.port, 10)
+      const connectTimeoutSeconds = Number.parseInt(cloudDatabaseForm.connectTimeoutSeconds, 10)
+      if (!cloudDatabaseForm.host.trim() || !cloudDatabaseForm.database.trim() || !cloudDatabaseForm.username.trim() || !cloudDatabaseForm.password.trim()) {
+        setErrorMessage("请填写 PostgreSQL Host、Database、Username 和 Password。")
+        return
+      }
+      if (!Number.isFinite(port) || port <= 0) {
+        setErrorMessage("PostgreSQL Port 必须是大于 0 的数字。")
+        return
+      }
+      if (!Number.isFinite(connectTimeoutSeconds) || connectTimeoutSeconds <= 0) {
+        setErrorMessage("连接超时时间必须是大于 0 的数字。")
+        return
+      }
+      setSubmitPending(true)
+      setErrorMessage(null)
+      try {
+        const nextBootstrapStatus = await configureRuntimeBootstrap({
+          cloud_user_config_database: {
+            enabled: true,
+            backend: "postgresql",
+            host: cloudDatabaseForm.host.trim(),
+            port,
+            database: cloudDatabaseForm.database.trim(),
+            username: cloudDatabaseForm.username.trim(),
+            password: cloudDatabaseForm.password.trim(),
+            sslmode: cloudDatabaseForm.sslmode.trim() || "require",
+            connect_timeout_seconds: connectTimeoutSeconds,
+          },
+          object_storage_settings: null,
+        })
+        applyBootstrapStatus(nextBootstrapStatus)
+        setCloudDatabaseForm((current) => ({ ...current, password: "" }))
+        setRuntimeBootstrapStep("oss")
+        setMode("runtime-bootstrap")
+      } catch (error) {
+        setErrorMessage(error instanceof Error ? error.message : "PostgreSQL 初始化失败")
+      } finally {
+        setSubmitPending(false)
+      }
       return
     }
-    if (!Number.isFinite(port) || port <= 0) {
-      setErrorMessage("PostgreSQL Port 必须是大于 0 的数字。")
-      return
-    }
-    if (!Number.isFinite(connectTimeoutSeconds) || connectTimeoutSeconds <= 0) {
-      setErrorMessage("连接超时时间必须是大于 0 的数字。")
+
+    const accessKeyId = objectStorageForm.accessKeyId.trim()
+    const accessKeySecret = objectStorageForm.accessKeySecret.trim()
+    if (!accessKeyId || !accessKeySecret) {
+      setErrorMessage("如需现在配置 OSS，请填写 AccessKey ID 和 AccessKey Secret；也可以跳过 OSS，进入工作区后再配置。")
       return
     }
     setSubmitPending(true)
     setErrorMessage(null)
     try {
-      const includeObjectStorage = objectStorageForm.accessKeyId.trim() || objectStorageForm.accessKeySecret.trim()
       const nextBootstrapStatus = await configureRuntimeBootstrap({
-        cloud_user_config_database: {
-          enabled: true,
-          backend: "postgresql",
-          host: cloudDatabaseForm.host.trim(),
-          port,
-          database: cloudDatabaseForm.database.trim(),
-          username: cloudDatabaseForm.username.trim(),
-          password: cloudDatabaseForm.password.trim(),
-          sslmode: cloudDatabaseForm.sslmode.trim() || "require",
-          connect_timeout_seconds: connectTimeoutSeconds,
-        },
-        object_storage_settings: includeObjectStorage ? {
+        cloud_user_config_database: null,
+        object_storage_settings: {
           gateway_provider: "aliyun_oss",
           object_storage_endpoint: "https://oss-cn-hongkong.aliyuncs.com",
           object_storage_region: "cn-hongkong",
           object_storage_bucket_name: "agent-runtime-resources",
           object_storage_public_base_url: "https://agent-runtime-resources.oss-cn-hongkong.aliyuncs.com/agent-runtime/file-resource",
           object_storage_object_key_prefix: "agent-runtime/file-resource",
-          object_storage_access_key_id: objectStorageForm.accessKeyId.trim() || null,
-          object_storage_access_key_secret: objectStorageForm.accessKeySecret.trim() || null,
+          object_storage_access_key_id: accessKeyId,
+          object_storage_access_key_secret: accessKeySecret,
           connect_timeout_seconds: 120,
-        } : null,
+        },
       })
-      applyBootstrapDefaults(nextBootstrapStatus)
-      setCloudDatabaseForm((current) => ({ ...current, password: "" }))
-      setObjectStorageForm(DEFAULT_OBJECT_STORAGE_FORM)
-      if (nextBootstrapStatus.ready) {
-        setMode("ready")
-      } else {
-        setMode("runtime-bootstrap")
-      }
+      await completeRuntimeBootstrap(nextBootstrapStatus, "save-oss")
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "Runtime 初始化失败")
+      setErrorMessage(error instanceof Error ? error.message : "OSS 初始化失败")
     } finally {
       setSubmitPending(false)
     }
+  }
+
+  const skipObjectStorageBootstrap = () => {
+    if (!bootstrapStatus) {
+      void refreshRuntimeAuth()
+      return
+    }
+    setSubmitPending(true)
+    void completeRuntimeBootstrap(bootstrapStatus, "skip-oss")
+      .catch((error) => {
+        setErrorMessage(error instanceof Error ? error.message : "Runtime 重启失败，请手动重启后继续。")
+        setMode("runtime-bootstrap")
+      })
+      .finally(() => setSubmitPending(false))
   }
 
   const logout = async () => {
@@ -302,9 +383,11 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
         setCloudDatabaseForm={setCloudDatabaseForm}
         objectStorageForm={objectStorageForm}
         setObjectStorageForm={setObjectStorageForm}
+        runtimeBootstrapStep={runtimeBootstrapStep}
         submitPending={submitPending}
         errorMessage={errorMessage}
         submitRuntimeBootstrap={submitRuntimeBootstrap}
+        skipObjectStorageBootstrap={skipObjectStorageBootstrap}
         refreshRuntimeAuth={refreshRuntimeAuth}
       />
     )
@@ -318,9 +401,7 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
       <section className="w-full max-w-md rounded-3xl border border-slate-200/80 bg-white/90 p-6 shadow-[0_24px_70px_rgba(15,23,42,0.12)] backdrop-blur">
         <div className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">Runtime Access</div>
         <h1 className="mt-2 text-xl font-semibold text-slate-950">{isAuthBootstrap ? "初始化本地 Runtime 账号" : "连接 Runtime"}</h1>
-        <p className="mt-2 text-sm leading-6 text-slate-600">
-          先使用 Runtime 本地账号和设备会话保护当前后端；登录后再完成云端共享配置库初始化。
-        </p>
+        <p className="mt-2 text-sm leading-6 text-slate-600">先登录本地 Runtime。</p>
 
         <RuntimeBaseSelector
           runtimeBaseInput={runtimeBaseInput}
@@ -371,9 +452,7 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
           <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700">{errorMessage}</div>
         ) : null}
 
-        <div className="mt-4 text-xs leading-5 text-slate-500">
-          当前目标：{runtimeLabel}。登录 token 会保存在本浏览器本地；云端 PostgreSQL bootstrap 凭据会保存到运行该后端的机器本地用户数据中。
-        </div>
+        <div className="mt-4 text-xs leading-5 text-slate-500">当前目标：{runtimeLabel}</div>
       </section>
     </div>
   )
@@ -390,9 +469,11 @@ function RuntimeBootstrapPanel(props: {
   setCloudDatabaseForm: (value: CloudDatabaseBootstrapForm | ((current: CloudDatabaseBootstrapForm) => CloudDatabaseBootstrapForm)) => void
   objectStorageForm: ObjectStorageBootstrapForm
   setObjectStorageForm: (value: ObjectStorageBootstrapForm | ((current: ObjectStorageBootstrapForm) => ObjectStorageBootstrapForm)) => void
+  runtimeBootstrapStep: RuntimeBootstrapStep
   submitPending: boolean
   errorMessage: string | null
   submitRuntimeBootstrap: () => Promise<void>
+  skipObjectStorageBootstrap: () => void
   refreshRuntimeAuth: () => Promise<void>
 }) {
   const {
@@ -406,20 +487,30 @@ function RuntimeBootstrapPanel(props: {
     setCloudDatabaseForm,
     objectStorageForm,
     setObjectStorageForm,
+    runtimeBootstrapStep,
     submitPending,
     errorMessage,
     submitRuntimeBootstrap,
+    skipObjectStorageBootstrap,
     refreshRuntimeAuth,
   } = props
+
+  const isPostgresStep = runtimeBootstrapStep === "postgresql"
+  const primaryActionLabel = isPostgresStep ? "校验 PostgreSQL 并继续 OSS 引导" : "保存 OSS 并进入工作区"
 
   return (
     <div className="fixed inset-0 overflow-auto bg-[#f6f8fb] p-6 text-slate-900">
       <section className="mx-auto w-full max-w-3xl rounded-3xl border border-slate-200/80 bg-white/90 p-6 shadow-[0_24px_70px_rgba(15,23,42,0.12)] backdrop-blur">
-        <div className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">Runtime Bootstrap</div>
-        <h1 className="mt-2 text-2xl font-semibold text-slate-950">初始化云端共享配置库</h1>
+        <div className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">Runtime Onboarding</div>
+        <h1 className="mt-2 text-2xl font-semibold text-slate-950">{isPostgresStep ? "初始化 PostgreSQL 共享配置库" : "配置 OSS 对象存储（可跳过）"}</h1>
         <p className="mt-2 text-sm leading-6 text-slate-600">
-          这一步只把连接云端 PostgreSQL 权威库所需的启动凭据保存到本机用户数据中。Prompt、Agent 定义、LLM Registry、OSS 设置等跨机器共享数据仍以云端库为权威。
+          初始化按顺序完成：本地账号 → PostgreSQL → OSS。PostgreSQL 是进入工作区前的必填共享配置库；OSS 用于多模态文件对话，可先跳过，进入工作区后再补充。
         </p>
+        <div className="mt-4 grid gap-2 text-xs text-slate-600 md:grid-cols-3">
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-700">1. 本地账号已完成</div>
+          <div className={isPostgresStep ? "rounded-2xl border border-[#263a63]/25 bg-[#263a63]/5 px-3 py-2 font-medium text-[#263a63]" : "rounded-2xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-700"}>2. PostgreSQL</div>
+          <div className={!isPostgresStep ? "rounded-2xl border border-[#263a63]/25 bg-[#263a63]/5 px-3 py-2 font-medium text-[#263a63]" : "rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-slate-500"}>3. OSS 可选</div>
+        </div>
 
         <RuntimeBaseSelector
           runtimeBaseInput={runtimeBaseInput}
@@ -431,7 +522,7 @@ function RuntimeBootstrapPanel(props: {
 
         {bootstrapStatus?.restart_required ? (
           <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-800">
-            PostgreSQL 连接凭据已经保存到本机。请重启 Runtime 后再继续使用，重启后共享数据仓储会切换到 PostgreSQL。
+PostgreSQL 必填配置已经保存；完成 OSS 引导后，正式桌面版会自动重启本机 Runtime 并进入工作区。
           </div>
         ) : null}
 
@@ -441,74 +532,86 @@ function RuntimeBootstrapPanel(props: {
           </ul>
         ) : null}
 
-        <div className="mt-6 grid gap-4 md:grid-cols-2">
-          <TextField
-            label="PostgreSQL Host"
-            value={cloudDatabaseForm.host}
-            onChange={(value) => setCloudDatabaseForm((current) => ({ ...current, host: value }))}
-          />
-          <TextField
-            label="Port"
-            value={cloudDatabaseForm.port}
-            onChange={(value) => setCloudDatabaseForm((current) => ({ ...current, port: value }))}
-          />
-          <TextField
-            label="Database"
-            value={cloudDatabaseForm.database}
-            onChange={(value) => setCloudDatabaseForm((current) => ({ ...current, database: value }))}
-          />
-          <TextField
-            label="Username"
-            value={cloudDatabaseForm.username}
-            onChange={(value) => setCloudDatabaseForm((current) => ({ ...current, username: value }))}
-          />
-          <TextField
-            label="Password"
-            value={cloudDatabaseForm.password}
-            type="password"
-            onChange={(value) => setCloudDatabaseForm((current) => ({ ...current, password: value }))}
-          />
-          <TextField
-            label="SSL Mode"
-            value={cloudDatabaseForm.sslmode}
-            onChange={(value) => setCloudDatabaseForm((current) => ({ ...current, sslmode: value }))}
-          />
-          <TextField
-            label="Connect Timeout Seconds"
-            value={cloudDatabaseForm.connectTimeoutSeconds}
-            onChange={(value) => setCloudDatabaseForm((current) => ({ ...current, connectTimeoutSeconds: value }))}
-          />
-        </div>
-
-        <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-          <h2 className="text-sm font-semibold text-slate-800">可选：OSS 对象存储密钥</h2>
-          <p className="mt-1 text-xs leading-5 text-slate-500">
-            如果暂时不填写，Runtime 仍可完成 PostgreSQL 初始化；文件上传等依赖 OSS 的能力会在后续设置页提示补充。
-          </p>
-          <div className="mt-4 grid gap-4 md:grid-cols-2">
+        {isPostgresStep ? (
+          <div className="mt-6 grid gap-4 md:grid-cols-2">
             <TextField
-              label="AccessKey ID"
-              value={objectStorageForm.accessKeyId}
-              onChange={(value) => setObjectStorageForm((current) => ({ ...current, accessKeyId: value }))}
+              label="PostgreSQL Host"
+              value={cloudDatabaseForm.host}
+              placeholder="请输入 PostgreSQL Host"
+              onChange={(value) => setCloudDatabaseForm((current) => ({ ...current, host: value }))}
             />
             <TextField
-              label="AccessKey Secret"
-              value={objectStorageForm.accessKeySecret}
+              label="Port"
+              value={cloudDatabaseForm.port}
+              placeholder="例如 5432"
+              onChange={(value) => setCloudDatabaseForm((current) => ({ ...current, port: value }))}
+            />
+            <TextField
+              label="Database"
+              value={cloudDatabaseForm.database}
+              placeholder="请输入 Database"
+              onChange={(value) => setCloudDatabaseForm((current) => ({ ...current, database: value }))}
+            />
+            <TextField
+              label="Username"
+              value={cloudDatabaseForm.username}
+              placeholder="请输入 Username"
+              onChange={(value) => setCloudDatabaseForm((current) => ({ ...current, username: value }))}
+            />
+            <TextField
+              label="Password"
+              value={cloudDatabaseForm.password}
               type="password"
-              onChange={(value) => setObjectStorageForm((current) => ({ ...current, accessKeySecret: value }))}
+              placeholder="请输入 Password"
+              onChange={(value) => setCloudDatabaseForm((current) => ({ ...current, password: value }))}
+            />
+            <TextField
+              label="SSL Mode"
+              value={cloudDatabaseForm.sslmode}
+              placeholder="默认 require"
+              onChange={(value) => setCloudDatabaseForm((current) => ({ ...current, sslmode: value }))}
+            />
+            <TextField
+              label="Connect Timeout Seconds"
+              value={cloudDatabaseForm.connectTimeoutSeconds}
+              onChange={(value) => setCloudDatabaseForm((current) => ({ ...current, connectTimeoutSeconds: value }))}
             />
           </div>
-        </div>
+        ) : null}
+
+        {!isPostgresStep ? (
+          <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+            <h2 className="text-sm font-semibold text-slate-800">可选：OSS 对象存储密钥</h2>
+            <p className="mt-1 text-xs leading-5 text-slate-500">
+              OSS 不是进入工作区的强制项，但这里仍按顺序引导你配置。暂时不需要多模态文件对话时，可以跳过。
+            </p>
+            <div className="mt-4 grid gap-4 md:grid-cols-2">
+              <TextField
+                label="AccessKey ID"
+                value={objectStorageForm.accessKeyId}
+                placeholder="可留空后点击跳过"
+                onChange={(value) => setObjectStorageForm((current) => ({ ...current, accessKeyId: value }))}
+              />
+              <TextField
+                label="AccessKey Secret"
+                value={objectStorageForm.accessKeySecret}
+                type="password"
+                placeholder="可留空后点击跳过"
+                onChange={(value) => setObjectStorageForm((current) => ({ ...current, accessKeySecret: value }))}
+              />
+            </div>
+          </div>
+        ) : null}
 
         {bootstrapStatus ? (
-          <div className="mt-5 grid gap-3 text-xs text-slate-500 md:grid-cols-2">
+          <div className="mt-5 grid gap-3 text-xs text-slate-600 md:grid-cols-2">
             <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
-              <div className="font-medium text-slate-700">Bootstrap 本地存储</div>
-              <div className="mt-1 break-all">{bootstrapStatus.cloud_user_config_database.bootstrap_storage_location}</div>
+              <div className="font-medium text-slate-700">PostgreSQL 初始化</div>
+              <div className="mt-1">{bootstrapStatus.cloud_user_config_database.configured ? "已保存" : "待配置"}</div>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
-              <div className="font-medium text-slate-700">OSS 设置存储</div>
-              <div className="mt-1 break-all">{bootstrapStatus.object_storage.storage_location}</div>
+              <div className="font-medium text-slate-700">OSS 对象存储</div>
+              <div className="mt-1">{bootstrapStatus.object_storage.configured ? "已配置" : "可跳过，后续再配置"}</div>
             </div>
           </div>
         ) : null}
@@ -520,21 +623,32 @@ function RuntimeBootstrapPanel(props: {
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs leading-5 text-slate-500">当前目标：{runtimeLabel}</div>
           <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => void refreshRuntimeAuth()}
-              disabled={submitPending}
-              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:border-[#4f6f96]/45 hover:text-slate-950 disabled:cursor-wait disabled:opacity-60"
-            >
-              重新检查
-            </button>
+            {isPostgresStep ? (
+              <button
+                type="button"
+                onClick={() => void refreshRuntimeAuth()}
+                disabled={submitPending}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:border-[#4f6f96]/45 hover:text-slate-950 disabled:cursor-wait disabled:opacity-60"
+              >
+                重新检查
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={skipObjectStorageBootstrap}
+                disabled={submitPending}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:border-[#4f6f96]/45 hover:text-slate-950 disabled:cursor-wait disabled:opacity-60"
+              >
+                跳过 OSS，完成初始化并进入工作区
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void submitRuntimeBootstrap()}
-              disabled={submitPending || Boolean(bootstrapStatus?.restart_required)}
+              disabled={submitPending}
               className="rounded-xl bg-[#263a63] px-4 py-2 text-sm font-medium text-white shadow-[0_12px_28px_rgba(38,58,99,0.18)] transition hover:bg-[#304875] disabled:cursor-wait disabled:bg-slate-300 disabled:shadow-none"
             >
-              {submitPending ? "正在校验并保存..." : "校验连接并保存"}
+              {submitPending ? "正在校验并保存..." : primaryActionLabel}
             </button>
           </div>
         </div>
@@ -554,27 +668,24 @@ function RuntimeBaseSelector(props: {
   if (runtimeBaseLocked) {
     return (
       <label className="mt-5 block text-xs font-medium text-slate-600">
-        Runtime API 地址（桌面版由 agent_runtime.yaml 管理）
+        Runtime API 地址
         <input
           value={runtimeBaseInput}
           readOnly
           disabled
           className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500 outline-none"
         />
-        <div className="mt-1 text-xs leading-5 text-slate-500">
-          正式桌面版只能连接 Electron 启动的本机 Runtime；该地址来自安装包内 agent_runtime.yaml，不能在前端覆盖。
-        </div>
       </label>
     )
   }
   return (
     <label className="mt-5 block text-xs font-medium text-slate-600">
-      Runtime API 地址（可选）
+      Runtime API 地址
       <div className="mt-1 flex gap-2">
         <input
           value={runtimeBaseInput}
           onChange={(event) => setRuntimeBaseInput(event.target.value)}
-          placeholder="留空使用同源，例如 http://192.168.1.20:8000"
+          placeholder="留空使用同源"
           className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-[#4f6f96]/55 focus:ring-2 focus:ring-[#4f6f96]/10"
         />
         <button
@@ -595,14 +706,16 @@ function TextField(props: {
   value: string
   onChange: (value: string) => void
   type?: "text" | "password"
+  placeholder?: string
 }) {
-  const { label, value, onChange, type = "text" } = props
+  const { label, value, onChange, type = "text", placeholder } = props
   return (
     <label className="block text-xs font-medium text-slate-600">
       {label}
       <input
         value={value}
         type={type}
+        placeholder={placeholder}
         onChange={(event) => onChange(event.target.value)}
         className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-[#4f6f96]/55 focus:ring-2 focus:ring-[#4f6f96]/10"
       />
