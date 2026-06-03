@@ -60,6 +60,61 @@ export type RuntimeAuthRequest = {
   password: string
 }
 
+export type RuntimeBootstrapCloudDatabaseStatus = {
+  configured: boolean
+  active_at_start: boolean
+  host: string
+  port: number
+  database: string
+  username: string
+  sslmode: string
+  bootstrap_storage_location: string
+  updated_at?: string | null
+  error_message?: string | null
+}
+
+export type RuntimeBootstrapObjectStorageStatus = {
+  configured: boolean
+  storage_location: string
+  updated_at?: string | null
+  error_message?: string | null
+}
+
+export type RuntimeBootstrapStatusResponse = {
+  ready: boolean
+  bootstrap_required: boolean
+  restart_required: boolean
+  missing_required_items: string[]
+  warnings: string[]
+  cloud_user_config_database: RuntimeBootstrapCloudDatabaseStatus
+  object_storage: RuntimeBootstrapObjectStorageStatus
+}
+
+export type RuntimeBootstrapConfigureRequest = {
+  cloud_user_config_database: {
+    enabled: boolean
+    backend: string
+    host: string
+    port: number
+    database: string
+    username: string
+    password: string
+    sslmode: string
+    connect_timeout_seconds: number
+  }
+  object_storage_settings?: {
+    gateway_provider: string
+    object_storage_endpoint: string
+    object_storage_region: string
+    object_storage_bucket_name: string
+    object_storage_public_base_url: string
+    object_storage_object_key_prefix: string
+    object_storage_access_key_id?: string | null
+    object_storage_access_key_secret?: string | null
+    connect_timeout_seconds: number
+  } | null
+}
+
 export type AgentRuntimeTask = {
   task_id: string
   root_agent_instance_id: string
@@ -458,6 +513,17 @@ export function runtimeAuthBootstrap(body: RuntimeAuthRequest) {
 export function runtimeAuthLogout() {
   return requestJson<null>("/api/auth/logout", {
     method: "POST",
+  })
+}
+
+export function getRuntimeBootstrapStatus() {
+  return requestJson<RuntimeBootstrapStatusResponse>("/api/runtime-bootstrap/status")
+}
+
+export function configureRuntimeBootstrap(body: RuntimeBootstrapConfigureRequest) {
+  return requestJson<RuntimeBootstrapStatusResponse>("/api/runtime-bootstrap/configure", {
+    method: "POST",
+    body,
   })
 }
 
