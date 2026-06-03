@@ -6,6 +6,7 @@ export type RuntimeClientKind = "electron-desktop" | "desktop-web" | "mobile-web
 
 type SpreadDesktopBridge = {
   isElectron?: boolean
+  getRuntimeApiBaseUrl?: () => string | null
 }
 
 export function getRuntimeAccessToken(): string | null {
@@ -24,6 +25,8 @@ export function setRuntimeAccessToken(token: string | null): void {
 
 export function getRuntimeApiBaseUrl(): string | null {
   if (typeof window === "undefined") return null
+  const desktopBaseUrl = getDesktopRuntimeApiBaseUrl()
+  if (desktopBaseUrl) return desktopBaseUrl
   const stored = window.localStorage.getItem(RUNTIME_API_BASE_URL_STORAGE_KEY)?.trim()
   if (stored) return trimTrailingSlash(stored)
   const envValue = typeof import.meta !== "undefined"
@@ -86,11 +89,13 @@ export function getOrCreateRuntimeDeviceId(): string {
   return next
 }
 
+export function isRuntimeApiBaseUrlManagedByDesktop(): boolean {
+  return typeof getDesktopBridge()?.getRuntimeApiBaseUrl === "function"
+}
+
 export function detectRuntimeClientKind(): RuntimeClientKind {
-  if (typeof window !== "undefined" && "spreadDesktop" in window) {
-    const bridge = (window as Window & { spreadDesktop?: SpreadDesktopBridge }).spreadDesktop
-    if (bridge?.isElectron !== false) return "electron-desktop"
-  }
+  const bridge = getDesktopBridge()
+  if (bridge?.isElectron !== false && bridge) return "electron-desktop"
   if (typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) {
     return "mobile-web"
   }
@@ -99,6 +104,21 @@ export function detectRuntimeClientKind(): RuntimeClientKind {
 
 export function isMobileRuntimeClient(): boolean {
   return detectRuntimeClientKind() === "mobile-web"
+}
+
+function getDesktopRuntimeApiBaseUrl(): string | null {
+  const bridge = getDesktopBridge()
+  if (typeof bridge?.getRuntimeApiBaseUrl !== "function") return null
+  try {
+    return normalizeRuntimeApiBaseUrl(bridge.getRuntimeApiBaseUrl())
+  } catch {
+    return null
+  }
+}
+
+function getDesktopBridge(): SpreadDesktopBridge | null {
+  if (typeof window === "undefined" || !("spreadDesktop" in window)) return null
+  return (window as Window & { spreadDesktop?: SpreadDesktopBridge }).spreadDesktop ?? null
 }
 
 function trimTrailingSlash(value: string): string {

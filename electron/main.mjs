@@ -326,48 +326,10 @@ function registerRendererProtocol() {
   })
 }
 
-function loadDesktopEnvFiles() {
-  const explicitEnvFile = process.env.SPREAD_AI_DESKTOP_ENV_FILE
-  const candidatePaths = [
-    explicitEnvFile,
-    path.join(packagedRoot, ".env.production"),
-    path.join(packagedRoot, ".env"),
-    path.join(projectRoot, ".env.production"),
-    path.join(projectRoot, ".env"),
-  ].filter(Boolean)
-
-  for (const candidatePath of candidatePaths) {
-    loadDesktopEnvFile(candidatePath)
-  }
-}
-
-function loadDesktopEnvFile(envFilePath) {
-  if (!fsSync.existsSync(envFilePath)) return
-  const content = fsSync.readFileSync(envFilePath, "utf8")
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim()
-    if (!line || line.startsWith("#") || !line.includes("=")) continue
-    const [rawKey, ...rawValueParts] = line.split("=")
-    const key = rawKey.trim()
-    if (!key || process.env[key] !== undefined) continue
-    let value = rawValueParts.join("=").trim()
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1)
-    }
-    process.env[key] = value
-  }
-}
-
 function desktopApiBaseUrl() {
-  return (
-    packagedBackendBaseUrl ||
-    process.env.SPREAD_AI_DESKTOP_API_BASE_URL ||
-    process.env.VITE_API_BASE_URL ||
-    "http://127.0.0.1:8000"
-  ).replace(/\/+$/, "")
+  if (packagedBackendBaseUrl) return packagedBackendBaseUrl.replace(/\/+$/, "")
+  const devBaseUrl = devServerUrl ? (process.env.VITE_API_BASE_URL || "http://127.0.0.1:18000") : "http://127.0.0.1:8000"
+  return devBaseUrl.replace(/\/+$/, "")
 }
 
 async function proxyApiRequest(request, pathname, search) {
@@ -809,17 +771,149 @@ function safeProxyTargetUrl(targetUrl) {
   }
 }
 
-function findAvailablePort(host = "127.0.0.1") {
+function stripYamlScalarValue(rawValue) {
+  const trimmed = rawValue.trim()
+  if (!trimmed) return ""
+  const quote = trimmed[0]
+  if (quote === '"' || quote === "'") {
+    let escaped = false
+    for (let index = 1; index < trimmed.length; index += 1) {
+      const char = trimmed[index]
+      if (quote === '"' && char === "\\" && !escaped) {
+        escaped = true
+        continue
+      }
+      if (char === quote && !escaped) return trimmed.slice(1, index)
+      escaped = false
+    }
+    return trimmed.slice(1)
+  }
+  const commentIndex = trimmed.indexOf("#")
+  return (commentIndex >= 0 ? trimmed.slice(0, commentIndex) : trimmed).trim()
+}
+
+function resolveReleaseYamlScalarTemplates(value, fieldName, configFilePath) {
+  return value.replace(/\$\{([^}:]+)(?::-([^}]*))?\}/g, (match, envName, defaultValue) => {
+    if (defaultValue !== undefined) return defaultValue
+    throw new Error(
+      `agent_runtime.yaml 字段 ${fieldName} 使用了无默认值环境变量占位符 ${match}。` +
+      `正式桌面版 release 不读取目标机器 env，请在 ${configFilePath} 中写入明确启动元数据。`,
+    )
+  })
+}
+
+function parseAgentRuntimeServiceMetadata(rawYaml, configFilePath) {
+  const values = {}
+  let inServiceSection = false
+  let serviceSectionIndent = -1
+
+  for (const rawLine of rawYaml.split(/\r?\n/)) {
+    const line = rawLine.replace(/\r$/, "")
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith("#")) continue
+    const indentMatch = line.match(/^\s*/)
+    const indent = indentMatch ? indentMatch[0].length : 0
+
+    if (!inServiceSection) {
+      if (trimmed === "agent_runtime_service:") {
+        inServiceSection = true
+        serviceSectionIndent = indent
+      }
+      continue
+    }
+
+    if (indent <= serviceSectionIndent) break
+    const entry = trimmed.match(/^([A-Za-z0-9_]+)\s*:\s*(.*)$/)
+    if (!entry) continue
+    const key = entry[1]
+    if (key !== "service_host" && key !== "service_port") continue
+    values[key] = resolveReleaseYamlScalarTemplates(
+      stripYamlScalarValue(entry[2]),
+      `agent_runtime_service.${key}`,
+      configFilePath,
+    )
+  }
+
+  const host = String(values.service_host || "").trim()
+  const port = Number.parseInt(String(values.service_port || ""), 10)
+  if (!host) throw new Error(`agent_runtime.yaml 缺少 agent_runtime_service.service_host: ${configFilePath}`)
+  if (!Number.isFinite(port) || port <= 0 || port > 65535) {
+    throw new Error(`agent_runtime.yaml 中 agent_runtime_service.service_port 不是合法端口: ${values.service_port || "<empty>"}`)
+  }
+  return { host, port }
+}
+
+function backendClientHost(bindHost) {
+  if (bindHost === "0.0.0.0" || bindHost === "::" || bindHost === "[::]") return "127.0.0.1"
+  return bindHost
+}
+
+function formatHttpHost(host) {
+  if (host.includes(":") && !host.startsWith("[")) return `[${host}]`
+  return host
+}
+
+function packagedBackendBaseUrlFromServiceConfig(serviceConfig) {
+  return `http://${formatHttpHost(backendClientHost(serviceConfig.host))}:${serviceConfig.port}`
+}
+
+function extractYamlEnvironmentPlaceholderKeys(rawYaml) {
+  const keys = new Set()
+  for (const match of rawYaml.matchAll(/\$\{([^}:]+)(?::-[^}]*)?\}/g)) {
+    keys.add(match[1])
+  }
+  return keys
+}
+
+async function loadPackagedRuntimeStartupMetadata() {
+  const { configFilePath } = await ensurePackagedRuntimeConfig()
+  const rawYaml = await fs.readFile(configFilePath, "utf8")
+  const serviceConfig = parseAgentRuntimeServiceMetadata(rawYaml, configFilePath)
+  return {
+    configFilePath,
+    rawYaml,
+    serviceConfig,
+    baseUrl: packagedBackendBaseUrlFromServiceConfig(serviceConfig),
+  }
+}
+
+function createPackagedBackendEnvironment(logFiles, rawConfigYaml) {
+  const env = { ...process.env }
+  delete env.ELECTRON_RUN_AS_NODE
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("SPREAD_AI_") || key.startsWith("VITE_")) delete env[key]
+  }
+  for (const key of extractYamlEnvironmentPlaceholderKeys(rawConfigYaml)) {
+    delete env[key]
+  }
+  env.SPREAD_AI_DESKTOP_BACKEND_STDOUT_LOG = logFiles.stdoutPath
+  env.SPREAD_AI_DESKTOP_BACKEND_STDERR_LOG = logFiles.stderrPath
+  return env
+}
+
+function assertPackagedBackendPortAvailable(runtimeMetadata) {
   return new Promise((resolve, reject) => {
+    const { host, port } = runtimeMetadata.serviceConfig
     const server = createServer()
-    server.on("error", reject)
-    server.listen(0, host, () => {
-      const address = server.address()
-      const port = typeof address === "object" && address ? address.port : undefined
-      server.close(() => {
-        if (typeof port === "number") resolve(port)
-        else reject(new Error("Unable to allocate backend port"))
-      })
+    let settled = false
+    const finish = (error = null) => {
+      if (settled) return
+      settled = true
+      if (error) reject(error)
+      else resolve()
+    }
+    server.once("error", (error) => {
+      if (error?.code === "EADDRINUSE") {
+        finish(new Error(
+          `agent_runtime.yaml 指定的正式版后端端口已被占用: ${runtimeMetadata.baseUrl}。` +
+          "请退出旧版 Spread AI、停止旧的 spread-ai.exe serve 或释放该端口后重新启动。",
+        ))
+        return
+      }
+      finish(error)
+    })
+    server.listen(port, host, () => {
+      server.close(() => finish())
     })
   })
 }
@@ -966,10 +1060,15 @@ async function checkPackagedBackendHealth(baseUrl) {
   }
 }
 
-async function resolveHealthyPackagedBackend(state) {
+async function resolveHealthyPackagedBackend(state, runtimeMetadata = null) {
   const pid = Number(state?.pid)
   const baseUrl = typeof state?.baseUrl === "string" ? state.baseUrl.replace(/\/+$/, "") : ""
   if (!baseUrl || !isProcessAlive(pid)) return null
+  if (runtimeMetadata) {
+    const statePort = Number(state?.port)
+    const expectedBaseUrl = runtimeMetadata.baseUrl.replace(/\/+$/, "")
+    if (baseUrl !== expectedBaseUrl || statePort !== runtimeMetadata.serviceConfig.port) return null
+  }
   if (await checkPackagedBackendHealth(baseUrl)) return { ...state, baseUrl, pid }
   return null
 }
@@ -1100,14 +1199,10 @@ async function listActivePackagedBackendClientPids() {
   return activePids
 }
 
-async function launchPackagedBackend(backendExecutable) {
-  const host = "127.0.0.1"
-  const configuredPort = Number.parseInt(process.env.SPREAD_AI_DESKTOP_BACKEND_PORT || "", 10)
-  const port = Number.isFinite(configuredPort) && configuredPort > 0
-    ? configuredPort
-    : await findAvailablePort(host)
-  const { configFilePath } = await ensurePackagedRuntimeConfig()
-  const baseUrl = `http://${host}:${port}`
+async function launchPackagedBackend(backendExecutable, runtimeMetadata) {
+  await assertPackagedBackendPortAvailable(runtimeMetadata)
+
+  const { configFilePath, rawYaml, serviceConfig, baseUrl } = runtimeMetadata
   const logFiles = openPackagedBackendLogFiles()
 
   try {
@@ -1116,26 +1211,13 @@ async function launchPackagedBackend(backendExecutable) {
       [
         "--config-file",
         configFilePath,
-        "--host",
-        host,
-        "--port",
-        String(port),
       ],
       {
         cwd: path.dirname(backendExecutable),
         windowsHide: true,
         detached: true,
         stdio: ["ignore", logFiles.stdout, logFiles.stderr],
-        env: {
-          ...process.env,
-          ELECTRON_RUN_AS_NODE: undefined,
-          SPREAD_AI_SERVICE_HOST: host,
-          SPREAD_AI_SERVICE_PORT: String(port),
-          SPREAD_AI_SERVICE_ENVIRONMENT: "prod",
-          SPREAD_AI_SERVICE_INSTANCE_NAME: "spread-ai-desktop",
-          SPREAD_AI_DESKTOP_BACKEND_STDOUT_LOG: logFiles.stdoutPath,
-          SPREAD_AI_DESKTOP_BACKEND_STDERR_LOG: logFiles.stderrPath,
-        },
+        env: createPackagedBackendEnvironment(logFiles, rawYaml),
       },
     )
   } finally {
@@ -1146,12 +1228,11 @@ async function launchPackagedBackend(backendExecutable) {
   const backendPid = packagedBackendProcess.pid
   packagedBackendProcess.unref()
   packagedBackendBaseUrl = baseUrl
-  process.env.SPREAD_AI_DESKTOP_API_BASE_URL = packagedBackendBaseUrl
   await writePackagedBackendState({
     pid: backendPid,
     ownerPid: process.pid,
-    host,
-    port,
+    host: serviceConfig.host,
+    port: serviceConfig.port,
     baseUrl,
     configFilePath,
     startedAt: Date.now(),
@@ -1194,15 +1275,19 @@ async function startPackagedBackend() {
     throw new Error(`Packaged backend executable not found: ${backendExecutable}`)
   }
 
+  const runtimeMetadata = await loadPackagedRuntimeStartupMetadata()
+  appendElectronMainLog(
+    `packaged runtime metadata config=${runtimeMetadata.configFilePath} baseUrl=${runtimeMetadata.baseUrl}`,
+  )
+
   await registerPackagedBackendClient()
   const deadline = Date.now() + PACKAGED_BACKEND_START_TIMEOUT_MS
 
   while (Date.now() < deadline) {
     if (packagedBackendCleanupStarted) return
-    const healthyState = await resolveHealthyPackagedBackend(await readPackagedBackendState())
+    const healthyState = await resolveHealthyPackagedBackend(await readPackagedBackendState(), runtimeMetadata)
     if (healthyState) {
       packagedBackendBaseUrl = healthyState.baseUrl
-      process.env.SPREAD_AI_DESKTOP_API_BASE_URL = packagedBackendBaseUrl
       appendElectronMainLog(`reuse packaged backend pid=${healthyState.pid} baseUrl=${packagedBackendBaseUrl}`)
       return
     }
@@ -1211,15 +1296,14 @@ async function startPackagedBackend() {
     appendElectronMainLog(`packaged backend startup lock acquired=${acquired}`)
     if (acquired) {
       try {
-        const latestHealthyState = await resolveHealthyPackagedBackend(await readPackagedBackendState())
+        const latestHealthyState = await resolveHealthyPackagedBackend(await readPackagedBackendState(), runtimeMetadata)
         if (latestHealthyState) {
           packagedBackendBaseUrl = latestHealthyState.baseUrl
-          process.env.SPREAD_AI_DESKTOP_API_BASE_URL = packagedBackendBaseUrl
           appendElectronMainLog(`reuse packaged backend after lock pid=${latestHealthyState.pid} baseUrl=${packagedBackendBaseUrl}`)
           return
         }
         if (packagedBackendCleanupStarted) return
-        await launchPackagedBackend(backendExecutable)
+        await launchPackagedBackend(backendExecutable, runtimeMetadata)
         appendElectronMainLog(`launched packaged backend baseUrl=${packagedBackendBaseUrl}`)
         return
       } finally {
@@ -1442,7 +1526,6 @@ function createRuntimeTray() {
 
 app.whenReady().then(async () => {
   appendElectronMainLog("app.whenReady begin")
-  loadDesktopEnvFiles()
   registerRendererProtocol()
   // IPC：renderer 通过 preload 暴露的 spreadDesktop.openNewWindow() 触发多窗口创建。
   // 用 invoke/handle 而不是 send/on，便于 renderer 拿到回执并在失败时给用户提示。
@@ -1481,12 +1564,20 @@ app.whenReady().then(async () => {
     return { ok: true, filePath }
   })
   ipcMain.handle("spread:append-network-log", (_event, records) => recordRendererNetworkEvents(records))
+  ipcMain.on("spread:get-runtime-api-base-url", (event) => {
+    event.returnValue = desktopApiBaseUrl()
+  })
   startNetworkSnapshotTimer()
   createRuntimeTray()
-  createMainWindow("/", { primary: true })
-  ensurePackagedBackendStarted().catch((error) => {
+  try {
+    await ensurePackagedBackendStarted()
+  } catch (error) {
     dialog.showErrorBox("Spread AI 后端启动失败", error?.message ?? String(error))
-  })
+    explicitQuitRequested = true
+    app.quit()
+    return
+  }
+  createMainWindow("/", { primary: true })
 
   app.on("activate", () => {
     if (isRuntimeTrayEnabled()) {

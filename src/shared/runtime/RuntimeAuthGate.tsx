@@ -15,6 +15,7 @@ import {
 import {
   getRuntimeAccessToken,
   getRuntimeApiBaseUrl,
+  isRuntimeApiBaseUrlManagedByDesktop,
   normalizeRuntimeApiBaseUrl,
   setRuntimeAccessToken,
   setRuntimeApiBaseUrl,
@@ -65,6 +66,7 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
   const [cloudDatabaseForm, setCloudDatabaseForm] = useState<CloudDatabaseBootstrapForm>(DEFAULT_CLOUD_DATABASE_FORM)
   const [objectStorageForm, setObjectStorageForm] = useState<ObjectStorageBootstrapForm>(DEFAULT_OBJECT_STORAGE_FORM)
   const [submitPending, setSubmitPending] = useState(false)
+  const runtimeBaseLocked = isRuntimeApiBaseUrlManagedByDesktop()
 
   const runtimeLabel = useMemo(() => {
     const baseUrl = getRuntimeApiBaseUrl()
@@ -143,7 +145,16 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
     void refreshRuntimeAuth()
   }, [refreshRuntimeAuth, runtimeBaseVersion])
 
+  useEffect(() => {
+    if (runtimeBaseLocked) setRuntimeBaseInput(getRuntimeApiBaseUrl() ?? "")
+  }, [runtimeBaseLocked, runtimeBaseVersion])
+
   const applyRuntimeBase = () => {
+    if (runtimeBaseLocked) {
+      setRuntimeBaseInput(getRuntimeApiBaseUrl() ?? "")
+      setErrorMessage("正式桌面版 Runtime 地址由 agent_runtime.yaml 启动元数据管理，不能在前端覆盖。")
+      return
+    }
     const normalized = normalizeRuntimeApiBaseUrl(runtimeBaseInput)
     if (runtimeBaseInput.trim() && !normalized) {
       setErrorMessage("Runtime 地址必须是合法的 http(s) URL，或留空使用同源 Runtime。")
@@ -285,6 +296,7 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
         runtimeBaseInput={runtimeBaseInput}
         setRuntimeBaseInput={setRuntimeBaseInput}
         applyRuntimeBase={applyRuntimeBase}
+        runtimeBaseLocked={runtimeBaseLocked}
         bootstrapStatus={bootstrapStatus}
         cloudDatabaseForm={cloudDatabaseForm}
         setCloudDatabaseForm={setCloudDatabaseForm}
@@ -315,6 +327,7 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
           setRuntimeBaseInput={setRuntimeBaseInput}
           applyRuntimeBase={applyRuntimeBase}
           disabled={isLoading || submitPending}
+          runtimeBaseLocked={runtimeBaseLocked}
         />
 
         {isLoading ? (
@@ -371,6 +384,7 @@ function RuntimeBootstrapPanel(props: {
   runtimeBaseInput: string
   setRuntimeBaseInput: (value: string) => void
   applyRuntimeBase: () => void
+  runtimeBaseLocked: boolean
   bootstrapStatus: RuntimeBootstrapStatusResponse | null
   cloudDatabaseForm: CloudDatabaseBootstrapForm
   setCloudDatabaseForm: (value: CloudDatabaseBootstrapForm | ((current: CloudDatabaseBootstrapForm) => CloudDatabaseBootstrapForm)) => void
@@ -386,6 +400,7 @@ function RuntimeBootstrapPanel(props: {
     runtimeBaseInput,
     setRuntimeBaseInput,
     applyRuntimeBase,
+    runtimeBaseLocked,
     bootstrapStatus,
     cloudDatabaseForm,
     setCloudDatabaseForm,
@@ -411,6 +426,7 @@ function RuntimeBootstrapPanel(props: {
           setRuntimeBaseInput={setRuntimeBaseInput}
           applyRuntimeBase={applyRuntimeBase}
           disabled={submitPending}
+          runtimeBaseLocked={runtimeBaseLocked}
         />
 
         {bootstrapStatus?.restart_required ? (
@@ -532,8 +548,25 @@ function RuntimeBaseSelector(props: {
   setRuntimeBaseInput: (value: string) => void
   applyRuntimeBase: () => void
   disabled: boolean
+  runtimeBaseLocked: boolean
 }) {
-  const { runtimeBaseInput, setRuntimeBaseInput, applyRuntimeBase, disabled } = props
+  const { runtimeBaseInput, setRuntimeBaseInput, applyRuntimeBase, disabled, runtimeBaseLocked } = props
+  if (runtimeBaseLocked) {
+    return (
+      <label className="mt-5 block text-xs font-medium text-slate-600">
+        Runtime API 地址（桌面版由 agent_runtime.yaml 管理）
+        <input
+          value={runtimeBaseInput}
+          readOnly
+          disabled
+          className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500 outline-none"
+        />
+        <div className="mt-1 text-xs leading-5 text-slate-500">
+          正式桌面版只能连接 Electron 启动的本机 Runtime；该地址来自安装包内 agent_runtime.yaml，不能在前端覆盖。
+        </div>
+      </label>
+    )
+  }
   return (
     <label className="mt-5 block text-xs font-medium text-slate-600">
       Runtime API 地址（可选）

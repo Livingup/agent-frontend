@@ -10,6 +10,7 @@ interface SpreadDesktopBridge {
   getFileUri?: (file: File) => string | null | Promise<string | null>
   appendLlmStreamLog?: (line: string) => Promise<unknown>
   appendNetworkLog?: (records: unknown) => Promise<unknown>
+  getRuntimeApiBaseUrl?: () => string | null
 }
 
 interface Window {

@@ -29,4 +29,5 @@ contextBridge.exposeInMainWorld("spreadDesktop", {
   getFileUri,
   appendLlmStreamLog: (line) => ipcRenderer.invoke("spread:append-llm-stream-log", line),
   appendNetworkLog: (records) => ipcRenderer.invoke("spread:append-network-log", records),
+  getRuntimeApiBaseUrl: () => ipcRenderer.sendSync("spread:get-runtime-api-base-url"),
 })
