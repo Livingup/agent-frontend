@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Loader2, MessageSquarePlus, Sparkles } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 
 import { createScene, deleteScene, listScenesByProject, type Project, type Scene } from "@/features/chat/api/sceneApi"
 import { listLlmExecutionPolicies, type LlmExecutionPolicy } from "@/features/settings/settingsApi"
@@ -60,6 +60,13 @@ export function SceneSelector({
     queryKey: ["chat", "llm-execution-policies"],
     queryFn: listLlmExecutionPolicies,
   })
+  const { refetch: refetchAgents } = agentsQuery
+  const { refetch: refetchPolicies } = policiesQuery
+
+  const refetchAgentPolicyOptions = useCallback(() => {
+    void refetchAgents()
+    void refetchPolicies()
+  }, [refetchAgents, refetchPolicies])
 
   const availableAgents = useMemo<AgentDefinition[]>(
     () => (agentsQuery.data ?? []).filter((agent) => !agent.disabled && !agent.builtin_background_agent),
@@ -176,7 +183,10 @@ export function SceneSelector({
           </div>
           <button
             type="button"
-            onClick={() => setShowCreateForm((value) => !value)}
+            onClick={() => {
+              if (!showCreateForm) refetchAgentPolicyOptions()
+              setShowCreateForm((value) => !value)
+            }}
             disabled={isCreatingAgent}
             className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:border-[#4f6f96]/45 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
           >
@@ -201,6 +211,8 @@ export function SceneSelector({
               主 Agent（创建后永久绑定，不可修改）
               <select
                 value={selectedAgentId}
+                onFocus={refetchAgentPolicyOptions}
+                onMouseDown={refetchAgentPolicyOptions}
                 onChange={(event) => setSelectedAgentId(event.target.value)}
                 disabled={isLoadingAgents || availableAgents.length === 0}
                 className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-[#4f6f96]/55 focus:ring-2 focus:ring-[#4f6f96]/10 disabled:cursor-not-allowed disabled:bg-slate-100"
@@ -223,6 +235,8 @@ export function SceneSelector({
               LLM 执行策略组（可选，默认使用 Agent 推荐）
               <select
                 value={selectedPolicyGroupId}
+                onFocus={refetchAgentPolicyOptions}
+                onMouseDown={refetchAgentPolicyOptions}
                 onChange={(event) => setSelectedPolicyGroupId(event.target.value)}
                 disabled={isLoadingAgents || !selectedAgent || policyOptions.length === 0}
                 className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-[#4f6f96]/55 focus:ring-2 focus:ring-[#4f6f96]/10 disabled:cursor-not-allowed disabled:bg-slate-100"

@@ -19,6 +19,7 @@ export function RuntimePolicySwitcher({
   policies,
   isSwitching,
   error,
+  onBeforeOpen,
   onSwitch,
 }: {
   agent: AgentDefinition | null
@@ -26,6 +27,7 @@ export function RuntimePolicySwitcher({
   policies: LlmExecutionPolicy[]
   isSwitching: boolean
   error: string | null
+  onBeforeOpen?: () => void
   onSwitch: (policyGroupId: string) => void
 }) {
   const allowedPolicies = useMemo(() => filterPoliciesForAgent(policies, agent), [agent, policies])
@@ -45,6 +47,9 @@ export function RuntimePolicySwitcher({
           isDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-slate-900/[0.04]"
         }`}
         title={`LLM 策略：${currentLabel}`}
+        onMouseDown={() => {
+          if (!isSwitching) onBeforeOpen?.()
+        }}
       >
         <Cpu size={12} className="shrink-0 text-slate-500" aria-hidden />
         <span className="max-w-[180px] truncate font-medium text-slate-800">{currentLabel}</span>
@@ -55,6 +60,9 @@ export function RuntimePolicySwitcher({
         )}
         <select
           value={instance.llm_policy_group_id ?? ""}
+          onFocus={() => {
+            if (!isSwitching) onBeforeOpen?.()
+          }}
           onChange={(event) => {
             if (event.target.value && event.target.value !== instance.llm_policy_group_id) onSwitch(event.target.value)
           }}

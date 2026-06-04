@@ -683,6 +683,8 @@ export function ChatPage() {
 
   const agentsQuery = useQuery({ queryKey: ["chat", "agents"], queryFn: listAgents })
   const policiesQuery = useQuery({ queryKey: ["chat", "llm-execution-policies"], queryFn: listLlmExecutionPolicies })
+  const { refetch: refetchAgents } = agentsQuery
+  const { refetch: refetchPolicies } = policiesQuery
   const availableAgents = useMemo(
     () => (agentsQuery.data ?? []).filter((agent) => !agent.disabled && !agent.builtin_background_agent),
     [agentsQuery.data],
@@ -691,6 +693,10 @@ export function ChatPage() {
     () => (policiesQuery.data ?? []).filter((policy) => policy.enabled && (policy.candidates ?? []).some((candidate) => candidate.enabled)),
     [policiesQuery.data],
   )
+  const refetchChatConfigOptions = useCallback(() => {
+    void refetchAgents()
+    void refetchPolicies()
+  }, [refetchAgents, refetchPolicies])
   const lacpStatusQuery = useQuery({
     queryKey: ["chat", "lacp-status"],
     queryFn: getLacpClientStatus,
@@ -1731,6 +1737,7 @@ export function ChatPage() {
                 policies={availablePolicies}
                 isSwitching={switchPolicyMutation.isPending}
                 error={switchPolicyMutation.error instanceof Error ? switchPolicyMutation.error.message : null}
+                onBeforeOpen={refetchChatConfigOptions}
                 onSwitch={(policyGroupId) =>
                   switchPolicyMutation.mutate({
                     sceneId: activeSceneId!,
