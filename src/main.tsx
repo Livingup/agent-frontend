@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { RouterProvider } from "react-router-dom"
 
 import { router } from "@/app/router"
+import { ConfigCenterSyncProvider } from "@/shared/config-center/ConfigCenterSyncProvider"
 import { installElectronFrontendDebugMode } from "@/shared/electron/frontendDebugMode"
 import "@/styles.css"
 
@@ -21,7 +22,9 @@ installElectronFrontendDebugMode()
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <ConfigCenterSyncProvider>
+        <RouterProvider router={router} />
+      </ConfigCenterSyncProvider>
     </QueryClientProvider>
   </React.StrictMode>,
 )
