@@ -7,8 +7,10 @@ import {
   createFileResourceUploadTask,
   fileResourceContentUrl,
   fileResourceToAttachment,
+  getFileResourceUploadTask,
   subscribeFileResourceUploadTaskEvents,
   type FileResourceUploadTaskEvent,
+  type FileResourceUploadTaskResponse,
   type UserMessageAttachment,
 } from "@/features/chat/api/fileResourceApi"
 import { CopyablePreviewImage } from "@/features/chat/components/CopyablePreviewImage"
@@ -284,11 +286,7 @@ export const Composer = memo(function Composer({
         task.events_url,
         (event) => applyUploadTaskEvent([draft], event),
         () => {
-          applyAttachments((current) => current.map((attachment) =>
-            attachment.localId === draft.localId && attachment.status === "uploading"
-              ? { ...attachment, status: "failed", errorMessage: "上传进度连接中断。", uploadMessage: "上传进度连接中断。" }
-              : attachment,
-          ))
+          void recoverUploadTaskFromSnapshot(task.task_id, [draft])
         },
       )
       uploadCleanupByLocalIdRef.current.set(draft.localId, cleanup)
@@ -300,6 +298,23 @@ export const Composer = memo(function Composer({
           ? { ...attachment, status: "failed", errorMessage }
           : attachment,
       ))
+    }
+  }
+
+  const recoverUploadTaskFromSnapshot = async (taskId: string, drafts: ComposerAttachment[]) => {
+    try {
+      const snapshot = await getFileResourceUploadTask(taskId)
+      applyUploadTaskEvent(drafts, uploadTaskSnapshotToEvent(snapshot))
+    } catch {
+      applyAttachments((current) => current.map((attachment) => {
+        const draftIndex = drafts.findIndex((draft) => draft.localId === attachment.localId)
+        if (draftIndex < 0 || attachment.status !== "uploading") return attachment
+        return {
+          ...attachment,
+          errorMessage: undefined,
+          uploadMessage: "上传进度连接恢复中…",
+        }
+      }))
     }
   }
 
@@ -352,6 +367,18 @@ export const Composer = memo(function Composer({
       }
     }))
   }
+
+  const uploadTaskSnapshotToEvent = (snapshot: FileResourceUploadTaskResponse): FileResourceUploadTaskEvent => ({
+    task_id: snapshot.task_id,
+    seq: snapshot.latest_seq,
+    status: snapshot.status,
+    phase: snapshot.phase,
+    message: snapshot.message,
+    progress_percent: snapshot.progress_percent,
+    resources: snapshot.resources,
+    error_message: snapshot.error_message,
+    created_at: new Date().toISOString(),
+  })
 
   const removeAttachment = (localId: string) => {
     const target = attachments.find((attachment) => attachment.localId === localId)

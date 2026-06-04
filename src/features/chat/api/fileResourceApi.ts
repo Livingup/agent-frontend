@@ -1,4 +1,6 @@
 import { requestJson } from "@/shared/api/httpClient"
+import { SseClient } from "@/shared/api/sseClient"
+import { appendRuntimeAccessToken } from "@/shared/api/runtimeAccess"
 
 export type UserMessageAttachment = {
   kind: "image" | "pdf"
@@ -78,6 +80,10 @@ export function createFileResourceUploadTask(resources: CreateFileResourceItem[]
   })
 }
 
+export function getFileResourceUploadTask(taskId: string) {
+  return requestJson<FileResourceUploadTaskResponse>(`/api/file-resources/upload-tasks/${encodeURIComponent(taskId)}`)
+}
+
 export function cancelFileResourceUploadTask(taskId: string) {
   return requestJson<FileResourceUploadTaskResponse>(`/api/file-resources/upload-tasks/${encodeURIComponent(taskId)}/cancel`, {
     method: "POST",
@@ -89,18 +95,30 @@ export function subscribeFileResourceUploadTaskEvents(
   onEvent: (event: FileResourceUploadTaskEvent) => void,
   onError: () => void,
 ): () => void {
-  const source = new EventSource(eventsUrl)
-  source.addEventListener("file_resource_upload_task", (event) => {
-    onEvent(JSON.parse((event as MessageEvent<string>).data) as FileResourceUploadTaskEvent)
+  let latestSeq = 0
+  const client = new SseClient<FileResourceUploadTaskEvent>({
+    buildUrl: () => appendUploadTaskEventsCursor(eventsUrl, latestSeq),
+    eventTypes: ["file_resource_upload_task"],
+    onEvent: (event) => {
+      latestSeq = Math.max(latestSeq, event.seq)
+      onEvent(event)
+    },
+    onError: () => {
+      onError()
+    },
   })
-  source.onerror = () => {
-    onError()
-  }
-  return () => source.close()
+  client.connect()
+  return () => client.close()
 }
 
 export function fileResourceContentUrl(resourceId: string): string {
-  return `/api/file-resources/${encodeURIComponent(resourceId)}/content`
+  return appendRuntimeAccessToken(`/api/file-resources/${encodeURIComponent(resourceId)}/content`)
+}
+
+function appendUploadTaskEventsCursor(eventsUrl: string, latestSeq: number): string {
+  if (!latestSeq || latestSeq <= 0) return eventsUrl
+  const separator = eventsUrl.includes("?") ? "&" : "?"
+  return `${eventsUrl}${separator}after_seq=${latestSeq}`
 }
 
 export function getFileResource(resourceId: string) {
