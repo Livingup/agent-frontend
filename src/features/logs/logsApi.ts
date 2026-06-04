@@ -43,6 +43,66 @@ export type LlmHttpTrace = {
   response_body_json: unknown | null
 }
 
+export type LogsOverviewItem = {
+  store_id: string
+  title: string
+  size_bytes: number
+  record_count: number
+  path: string
+  available: boolean
+}
+
+export type LogsOverview = {
+  items: LogsOverviewItem[]
+  total_size_bytes: number
+}
+
+export type LogsCleanupCategory =
+  | "communication_messages"
+  | "chat_bubbles"
+  | "llm_http_trace"
+  | "context_compression_archive"
+  | "terminal_history"
+
+export type LogsLifecycleFilter = "ended_tasks" | "archived_scenes" | "closed_scenes"
+
+export type LogsCleanupRequest = {
+  lifecycle_filters: LogsLifecycleFilter[]
+  categories: LogsCleanupCategory[]
+}
+
+export type LogsCleanupCategoryResult = {
+  category: LogsCleanupCategory
+  label: string
+  matched_count: number
+  deleted_count: number
+}
+
+export type LogsCleanupResponse = {
+  mode: "preview" | "execute"
+  lifecycle_filters: LogsLifecycleFilter[]
+  categories: LogsCleanupCategory[]
+  scope: {
+    task_count: number
+    scene_count: number
+  }
+  category_results: LogsCleanupCategoryResult[]
+  total_matched_count: number
+  total_deleted_count: number
+}
+
 export function getLlmHttpTrace(llmRequestId: string): Promise<LlmHttpTrace> {
   return requestJson<LlmHttpTrace>(`/api/llm-http-traces/${encodeURIComponent(llmRequestId)}`)
+}
+
+export function getLogsOverview(): Promise<LogsOverview> {
+  return requestJson<LogsOverview>("/api/logs/overview")
+}
+
+export function previewLogsCleanup(request: LogsCleanupRequest): Promise<LogsCleanupResponse> {
+  return requestJson<LogsCleanupResponse>("/api/logs/cleanup/preview", { method: "POST", body: request })
+}
+
+export function executeLogsCleanup(request: LogsCleanupRequest): Promise<LogsCleanupResponse> {
+  return requestJson<LogsCleanupResponse>("/api/logs/cleanup/execute", { method: "POST", body: request })
 }

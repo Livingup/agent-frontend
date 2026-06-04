@@ -37,7 +37,9 @@ export const router = createBrowserRouter([
       { path: "llm/policies", element: <LlmPage resource="policies" /> },
       { path: "context-compression", element: <ContextCompressionPage /> },
       { path: "lacp", element: <LacpPage /> },
-      { path: "logs", element: <Navigate to="/logs/llm-http" replace /> },
+      { path: "logs", element: <Navigate to="/logs/overview" replace /> },
+      { path: "logs/overview", element: <LogsPage /> },
+      { path: "logs/cleanup", element: <LogsPage /> },
       { path: "logs/llm-http", element: <LogsPage /> },
 
       { path: "tools", element: <ToolsPage /> },

@@ -104,7 +104,7 @@ const mainNavItems = [
 ]
 
 const sideNavItems = [
-  { to: "/logs/llm-http", label: "日志查询", icon: FileSearch },
+  { to: "/logs", label: "日志", icon: FileSearch },
 ]
 
 export function AppShell() {

@@ -1,9 +1,18 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react"
-import { useMutation } from "@tanstack/react-query"
-import { Check, ChevronDown, ChevronRight, Clipboard, FileSearch, Search } from "lucide-react"
-import { useSearchParams } from "react-router-dom"
+import { useMutation, useQuery } from "@tanstack/react-query"
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Clipboard, Database, FileSearch, RefreshCw, Search, ShieldAlert, Trash2 } from "lucide-react"
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
-import { getLlmHttpTrace, type LlmHttpTrace } from "@/features/logs/logsApi"
+import {
+  executeLogsCleanup,
+  getLlmHttpTrace,
+  getLogsOverview,
+  previewLogsCleanup,
+  type LlmHttpTrace,
+  type LogsCleanupCategory,
+  type LogsCleanupResponse,
+  type LogsLifecycleFilter,
+} from "@/features/logs/logsApi"
 import { HttpError } from "@/shared/api/httpClient"
 
 type MessageKind = "request" | "response"
@@ -28,7 +37,296 @@ type JsonExpansionOverrides = Record<string, boolean>
 const JSON_STRING_PREVIEW_LENGTH = 160
 const JSON_INDENT_PX = 18
 
+type LogsWorkspaceTab = "overview" | "cleanup" | "llm-http"
+
+const LOGS_WORKSPACE_TABS: Array<{ id: LogsWorkspaceTab; label: string; path: string }> = [
+  { id: "overview", label: "日志统计总览", path: "/logs/overview" },
+  { id: "cleanup", label: "日志清理", path: "/logs/cleanup" },
+  { id: "llm-http", label: "LLM HTTP Trace", path: "/logs/llm-http" },
+]
+
+const CLEANUP_LIFECYCLE_OPTIONS: Array<{ value: LogsLifecycleFilter; label: string }> = [
+  { value: "ended_tasks", label: "已结束任务" },
+  { value: "archived_scenes", label: "已归档 Scene" },
+  { value: "closed_scenes", label: "已关闭 Scene" },
+]
+
+const CLEANUP_CATEGORY_OPTIONS: Array<{ value: LogsCleanupCategory; label: string }> = [
+  { value: "communication_messages", label: "Communication messages" },
+  { value: "chat_bubbles", label: "Chat Bubbles" },
+  { value: "llm_http_trace", label: "LLM HTTP Trace" },
+  { value: "context_compression_archive", label: "Context Compression archive" },
+  { value: "terminal_history", label: "Terminal history" },
+]
+
 export function LogsPage() {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const activeTab = resolveLogsWorkspaceTab(location.pathname)
+
+  const handleNavigate = (tab: LogsWorkspaceTab) => {
+    const target = LOGS_WORKSPACE_TABS.find((item) => item.id === tab)?.path ?? "/logs/overview"
+    navigate(tab === "llm-http" ? `${target}${location.search}` : target)
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-app-bg text-app-primary">
+      <header className="shrink-0 border-b border-app-border/80 bg-app-bg px-5 py-4">
+        <div className="flex items-center justify-between gap-4">
+          <h1 className="text-sm font-semibold text-app-primary">日志工作区</h1>
+          <nav className="flex flex-wrap items-center gap-2">
+            {LOGS_WORKSPACE_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleNavigate(tab.id)}
+                className={[
+                  "inline-flex h-8 items-center gap-2 rounded-md px-3 text-xs transition",
+                  activeTab === tab.id ? "bg-app-selected-strong text-white" : "border border-app-border/70 text-app-secondary hover:bg-app-surface-hover hover:text-app-primary",
+                ].join(" ")}
+              >
+                {tab.id === "overview" ? <Database size={14} /> : tab.id === "cleanup" ? <Trash2 size={14} /> : <FileSearch size={14} />}
+                {tab.label}
+              </button>
+            ))}
+          </nav>
+        </div>
+      </header>
+      <section className="min-h-0 flex-1 overflow-hidden">
+        {activeTab === "overview" ? <LogsOverviewPanel /> : activeTab === "cleanup" ? <LogsCleanupPanel /> : <LlmHttpTracePanel />}
+      </section>
+    </div>
+  )
+}
+
+function resolveLogsWorkspaceTab(pathname: string): LogsWorkspaceTab {
+  if (pathname.startsWith("/logs/cleanup")) return "cleanup"
+  if (pathname.startsWith("/logs/llm-http")) return "llm-http"
+  return "overview"
+}
+
+function LogsOverviewPanel() {
+  const overviewQuery = useQuery({ queryKey: ["logs", "overview"], queryFn: getLogsOverview })
+
+  return (
+    <div className="h-full overflow-auto p-5">
+      <section className="overflow-hidden rounded-lg border border-app-border/80 bg-app-surface/80">
+        <div className="flex items-center justify-between gap-3 border-b border-app-border/80 px-4 py-3">
+          <h2 className="text-sm font-semibold text-app-primary">日志统计总览</h2>
+          <button
+            type="button"
+            onClick={() => void overviewQuery.refetch()}
+            className="inline-flex h-8 items-center gap-2 rounded-md border border-app-border/80 px-3 text-xs text-app-secondary transition hover:bg-app-surface-hover hover:text-app-primary"
+          >
+            <RefreshCw size={14} />
+            刷新
+          </button>
+        </div>
+        {overviewQuery.isError ? (
+          <div className="p-4 text-xs text-red-300">{errorText(overviewQuery.error)}</div>
+        ) : (
+          <div className="overflow-auto">
+            <table className="min-w-full text-left text-xs">
+              <thead className="border-b border-app-border/80 text-app-muted">
+                <tr>
+                  <th className="px-4 py-3 font-medium">存储</th>
+                  <th className="px-4 py-3 font-medium">大小</th>
+                  <th className="px-4 py-3 font-medium">记录</th>
+                  <th className="px-4 py-3 font-medium">路径</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(overviewQuery.data?.items ?? []).map((item) => (
+                  <tr key={item.store_id} className="border-b border-app-border/50 last:border-0">
+                    <td className="px-4 py-3 text-app-primary">{item.title}</td>
+                    <td className="px-4 py-3 font-mono text-app-secondary">{formatBytes(item.size_bytes)}</td>
+                    <td className="px-4 py-3 font-mono text-app-secondary">{item.record_count}</td>
+                    <td className="break-all px-4 py-3 font-mono text-app-muted">{item.path}</td>
+                  </tr>
+                ))}
+                <tr className="bg-app-surface-muted/60">
+                  <td className="px-4 py-3 font-semibold text-app-primary">Total</td>
+                  <td className="px-4 py-3 font-mono font-semibold text-app-primary">{formatBytes(overviewQuery.data?.total_size_bytes ?? 0)}</td>
+                  <td className="px-4 py-3" />
+                  <td className="px-4 py-3" />
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}
+
+function LogsCleanupPanel() {
+  const [selectedLifecycle, setSelectedLifecycle] = useState<LogsLifecycleFilter[]>([])
+  const [selectedCategories, setSelectedCategories] = useState<LogsCleanupCategory[]>([])
+  const previewMutation = useMutation({ mutationFn: previewLogsCleanup })
+  const executeMutation = useMutation({ mutationFn: executeLogsCleanup })
+  const request = useMemo(() => ({ lifecycle_filters: selectedLifecycle, categories: selectedCategories }), [selectedLifecycle, selectedCategories])
+  const requestKey = JSON.stringify(request)
+  const previewKey = previewMutation.data ? JSON.stringify({ lifecycle_filters: previewMutation.data.lifecycle_filters, categories: previewMutation.data.categories }) : ""
+  const canPreview = selectedLifecycle.length > 0 && selectedCategories.length > 0 && !previewMutation.isPending
+  const canExecute = Boolean(previewMutation.data && previewKey === requestKey && previewMutation.data.total_matched_count > 0 && !executeMutation.isPending)
+  const result = executeMutation.data ?? previewMutation.data
+
+  const handlePreview = () => {
+    executeMutation.reset()
+    previewMutation.mutate(request)
+  }
+
+  const handleExecute = () => {
+    if (!canExecute) return
+    if (!window.confirm("确认执行日志清理？该操作只删除当前预览命中的已勾选类别。")) return
+    executeMutation.mutate(request)
+  }
+
+  return (
+    <div className="h-full overflow-auto p-5">
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
+        <section className="rounded-lg border border-app-border/80 bg-app-surface/80 p-4">
+          <h2 className="text-sm font-semibold text-app-primary">日志清理</h2>
+          <div className="mt-4 space-y-5">
+            <div>
+              <div className="text-xs font-medium text-app-secondary">生命周期过滤</div>
+              <div className="mt-2 space-y-2">
+                {CLEANUP_LIFECYCLE_OPTIONS.map((option) => (
+                  <label key={option.value} className="flex items-center gap-2 text-sm text-app-secondary">
+                    <input
+                      type="checkbox"
+                      checked={selectedLifecycle.includes(option.value)}
+                      onChange={() => setSelectedLifecycle((current) => toggleSelection(current, option.value))}
+                    />
+                    {option.label}
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div>
+              <div className="text-xs font-medium text-app-secondary">清理类别</div>
+              <div className="mt-2 space-y-2">
+                {CLEANUP_CATEGORY_OPTIONS.map((option) => (
+                  <label key={option.value} className="flex items-center gap-2 text-sm text-app-secondary">
+                    <input
+                      type="checkbox"
+                      checked={selectedCategories.includes(option.value)}
+                      onChange={() => setSelectedCategories((current) => toggleSelection(current, option.value))}
+                    />
+                    {option.label}
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="rounded-md border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-100">
+              <div className="flex items-center gap-2 font-medium text-amber-200"><ShieldAlert size={14} />受保护存储不会删除</div>
+              <div className="mt-1 text-amber-100/90">Conversation history / Agent Trace Markdown / File resources/archive</div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={!canPreview}
+                onClick={handlePreview}
+                className="inline-flex h-9 items-center gap-2 rounded-md bg-blue-600 px-4 text-sm font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-app-selected disabled:text-app-muted"
+              >
+                <Search size={15} />
+                {previewMutation.isPending ? "预览中" : "预览影响"}
+              </button>
+              <button
+                type="button"
+                disabled={!canExecute}
+                onClick={handleExecute}
+                className="inline-flex h-9 items-center gap-2 rounded-md bg-red-600 px-4 text-sm font-medium text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:bg-app-selected disabled:text-app-muted"
+              >
+                <Trash2 size={15} />
+                {executeMutation.isPending ? "清理中" : "执行删除"}
+              </button>
+            </div>
+            {previewMutation.isError ? <InlineError error={previewMutation.error} /> : null}
+            {executeMutation.isError ? <InlineError error={executeMutation.error} /> : null}
+          </div>
+        </section>
+        <CleanupResultPanel result={result} />
+      </div>
+    </div>
+  )
+}
+
+function CleanupResultPanel({ result }: { result: LogsCleanupResponse | undefined }) {
+  if (!result) {
+    return (
+      <section className="rounded-lg border border-app-border/80 bg-app-surface/80 p-4">
+        <div className="text-sm font-semibold text-app-primary">预览结果</div>
+      </section>
+    )
+  }
+  return (
+    <section className="overflow-hidden rounded-lg border border-app-border/80 bg-app-surface/80">
+      <div className="flex items-center justify-between gap-3 border-b border-app-border/80 px-4 py-3">
+        <div className="text-sm font-semibold text-app-primary">{result.mode === "execute" ? "删除结果" : "预览结果"}</div>
+        <div className="font-mono text-xs text-app-muted">Task {result.scope.task_count} · Scene {result.scope.scene_count}</div>
+      </div>
+      <div className="overflow-auto">
+        <table className="min-w-full text-left text-xs">
+          <thead className="border-b border-app-border/80 text-app-muted">
+            <tr>
+              <th className="px-4 py-3 font-medium">类别</th>
+              <th className="px-4 py-3 font-medium">命中</th>
+              <th className="px-4 py-3 font-medium">删除</th>
+            </tr>
+          </thead>
+          <tbody>
+            {result.category_results.map((item) => (
+              <tr key={item.category} className="border-b border-app-border/50 last:border-0">
+                <td className="px-4 py-3 text-app-primary">{item.label}</td>
+                <td className="px-4 py-3 font-mono text-app-secondary">{item.matched_count}</td>
+                <td className="px-4 py-3 font-mono text-app-secondary">{item.deleted_count}</td>
+              </tr>
+            ))}
+            <tr className="bg-app-surface-muted/60">
+              <td className="px-4 py-3 font-semibold text-app-primary">Total</td>
+              <td className="px-4 py-3 font-mono font-semibold text-app-primary">{result.total_matched_count}</td>
+              <td className="px-4 py-3 font-mono font-semibold text-app-primary">{result.total_deleted_count}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
+function InlineError({ error }: { error: unknown }) {
+  return (
+    <div className="flex items-center gap-2 rounded-md border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-100">
+      <AlertTriangle size={14} />
+      {errorText(error)}
+    </div>
+  )
+}
+
+function toggleSelection<T extends string>(values: T[], value: T): T[] {
+  return values.includes(value) ? values.filter((item) => item !== value) : [...values, value]
+}
+
+function formatBytes(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0 B"
+  const units = ["B", "KB", "MB", "GB", "TB"]
+  let size = value
+  let unitIndex = 0
+  while (size >= 1024 && unitIndex < units.length - 1) {
+    size /= 1024
+    unitIndex += 1
+  }
+  return `${size >= 10 || unitIndex === 0 ? size.toFixed(0) : size.toFixed(1)} ${units[unitIndex]}`
+}
+
+function errorText(error: unknown): string {
+  if (error instanceof HttpError) return error.message
+  if (error instanceof Error) return error.message
+  return "请求失败"
+}
+
+function LlmHttpTracePanel() {
   const [searchParams, setSearchParams] = useSearchParams()
   const initialId = searchParams.get("id") ?? ""
   const [requestId, setRequestId] = useState(initialId)
