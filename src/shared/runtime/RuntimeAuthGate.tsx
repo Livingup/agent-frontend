@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react"
 
 import {
   configureRuntimeBootstrap,
@@ -57,6 +57,26 @@ const DEFAULT_CLOUD_DATABASE_FORM: CloudDatabaseBootstrapForm = {
 const DEFAULT_OBJECT_STORAGE_FORM: ObjectStorageBootstrapForm = {
   accessKeyId: "",
   accessKeySecret: "",
+}
+
+export type RuntimeSessionContextValue = {
+  authenticated: boolean
+  account: RuntimeAuthMeResponse["account"]
+  runtimeLabel: string
+  logout: () => Promise<void>
+  logoutPending: boolean
+}
+
+const RuntimeSessionContext = createContext<RuntimeSessionContextValue>({
+  authenticated: false,
+  account: null,
+  runtimeLabel: "同源 Runtime",
+  logout: async () => undefined,
+  logoutPending: false,
+})
+
+export function useRuntimeSession(): RuntimeSessionContextValue {
+  return useContext(RuntimeSessionContext)
 }
 
 export function RuntimeAuthGate({ children }: { children: ReactNode }) {
@@ -332,7 +352,7 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
       .finally(() => setSubmitPending(false))
   }
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
     setSubmitPending(true)
     setErrorMessage(null)
     try {
@@ -345,28 +365,23 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
       setSubmitPending(false)
       void refreshRuntimeAuth()
     }
-  }
+  }, [refreshRuntimeAuth])
+
+  const runtimeSessionContextValue = useMemo<RuntimeSessionContextValue>(() => ({
+    authenticated: Boolean(status?.auth_required && me?.authenticated),
+    account: status?.auth_required && me?.authenticated ? me.account ?? null : null,
+    runtimeLabel,
+    logout,
+    logoutPending: submitPending,
+  }), [logout, me?.account, me?.authenticated, runtimeLabel, status?.auth_required, submitPending])
 
   if (mode === "ready") {
     return (
-      <div className="fixed inset-0 overflow-hidden bg-app-bg text-app-primary">
-        {children}
-        {status?.auth_required && me?.authenticated ? (
-          <div className="pointer-events-none fixed bottom-2 left-3 z-50 flex max-w-[calc(100vw-1.5rem)] items-center gap-2 rounded-full border border-slate-200/80 bg-white/90 px-3 py-1 text-[11px] text-slate-500 shadow-[0_8px_22px_rgba(15,23,42,0.08)] backdrop-blur">
-            <span className="truncate">Runtime：{runtimeLabel}</span>
-            <span>·</span>
-            <span className="truncate">{me.account?.username ?? "已登录"}</span>
-            <button
-              type="button"
-              onClick={logout}
-              disabled={submitPending}
-              className="pointer-events-auto rounded-full px-1.5 py-0.5 text-slate-600 transition hover:bg-slate-100 hover:text-slate-950 disabled:opacity-50"
-            >
-              退出
-            </button>
-          </div>
-        ) : null}
-      </div>
+      <RuntimeSessionContext.Provider value={runtimeSessionContextValue}>
+        <div className="fixed inset-0 overflow-hidden bg-app-bg text-app-primary">
+          {children}
+        </div>
+      </RuntimeSessionContext.Provider>
     )
   }
 

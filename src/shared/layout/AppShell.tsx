@@ -4,24 +4,28 @@ import {
   AppWindow,
   Bot,
   BookOpen,
+  ChevronDown,
   Brain,
   Cpu,
   FileSearch,
   FileText,
+  LogOut,
   Plug,
   RadioTower,
   Server,
   Settings,
   Sparkles,
+  UserCircle,
   Wrench,
 } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom"
 
 import { loadWorkspaceGitStatus } from "@/features/chat/api/workspacesApi"
 import { ChatPage } from "@/features/chat/components/ChatPage"
 import { useSceneUiStore } from "@/features/chat/model/sceneStore"
 import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
+import { useRuntimeSession } from "@/shared/runtime/RuntimeAuthGate"
 
 /**
  * Header 折叠按钮使用的「面板」图标。设计意图：用一个图标同时表达「面板可见」与「面板隐藏」两种状态，
@@ -115,6 +119,9 @@ export function AppShell() {
   const desktopBridge = isDesktopShell
     ? ((window as Window & { spreadDesktop?: SpreadDesktopBridge }).spreadDesktop ?? null)
     : null
+  const runtimeSession = useRuntimeSession()
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
+  const accountMenuRef = useRef<HTMLDivElement | null>(null)
   const workspacePanelVisible = usePanelVisibilityStore((state) => state.workspacePanelVisible)
   const terminalPanelVisible = usePanelVisibilityStore((state) => state.terminalPanelVisible)
   const electronDragEnabled = usePanelVisibilityStore((state) => state.electronDragEnabled)
@@ -124,6 +131,8 @@ export function AppShell() {
   const currentProject = useSceneUiStore((state) => state.currentProject)
   const currentWorkspacePath = useSceneUiStore((state) => state.currentWorkspacePath)
   const hasOpenedProject = Boolean(currentProject && currentWorkspacePath)
+  const accountLabel = runtimeSession.account?.username?.trim() || "已登录"
+  const showHeaderActions = hasOpenedProject || runtimeSession.authenticated
   const workspaceGitStatusQuery = useQuery({
     queryKey: ["workspace", "git-status", currentWorkspacePath],
     queryFn: () => loadWorkspaceGitStatus({ workspace_path: currentWorkspacePath ?? "" }),
@@ -191,6 +200,29 @@ export function AppShell() {
 
   // 复合状态：只有「桌面壳 + 用户开关启用 + 当前不在选择元素模式」三者同时成立时才施加 drag-region。
   const applyDragRegion = isDesktopShell && electronDragEnabled && !inspectorOverlayActive
+
+  useEffect(() => {
+    if (!accountMenuOpen) return
+    if (typeof document === "undefined") return
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (!accountMenuRef.current?.contains(target)) {
+        setAccountMenuOpen(false)
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setAccountMenuOpen(false)
+    }
+
+    document.addEventListener("pointerdown", handlePointerDown)
+    document.addEventListener("keydown", handleKeyDown)
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown)
+      document.removeEventListener("keydown", handleKeyDown)
+    }
+  }, [accountMenuOpen])
 
   useEffect(() => {
     if (hasOpenedProject || isChatRoute) return
@@ -276,10 +308,11 @@ export function AppShell() {
           id="chat-scene-tabs-header-slot"
           className="flex h-full min-w-0 flex-1 items-end justify-center overflow-hidden"
         />
-        {hasOpenedProject && <div className={[
-          "electron-no-drag ml-2 flex shrink-0 items-center gap-1 border-l border-app-border/80 pl-2",
-        ].join(" ")}>
-            {isChatRoute && (
+        {showHeaderActions && (
+          <div className={[
+            "electron-no-drag ml-2 flex shrink-0 items-center gap-1 border-l border-app-border/80 pl-2",
+          ].join(" ")}>
+            {hasOpenedProject && isChatRoute && (
               <button
                 type="button"
                 onClick={toggleWorkspacePanel}
@@ -296,7 +329,7 @@ export function AppShell() {
                 <PanelLeftIcon size={14} filled={workspacePanelVisible} />
               </button>
             )}
-            {isChatRoute && (
+            {hasOpenedProject && isChatRoute && (
               <button
                 type="button"
                 onClick={toggleTerminalPanel}
@@ -313,17 +346,61 @@ export function AppShell() {
                 <PanelRightIcon size={14} filled={terminalPanelVisible} />
               </button>
             )}
-            {/* 新建窗口：Electron 打开独立 BrowserWindow；浏览器以同源方式打开新 Tab。两种环境都始终渲染该按钮。 */}
-            <button
-              type="button"
-              onClick={handleOpenNewWindow}
-              title={isDesktopShell ? "新建窗口" : "在新标签页打开"}
-              aria-label={isDesktopShell ? "新建窗口" : "在新标签页打开"}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary"
-            >
-              <AppWindow size={14} />
-            </button>
-          </div>}
+            {hasOpenedProject && (
+              <button
+                type="button"
+                onClick={handleOpenNewWindow}
+                title={isDesktopShell ? "新建窗口" : "在新标签页打开"}
+                aria-label={isDesktopShell ? "新建窗口" : "在新标签页打开"}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary"
+              >
+                <AppWindow size={14} />
+              </button>
+            )}
+            {runtimeSession.authenticated && (
+              <div ref={accountMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setAccountMenuOpen((open) => !open)}
+                  title={`当前账号：${accountLabel}`}
+                  aria-label={`当前账号：${accountLabel}`}
+                  aria-haspopup="menu"
+                  aria-expanded={accountMenuOpen}
+                  className="inline-flex h-7 max-w-40 items-center gap-1 rounded-md px-2 text-[11px] text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary"
+                >
+                  <UserCircle size={14} />
+                  <span className="max-w-24 truncate">{accountLabel}</span>
+                  <ChevronDown size={12} className={accountMenuOpen ? "rotate-180 transition" : "transition"} />
+                </button>
+                {accountMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 top-8 z-50 w-48 rounded-xl border border-app-border/80 bg-app-surface/95 p-1.5 text-xs text-app-secondary shadow-card backdrop-blur"
+                  >
+                    <div className="px-2 py-1.5">
+                      <div className="text-[10px] uppercase tracking-[0.16em] text-app-subtle">当前账号</div>
+                      <div className="mt-0.5 truncate font-medium text-app-primary" title={accountLabel}>{accountLabel}</div>
+                    </div>
+                    <div className="my-1 h-px bg-app-border/70" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAccountMenuOpen(false)
+                        void runtimeSession.logout()
+                      }}
+                      disabled={runtimeSession.logoutPending}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary disabled:cursor-wait disabled:opacity-50"
+                    >
+                      <LogOut size={13} />
+                      <span>{runtimeSession.logoutPending ? "退出中..." : "退出登录"}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </header>
 
       <div className="flex min-h-0 flex-1">
