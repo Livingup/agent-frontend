@@ -47,6 +47,7 @@ await fs.copyFile(
   path.join(runtimeConfigDir, "agent_runtime.yaml"),
 )
 
+run("python", ["-m", "pip", "install", "-e", "."], { cwd: runtimeRoot })
 run("python", ["-m", "pip", "install", "pyinstaller>=6.0,<7.0"], { cwd: runtimeRoot })
 run("python", ["scripts/build_desktop_runtime.py", "--output", backendOutputDir], { cwd: runtimeRoot })
 const electronBuilderCliPath = path.join(projectRoot, "node_modules", "electron-builder", "cli.js")
