@@ -71,3 +71,11 @@ Var SpreadAiStopForceFlag
     ${endIf}
   ${endIf}
 !macroend
+
+!macro customInstall
+  ; runtime-config\agent_runtime.yaml 是 release 随包启动配置副本，不是用户业务数据。
+  ; 安装/重装时必须用当前安装包模板覆盖 AppData 副本，确保 release 配置更新生效。
+  CreateDirectory "$APPDATA\spread-ai-web\runtime-config"
+  SetOverwrite on
+  CopyFiles /SILENT "$INSTDIR\resources\runtime-config\agent_runtime.yaml" "$APPDATA\spread-ai-web\runtime-config"
+!macroend
