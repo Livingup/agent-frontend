@@ -73,6 +73,8 @@ import { useChatBubblePersistence } from "@/features/chat/hooks/useChatBubblePer
 import { useSceneCommunication } from "@/features/chat/hooks/useSceneCommunication"
 import {
   getCommunicationView,
+  hasRecentSseActivity,
+  hasUsableSseTransport,
   IDLE_COMMUNICATION_HEALTH_STATE,
   shouldRecoverStaleHeartbeat,
   type CommunicationHealthState,
@@ -153,6 +155,17 @@ function isBackendStartupConnectionError(error: unknown): boolean {
 
 function shouldRetryRecentWorkspacesQuery(failureCount: number, error: unknown): boolean {
   return failureCount < 30 && isBackendStartupConnectionError(error)
+}
+
+function hasActiveSseTransport(state: CommunicationHealthState): boolean {
+  return hasUsableSseTransport(state) || hasRecentSseActivity(state)
+}
+
+function preserveSseStatusForActiveTransport(
+  state: CommunicationHealthState,
+  fallback: CommunicationHealthState["sseStatus"],
+): CommunicationHealthState["sseStatus"] {
+  return hasActiveSseTransport(state) ? "connected" : fallback
 }
 
 function payloadValue(payload: unknown, key: string): unknown {
@@ -606,9 +619,6 @@ export function ChatPage() {
     updateCommunicationHealthState(sceneId, (current) => ({
       ...current,
       backendStatus: "unhealthy",
-      sseStatus: "error",
-      heartbeatStatus: "error",
-      restoreStatus: current.restoreStatus === "reattaching" ? "failed" : current.restoreStatus,
       lastErrorAt: new Date().toISOString(),
       errorMessage: message,
     }))
@@ -836,7 +846,7 @@ export function ChatPage() {
       updateCommunicationHealthState(args.sceneId, (current) => ({
         ...current,
         // 恢复 attach 期间不主动关闭仍可用的现有 SSE；UI 层也不把它降级成已断开。
-        sseStatus: isRestoring && current.sseStatus === "connected" ? "connected" : "connecting",
+        sseStatus: preserveSseStatusForActiveTransport(current, "connecting"),
         backendStatus: "unknown",
         restoreStatus: isRestoring ? "reattaching" : "idle",
         // 重连开始则重置连续错误计数，避免累计旧值干扰后续判定。
@@ -854,7 +864,7 @@ export function ChatPage() {
       const now = new Date().toISOString()
       updateCommunicationHealthState(sceneId, (current) => ({
         ...current,
-        sseStatus: "connecting",
+        sseStatus: preserveSseStatusForActiveTransport(current, "connecting"),
         backendStatus: "ok",
         heartbeatStatus: current.heartbeatStatus === "expired" || current.heartbeatStatus === "error" ? "idle" : current.heartbeatStatus,
         restoreStatus: "idle",
@@ -900,8 +910,11 @@ export function ChatPage() {
         ...current,
         backendStatus: backendUnhealthy ? "unhealthy" : current.backendStatus,
         sseStatus: shouldAutoRetry
-          ? current.sseStatus === "connected" ? "connected" : "reconnecting"
-          : backendUnhealthy || current.backendStatus === "unhealthy" ? current.sseStatus : "error",
+          ? preserveSseStatusForActiveTransport(current, "reconnecting")
+          : preserveSseStatusForActiveTransport(
+            current,
+            backendUnhealthy || current.backendStatus === "unhealthy" ? current.sseStatus : "error",
+          ),
         // 自动恢复路径保留 heartbeat 状态作为诊断事实；致命/初始 attach 失败才折叠为明确 error。
         heartbeatStatus: shouldAutoRetry
           ? current.heartbeatStatus
@@ -1079,7 +1092,7 @@ export function ChatPage() {
     sceneCommunication.clearRecoveryRetry(activeSceneId)
     updateCommunicationHealthState(activeSceneId, (current) => ({
       ...current,
-      sseStatus: current.sseStatus === "connected" ? "connected" : "connecting",
+      sseStatus: preserveSseStatusForActiveTransport(current, "connecting"),
       restoreStatus: "reattaching",
       errorMessage: undefined,
     }))
@@ -1139,7 +1152,7 @@ export function ChatPage() {
     markSceneRestoring(sceneId, true, reason)
     updateCommunicationHealthState(sceneId, (current) => ({
       ...current,
-      sseStatus: current.sseStatus === "connected" ? "connected" : "connecting",
+      sseStatus: preserveSseStatusForActiveTransport(current, "connecting"),
       restoreStatus: "reattaching",
       errorMessage: undefined,
     }))

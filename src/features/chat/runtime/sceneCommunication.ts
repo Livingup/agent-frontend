@@ -31,7 +31,11 @@ import {
 } from "@/features/chat/api/agentRuntimeApi"
 import type { AgentEvent } from "@/features/chat/model/agentEvents"
 import type { SceneRestoreReason } from "@/features/chat/model/chatStore"
-import type { CommunicationHealthState } from "@/features/chat/runtime/communicationHealth"
+import {
+  hasRecentSseActivity,
+  hasUsableSseTransport,
+  type CommunicationHealthState,
+} from "@/features/chat/runtime/communicationHealth"
 import {
   BACKGROUND_EVENT_FLUSH_DELAY_MS,
   COMMUNICATION_GAP_REPLAY_LIMIT,
@@ -43,7 +47,7 @@ import {
   HEARTBEAT_MIN_INTERVAL_MS,
   MAX_PENDING_EVENTS_PER_SCENE,
 } from "@/features/chat/runtime/runtimeConfig"
-import type { SseClient } from "@/shared/api/sseClient"
+import type { SseActivity, SseClient } from "@/shared/api/sseClient"
 
 type SpreadDesktopBridge = {
   appendLlmStreamLog?: (line: string) => Promise<unknown>
@@ -230,6 +234,36 @@ export function createSceneCommunicationManager(
     return current.restoreStatus === "failed" ? "failed" : "idle"
   }
 
+  function hasSseTransportProof(current: CommunicationHealthState, nowMs: number = Date.now()): boolean {
+    return hasUsableSseTransport(current) || hasRecentSseActivity(current, nowMs)
+  }
+
+  function keepUsableSseStatus(current: CommunicationHealthState, fallback: CommunicationHealthState["sseStatus"]): CommunicationHealthState["sseStatus"] {
+    return hasSseTransportProof(current) ? "connected" : fallback
+  }
+
+  function recordSseActivity(sceneId: string, activity: SseActivity): void {
+    callbacks.updateCommunicationHealth(sceneId, (current) => {
+      const isError = activity.kind === "error"
+      const nextState: CommunicationHealthState = {
+        ...current,
+        sseStatus: isError ? current.sseStatus : "connected",
+        sseErrorCount: isError ? current.sseErrorCount + 1 : 0,
+      }
+      if (!isError) {
+        nextState.lastSseActivityAt = activity.at
+      }
+      if (activity.kind === "message") {
+        nextState.lastSseMessageAt = activity.at
+      }
+      if (isError) {
+        nextState.lastSseErrorAt = activity.at
+        nextState.lastErrorAt = activity.at
+      }
+      return nextState
+    })
+  }
+
   // -------------------------------------------------------------------
   // SSE Lifecycle
   // -------------------------------------------------------------------
@@ -239,8 +273,9 @@ export function createSceneCommunicationManager(
     if (existing) existing.close()
     callbacks.updateCommunicationHealth(sceneId, (current) => ({
       ...current,
-      sseStatus: "connecting",
+      sseStatus: keepUsableSseStatus(current, "connecting"),
       backendStatus: current.backendStatus === "unhealthy" ? "unknown" : current.backendStatus,
+      sseErrorCount: 0,
       errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
     }))
     const client = createAgentCommunicationClient(
@@ -252,7 +287,7 @@ export function createSceneCommunicationManager(
         callbacks.updateCommunicationHealth(sceneId, (current) => ({
           ...current,
           backendStatus: "ok",
-          sseStatus: hasSeqGap ? "reconnecting" : "connected",
+          sseStatus: "connected",
           restoreStatus: hasSeqGap ? current.restoreStatus : idleRestoreStatus(current),
           lastEventAt: event.created_at,
           reconnectAttempt: hasSeqGap ? current.reconnectAttempt + 1 : 0,
@@ -283,6 +318,7 @@ export function createSceneCommunicationManager(
             sseStatus: "connected",
             restoreStatus: idleRestoreStatus(current),
             reconnectAttempt: 0,
+            sseErrorCount: 0,
             errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
           }))
           // SSE 重连成功后立即发一次 force heartbeat 验证后端 session 是否有效。
@@ -295,12 +331,12 @@ export function createSceneCommunicationManager(
         onError: () => {
           callbacks.updateCommunicationHealth(sceneId, (current) => ({
             ...current,
-            sseStatus: "reconnecting",
+            sseStatus: keepUsableSseStatus(current, "reconnecting"),
             reconnectAttempt: current.reconnectAttempt + 1,
-            lastErrorAt: new Date().toISOString(),
             errorMessage: "前后端实时事件流连接异常，正在重连。",
           }))
         },
+        onActivity: (activity) => recordSseActivity(sceneId, activity),
       },
     )
     client.connect()
@@ -524,7 +560,7 @@ export function createSceneCommunicationManager(
     replayingScenes.add(sceneId)
     callbacks.updateCommunicationHealth(sceneId, (current) => ({
       ...current,
-      sseStatus: "reconnecting",
+      sseStatus: keepUsableSseStatus(current, "reconnecting"),
       reconnectAttempt: current.reconnectAttempt + 1,
       lastErrorAt: new Date().toISOString(),
       errorMessage: "SSE 实时事件流检测到缺失消息，正在从 communication 日志补齐。",
@@ -560,6 +596,7 @@ export function createSceneCommunicationManager(
         backendStatus: "ok",
         sseStatus: "connected",
         restoreStatus: idleRestoreStatus(current),
+        sseErrorCount: 0,
         errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
       }))
     } catch (error) {
@@ -567,7 +604,7 @@ export function createSceneCommunicationManager(
       callbacks.markSceneDirty(sceneId, true)
       callbacks.updateCommunicationHealth(sceneId, (current) => ({
         ...current,
-        sseStatus: "stale",
+        sseStatus: keepUsableSseStatus(current, "stale"),
         lastErrorAt: new Date().toISOString(),
         errorMessage: "SSE 实时事件流缺失消息无法自动补齐，正在重新连接 Scene。",
       }))
@@ -612,24 +649,21 @@ export function createSceneCommunicationManager(
 
   /**
    * 处理 heartbeat 探测结果。三分支：
-   * - ok：重置连续错误计数 + 清除快重试定时器，sseStatus 从 stale/error 提升回 connected。
+   * - ok：重置连续错误计数 + 清除快重试定时器；必要时只修复历史 stale 投影。
    * - expired (404)：后端认为 session 已过期，sendSceneHeartbeat 内部会触发 requestReattach。
-   * - error：递增连续错误计数。
-   *   * 首次（counter=1）：不升级 sseStatus 为 error，仅记录 heartbeatStatus=error，5s 后快重试。
-   *   * 达到阈值（counter>=HEARTBEAT_ERROR_REATTACH_THRESHOLD）：升级为 sseStatus=error，触发 re-attach。
+   * - error：递增连续错误计数并做有限快重试；heartbeat 失败只表示 presence/control-plane 异常，
+   *   不能反向证明 SSE transport 断链，也不能因为连续 timeout 自动触发 re-attach。
    */
   function recordHeartbeatResult(sceneId: string, result: HeartbeatResult): void {
     const now = new Date().toISOString()
     if (result === "ok") {
       const before = callbacks.getCommunicationHealth(sceneId)
-      settleRecoveredCommunication(sceneId, { markClean: before.sseStatus !== "stale" })
+      clearHeartbeatQuickRetry(sceneId)
+      if (before.restoreStatus !== "reattaching") resetReattachAttempt(sceneId)
+      if (before.sseStatus !== "stale") callbacks.markSceneDirty(sceneId, false)
       callbacks.updateCommunicationHealth(sceneId, (current) => ({
         ...current,
         backendStatus: "ok",
-        sseStatus: current.sseStatus === "stale" || (current.sseStatus === "error" && current.heartbeatStatus === "error")
-          ? "connected"
-          : current.sseStatus,
-        restoreStatus: idleRestoreStatus(current),
         heartbeatStatus: "ok",
         lastHeartbeatAt: now,
         consecutiveHeartbeatErrors: 0,
@@ -641,32 +675,29 @@ export function createSceneCommunicationManager(
       clearHeartbeatQuickRetry(sceneId)
       callbacks.updateCommunicationHealth(sceneId, (current) => ({
         ...current,
-        sseStatus: "stale",
+        sseStatus: keepUsableSseStatus(current, "stale"),
         heartbeatStatus: "expired",
         lastErrorAt: now,
         consecutiveHeartbeatErrors: 0,
-        errorMessage: "前后端通信会话已过期，正在重新连接。",
+        errorMessage: "Scene presence 已过期，正在重新 attach；实时事件流若仍活跃则不会被标记为断链。",
       }))
       return
     }
     // result === "error"
     const previousErrors = callbacks.getCommunicationHealth(sceneId).consecutiveHeartbeatErrors ?? 0
     const consecutive = previousErrors + 1
-    const shouldEscalate = consecutive >= HEARTBEAT_ERROR_REATTACH_THRESHOLD
+    const reachedRetryThreshold = consecutive >= HEARTBEAT_ERROR_REATTACH_THRESHOLD
     callbacks.updateCommunicationHealth(sceneId, (current) => ({
       ...current,
-      // 首次 error 不马上报 sseStatus=error，避免一个偶发超时就点亮通信错误浮层。
-      sseStatus: shouldEscalate ? "error" : current.sseStatus,
       heartbeatStatus: "error",
       lastErrorAt: now,
       consecutiveHeartbeatErrors: consecutive,
-      errorMessage: shouldEscalate
-        ? "前后端 heartbeat 连续失败，正在尝试重新连接会话。"
+      errorMessage: reachedRetryThreshold
+        ? "HTTP heartbeat 连续失败，Scene presence 保活暂时降级；实时 SSE 事件流若仍活跃则 Agent 执行与事件接收不受影响。"
         : "前后端 heartbeat 保活异常，正在自动重试。",
     }))
-    if (shouldEscalate) {
+    if (reachedRetryThreshold) {
       clearHeartbeatQuickRetry(sceneId)
-      callbacks.requestReattach(sceneId, "heartbeat_expired")
     } else {
       scheduleHeartbeatQuickRetry(sceneId)
     }
@@ -783,7 +814,9 @@ export function createSceneCommunicationManager(
     reattachAttempts.set(sceneId, { attempt: nextAttempt, startedAt })
     callbacks.updateCommunicationHealth(sceneId, (current) => ({
       ...current,
-      sseStatus: current.sseStatus === "connected" ? "connected" : current.sseStatus === "idle" ? "connecting" : "reconnecting",
+      sseStatus: hasSseTransportProof(current, nowMs)
+        ? "connected"
+        : current.sseStatus === "idle" ? "connecting" : "reconnecting",
       restoreStatus: "reattaching",
       lastErrorAt: current.lastErrorAt ?? scheduledAt,
       reconnectAttempt: nextAttempt,

@@ -10,6 +10,21 @@ import {
 
 export type SseEventHandler<TEvent> = (event: TEvent) => void
 
+export type SseActivityKind = "open" | "message" | "ping" | "error"
+
+export type SseActivity = {
+  kind: SseActivityKind
+  /** 本地接收到该 SSE 活性信号的 ISO 时间。 */
+  at: string
+  /** 浏览器 MessageEvent.lastEventId；业务 message 时通常是后端 stream seq。 */
+  lastEventId?: string
+  /** 命名 SSE event 类型，例如 communication.message / communication.ping。 */
+  eventType?: string
+  /** 当前物理连接已收到的业务 message 数量；ping 不计入。 */
+  messageCount: number
+  readyState?: number
+}
+
 export type SseClientOptions<TEvent> = {
   /**
    * 静态 URL。与 `buildUrl` 二选一；优先级低于 `buildUrl`。
@@ -22,8 +37,11 @@ export type SseClientOptions<TEvent> = {
    */
   buildUrl?: () => string
   eventTypes?: string[]
+  /** 只作为连接活性信号消费的命名 SSE event 类型，不会进入业务 onEvent。 */
+  activityEventTypes?: string[]
   onEvent: SseEventHandler<TEvent>
   onOpen?: () => void
+  onActivity?: (activity: SseActivity) => void
   onError?: (error: Event) => void
   /** 检测到不可恢复关闭后是否自动重连。默认 true。 */
   autoReconnect?: boolean
@@ -100,6 +118,7 @@ export class SseClient<TEvent> {
           after_seq: afterSeq,
         })
       }
+      this.recordActivity("open", { readyState: source.readyState })
       this.options.onOpen?.()
     }
     source.onerror = (error) => {
@@ -119,6 +138,7 @@ export class SseClient<TEvent> {
           error_type: eventErrorType(error),
         })
       }
+      this.recordActivity("error", { readyState: source.readyState })
       this.options.onError?.(error)
       if (this.closedByUser) return
       // EventSource 自带重连无法携带最新 after_seq；需手动重建。
@@ -134,12 +154,23 @@ export class SseClient<TEvent> {
     if (this.options.eventTypes?.length) {
       for (const eventType of this.options.eventTypes) {
         source.addEventListener(eventType, (message) => {
-          this.handleMessage(message as MessageEvent<string>, operation, safePath, afterSeq)
+          this.handleMessage(message as MessageEvent<string>, operation, safePath, afterSeq, eventType)
         })
       }
     } else {
       source.onmessage = (message) => {
-        this.handleMessage(message, operation, safePath, afterSeq)
+        this.handleMessage(message, operation, safePath, afterSeq, "message")
+      }
+    }
+    if (this.options.activityEventTypes?.length) {
+      for (const eventType of this.options.activityEventTypes) {
+        source.addEventListener(eventType, (message) => {
+          this.recordActivity("ping", {
+            eventType,
+            lastEventId: (message as MessageEvent<string>).lastEventId || undefined,
+            readyState: source.readyState,
+          })
+        })
       }
     }
   }
@@ -185,8 +216,13 @@ export class SseClient<TEvent> {
     }, delay)
   }
 
-  private handleMessage(message: MessageEvent<string>, operation: string, path: string, afterSeq: number | undefined) {
+  private handleMessage(message: MessageEvent<string>, operation: string, path: string, afterSeq: number | undefined, eventType?: string) {
     this.currentMessageCount += 1
+    this.recordActivity("message", {
+      eventType,
+      lastEventId: message.lastEventId || undefined,
+      readyState: this.source?.readyState,
+    })
     if (this.currentTraceId && !this.currentFirstEventRecorded) {
       this.currentFirstEventRecorded = true
       recordRendererNetworkEvent({
@@ -203,6 +239,17 @@ export class SseClient<TEvent> {
       })
     }
     this.options.onEvent(JSON.parse(message.data) as TEvent)
+  }
+
+  private recordActivity(kind: SseActivityKind, details: { eventType?: string; lastEventId?: string; readyState?: number } = {}) {
+    this.options.onActivity?.({
+      kind,
+      at: new Date().toISOString(),
+      eventType: details.eventType,
+      lastEventId: details.lastEventId,
+      readyState: details.readyState,
+      messageCount: this.currentMessageCount,
+    })
   }
 
   private recordClose(reason: string) {

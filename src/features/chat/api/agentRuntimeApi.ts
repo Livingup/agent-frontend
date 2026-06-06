@@ -1,5 +1,5 @@
 import { requestJson } from "@/shared/api/httpClient"
-import { SseClient } from "@/shared/api/sseClient"
+import { SseClient, type SseActivity } from "@/shared/api/sseClient"
 import {
   appendRuntimeAccessToken,
   detectRuntimeClientKind,
@@ -13,6 +13,7 @@ import type { TokenUsage } from "@/features/chat/model/agentEvents"
 const BACKEND_HEALTH_TIMEOUT_MS = 3000
 const SCENE_ATTACH_TIMEOUT_MS = 15000
 const SCENE_DIAGNOSTICS_TIMEOUT_MS = 15000
+export const COMMUNICATION_SSE_PING_EVENT_TYPE = "communication.ping"
 
 export type BackendHealthResponse = {
   status: string
@@ -774,14 +775,17 @@ export function createAgentCommunicationClient(
     getAfterSeq?: () => number
     onOpen?: () => void
     onError?: (error: Event) => void
+    onActivity?: (activity: SseActivity) => void
   } = {},
 ) {
   return new SseClient<AgentEvent>({
     buildUrl: () => buildEventStreamUrl(eventStreamUrl, options.getAfterSeq?.() ?? 0),
     eventTypes: [COMMUNICATION_SSE_EVENT_TYPE],
+    activityEventTypes: [COMMUNICATION_SSE_PING_EVENT_TYPE],
     onEvent,
     onOpen: options.onOpen,
     onError: options.onError,
+    onActivity: options.onActivity,
   })
 }
 
