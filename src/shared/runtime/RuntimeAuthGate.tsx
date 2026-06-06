@@ -13,12 +13,10 @@ import {
   type RuntimeBootstrapStatusResponse,
 } from "@/features/chat/api/agentRuntimeApi"
 import {
-  canRestartRuntimeFromDesktop,
   getRuntimeAccessToken,
   getRuntimeApiBaseUrl,
   isRuntimeApiBaseUrlManagedByDesktop,
   normalizeRuntimeApiBaseUrl,
-  restartRuntimeFromDesktop,
   setRuntimeAccessToken,
   setRuntimeApiBaseUrl,
 } from "@/shared/api/runtimeAccess"
@@ -107,22 +105,21 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
   const refreshRuntimeBootstrap = useCallback(async (): Promise<boolean> => {
     const nextBootstrapStatus = await getRuntimeBootstrapStatus()
     applyBootstrapStatus(nextBootstrapStatus)
-    if (!nextBootstrapStatus.cloud_user_config_database.configured) {
-      setRuntimeBootstrapStep("postgresql")
-      setMode("runtime-bootstrap")
-      return false
-    }
     if (nextBootstrapStatus.ready) {
       return true
     }
-    setRuntimeBootstrapStep("oss")
+    if (!nextBootstrapStatus.cloud_user_config_database.configured || nextBootstrapStatus.repair_required) {
+      setRuntimeBootstrapStep("postgresql")
+    } else {
+      setRuntimeBootstrapStep("oss")
+    }
     setMode("runtime-bootstrap")
     return false
   }, [applyBootstrapStatus])
 
   const completeRuntimeBootstrap = useCallback(async (
     latestStatus: RuntimeBootstrapStatusResponse,
-    action: RuntimeBootstrapCompletionAction,
+    _action: RuntimeBootstrapCompletionAction,
   ) => {
     applyBootstrapStatus(latestStatus)
     setObjectStorageForm(DEFAULT_OBJECT_STORAGE_FORM)
@@ -131,37 +128,14 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
       setMode("ready")
       return
     }
-    if (!latestStatus.cloud_user_config_database.configured) {
+    if (!latestStatus.cloud_user_config_database.configured || latestStatus.repair_required) {
       setRuntimeBootstrapStep("postgresql")
-      setMode("runtime-bootstrap")
-      return
-    }
-    if (latestStatus.restart_required && canRestartRuntimeFromDesktop()) {
-      setErrorMessage("必填初始化已完成，正在重启本机 Runtime 以启用 PostgreSQL 共享配置库...")
-      await restartRuntimeFromDesktop()
-      setRuntimeBaseVersion((value) => value + 1)
-      const refreshedStatus = await getRuntimeBootstrapStatus()
-      applyBootstrapStatus(refreshedStatus)
-      if (refreshedStatus.ready) {
-        setMode("ready")
-        setErrorMessage(null)
-        return
+      if (latestStatus.repair_required) {
+        setErrorMessage("本机共享配置快照缺失、不匹配或损坏；请重新校验 PostgreSQL 并拉取权威快照。")
       }
-      setRuntimeBootstrapStep(refreshedStatus.cloud_user_config_database.configured ? "oss" : "postgresql")
-      setMode("runtime-bootstrap")
-      return
-    }
-    if (latestStatus.restart_required) {
+    } else {
       setRuntimeBootstrapStep("oss")
-      setMode("runtime-bootstrap")
-      setErrorMessage("必填初始化已完成，但当前环境无法自动重启 Runtime。请手动重启 Runtime 后重新打开，后续不会再进入初始化引导。")
-      return
     }
-    if (action === "skip-oss" || latestStatus.object_storage.configured) {
-      setMode("ready")
-      return
-    }
-    setRuntimeBootstrapStep("oss")
     setMode("runtime-bootstrap")
   }, [applyBootstrapStatus])
 
@@ -329,6 +303,7 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
           object_storage_access_key_secret: accessKeySecret,
           connect_timeout_seconds: 120,
         },
+        object_storage_skipped: false,
       })
       await completeRuntimeBootstrap(nextBootstrapStatus, "save-oss")
     } catch (error) {
@@ -344,9 +319,15 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
       return
     }
     setSubmitPending(true)
-    void completeRuntimeBootstrap(bootstrapStatus, "skip-oss")
+    setErrorMessage(null)
+    void configureRuntimeBootstrap({
+      cloud_user_config_database: null,
+      object_storage_settings: null,
+      object_storage_skipped: true,
+    })
+      .then((nextBootstrapStatus) => completeRuntimeBootstrap(nextBootstrapStatus, "skip-oss"))
       .catch((error) => {
-        setErrorMessage(error instanceof Error ? error.message : "Runtime 重启失败，请手动重启后继续。")
+        setErrorMessage(error instanceof Error ? error.message : "跳过 OSS 失败，请稍后重试。")
         setMode("runtime-bootstrap")
       })
       .finally(() => setSubmitPending(false))
@@ -535,9 +516,9 @@ function RuntimeBootstrapPanel(props: {
           runtimeBaseLocked={runtimeBaseLocked}
         />
 
-        {bootstrapStatus?.restart_required ? (
+        {bootstrapStatus?.repair_required ? (
           <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-800">
-PostgreSQL 必填配置已经保存；完成 OSS 引导后，正式桌面版会自动重启本机 Runtime 并进入工作区。
+本机共享配置快照缺失、不匹配或损坏。请重新校验 PostgreSQL，Runtime 会先拉取权威快照；修复完成前将保持限制模式。
           </div>
         ) : null}
 
@@ -622,11 +603,12 @@ PostgreSQL 必填配置已经保存；完成 OSS 引导后，正式桌面版会�
           <div className="mt-5 grid gap-3 text-xs text-slate-600 md:grid-cols-2">
             <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
               <div className="font-medium text-slate-700">PostgreSQL 初始化</div>
-              <div className="mt-1">{bootstrapStatus.cloud_user_config_database.configured ? "已保存" : "待配置"}</div>
+              <div className="mt-1">{bootstrapStatus.cloud_user_config_database.configured ? "凭据已保存" : "待配置"}</div>
+              <div className="mt-1">{bootstrapStatus.cloud_user_config_database.shared_config_snapshot_ready ? "本机快照已就绪" : "本机快照待拉取"}</div>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
               <div className="font-medium text-slate-700">OSS 对象存储</div>
-              <div className="mt-1">{bootstrapStatus.object_storage.configured ? "已配置" : "可跳过，后续再配置"}</div>
+              <div className="mt-1">{bootstrapStatus.object_storage.configured ? "已配置" : bootstrapStatus.object_storage.skipped ? "已明确跳过" : "可跳过，后续再配置"}</div>
             </div>
           </div>
         ) : null}

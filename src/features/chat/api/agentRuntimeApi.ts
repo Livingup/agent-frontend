@@ -63,12 +63,17 @@ export type RuntimeAuthRequest = {
 export type RuntimeBootstrapCloudDatabaseStatus = {
   configured: boolean
   active_at_start: boolean
+  shared_config_snapshot_ready: boolean
+  completed: boolean
   updated_at?: string | null
+  snapshot_updated_at?: string | null
   error_message?: string | null
 }
 
 export type RuntimeBootstrapObjectStorageStatus = {
   configured: boolean
+  skipped: boolean
+  configured_or_skipped: boolean
   updated_at?: string | null
   error_message?: string | null
 }
@@ -76,6 +81,8 @@ export type RuntimeBootstrapObjectStorageStatus = {
 export type RuntimeBootstrapStatusResponse = {
   ready: boolean
   bootstrap_required: boolean
+  restricted: boolean
+  repair_required: boolean
   restart_required: boolean
   missing_required_items: string[]
   warnings: string[]
@@ -106,6 +113,7 @@ export type RuntimeBootstrapConfigureRequest = {
     object_storage_access_key_secret?: string | null
     connect_timeout_seconds: number
   } | null
+  object_storage_skipped?: boolean
 }
 
 export type AgentRuntimeTask = {
