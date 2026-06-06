@@ -25,6 +25,7 @@ import { loadWorkspaceGitStatus } from "@/features/chat/api/workspacesApi"
 import { ChatPage } from "@/features/chat/components/ChatPage"
 import { useSceneUiStore } from "@/features/chat/model/sceneStore"
 import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
+import { isMobileRuntimeClient } from "@/shared/api/runtimeAccess"
 import { useRuntimeSession } from "@/shared/runtime/RuntimeAuthGate"
 
 /**
@@ -119,6 +120,7 @@ export function AppShell() {
   const desktopBridge = isDesktopShell
     ? ((window as Window & { spreadDesktop?: SpreadDesktopBridge }).spreadDesktop ?? null)
     : null
+  const isMobileShell = !isDesktopShell && isMobileRuntimeClient()
   const runtimeSession = useRuntimeSession()
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const accountMenuRef = useRef<HTMLDivElement | null>(null)
@@ -257,8 +259,8 @@ export function AppShell() {
           抢走鼠标事件、导致选择浮层无法在 header 区域接收 click。
       */}
       <header className={[
-        "flex h-9 shrink-0 items-center border-b border-app-border/80 bg-app-shell text-xs text-app-secondary shadow-[0_1px_0_rgba(255,255,255,0.75)]",
-        isDesktopShell ? "pl-2 pr-[140px]" : "px-3",
+        "flex min-h-9 shrink-0 items-center border-b border-app-border/80 bg-app-shell text-xs text-app-secondary shadow-[0_1px_0_rgba(255,255,255,0.75)]",
+        isMobileShell ? "px-2 py-1" : isDesktopShell ? "pl-2 pr-[140px]" : "px-3",
         applyDragRegion ? "electron-drag-region" : "",
       ].filter(Boolean).join(" ")}>
         {isDesktopShell && hasOpenedProject && (
@@ -306,11 +308,13 @@ export function AppShell() {
         */}
         <div
           id="chat-scene-tabs-header-slot"
-          className="flex h-full min-w-0 flex-1 items-end justify-center overflow-hidden"
+          className={isMobileShell ? "hidden" : "flex h-full min-w-0 flex-1 items-end justify-center overflow-hidden"}
         />
         {showHeaderActions && (
           <div className={[
-            "electron-no-drag ml-2 flex shrink-0 items-center gap-1 border-l border-app-border/80 pl-2",
+            isMobileShell
+              ? "electron-no-drag ml-auto flex shrink-0 items-center gap-1"
+              : "electron-no-drag ml-2 flex shrink-0 items-center gap-1 border-l border-app-border/80 pl-2",
           ].join(" ")}>
             {hasOpenedProject && isChatRoute && (
               <button
@@ -403,8 +407,52 @@ export function AppShell() {
         )}
       </header>
 
-      <div className="flex min-h-0 flex-1">
-        {!isDesktopShell && hasOpenedProject && <aside className="flex w-12 shrink-0 flex-col items-center border-r border-app-border/80 bg-app-rail py-2">
+      {isMobileShell && hasOpenedProject && (
+        <nav className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-app-border/80 bg-app-rail px-2 py-1.5 text-[11px] text-app-muted">
+          {mainNavItems.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.children?.[0]?.to ?? item.to}
+              className={[
+                "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 transition",
+                activeMain?.to === item.to ? "bg-app-selected text-app-primary" : "hover:bg-app-surface-hover hover:text-app-primary",
+              ].join(" ")}
+              title={item.label}
+            >
+              <item.icon size={15} />
+              <span>{item.label}</span>
+            </NavLink>
+          ))}
+          {sideNavItems.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              className={({ isActive }) => [
+                "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 transition",
+                isActive ? "bg-app-selected text-app-primary" : "hover:bg-app-surface-hover hover:text-app-primary",
+              ].join(" ")}
+              title={item.label}
+            >
+              <item.icon size={15} />
+              <span>{item.label}</span>
+            </NavLink>
+          ))}
+          <NavLink
+            to="/settings"
+            className={({ isActive }) => [
+              "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 transition",
+              isActive ? "bg-app-selected text-app-primary" : "hover:bg-app-surface-hover hover:text-app-primary",
+            ].join(" ")}
+            title="Settings"
+          >
+            <Settings size={15} />
+            <span>Settings</span>
+          </NavLink>
+        </nav>
+      )}
+
+      <div className="flex min-h-0 min-w-0 flex-1">
+        {!isDesktopShell && !isMobileShell && hasOpenedProject && <aside className="flex w-12 shrink-0 flex-col items-center border-r border-app-border/80 bg-app-rail py-2">
           <nav className="flex flex-1 flex-col gap-1">
             {mainNavItems.map((item) => (
               <NavLink
@@ -436,7 +484,7 @@ export function AppShell() {
           </NavLink>
         </aside>}
 
-        {hasOpenedProject && <aside className={[
+        {hasOpenedProject && !isMobileShell && <aside className={[
           "flex w-8 shrink-0 flex-col items-center border-r border-app-border/80 bg-app-rail py-1.5",
         ].join(" ")}>
           <nav className="flex flex-col items-center gap-1">
@@ -461,7 +509,7 @@ export function AppShell() {
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
           {hasOpenedProject && activeMain?.children && (
-            <div className="flex h-10 shrink-0 items-center gap-1 border-b border-app-border/80 bg-app-bg px-4">
+            <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-app-border/80 bg-app-bg px-2 sm:px-4">
               {activeMain.children.map((item) => (
                 <NavLink
                   key={item.to}
@@ -490,18 +538,20 @@ export function AppShell() {
         </main>
       </div>
 
-      <footer className={[
-        "flex h-6 shrink-0 items-center justify-between border-t border-app-border/80 bg-app-shell px-3 text-[11px] text-app-muted",
-      ].join(" ")}>
-        <div title={workspaceGitStatusText ? `Git 分支: ${workspaceGitStatusText}` : undefined}>
-          {workspaceGitStatusText}
-        </div>
-        <div className="flex items-center gap-4">
-          <span className="text-emerald-600">Agent: Not selected</span>
-          <span>MCP</span>
-          <span>Context</span>
-        </div>
-      </footer>
+      {!isMobileShell && (
+        <footer className={[
+          "flex h-6 shrink-0 items-center justify-between border-t border-app-border/80 bg-app-shell px-3 text-[11px] text-app-muted",
+        ].join(" ")}>
+          <div title={workspaceGitStatusText ? `Git 分支: ${workspaceGitStatusText}` : undefined}>
+            {workspaceGitStatusText}
+          </div>
+          <div className="flex items-center gap-4">
+            <span className="text-emerald-600">Agent: Not selected</span>
+            <span>MCP</span>
+            <span>Context</span>
+          </div>
+        </footer>
+      )}
     </div>
   )
 }

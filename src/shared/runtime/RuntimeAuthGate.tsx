@@ -393,11 +393,11 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
   const isLoading = mode === "loading"
 
   return (
-    <div className="fixed inset-0 flex items-center justify-center bg-[#f6f8fb] p-6 text-slate-900">
-      <section className="w-full max-w-md rounded-3xl border border-slate-200/80 bg-white/90 p-6 shadow-[0_24px_70px_rgba(15,23,42,0.12)] backdrop-blur">
-        <div className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">Runtime Access</div>
-        <h1 className="mt-2 text-xl font-semibold text-slate-950">{isAuthBootstrap ? "初始化本地 Runtime 账号" : "连接 Runtime"}</h1>
-        <p className="mt-2 text-sm leading-6 text-slate-600">先登录本地 Runtime。</p>
+    <div className="fixed inset-0 flex items-center justify-center overflow-auto bg-app-bg p-3 text-app-primary sm:p-6">
+      <section className="w-full max-w-md rounded-3xl border border-app-border/80 bg-app-surface/90 p-4 shadow-card backdrop-blur sm:p-6">
+        <div className="text-xs font-semibold uppercase tracking-[0.18em] text-app-subtle">Runtime Access</div>
+        <h1 className="mt-2 text-xl font-semibold text-app-primary">{isAuthBootstrap ? "初始化本地 Runtime 账号" : "连接 Runtime"}</h1>
+        <p className="mt-2 text-sm leading-6 text-app-secondary">先登录本地 Runtime。</p>
 
         <RuntimeBaseSelector
           runtimeBaseInput={runtimeBaseInput}
@@ -408,19 +408,19 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
         />
 
         {isLoading ? (
-          <div className="mt-5 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600">正在检查 Runtime 认证状态...</div>
+          <div className="mt-5 rounded-2xl border border-app-border bg-app-surface-muted px-4 py-3 text-sm text-app-secondary">正在检查 Runtime 认证状态...</div>
         ) : (
           <>
-            <label className="mt-5 block text-xs font-medium text-slate-600">
+            <label className="mt-5 block text-xs font-medium text-app-secondary">
               用户名
               <input
                 value={username}
                 onChange={(event) => setUsername(event.target.value)}
                 autoComplete="username"
-                className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-[#4f6f96]/55 focus:ring-2 focus:ring-[#4f6f96]/10"
+                className="mt-1 w-full rounded-xl border border-app-border bg-app-surface px-3 py-2 text-sm text-app-primary outline-none transition focus:border-app-accent-muted focus:ring-2 focus:ring-app-accent-muted/10"
               />
             </label>
-            <label className="mt-3 block text-xs font-medium text-slate-600">
+            <label className="mt-3 block text-xs font-medium text-app-secondary">
               密码
               <input
                 value={password}
@@ -430,14 +430,14 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
                   if (event.key === "Enter") void submitCredentials()
                 }}
                 autoComplete={isAuthBootstrap ? "new-password" : "current-password"}
-                className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-[#4f6f96]/55 focus:ring-2 focus:ring-[#4f6f96]/10"
+                className="mt-1 w-full rounded-xl border border-app-border bg-app-surface px-3 py-2 text-sm text-app-primary outline-none transition focus:border-app-accent-muted focus:ring-2 focus:ring-app-accent-muted/10"
               />
             </label>
             <button
               type="button"
               onClick={() => void submitCredentials()}
               disabled={submitPending}
-              className="mt-5 inline-flex w-full items-center justify-center rounded-xl bg-[#263a63] px-4 py-2.5 text-sm font-medium text-white shadow-[0_12px_28px_rgba(38,58,99,0.18)] transition hover:bg-[#304875] disabled:cursor-wait disabled:bg-slate-300 disabled:shadow-none"
+              className="mt-5 inline-flex w-full items-center justify-center rounded-xl bg-app-accent px-4 py-2.5 text-sm font-medium text-white shadow-card transition hover:bg-app-accent-hover disabled:cursor-wait disabled:bg-app-selected disabled:text-app-muted disabled:shadow-none"
             >
               {submitPending ? "提交中..." : isAuthBootstrap ? "创建账号并继续初始化" : "登录 Runtime"}
             </button>
@@ -445,10 +445,10 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
         )}
 
         {errorMessage ? (
-          <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700">{errorMessage}</div>
+          <div className="mt-4 rounded-2xl border border-app-danger-border bg-app-danger-surface px-4 py-3 text-sm leading-6 text-app-danger">{errorMessage}</div>
         ) : null}
 
-        <div className="mt-4 text-xs leading-5 text-slate-500">当前目标：{runtimeLabel}</div>
+        <div className="mt-4 text-xs leading-5 text-app-muted">当前目标：{runtimeLabel}</div>
       </section>
     </div>
   )
@@ -495,11 +495,11 @@ function RuntimeBootstrapPanel(props: {
   const primaryActionLabel = isPostgresStep ? "校验 PostgreSQL 并继续 OSS 引导" : "保存 OSS 并进入工作区"
 
   return (
-    <div className="fixed inset-0 overflow-auto bg-[#f6f8fb] p-6 text-slate-900">
-      <section className="mx-auto w-full max-w-3xl rounded-3xl border border-slate-200/80 bg-white/90 p-6 shadow-[0_24px_70px_rgba(15,23,42,0.12)] backdrop-blur">
-        <div className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">Runtime Onboarding</div>
-        <h1 className="mt-2 text-2xl font-semibold text-slate-950">{isPostgresStep ? "初始化 PostgreSQL 共享配置库" : "配置 OSS 对象存储（可跳过）"}</h1>
-        <p className="mt-2 text-sm leading-6 text-slate-600">
+    <div className="fixed inset-0 overflow-auto bg-app-bg p-3 text-app-primary sm:p-6">
+      <section className="mx-auto w-full max-w-3xl rounded-3xl border border-app-border/80 bg-app-surface/90 p-4 shadow-card backdrop-blur sm:p-6">
+        <div className="text-xs font-semibold uppercase tracking-[0.18em] text-app-subtle">Runtime Onboarding</div>
+        <h1 className="mt-2 text-2xl font-semibold text-app-primary">{isPostgresStep ? "初始化 PostgreSQL 共享配置库" : "配置 OSS 对象存储（可跳过）"}</h1>
+        <p className="mt-2 text-sm leading-6 text-app-secondary">
           初始化按顺序完成：本地账号 → PostgreSQL → OSS。PostgreSQL 是进入工作区前的必填共享配置库；OSS 用于多模态文件对话，可先跳过，进入工作区后再补充。
         </p>
         <div className="mt-4 grid gap-2 text-xs text-slate-600 md:grid-cols-3">
@@ -617,9 +617,9 @@ function RuntimeBootstrapPanel(props: {
           <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700">{errorMessage}</div>
         ) : null}
 
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs leading-5 text-slate-500">当前目标：{runtimeLabel}</div>
-          <div className="flex gap-2">
+        <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="text-xs leading-5 text-app-muted">当前目标：{runtimeLabel}</div>
+          <div className="flex flex-col gap-2 sm:flex-row">
             {isPostgresStep ? (
               <button
                 type="button"
@@ -676,20 +676,20 @@ function RuntimeBaseSelector(props: {
     )
   }
   return (
-    <label className="mt-5 block text-xs font-medium text-slate-600">
+    <label className="mt-5 block text-xs font-medium text-app-secondary">
       Runtime API 地址
-      <div className="mt-1 flex gap-2">
+      <div className="mt-1 flex flex-col gap-2 sm:flex-row">
         <input
           value={runtimeBaseInput}
           onChange={(event) => setRuntimeBaseInput(event.target.value)}
           placeholder="留空使用同源"
-          className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-[#4f6f96]/55 focus:ring-2 focus:ring-[#4f6f96]/10"
+          className="min-w-0 flex-1 rounded-xl border border-app-border bg-app-surface px-3 py-2 text-sm text-app-primary outline-none transition focus:border-app-accent-muted focus:ring-2 focus:ring-app-accent-muted/10"
         />
         <button
           type="button"
           onClick={applyRuntimeBase}
           disabled={disabled}
-          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition hover:border-[#4f6f96]/45 hover:text-slate-950 disabled:cursor-wait disabled:opacity-60"
+          className="rounded-xl border border-app-border bg-app-surface px-3 py-2 text-xs font-medium text-app-secondary transition hover:border-app-accent-muted hover:text-app-primary disabled:cursor-wait disabled:opacity-60"
         >
           应用
         </button>
@@ -707,14 +707,14 @@ function TextField(props: {
 }) {
   const { label, value, onChange, type = "text", placeholder } = props
   return (
-    <label className="block text-xs font-medium text-slate-600">
+    <label className="block text-xs font-medium text-app-secondary">
       {label}
       <input
         value={value}
         type={type}
         placeholder={placeholder}
         onChange={(event) => onChange(event.target.value)}
-        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-[#4f6f96]/55 focus:ring-2 focus:ring-[#4f6f96]/10"
+        className="mt-1 w-full rounded-xl border border-app-border bg-app-surface px-3 py-2 text-sm text-app-primary outline-none transition placeholder:text-app-subtle focus:border-app-accent-muted focus:ring-2 focus:ring-app-accent-muted/10"
       />
     </label>
   )

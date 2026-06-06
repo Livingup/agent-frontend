@@ -59,12 +59,13 @@ body,
 #root {
   margin: 0 !important;
   padding: 0 !important;
+  width: 100%;
+  min-width: 0;
   height: 100%;
   background: rgb(var(--app-bg));
 }
 
 body {
-  min-width: 1280px;
   overflow: hidden;
 }
 

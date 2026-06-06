@@ -66,9 +66,9 @@ export function ResourceManagementLayout({
   }
 
   return (
-    <div className="h-full overflow-auto bg-app-bg px-6 py-5 text-app-primary">
-      <div className="mb-5 flex flex-wrap items-start gap-2.5">
-        <div className="relative min-w-[18rem] flex-[0_1_22rem]">
+    <div className="h-full overflow-auto bg-app-bg px-4 py-4 text-app-primary sm:px-6 sm:py-5">
+      <div className="mb-5 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-start">
+        <div className="relative w-full min-w-0 flex-none sm:min-w-[18rem] sm:flex-[0_1_22rem]">
           <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-app-muted" />
           <input
             value={searchValue}
@@ -77,10 +77,10 @@ export function ResourceManagementLayout({
             className="h-9 w-full rounded-lg border border-app-border bg-app-surface/90 py-2 pl-9 pr-3 text-sm text-app-primary shadow-sm outline-none placeholder:text-app-subtle focus:border-app-accent-muted focus:ring-2 focus:ring-app-accent-muted/10"
           />
         </div>
-        <div className="min-w-[14rem] flex-[1_1_24rem] pt-1">
+        <div className="w-full min-w-0 flex-1 pt-1 sm:min-w-[14rem]">
           {filterSections.length > 0 && <FilterChipGroups sections={filterSections} />}
         </div>
-        {action && <div className="ml-auto flex shrink-0 items-center gap-2">{action}</div>}
+        {action && <div className="flex w-full shrink-0 items-center gap-2 sm:ml-auto sm:w-auto">{action}</div>}
       </div>
       {children}
     </div>
@@ -236,7 +236,7 @@ function FilterChipGroups({ sections }: { sections: FilterChipSection[] }) {
         </button>
       )}
       {open && hiddenEntries.length > 0 && (
-        <div className="absolute left-0 top-8 z-30 max-h-64 w-80 overflow-auto rounded-xl border border-app-border bg-app-surface p-2 shadow-2xl shadow-slate-900/12">
+        <div className="absolute left-0 top-8 z-30 max-h-64 w-[min(20rem,calc(100vw-2rem))] overflow-auto rounded-xl border border-app-border bg-app-surface p-2 shadow-2xl shadow-slate-900/12">
           <div className="flex flex-wrap items-center gap-1.5">
             {hiddenEntries.map((entry) => {
               const active = isFilterOptionActive(entry.option, entry.activeValue)
@@ -289,7 +289,7 @@ function areStringArraysEqual(left: string[], right: string[]) {
 }
 
 export function ResourceGrid({ children }: { children: ReactNode }) {
-  return <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">{children}</div>
+  return <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">{children}</div>
 }
 
 export function ResourceCard({
@@ -378,11 +378,11 @@ export function AdaptiveResourceLayout({
   detail: ReactNode
 }) {
   return (
-    <div className="flex h-full bg-app-bg text-app-primary">
-      <aside className="h-full w-44 shrink-0 overflow-auto border-r border-app-border/80 bg-app-bg px-2 py-4">
+    <div className="flex h-full min-w-0 flex-col bg-app-bg text-app-primary md:flex-row">
+      <aside className="max-h-64 w-full shrink-0 overflow-auto border-b border-app-border/80 bg-app-bg px-3 py-3 md:h-full md:max-h-none md:w-44 md:border-b-0 md:border-r md:px-2 md:py-4">
         {list}
       </aside>
-      <section className="min-w-0 flex-1 overflow-auto">{detail}</section>
+      <section className="min-h-0 min-w-0 flex-1 overflow-auto">{detail}</section>
     </div>
   )
 }
@@ -491,7 +491,7 @@ export function DetailLayout({
   const shouldRenderHeader = Boolean(title || titleMeta || identifier || actions)
 
   return (
-    <div className="h-full overflow-auto bg-app-bg px-6 py-5 text-app-primary">
+    <div className="h-full overflow-auto bg-app-bg px-4 py-4 text-app-primary sm:px-6 sm:py-5">
       {shouldRenderHeader && (
         <div className="mb-6 flex items-start justify-between gap-4">
           {(title || titleMeta || identifier) && (
