@@ -127,12 +127,13 @@
 11. 推送两个仓库。
 12. 在 web-frontend 执行 Windows release 打包。
 
-## 验证计划
+## 验证计划与结果
 
-- 前端 `npm run typecheck`。
-- 前端 `npm run build`。
-- 后端对 communication adapter 执行 Python 语法/相关 pytest。
-- 如环境允许，运行 `npm run package:win` 打包 release。
+- 前端 `npm run typecheck`：已通过。
+- 前端 `npm run build`：已通过，仅保留 Vite 大 chunk 常规警告。
+- 后端 communication adapter Python 语法检查与 SSE 语义脚本验证：已通过，覆盖 ping cursor-neutral、业务事件 id/seq、Last-Event-ID 与 after_seq cursor 合并、多 subscriber fan-out 和 per-subscriber replay。
+- `npm run package:win`：已通过，生成 `release/Spread AI 0.1.0.exe`、`release/Spread AI Setup 0.1.0.exe` 和 blockmap。
+- Chrome 浏览器活体验证：已通过，覆盖 idle `communication.ping` 不显示误恢复、heartbeat/control-plane 降级不污染 SSE transport、真实 SSE 中断后以 `after_seq` 恢复、多前端同 stream 独立恢复；验证中 `communication.ping` 未携带 SSE `id` 且未推进业务 cursor。
 
 ## 风险与边界
 
