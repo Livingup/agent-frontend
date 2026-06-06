@@ -53,9 +53,11 @@ type ExecutionMonitorBlock = ExecutionMonitorExecutionBlock | ExecutionMonitorTa
 export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
   sceneId,
   hasTerminalPanel,
+  presentation = "sidebar",
 }: {
   sceneId: string
   hasTerminalPanel: boolean
+  presentation?: "sidebar" | "full"
 }) {
   const messages = useChatStore((state) => state.scenes[sceneId]?.messages ?? EMPTY_MESSAGES)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -73,7 +75,7 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
   const llmStatusLines = useMemo(() => executionMonitorLlmStatusLines(blocks), [blocks])
   const monitorWidthCh = useMemo(() => estimateMonitorWidthCh(blocks), [blocks])
   const fallbackPanelWidth = `clamp(${MIN_MONITOR_WIDTH_CH}ch, ${monitorWidthCh}ch, min(${MAX_MONITOR_WIDTH_CH}ch, ${MAX_MONITOR_WIDTH_VW}vw))`
-  const panelStyle: CSSProperties | undefined = hasTerminalPanel
+  const panelStyle: CSSProperties | undefined = hasTerminalPanel || presentation === "full"
     ? undefined
     : {
         inlineSize: measuredMonitorWidthPx !== null ? `${measuredMonitorWidthPx}px` : fallbackPanelWidth,
@@ -107,7 +109,7 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
     <aside
       className={[
         "flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-app-bg text-app-primary",
-        hasTerminalPanel ? "basis-[42%] shrink-0" : "shrink-0",
+        presentation === "full" ? "w-full flex-1" : hasTerminalPanel ? "basis-[42%] shrink-0" : "shrink-0",
       ].join(" ")}
       style={panelStyle}
       aria-label="工具流水"

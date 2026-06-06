@@ -25,7 +25,7 @@ import { loadWorkspaceGitStatus } from "@/features/chat/api/workspacesApi"
 import { ChatPage } from "@/features/chat/components/ChatPage"
 import { useSceneUiStore } from "@/features/chat/model/sceneStore"
 import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
-import { isMobileRuntimeClient } from "@/shared/api/runtimeAccess"
+import { useIsMobileRuntimeLayout } from "@/shared/hooks/useRuntimeLayoutMode"
 import { useRuntimeSession } from "@/shared/runtime/RuntimeAuthGate"
 
 /**
@@ -120,7 +120,8 @@ export function AppShell() {
   const desktopBridge = isDesktopShell
     ? ((window as Window & { spreadDesktop?: SpreadDesktopBridge }).spreadDesktop ?? null)
     : null
-  const isMobileShell = !isDesktopShell && isMobileRuntimeClient()
+  const isMobileLayout = useIsMobileRuntimeLayout()
+  const isMobileShell = !isDesktopShell && isMobileLayout
   const runtimeSession = useRuntimeSession()
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const accountMenuRef = useRef<HTMLDivElement | null>(null)
@@ -263,6 +264,12 @@ export function AppShell() {
         isMobileShell ? "px-2 py-1" : isDesktopShell ? "pl-2 pr-[140px]" : "px-3",
         applyDragRegion ? "electron-drag-region" : "",
       ].filter(Boolean).join(" ")}>
+        {isMobileShell && (
+          <div className="mr-2 flex min-w-0 items-center gap-2">
+            <span className="shrink-0 rounded-md bg-app-selected px-2 py-1 text-[11px] font-semibold text-app-primary">Spread AI</span>
+            <span className="min-w-0 truncate text-[11px] text-app-muted">{activeMain?.label ?? "Chat"}</span>
+          </div>
+        )}
         {isDesktopShell && hasOpenedProject && (
           <div className={[
             "electron-no-drag mr-2 flex shrink-0 items-center gap-1 border-r border-app-border/80 pr-2",

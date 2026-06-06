@@ -121,6 +121,7 @@ import {
 import { listLlmExecutionPolicies, type LlmExecutionPolicy } from "@/features/settings/settingsApi"
 import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
 import { usePageLifecycleState } from "@/shared/hooks/usePageLifecycleState"
+import { useIsMobileRuntimeLayout } from "@/shared/hooks/useRuntimeLayoutMode"
 import { HttpError } from "@/shared/api/httpClient"
 import { detectRuntimeClientKind, getOrCreateRuntimeDeviceId } from "@/shared/api/runtimeAccess"
 import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
@@ -427,6 +428,7 @@ function findOpenContextCompressionMessage(sceneId: string, agentInstanceId: str
 }
 
 type PendingOperationCounts = Record<string, number>
+type MobileChatPanel = "chat" | "workspace" | "monitor" | "terminal"
 
 function incrementPendingOperationCount(counts: PendingOperationCounts, key: string): PendingOperationCounts {
   return { ...counts, [key]: (counts[key] ?? 0) + 1 }
@@ -494,6 +496,7 @@ export function ChatPage() {
   const claimedSceneKeysRef = useRef<Set<string>>(new Set())
   const chatBubblePersistence = useChatBubblePersistence()
   const lifecycleState = usePageLifecycleState()
+  const isMobileLayout = useIsMobileRuntimeLayout()
   useAgentInteractionSoundNotifications()
   const lifecycleStateRef = useRef(lifecycleState)
   // 延迟绑定的回调 ref：persistChatBubbleFromEvent / restoreSceneCommunication 函数在文件下方才声明，
@@ -569,6 +572,7 @@ export function ChatPage() {
   const splitDragCleanupRef = useRef<(() => void) | null>(null)
   const [workspacePanelWidth, setWorkspacePanelWidth] = useState(DEFAULT_WORKSPACE_PANEL_WIDTH_PX)
   const [terminalPanelWidth, setTerminalPanelWidth] = useState(DEFAULT_TERMINAL_PANEL_WIDTH_PX)
+  const [mobilePanel, setMobilePanel] = useState<MobileChatPanel>("chat")
   const [communicationHealthStates, setCommunicationHealthStates] = useState<Record<string, CommunicationHealthState>>({})
   const [sceneTabsPortalElement, setSceneTabsPortalElement] = useState<HTMLElement | null>(null)
   const [diagnosticsReport, setDiagnosticsReport] = useState<SceneDiagnosticsResponse | null>(null)
@@ -582,10 +586,10 @@ export function ChatPage() {
   // header 上的 toggle 控制用户偏好；终端面板还要求至少有一个终端会话才会真的渲染。
   const workspacePanelVisible = usePanelVisibilityStore((state) => state.workspacePanelVisible)
   const terminalPanelVisible = usePanelVisibilityStore((state) => state.terminalPanelVisible)
-  const showWorkspacePanel = workspacePanelVisible
+  const showWorkspacePanel = !isMobileLayout && workspacePanelVisible
   const executionMonitorSceneId = activeSceneId
   const terminalPanelSceneId = activeSceneId && terminalPanelVisible && activeSceneSummary.terminalCount > 0 ? activeSceneId : null
-  const showTerminalPanel = terminalPanelSceneId !== null
+  const showTerminalPanel = !isMobileLayout && terminalPanelSceneId !== null
   const activeCommunicationHealthState = activeSceneId
     ? communicationHealthStates[activeSceneId] ?? IDLE_COMMUNICATION_HEALTH_STATE
     : null
@@ -593,6 +597,13 @@ export function ChatPage() {
     () => activeCommunicationHealthState ? getCommunicationView(activeCommunicationHealthState) : null,
     [activeCommunicationHealthState],
   )
+
+  useEffect(() => {
+    if (!isMobileLayout) return
+    if (mobilePanel === "workspace" && !workspace) setMobilePanel("chat")
+    if (mobilePanel === "monitor" && !executionMonitorSceneId) setMobilePanel("chat")
+    if (mobilePanel === "terminal" && !terminalPanelSceneId) setMobilePanel("chat")
+  }, [executionMonitorSceneId, isMobileLayout, mobilePanel, terminalPanelSceneId, workspace])
 
   const updateCommunicationHealthState = useCallback((
     sceneId: string,
@@ -1513,6 +1524,8 @@ export function ChatPage() {
 
   // 拼装当前栅格列模板：左侧目录树和右侧终端各自独立控制；工具流水固定在中间对话面板内部右侧。
   const gridTemplateColumns = useMemo(() => {
+    if (isMobileLayout) return "minmax(0,1fr)"
+
     const segments: string[] = []
     if (showWorkspacePanel) {
       segments.push(`${workspacePanelWidth}px`, `${SPLIT_SEPARATOR_WIDTH_PX}px`)
@@ -1522,7 +1535,7 @@ export function ChatPage() {
       segments.push(`${SPLIT_SEPARATOR_WIDTH_PX}px`, `${terminalPanelWidth}px`)
     }
     return segments.join(" ")
-  }, [showWorkspacePanel, showTerminalPanel, workspacePanelWidth, terminalPanelWidth])
+  }, [isMobileLayout, showWorkspacePanel, showTerminalPanel, workspacePanelWidth, terminalPanelWidth])
 
   const handleWorkspaceSplitDragStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const container = workspaceSplitContainerRef.current
@@ -1688,7 +1701,7 @@ export function ChatPage() {
     ) : null}
     <div
       ref={workspaceSplitContainerRef}
-      className="grid h-full min-h-0 bg-[#f6f8fb]"
+      className="grid h-full min-h-0 min-w-0 bg-[#f6f8fb]"
       style={{ gridTemplateColumns }}
     >
       {showWorkspacePanel ? (
@@ -1733,11 +1746,17 @@ export function ChatPage() {
       ) : null}
 
       <section
-        className="flex min-h-0 min-w-0 flex-col border-r border-slate-200/80 bg-[#f8fafc] text-slate-900"
+        className={[
+          "flex min-h-0 min-w-0 flex-col bg-[#f8fafc] text-slate-900",
+          isMobileLayout ? "" : "border-r border-slate-200/80",
+        ].filter(Boolean).join(" ")}
       >
         {activeSceneId && agentInstance ? (
-          <header className="flex h-10 shrink-0 items-center border-b border-slate-200/80 bg-white/45 px-5 backdrop-blur">
-            <div className="flex min-w-0 items-center gap-2">
+          <header className={[
+            "flex shrink-0 items-center border-b border-slate-200/80 bg-white/45 backdrop-blur",
+            isMobileLayout ? "min-h-10 gap-2 overflow-x-auto px-2 py-1" : "h-10 px-5",
+          ].join(" ")}>
+            <div className={isMobileLayout ? "flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pr-1" : "flex min-w-0 items-center gap-2"}>
               <span className="min-w-0 truncate text-sm font-semibold">
                 {agentInstance.agent_definition_id}
               </span>
@@ -1773,7 +1792,7 @@ export function ChatPage() {
           </header>
         ) : null}
 
-        <div className="relative flex min-h-0 flex-1 flex-col px-4 py-3">
+        <div className={isMobileLayout ? "relative flex min-h-0 flex-1 flex-col px-2 py-2" : "relative flex min-h-0 flex-1 flex-col px-4 py-3"}>
           {!workspace ? (
             <WorkspacePicker
               value={workspacePathInput}
@@ -1830,6 +1849,114 @@ export function ChatPage() {
                 })
               }
             />
+          ) : isMobileLayout ? (
+            <>
+              <CommunicationStatusOverlay
+                view={activeCommunicationView}
+                onRetry={retryActiveCommunication}
+              />
+              <LacpStatusOverlay status={lacpStatusQuery.data} />
+              <AgentInteractionSoundToggle agentInstanceId={agentInstance.instance_id} />
+              <div className="mb-2 flex shrink-0 gap-1 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white/70 p-1 text-xs shadow-[0_8px_20px_rgba(15,23,42,0.05)]">
+                <button
+                  type="button"
+                  onClick={() => setMobilePanel("chat")}
+                  className={[
+                    "inline-flex h-8 shrink-0 items-center rounded-xl px-3 font-medium transition",
+                    mobilePanel === "chat" ? "bg-app-accent text-white shadow-sm" : "text-slate-600 hover:bg-white hover:text-slate-950",
+                  ].join(" ")}
+                >
+                  聊天
+                </button>
+                {workspace ? (
+                  <button
+                    type="button"
+                    onClick={() => setMobilePanel("workspace")}
+                    className={[
+                      "inline-flex h-8 shrink-0 items-center rounded-xl px-3 font-medium transition",
+                      mobilePanel === "workspace" ? "bg-app-accent text-white shadow-sm" : "text-slate-600 hover:bg-white hover:text-slate-950",
+                    ].join(" ")}
+                  >
+                    工作区
+                  </button>
+                ) : null}
+                {executionMonitorSceneId ? (
+                  <button
+                    type="button"
+                    onClick={() => setMobilePanel("monitor")}
+                    className={[
+                      "inline-flex h-8 shrink-0 items-center rounded-xl px-3 font-medium transition",
+                      mobilePanel === "monitor" ? "bg-app-accent text-white shadow-sm" : "text-slate-600 hover:bg-white hover:text-slate-950",
+                    ].join(" ")}
+                  >
+                    执行
+                  </button>
+                ) : null}
+                {terminalPanelSceneId ? (
+                  <button
+                    type="button"
+                    onClick={() => setMobilePanel("terminal")}
+                    className={[
+                      "inline-flex h-8 shrink-0 items-center rounded-xl px-3 font-medium transition",
+                      mobilePanel === "terminal" ? "bg-app-accent text-white shadow-sm" : "text-slate-600 hover:bg-white hover:text-slate-950",
+                    ].join(" ")}
+                  >
+                    终端
+                  </button>
+                ) : null}
+              </div>
+              <div className="min-h-0 flex-1 overflow-hidden">
+                {mobilePanel === "chat" ? (
+                  <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white/65 shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
+                    <MessageList
+                      sceneId={activeSceneId}
+                      onSubmitUserMessage={submitUserMessage}
+                      onRecallQueuedUserMessage={recallQueuedUserMessage}
+                      submitDisabled={isActiveAgentSendPending}
+                    />
+                  </div>
+                ) : mobilePanel === "workspace" && workspace ? (
+                  <div className="h-full min-h-0 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
+                    <WorkspaceTree
+                      workspaceName={workspace?.name ?? currentWorkspace?.name ?? null}
+                      workspacePath={workspace?.path ?? currentWorkspace?.path ?? null}
+                      nodes={workspace?.children ?? []}
+                      status={workspaceTreeStatus}
+                      selectedPath={selectedPath}
+                      error={workspaceMutation.error instanceof Error ? workspaceMutation.error.message : null}
+                      isRefreshing={workspaceMutation.isPending && Boolean(workspace)}
+                      onRefresh={() => refreshWorkspaceTree(workspace?.path ?? currentWorkspace?.path ?? null)}
+                      onSelectNode={(node) => setSelectedPath(node.path)}
+                    />
+                  </div>
+                ) : mobilePanel === "monitor" && executionMonitorSceneId ? (
+                  <div className="h-full min-h-0 overflow-hidden rounded-2xl border border-app-border/80 bg-app-bg shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
+                    <ExecutionMonitorPanel sceneId={executionMonitorSceneId} hasTerminalPanel={false} presentation="full" />
+                  </div>
+                ) : mobilePanel === "terminal" && terminalPanelSceneId ? (
+                  <div className="h-full min-h-0 overflow-hidden rounded-2xl border border-app-border/80 bg-app-bg shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
+                    <TerminalPanelContainer sceneId={terminalPanelSceneId} workspacePath={currentWorkspacePath} />
+                  </div>
+                ) : null}
+              </div>
+              {mobilePanel === "chat" ? (
+                <Composer
+                  sceneId={activeSceneId}
+                  agentInstanceId={agentInstance.instance_id}
+                  disabled={isActiveAgentSendPending}
+                  placeholder={`Send to ${agentInstance.agent_definition_id}, instance ${agentInstance.instance_id}`}
+                  isRunning={runStatus === "running"}
+                  isInterrupting={isActiveAgentInterruptPending}
+                  onInterrupt={() =>
+                    interruptMutation.mutate({
+                      sceneId: activeSceneId,
+                      instanceId: agentInstance.instance_id,
+                    })
+                  }
+                  onSubmit={submitUserMessage}
+                />
+              ) : null}
+            </>
           ) : (
             <>
               <CommunicationStatusOverlay
@@ -1876,7 +2003,7 @@ export function ChatPage() {
         </div>
       </section>
 
-      {terminalPanelSceneId ? (
+      {showTerminalPanel ? (
         <>
           <div
             role="separator"
