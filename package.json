@@ -59,6 +59,10 @@
         "to": "runtime-config"
       },
       {
+        "from": "build-resources/frontend",
+        "to": "frontend"
+      },
+      {
         "from": "build-resources/icons",
         "to": "icons"
       }

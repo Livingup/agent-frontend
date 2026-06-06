@@ -943,6 +943,13 @@ function packagedBackendExecutablePath() {
   return path.join(process.resourcesPath, "backend", executableName)
 }
 
+function packagedFrontendDistDir() {
+  if (process.env.SPREAD_AI_FRONTEND_DIST_DIR) {
+    return process.env.SPREAD_AI_FRONTEND_DIST_DIR
+  }
+  return path.join(process.resourcesPath, "frontend")
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -1203,6 +1210,10 @@ async function launchPackagedBackend(backendExecutable, runtimeMetadata) {
   await assertPackagedBackendPortAvailable(runtimeMetadata)
 
   const { configFilePath, rawYaml, serviceConfig, baseUrl } = runtimeMetadata
+  const frontendDistDir = packagedFrontendDistDir()
+  if (!fsSync.existsSync(path.join(frontendDistDir, "index.html"))) {
+    throw new Error(`Packaged frontend dist not found or missing index.html: ${frontendDistDir}`)
+  }
   const logFiles = openPackagedBackendLogFiles()
 
   try {
@@ -1211,6 +1222,8 @@ async function launchPackagedBackend(backendExecutable, runtimeMetadata) {
       [
         "--config-file",
         configFilePath,
+        "--frontend-dist-dir",
+        frontendDistDir,
       ],
       {
         cwd: path.dirname(backendExecutable),

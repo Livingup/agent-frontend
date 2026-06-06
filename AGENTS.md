@@ -103,8 +103,8 @@ HTTP/Electron delivery
 
 ### Browser / mobile delivery 边界
 
-- `app://renderer` 是 packaged Electron asset delivery，不是普通浏览器或手机浏览器可复用的发布路径。`desktop-web` 和 `mobile-web` 必须通过 HTTP-served frontend 路径交付，并显式配置/发现可达的 Runtime backend。
-- Vite dev `/api` proxy 只属于开发体验；不能把 `VITE_API_BASE_URL` 默认值当作生产浏览器/手机连接策略。浏览器/mobile 的 Runtime 选择、保存和错误提示可以与 Electron 分叉，但仍必须通过 `runtimeAccess.ts` 一类共享边界集中管理。
+- `app://renderer` 是 packaged Electron asset delivery，不是普通浏览器或手机浏览器可复用的发布路径。`desktop-web` 和 `mobile-web` 必须通过 HTTP-served frontend 路径交付；release 浏览器/移动端默认采用加载前端页面的同一个 HTTP origin 访问 Runtime `/api/*`，不能在页面加载后再猜测 `127.0.0.1`、dev 端口或其它后端地址。
+- Vite dev `/api` proxy 只属于开发体验；不能把 `VITE_API_BASE_URL` 默认值当作生产浏览器/手机连接策略。浏览器/mobile 的 Runtime 选择、保存和错误提示可以与 Electron 分叉，但仍必须通过 `runtimeAccess.ts` 一类共享边界集中管理。release 普通 HTTP(S) 浏览器在没有 Electron preload、没有显式 `VITE_*` 构建覆盖时，必须使用 `window.location.origin` 作为 Runtime API base URL；旧的 localStorage 保存地址只能作为 dev/诊断辅助，不能在 release 页面加载后覆盖同源 Runtime。
 - 浏览器多标签页只能使用同源内的 scene claim 协作防止同一 scene 被多 tab 同时驱动；它不是跨浏览器、跨设备或跨机器的后端独占锁替代品。
 
 ## 前端技术实现约束
@@ -152,7 +152,7 @@ npm run build
 - **Electron 桌面调试**：先在后端仓库运行 `spread-ai serve --config-file config/agent_runtime.yaml --env-file config/.env.dev` 启动 dev 后端，再运行 `npm run electron:dev`。该脚本只启动 Vite 和 Electron dev 壳，不自动启动后端。
 - **浏览器生产预览**：运行 `npm run build` 后运行 `npm run preview`，用 Vite preview 检查生产构建产物。
 - **Electron 正式启动验证**：运行 `npm run electron:start` 只用于本地验证 `dist/` 加载能力；它不是正式发布包，也不会模拟 packaged 模式自动携带后端 sidecar。
-- **Windows 正式版打包**：运行 `npm run package:win`。脚本会清除子进程环境里的 `ELECTRON_RUN_AS_NODE`，调用后端仓库 `scripts/build_desktop_runtime.py` 以 PyInstaller `--onedir` 模式生成 `build-resources/backend/spread-ai-runtime/spread-ai-runtime.exe`，复制后端 `config/agent_runtime.yaml` 到 `build-resources/runtime-config/agent_runtime.yaml`，执行前端 production build，并用 `electron-builder --win` 同时生成 portable 与 NSIS 安装包。
+- **Windows 正式版打包**：运行 `npm run package:win`。脚本会清除子进程环境里的 `ELECTRON_RUN_AS_NODE`，先执行前端 production build，并把同一份 Vite `dist/` 复制到 `build-resources/frontend` 作为 Runtime HTTP release 前端资源；随后调用后端仓库 `scripts/build_desktop_runtime.py` 以 PyInstaller `--onedir` 模式生成 `build-resources/backend/spread-ai-runtime/spread-ai-runtime.exe`，复制后端 `config/agent_runtime.yaml` 到 `build-resources/runtime-config/agent_runtime.yaml`，并用 `electron-builder --win` 同时生成 portable 与 NSIS 安装包。
 - **Windows release 产物**：`release/win-unpacked/Spread AI.exe` 是展开目录验证产物；`release/Spread AI 0.1.0.exe` 是免安装 portable 单文件；`release/Spread AI Setup 0.1.0.exe` 是推荐给最终用户的 NSIS 安装包。`*.blockmap` 用于差分更新，不作为用户直接安装入口。正式安装包和程序图标来自 `build-resources/icons/icon.ico`，运行时窗口/托盘图标资源来自打包后的 `resources/icons`。
 - **安装与覆盖升级**：安装版 `appId` 固定为 `mindloop.spread-ai`，NSIS 配置为交互式安装、允许选择安装目录、创建桌面和开始菜单快捷方式，并设置 `deleteAppDataOnUninstall: false`。重新发布同一 appId 的新版本时，直接运行新的 `Spread AI Setup x.y.z.exe` 覆盖安装即可；覆盖安装前建议从托盘菜单退出旧版，或结束 `Spread AI.exe` 与 `spread-ai-runtime.exe` 进程，避免安装器替换运行中文件失败。卸载默认不删除 `%APPDATA%/spread-ai-web` 与 `%USERPROFILE%/.spread-ai` 用户数据。
 - **正式版后端启动方式**：正式版用户只启动 `Spread AI.exe` 或安装后的快捷方式，不需要安装 Python/Node.js，也不需要手动执行 `spread-ai serve`。Electron packaged 主进程必须读取随包复制到 `userData/runtime-config/agent_runtime.yaml` 的 release 启动元数据，从 `agent_runtime_service.service_host/service_port` 派生后端 base URL，确认该固定端口可用后再以 `--config-file` 拉起 `resources/backend/spread-ai-runtime/spread-ai-runtime.exe`。正式版不得通过 `.env`、`SPREAD_AI_*` / `VITE_*` 目标机器环境变量、随机端口或 build-time Vite 默认值决定后端地址；如果 YAML 配置端口被占用，应清晰失败，不得静默切换端口或连接无关服务。

@@ -15,6 +15,7 @@ import {
 import {
   getRuntimeAccessToken,
   getRuntimeApiBaseUrl,
+  isRuntimeApiBaseUrlManagedByBrowserReleaseOrigin,
   isRuntimeApiBaseUrlManagedByDesktop,
   normalizeRuntimeApiBaseUrl,
   setRuntimeAccessToken,
@@ -57,6 +58,21 @@ const DEFAULT_OBJECT_STORAGE_FORM: ObjectStorageBootstrapForm = {
   accessKeySecret: "",
 }
 
+const RUNTIME_BOOTSTRAP_PASSWORD_MIN_LENGTH = 12
+const RUNTIME_BOOTSTRAP_PASSWORD_REQUIRED_CLASSES = 3
+const RUNTIME_BOOTSTRAP_PASSWORD_HINT = "密码至少 12 位，并需包含小写字母、大写字母、数字、符号中的 3 类。"
+
+function isRuntimeBootstrapPasswordStrong(password: string): boolean {
+  if (password.length < RUNTIME_BOOTSTRAP_PASSWORD_MIN_LENGTH) return false
+  const classCount = [
+    /[a-z]/.test(password),
+    /[A-Z]/.test(password),
+    /\d/.test(password),
+    /[^A-Za-z0-9]/.test(password),
+  ].filter(Boolean).length
+  return classCount >= RUNTIME_BOOTSTRAP_PASSWORD_REQUIRED_CLASSES
+}
+
 export type RuntimeSessionContextValue = {
   authenticated: boolean
   account: RuntimeAuthMeResponse["account"]
@@ -91,7 +107,9 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
   const [objectStorageForm, setObjectStorageForm] = useState<ObjectStorageBootstrapForm>(DEFAULT_OBJECT_STORAGE_FORM)
   const [runtimeBootstrapStep, setRuntimeBootstrapStep] = useState<RuntimeBootstrapStep>("postgresql")
   const [submitPending, setSubmitPending] = useState(false)
-  const runtimeBaseLocked = isRuntimeApiBaseUrlManagedByDesktop()
+  const runtimeBaseManagedByDesktop = isRuntimeApiBaseUrlManagedByDesktop()
+  const runtimeBaseManagedByBrowserReleaseOrigin = isRuntimeApiBaseUrlManagedByBrowserReleaseOrigin()
+  const runtimeBaseLocked = runtimeBaseManagedByDesktop || runtimeBaseManagedByBrowserReleaseOrigin
 
   const runtimeLabel = useMemo(() => {
     const baseUrl = getRuntimeApiBaseUrl()
@@ -195,7 +213,11 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
   const applyRuntimeBase = () => {
     if (runtimeBaseLocked) {
       setRuntimeBaseInput(getRuntimeApiBaseUrl() ?? "")
-      setErrorMessage("正式桌面版 Runtime 地址由 agent_runtime.yaml 启动元数据管理，不能在前端覆盖。")
+      setErrorMessage(
+        runtimeBaseManagedByDesktop
+          ? "正式桌面版 Runtime 地址由 agent_runtime.yaml 启动元数据管理，不能在前端覆盖。"
+          : "浏览器/移动端 release Runtime 地址由当前页面 HTTP origin 管理，不能在前端覆盖。",
+      )
       return
     }
     const normalized = normalizeRuntimeApiBaseUrl(runtimeBaseInput)
@@ -215,6 +237,10 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
     const trimmedUsername = username.trim()
     if (!trimmedUsername || !password) {
       setErrorMessage("请输入用户名和密码。")
+      return
+    }
+    if (mode === "auth-bootstrap" && !isRuntimeBootstrapPasswordStrong(password)) {
+      setErrorMessage(RUNTIME_BOOTSTRAP_PASSWORD_HINT)
       return
     }
     setSubmitPending(true)
@@ -397,7 +423,11 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
       <section className="w-full max-w-md rounded-3xl border border-app-border/80 bg-app-surface/90 p-4 shadow-card backdrop-blur sm:p-6">
         <div className="text-xs font-semibold uppercase tracking-[0.18em] text-app-subtle">Runtime Access</div>
         <h1 className="mt-2 text-xl font-semibold text-app-primary">{isAuthBootstrap ? "初始化本地 Runtime 账号" : "连接 Runtime"}</h1>
-        <p className="mt-2 text-sm leading-6 text-app-secondary">先登录本地 Runtime。</p>
+        <p className="mt-2 text-sm leading-6 text-app-secondary">
+          {isAuthBootstrap
+            ? "请先在运行 Runtime 的本机完成首账号创建；手机或其他局域网设备需等首账号完成后再登录。"
+            : "先登录本地 Runtime。"}
+        </p>
 
         <RuntimeBaseSelector
           runtimeBaseInput={runtimeBaseInput}
@@ -433,6 +463,9 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
                 className="mt-1 w-full rounded-xl border border-app-border bg-app-surface px-3 py-2 text-sm text-app-primary outline-none transition focus:border-app-accent-muted focus:ring-2 focus:ring-app-accent-muted/10"
               />
             </label>
+            {isAuthBootstrap ? (
+              <p className="mt-2 text-xs leading-5 text-app-muted">{RUNTIME_BOOTSTRAP_PASSWORD_HINT}</p>
+            ) : null}
             <button
               type="button"
               onClick={() => void submitCredentials()}

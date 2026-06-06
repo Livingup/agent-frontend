@@ -33,12 +33,13 @@ export function getRuntimeApiBaseUrl(): string | null {
   if (typeof window === "undefined") return null
   const desktopBaseUrl = getDesktopRuntimeApiBaseUrl()
   if (desktopBaseUrl) return desktopBaseUrl
+  const envValue = getExplicitRuntimeApiBaseUrlFromEnv()
+  if (envValue) return envValue
+  const sameOriginBaseUrl = getBrowserSameOriginRuntimeApiBaseUrl()
+  if (isBrowserReleaseSameOriginRuntimeManaged() && sameOriginBaseUrl) return sameOriginBaseUrl
   const stored = window.localStorage.getItem(RUNTIME_API_BASE_URL_STORAGE_KEY)?.trim()
   if (stored) return trimTrailingSlash(stored)
-  const envValue = typeof import.meta !== "undefined"
-    ? (import.meta.env.VITE_RUNTIME_API_BASE_URL || import.meta.env.VITE_API_BASE_URL || "").trim()
-    : ""
-  return envValue ? trimTrailingSlash(envValue) : null
+  return sameOriginBaseUrl
 }
 
 export function setRuntimeApiBaseUrl(value: string | null): void {
@@ -99,6 +100,10 @@ export function isRuntimeApiBaseUrlManagedByDesktop(): boolean {
   return typeof getDesktopBridge()?.getRuntimeApiBaseUrl === "function"
 }
 
+export function isRuntimeApiBaseUrlManagedByBrowserReleaseOrigin(): boolean {
+  return !getDesktopBridge() && isBrowserReleaseSameOriginRuntimeManaged() && Boolean(getBrowserSameOriginRuntimeApiBaseUrl())
+}
+
 export function canRestartRuntimeFromDesktop(): boolean {
   return typeof getDesktopBridge()?.restartRuntime === "function"
 }
@@ -125,6 +130,23 @@ export function detectRuntimeClientKind(): RuntimeClientKind {
 
 export function isMobileRuntimeClient(): boolean {
   return detectRuntimeClientKind() === "mobile-web"
+}
+
+function getExplicitRuntimeApiBaseUrlFromEnv(): string | null {
+  const envValue = typeof import.meta !== "undefined"
+    ? (import.meta.env.VITE_RUNTIME_API_BASE_URL || import.meta.env.VITE_API_BASE_URL || "").trim()
+    : ""
+  return envValue ? trimTrailingSlash(envValue) : null
+}
+
+function getBrowserSameOriginRuntimeApiBaseUrl(): string | null {
+  if (typeof window === "undefined") return null
+  if (window.location.protocol !== "http:" && window.location.protocol !== "https:") return null
+  return trimTrailingSlash(window.location.origin)
+}
+
+function isBrowserReleaseSameOriginRuntimeManaged(): boolean {
+  return typeof import.meta !== "undefined" && Boolean(import.meta.env.PROD)
 }
 
 function getDesktopRuntimeApiBaseUrl(): string | null {

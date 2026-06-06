@@ -159,7 +159,7 @@ Spread AI Console 是一个以 Chat UI 浅色工作区为品牌基底的 AgentRu
 
 ## Multi-end Product Design Architecture
 
-同一套视觉语言和业务语义必须同时覆盖 `electron-desktop`、`desktop-web` 与 `mobile-web`。三端共享产品身份、Runtime/session 正确性、路由含义、资源管理交互语法、Chat 状态恢复、错误反馈和账号控制语义；平台差异只允许体现在 shell 容器、布局骨架、导航 chrome、触摸/键鼠交互、详情展开方式和信息密度上。移动浏览器不是桌面工作台的等比例缩放版本，也不是另一套孤立业务产品；它是同一业务前端在单列触摸环境里的任务控制与资源管理体验。
+同一套视觉语言和业务语义必须同时覆盖 `electron-desktop`、`desktop-web` 与 `mobile-web`。三端共享产品身份、Runtime/session 正确性、路由含义、资源管理交互语法、Chat 状态恢复、错误反馈和账号控制语义；平台差异只允许体现在 shell 容器、布局骨架、导航 chrome、触摸/键鼠交互、详情展开方式和信息密度上。移动浏览器不是桌面工作台的等比例缩放版本，也不是另一套孤立业务产品；它是同一业务前端在单列触摸环境里的任务控制与资源管理体验。浏览器和移动端 release 加载前端后，默认 API 访问应绑定到该页面自身的 HTTP origin 下的 `/api/*`；不要让移动端页面加载成功后再回退到 localhost、dev proxy、localStorage 旧地址或另一个隐式后端地址。
 
 ### Product shape by end
 
