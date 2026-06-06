@@ -159,20 +159,28 @@ Spread AI Console 是一个以 Chat UI 浅色工作区为品牌基底的 AgentRu
 
 ## Multi-end Product Design Architecture
 
-同一套视觉语言和业务语义必须同时覆盖 `electron-desktop`、`desktop-web` 与 `mobile-web`。三端共享产品身份、Runtime/session 正确性、路由含义、资源管理交互语法和状态反馈语义；平台差异只允许体现在 shell 容器、布局骨架、导航 chrome、触摸/键鼠交互和信息密度上。移动浏览器不能被视为桌面工作台的等比例缩放版本。
+同一套视觉语言和业务语义必须同时覆盖 `electron-desktop`、`desktop-web` 与 `mobile-web`。三端共享产品身份、Runtime/session 正确性、路由含义、资源管理交互语法、Chat 状态恢复、错误反馈和账号控制语义；平台差异只允许体现在 shell 容器、布局骨架、导航 chrome、触摸/键鼠交互、详情展开方式和信息密度上。移动浏览器不是桌面工作台的等比例缩放版本，也不是另一套孤立业务产品；它是同一业务前端在单列触摸环境里的任务控制与资源管理体验。
+
+### Product shape by end
 
 | 维度 | 三端共享规则 | Electron desktop | Desktop web | Mobile web |
 | --- | --- | --- | --- | --- |
-| 产品语义 | Chat、资源管理、设置、日志、Runtime bootstrap、错误恢复和账号控制语义一致 | 首选完整桌面工作站 | 接近完整桌面工作站 | 产品范围未最终批准前，只做移动安全兼容和可读恢复，不承诺完整工作站 |
-| Shell | 普通业务 chrome 不暴露 Runtime/base URL/localhost 细节；账号入口属于顶部右侧或等价 shell action 区 | 可使用窗口标题栏、拖拽区、托盘/多窗口和桌面日志入口 | 使用浏览器标签页语境，不渲染 Electron-only 控制 | 使用窄屏顶栏/底栏/抽屉等轻量导航；必须适配安全区和软键盘 |
-| Layout | 核心业务状态和 route identity 共享，布局组件按断点和 client kind 分叉 | 可用高密度多栏、拖拽 split panes、常驻终端/目录/监控 | 可用响应式桌面多栏，宽度不足时渐进降级 | 单列或分步 drill-down；避免同时展示桌面 rail、目录、消息、终端、详情多栏 |
-| Navigation | 一级业务域、二级资源面、详情返回语义一致 | 左 rail + 顶部二级导航可保留 | 与桌面一致或轻度响应式折叠 | 使用触摸可达的一级切换、局部返回和详情层级；active 状态不能只靠颜色 |
+| 产品语义 | Chat、资源管理、设置、日志、Runtime bootstrap、错误恢复和账号控制语义一致 | 完整桌面工作站，适合长时间运行和多面板并列 | PC 浏览器工作站，能力接近 Electron 但不依赖桌面壳能力 | 单列任务控制与资源管理台，保留核心任务控制和状态恢复，不强行并列桌面多栏 |
+| Shell | 普通业务 chrome 不暴露 Runtime/base URL/localhost 细节；账号入口属于顶部右侧或等价 shell action 区 | 可使用窗口标题栏、拖拽区、托盘/多窗口和桌面日志入口 | 使用浏览器标签页语境，不渲染 Electron-only 控制 | 使用轻量顶栏、横向/底部业务切换、局部返回、sheet/drawer；适配安全区和软键盘 |
+| Layout | 核心业务状态和 route identity 共享，布局组件按断点和 client kind 分叉 | 高密度多栏、拖拽 split panes、常驻终端/目录/监控 | 响应式桌面多栏，宽度不足时渐进降级 | 单列、分步 drill-down、bottom sheet、全屏辅助面板；避免同时展示桌面 rail、目录、消息、终端、详情多栏 |
+| Navigation | 一级业务域、二级资源面、详情返回语义一致 | 左 rail + 顶部二级导航可保留 | 与桌面一致或轻度响应式折叠 | 一级切换触摸可达，详情必须有明确返回；active 状态不能只靠颜色 |
 | Interaction | 提交、停止/中断、确认、详情查看、过滤、搜索、错误重试语义一致 | 鼠标、键盘、拖拽、多窗口优先 | 鼠标、键盘、多标签页优先 | 触摸目标、滑动/滚动、软键盘遮挡、低密度列表和渐进详情优先 |
-| Density | 信息可扫描、主任务优先、次要技术信息低对比但可追溯 | 全量高密度工作台 | 中高密度浏览器工作台 | 必须减少并列信息，优先“当前场景/当前任务/关键控制/状态恢复” |
+| Density | 信息可扫描、主任务优先、次要技术信息低对比但可追溯 | 全量高密度工作台 | 中高密度浏览器工作台 | 减少并列信息，优先“当前场景 / 当前任务 / 关键控制 / 状态恢复” |
 
-### Mobile web scope gate
+### Mobile web baseline
 
-`mobile-web` 当前只是已识别的 Runtime client kind，不等于已定稿的移动产品形态。任何移动专属 Chat、终端、管理页或设置页实现前，必须先在 `AGENTS.md` 或本文件中明确选择移动范围：完整工作站、远程监控/轻控制台，或中间形态。范围未定前，只允许做不会固化产品形态的基础设计与兼容工作：取消全局固定最小宽度造成的白屏/横向锁死、让 Runtime bootstrap/login/offline 错误页在手机上可读、保证触摸可点击和滚动可恢复、保证 presence 释放不会误停任务。
+`mobile-web` 的基线产品形态定为**单列任务控制与资源管理台**。它必须支持移动浏览器访问和关键业务操作，但不把桌面工作站的所有并列面板同时塞进手机屏幕。移动端设计必须满足：
+
+- 用户能连接/登录 Runtime、完成首次账号/PostgreSQL/OSS bootstrap、看到离线/错误状态并修复。
+- 用户能进入 Chat 当前场景，阅读消息流，提交输入，执行确认/取消/中断/停止等关键控制。
+- 用户能查看运行状态、工具事件和终端输出，但终端和执行监控可以通过独立 panel、sheet 或 route 展开，不要求与消息流并列。
+- 用户能浏览和管理资源，移动端以列表 -> 详情 drill-down 为主，桌面 master-detail 只在宽度足够时出现。
+- 用户在后台、锁屏、切换标签页后返回，必须恢复到权威状态；不能因为移动端页面隐藏而误停任务或丢失消息。
 
 ### Responsive shell and layout rules
 
@@ -181,6 +189,22 @@ Spread AI Console 是一个以 Chat UI 浅色工作区为品牌基底的 AgentRu
 - 管理页在桌面端继续使用搜索 + 主/次过滤 + 响应式卡片网格 + adaptive master-detail。移动端必须降级为单列搜索/过滤、卡片列表和详情 drill-down；详情页保留返回列表的上下文，不强行保留桌面左侧压缩列表。
 - 表单、下拉、候选列表、过滤 chip 和卡片必须具备足够触摸目标面积。移动端信息密度可以降低，但不得改变资源选择、过滤含义、保存/取消、启用/停用等业务语义。
 - 页面或组件不得依赖全局 `min-width: 1280px` 一类桌面锁定来保证布局。需要桌面最小工作区时，应限制在 desktop shell 容器或具体 desktop-only 面板内，并提供窄屏替代路径。
+- `desktop-web` 与 `electron-desktop` 可以共享桌面信息架构；Electron 专属窗口拖拽、托盘、多窗口、preload 状态只能出现在壳层 chrome，不得改变普通 PC Web 的主业务布局。
+
+### Mobile surface rules
+
+- **Chat**：移动 Chat 主视图以消息流和 Composer 为中心。场景列表、工作目录、终端、执行 timeline、附件和诊断都属于辅助面，必须通过明确入口打开并能返回主消息流。Composer 在软键盘出现时仍可见或可恢复，发送/停止/确认按钮必须触摸可达。
+- **Terminal / execution monitor**：终端可以全屏或 bottom sheet 展开，保留复制、滚动、最新输出、停止/中断等关键操作。高频输出仍使用终端通道，不把输出行转换成大量 React 节点。
+- **Resource management**：列表页单列，搜索和过滤先于卡片；过滤 chip 超出时收进“更多”弹层或横向滚动，不能撑宽页面。详情页通过 route/sheet/drill-down 打开，提供清晰返回列表入口。
+- **Settings / forms**：单列表单、分组标题、低密度说明、可触摸控件；主操作可以 sticky 到底部但不得遮住输入。保存失败、校验错误和跳过/重试必须与桌面语义一致。
+- **Runtime bootstrap/offline**：登录、首次初始化、离线和错误页必须居中但可滚动；小屏 padding、卡片宽度、按钮堆叠和输入宽度必须优先保证可读和可操作。
+
+### Implementation guidance from design
+
+1. 先设计共享 Shell 和 layout primitives，再做页面级移动视图。
+2. 若页面只需响应式收缩，优先改共享组件；若交互结构不同，再拆 Desktop/Mobile view adapter。
+3. 拆 view adapter 时，业务 hook、query、mutation、DTO、错误模型和权限判断必须保持同源。
+4. 每次实现必须同时检查 PC Web、Electron 壳内 Web 和 Mobile Web 的入口不被破坏。
 
 ## Theme Zones
 前端现在采用统一主题系统，而不是 Chat 浅色 + 管理页深色的双主题分区。Chat 主页面已经定义了产品的权威视觉语言：雾灰白、象牙白、低饱和蓝灰、近白卡片、低对比 slate 边界和深靛蓝小面积强调。这套视觉语言必须扩展到产品壳层、顶部菜单、辅助导航 rail、管理设置页面（Agent、MCP、Skill、LLM、工具、提示词等资源管理）、列表页、详情页、表单和抽屉。不要为了表现“控制台感”把非 Chat 页面切回深色，也不要引入高饱和、强装饰或偏暖米黄色的临时视觉。

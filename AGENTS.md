@@ -36,9 +36,27 @@
 
 ## 多端前端架构规则
 
-Spread AI Web Frontend 采用一个共享 React/Vite SPA Renderer 服务三种客户端形态：`electron-desktop`、`desktop-web`、`mobile-web`。新增能力不得另起一套平行业务前端；除非用户先批准新的产品边界，否则只能在共享 Renderer 内按平台分层扩展。
+Spread AI Web Frontend 的目标是同时支持 `electron-desktop`（壳内 Web）、`desktop-web`（PC 浏览器 Web）和 `mobile-web`（移动浏览器 Web）。正确做法不是每个端独立写一套业务前端，而是采用**一个共享业务 Renderer + 端差异 Shell/布局/交互适配层**：业务协议、路由语义、Runtime/session、事件 reducer、资源 CRUD、设置数据、Chat 状态机必须共享；只有容器能力、导航 chrome、布局密度、输入方式、详情展开方式允许按端分叉。
 
-### 共享层：三端必须保持一致
+### 多端分层总模型
+
+```text
+HTTP/Electron delivery
+  -> src/main.tsx / src/app/router.tsx
+  -> RuntimeAuthGate              # 共享 Runtime/session/auth/bootstrap 状态机
+  -> AppShell                     # 端差异 Shell、导航、布局骨架组合根
+  -> Feature routes               # 共享业务路由与业务状态
+  -> Shared layout primitives     # 响应式列表、详情、sheet、panel、form、card
+  -> Runtime/API/state modules    # 共享 DTO、API、query、store、reducer
+```
+
+- **共享业务层必须唯一**：API client、DTO、Zustand store、TanStack Query key、Chat event reducer、Scene Presence、RuntimeAuthGate、资源 CRUD 和设置读写不得按端复制。新增端不能新增另一套 `mobile/*` 业务 API、另一套路由语义或另一套事件 reducer。
+- **端差异层必须可定位**：平台判断集中在 `runtimeAccess.ts`、AppShell、共享 layout primitives 或明确命名的 presentation adapter 中。禁止在业务服务、API client、持久化队列、scene reducer 中散落 `isMobile` 特判。
+- **页面可有端变体，但业务不可分叉**：当 PC 与移动的信息架构确实不同，页面组件可以拆成 `DesktopXxxView` / `MobileXxxView` 或等价 view adapter；它们必须复用同一个 feature hook、query、mutation、DTO、权限判断和错误处理。
+- **移动端是单列控制台，不是缩小桌面**：`mobile-web` 的默认产品形态是“单列任务控制与资源管理台”：优先当前场景、任务状态、消息、Composer、关键停止/确认动作、资源列表和详情 drill-down；桌面三栏并列的工作目录、终端、执行监控、资源详情要通过 sheet、drawer、独立 route 或分步 drill-down 展开。
+- **PC Web 与 Electron 壳内 Web 同属桌面工作站**：两者可共享桌面级多栏工作台、左 rail、顶部导航和高信息密度；Electron 额外拥有窗口拖拽、多窗口、托盘和 preload 桥，但这些能力只能存在于 Shell/desktop adapter，不能成为普通 PC Web 的业务前提。
+
+### 三端共享层：必须保持一致
 
 - **入口和路由语义共享**：`src/main.tsx -> src/app/router.tsx -> RuntimeAuthGate -> AppShell` 是主工作台启动链路。`/pdf-viewer` 可以保持独立窗口/页面能力；主产品路由、业务路由含义、认证/bootstrap 流程和错误恢复语义必须跨三端一致。
 - **Runtime/session 模型共享**：三端一次只面向一个被选中的 Runtime base URL；普通 REST 使用 Bearer `Authorization` header；query-string token 只允许用于 EventSource、文件下载、sendBeacon/detach 等浏览器 API 无法稳定携带 header 的场景。
@@ -47,22 +65,34 @@ Spread AI Web Frontend 采用一个共享 React/Vite SPA Renderer 服务三种�
 - **前后台恢复共享**：三端都必须区分 visible/focused/background/recovering。后台可以降频和减少渲染，但不能让正确性依赖 `requestAnimationFrame`、焦点状态或当前路由可见性。返回前台必须通过 replay、snapshot 或重新 attach 恢复到权威状态。
 - **主题 token 共享**：业务页面和共享组件的背景、文字、边框、状态色、hover/focus/selected 反馈必须优先使用 `app-*` 主题 token 或 `src/shared/theme/classes.ts` 的共享样式配方；不得用固定 hex、`blue-*`、`slate-*`、`red-*` 等 Tailwind 具体色承载主题职责。终端、代码高亮、外部文档渲染等具备独立视觉语义的区域可以例外，但边界必须清晰。
 
-### 可分叉层：仅允许平台体验外壳差异
+### 允许分叉层：端体验外壳和 presentation adapter
 
 | 层级 | electron-desktop | desktop-web | mobile-web | 约束 |
 | --- | --- | --- | --- | --- |
-| Shell 容器 | Electron 窗口、系统托盘、多窗口、preload 桥、桌面调试日志 | 浏览器标签页、HTTP served SPA、普通浏览器存储与网络限制 | 手机浏览器视口、触摸输入、移动浏览器后台限制 | Shell 只能适配平台能力，不能改写业务路由、Runtime/session 语义或事件 reducer。 |
-| 布局骨架 | 可使用固定工作台框架、桌面级左 rail、顶部窗口/账号区、可拖拽分栏 | 可使用桌面浏览器工作台布局，但不得依赖 Electron preload | 必须改为窄屏/触摸优先的信息架构，不能把桌面三栏工作台等比例缩小 | 布局分叉应集中在 AppShell、共享 layout primitives 和平台感知组件，不要散落到业务服务层。 |
-| 导航 chrome | 可使用桌面窗口标题栏、安全拖拽区、新窗口/PDF 辅助窗口 | 使用浏览器常规导航语境，不显示桌面窗口控制 | 使用底部/顶部轻量导航、分步详情、抽屉或单列 drill-down | 导航位置可变，但 route identity、deep link 和返回语义必须保持可解释。 |
-| 交互模型 | 鼠标、键盘、多窗口、拖拽分栏、高信息密度 | 鼠标、键盘、浏览器多标签页 | 触摸目标、软键盘、安全区、窄屏滚动、低信息密度 | 平台交互可变，但任务提交、中断、确认、详情查看和错误恢复语义必须共享。 |
-| 信息密度 | 全量工作站，Chat/终端/目录/监控可并列 | 接近桌面工作站，可受浏览器宽度降级 | 移动产品范围尚未最终批准；默认不得承诺完整桌面工作站能力 | Mobile 实现前必须先在本文件或 DESIGN.md 明确产品范围。 |
+| Shell 容器 | Electron 窗口、系统托盘、多窗口、preload 桥、桌面调试日志 | 浏览器标签页、HTTP served SPA、普通浏览器存储与网络限制 | 手机浏览器视口、触摸输入、安全区、软键盘、移动后台限制 | Shell 只能适配平台能力，不能改写业务路由、Runtime/session 语义或事件 reducer。 |
+| 布局骨架 | 可使用固定工作台框架、桌面级左 rail、顶部窗口/账号区、可拖拽分栏 | 可使用桌面浏览器工作台布局，但不得依赖 Electron preload | 单列/分步/抽屉/sheet 优先，禁止把桌面三栏工作台等比例缩小 | 布局分叉集中在 AppShell、共享 layout primitives 和 view adapter，不散落到业务服务层。 |
+| 导航 chrome | 可使用桌面窗口标题栏、安全拖拽区、新窗口/PDF 辅助窗口 | 使用浏览器常规导航语境，不显示桌面窗口控制 | 使用顶部轻量导航、底部/横向业务切换、局部返回和详情 drill-down | 导航位置可变，但 route identity、deep link、返回语义和 active 状态必须保持可解释。 |
+| 交互模型 | 鼠标、键盘、多窗口、拖拽分栏、高信息密度 | 鼠标、键盘、浏览器多标签页 | 触摸目标、软键盘、安全区、窄屏滚动、低信息密度 | 平台交互可变，但任务提交、中断、确认、详情查看、保存/取消和错误恢复语义必须共享。 |
+| 信息密度 | 全量桌面工作站，Chat/终端/目录/监控可并列 | 接近桌面工作站，宽度不足时渐进降级 | 单列任务控制台，次要面板按需进入 | Mobile 可以改变并列方式和入口顺序，不能减少核心任务控制和状态恢复能力。 |
 
-### Mobile-web 产品范围门禁
+### Mobile-web 基线产品形态
 
-- `mobile-web` 已是 Runtime client kind，但目前只代表共享 Runtime/session/事件协议可以识别移动浏览器，不代表移动端已经拥有完整产品形态。
-- 在用户明确批准前，`mobile-web` 的产品范围视为**未定**。后续移动实现必须先选择并写入规则：完整工作站、远程监控/轻控制台，或介于两者之间的渐进体验。
-- 在该范围决策落地前，只允许做不会锁死产品形态的基础兼容工作：移除全局窄屏阻塞、保证页面不白屏、保证 Runtime bootstrap/错误页可读、保证共享事件与 presence 正确释放。不得把桌面三栏 Chat、管理页 master-detail 或 dense settings 表单直接缩放成手机 UI。
-- 移动端即使降级能力，也必须保留 shared Runtime correctness：可恢复、可重放、不会误停任务、不会丢失 ChatBubble/终端状态、不会绕过认证与 Scene Presence。
+`mobile-web` 的当前基线形态定为**单列任务控制与资源管理台**，不是独立业务前端，也不是桌面工作站的缩小版。实现移动能力时遵守以下规则：
+
+- **Chat 移动基线**：默认显示当前 scene 消息流、任务状态、Composer 和关键动作。工作目录树、场景列表、终端、执行监控、附件、工具详情通过 sheet/drawer/route drill-down 展开；打开这些辅助面板不得卸载 Chat scene runtime owner。
+- **终端移动基线**：终端输出可以作为独立 route、bottom sheet 或全屏 panel 展示，不要求与消息流并列；终端 session、stream buffer 和停止/复制等操作语义必须与桌面共享。
+- **资源管理移动基线**：列表页使用单列搜索/过滤/卡片；详情页通过 drill-down 打开并提供返回列表语义；桌面 master-detail 的左侧压缩列表只在宽度足够时出现。
+- **表单移动基线**：表单控件单列排列，底部主操作可 sticky 或紧跟内容；软键盘出现时不能遮住当前输入和主操作；保存、取消、跳过、重试语义与桌面一致。
+- **错误/引导移动基线**：Runtime login、auth bootstrap、runtime bootstrap、offline/error 页面必须在手机上可读、可滚动、可输入，不因桌面最小宽度白屏或横向锁死。
+- **移动后台恢复基线**：移动浏览器切后台、锁屏或切标签后，返回前台必须通过 replay/snapshot/reattach 恢复权威状态；不能把后台期间未渲染误判为任务停止。
+
+### 实现顺序和准入门槛
+
+1. **规则先行**：涉及 Shell、路由、Runtime access、Chat/runtime、移动端布局或 Electron 边界的实现前，先确认本文件和 `DESIGN.md` 是否覆盖该端差异；未覆盖时先补规则。
+2. **基础兼容层**：先移除根级窄屏阻塞，保证 Runtime login/bootstrap/offline 和 AppShell 在手机视口可读可滚动。
+3. **共享 primitives**：再改 ResourceManagement、DetailLayout、表单、过滤、sheet/drawer/panel 等共享组件，避免逐页复制移动逻辑。
+4. **Feature view adapter**：最后按业务域拆 Desktop/Mobile presentation view，复用同一 feature hooks/API/store。Chat、资源管理、设置、日志分别逐步改造，不一次性在页面内堆 `isMobile`。
+5. **验证矩阵**：每次多端改动至少验证 desktop build/typecheck、移动视口无全局横向溢出、Runtime 入口可读；涉及 Chat/Scene 时还必须验证 ChatPage 常驻、presence detach 不误停任务、后台恢复可 replay/resync。
 
 ### Electron 桌面边界
 
