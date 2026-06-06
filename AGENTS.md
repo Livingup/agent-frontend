@@ -34,21 +34,61 @@
 2. **前台高性能渲染**：当前页面可见并处于前台交互时，新消息、工具事件、终端输出和状态变化必须快速、及时、平滑地呈现；输入响应不能被高频事件阻塞；不得出现持续卡顿、明显闪烁、滚动跳动或频繁整页重绘。
 3. **长会话稳定性**：长时间运行、多场景并发、高频终端输出、SSE 重连和后台恢复后，内存、数组、Map、终端缓冲、raw events、已写入 ID 集合等必须保持有界增长。
 
+## 多端前端架构规则
+
+Spread AI Web Frontend 采用一个共享 React/Vite SPA Renderer 服务三种客户端形态：`electron-desktop`、`desktop-web`、`mobile-web`。新增能力不得另起一套平行业务前端；除非用户先批准新的产品边界，否则只能在共享 Renderer 内按平台分层扩展。
+
+### 共享层：三端必须保持一致
+
+- **入口和路由语义共享**：`src/main.tsx -> src/app/router.tsx -> RuntimeAuthGate -> AppShell` 是主工作台启动链路。`/pdf-viewer` 可以保持独立窗口/页面能力；主产品路由、业务路由含义、认证/bootstrap 流程和错误恢复语义必须跨三端一致。
+- **Runtime/session 模型共享**：三端一次只面向一个被选中的 Runtime base URL；普通 REST 使用 Bearer `Authorization` header；query-string token 只允许用于 EventSource、文件下载、sendBeacon/detach 等浏览器 API 无法稳定携带 header 的场景。
+- **Scene Presence 共享**：Scene attach 返回的 `client_session_id` 是 heartbeat、detach 和 presence 释放的权威身份。关闭窗口、页面 unload、workspace switch、窄屏临时离开 Chat、切换路由或普通 detach 只释放 presence，不等价于停止运行中的 Agent 任务；显式停止必须继续走 stopScene 或 per-Agent interrupt/stop。
+- **业务状态正确性共享**：运行时事件、ChatBubble 序列化、终端通道、scene 缓存、持久化队列、资源管理 CRUD、设置读写和日志查询都属于共享业务层，不得因为平台差异产生不同的业务规则、不同的 reducer 语义或不同的数据契约。
+- **前后台恢复共享**：三端都必须区分 visible/focused/background/recovering。后台可以降频和减少渲染，但不能让正确性依赖 `requestAnimationFrame`、焦点状态或当前路由可见性。返回前台必须通过 replay、snapshot 或重新 attach 恢复到权威状态。
+- **主题 token 共享**：业务页面和共享组件的背景、文字、边框、状态色、hover/focus/selected 反馈必须优先使用 `app-*` 主题 token 或 `src/shared/theme/classes.ts` 的共享样式配方；不得用固定 hex、`blue-*`、`slate-*`、`red-*` 等 Tailwind 具体色承载主题职责。终端、代码高亮、外部文档渲染等具备独立视觉语义的区域可以例外，但边界必须清晰。
+
+### 可分叉层：仅允许平台体验外壳差异
+
+| 层级 | electron-desktop | desktop-web | mobile-web | 约束 |
+| --- | --- | --- | --- | --- |
+| Shell 容器 | Electron 窗口、系统托盘、多窗口、preload 桥、桌面调试日志 | 浏览器标签页、HTTP served SPA、普通浏览器存储与网络限制 | 手机浏览器视口、触摸输入、移动浏览器后台限制 | Shell 只能适配平台能力，不能改写业务路由、Runtime/session 语义或事件 reducer。 |
+| 布局骨架 | 可使用固定工作台框架、桌面级左 rail、顶部窗口/账号区、可拖拽分栏 | 可使用桌面浏览器工作台布局，但不得依赖 Electron preload | 必须改为窄屏/触摸优先的信息架构，不能把桌面三栏工作台等比例缩小 | 布局分叉应集中在 AppShell、共享 layout primitives 和平台感知组件，不要散落到业务服务层。 |
+| 导航 chrome | 可使用桌面窗口标题栏、安全拖拽区、新窗口/PDF 辅助窗口 | 使用浏览器常规导航语境，不显示桌面窗口控制 | 使用底部/顶部轻量导航、分步详情、抽屉或单列 drill-down | 导航位置可变，但 route identity、deep link 和返回语义必须保持可解释。 |
+| 交互模型 | 鼠标、键盘、多窗口、拖拽分栏、高信息密度 | 鼠标、键盘、浏览器多标签页 | 触摸目标、软键盘、安全区、窄屏滚动、低信息密度 | 平台交互可变，但任务提交、中断、确认、详情查看和错误恢复语义必须共享。 |
+| 信息密度 | 全量工作站，Chat/终端/目录/监控可并列 | 接近桌面工作站，可受浏览器宽度降级 | 移动产品范围尚未最终批准；默认不得承诺完整桌面工作站能力 | Mobile 实现前必须先在本文件或 DESIGN.md 明确产品范围。 |
+
+### Mobile-web 产品范围门禁
+
+- `mobile-web` 已是 Runtime client kind，但目前只代表共享 Runtime/session/事件协议可以识别移动浏览器，不代表移动端已经拥有完整产品形态。
+- 在用户明确批准前，`mobile-web` 的产品范围视为**未定**。后续移动实现必须先选择并写入规则：完整工作站、远程监控/轻控制台，或介于两者之间的渐进体验。
+- 在该范围决策落地前，只允许做不会锁死产品形态的基础兼容工作：移除全局窄屏阻塞、保证页面不白屏、保证 Runtime bootstrap/错误页可读、保证共享事件与 presence 正确释放。不得把桌面三栏 Chat、管理页 master-detail 或 dense settings 表单直接缩放成手机 UI。
+- 移动端即使降级能力，也必须保留 shared Runtime correctness：可恢复、可重放、不会误停任务、不会丢失 ChatBubble/终端状态、不会绕过认证与 Scene Presence。
+
+### Electron 桌面边界
+
+- Electron 是首选桌面容器，但 Renderer 必须继续是 sandboxed/isolated Web App。主窗口必须保持 `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`、`backgroundThrottling: false`。
+- Renderer 不得直接依赖 Node、Electron 主进程对象、文件系统或本机路径规则；桌面专属能力只能通过 `electron/preload.cjs` 暴露的最小 `window.spreadDesktop` API 访问。
+- Electron 专属优化不能破坏 `desktop-web` 和 `mobile-web`。业务 UI 必须在没有 preload 的普通浏览器环境中可构建、可加载、可解释地失败或引导连接 Runtime。
+- Packaged desktop Runtime URL 所有权在 Electron 主进程：正式包从 `userData/runtime-config/agent_runtime.yaml` 派生后端 base URL，等待 `/api/health` ready 后再创建主窗口，并通过 preload 暴露同一个只读 Runtime URL。正式 packaged renderer 不得从 `localStorage`、猜测 localhost 端口、`.env`、`VITE_*` 默认值或 `app://renderer/api/*` 同源代理决定 Runtime URL。
+
+### Browser / mobile delivery 边界
+
+- `app://renderer` 是 packaged Electron asset delivery，不是普通浏览器或手机浏览器可复用的发布路径。`desktop-web` 和 `mobile-web` 必须通过 HTTP-served frontend 路径交付，并显式配置/发现可达的 Runtime backend。
+- Vite dev `/api` proxy 只属于开发体验；不能把 `VITE_API_BASE_URL` 默认值当作生产浏览器/手机连接策略。浏览器/mobile 的 Runtime 选择、保存和错误提示可以与 Electron 分叉，但仍必须通过 `runtimeAccess.ts` 一类共享边界集中管理。
+- 浏览器多标签页只能使用同源内的 scene claim 协作防止同一 scene 被多 tab 同时驱动；它不是跨浏览器、跨设备或跨机器的后端独占锁替代品。
+
 ## 前端技术实现约束
 
-- **主题样式约束**：业务页面和共享组件的背景、文字、边框、状态色、hover/focus/selected 反馈必须优先使用 `app-*` 主题 token 或 `src/shared/theme/classes.ts` 的共享样式配方；不得用固定 hex、`blue-*`、`slate-*`、`red-*` 等 Tailwind 具体色承载主题职责。终端、代码高亮、外部文档渲染等具备独立视觉语义的区域可以例外，但应保持边界清晰。
+- **架构优先**：涉及 Shell、路由、Runtime access、Chat/runtime、移动端布局或 Electron 边界的实现前，必须先确认本规则和 `DESIGN.md` 是否已覆盖该平台差异；未覆盖时先补规则再实现。
 - **生命周期感知**：所有实时事件消费必须区分前台与后台策略。前台优先低延迟批处理和快速刷新；后台优先低成本缓冲、合并、必要状态推进和恢复后的 snapshot/replay 校准。不要把正确性依赖放在 `requestAnimationFrame`、可见页面渲染或用户焦点上。
 - **事件一致性**：SSE/运行时事件必须维护按场景的 sequence cursor，支持 `after_seq` replay、gap 检测和 snapshot resync。事件 reducer 必须幂等，重复事件、重连事件和后台恢复事件不能造成重复 UI 或错误状态。
 - **状态更新批处理**：高频事件不得逐条触发大范围 Zustand/React 更新。需要先在本地队列或缓冲区聚合，再按前台/后台节奏 flush；超过安全阈值时才强制 flush，避免主线程长任务和输入阻塞。
 - **订阅粒度最小化**：组件只能订阅自己真正需要的 store slice。禁止在大父组件中订阅大型对象或高频变化字段后向整棵树传递。新增 UI 时优先把订阅下沉到子组件，并使用稳定 selector、浅比较或局部 memo 降低重渲染面积。
-- **Chat 页面常驻**：Chat 主工作台、终端面板、Composer、事件流和本地队列不能因为切换到设置/资源管理页面而被卸载。非 Chat 路由应隐藏 ChatPage，而不是销毁运行中的对话上下文。
-- **Runtime 访问与 Scene Presence**：前端只面向一个当前选中的 Runtime base URL；普通 REST 使用 Bearer `Authorization` header，EventSource 和 sendBeacon detach 才能把 Runtime token 放入 query。Scene attach 返回的 `client_session_id` 是后续 heartbeat/detach 的权威 presence 身份；关闭窗口、unload、workspace switch 和普通 detach 只能释放当前 presence，不得映射为停止 task/Agent。显式停止必须继续走 stopScene 或 per-Agent interrupt/stop。
+- **Chat 页面常驻**：Chat 主工作台、终端面板、Composer、事件流和本地队列不能因为切换到设置/资源管理页面而被卸载。非 Chat 路由应隐藏 ChatPage，而不是销毁运行中的对话上下文。移动端若使用单列/分步 Chat，也必须保持 ChatPage 或等价 scene runtime owner 常驻，不能因打开资源页或详情页丢失事件流。
 - **终端输出专用通道**：命令输出流必须按 `terminal_session_id` 进入终端展示通道，不进入 Markdown 聊天气泡。高频输出应通过 xterm/presentation buffer 增量写入，不允许把每一行终端输出都变成 React 节点或全局状态大数组。
 - **持久化队列**：ChatBubble 创建和 patch 必须走按 scene 串行的持久化队列，具备 timeout、有限 retry、场景清理取消和 resync 协调能力。禁止无序 fire-and-forget 写入导致乱序覆盖、重复写或后台恢复不一致。
 - **渲染稳定性**：消息列表、工具活动、大输出 preview 等必须使用稳定 key、增量更新和虚拟化/截断策略。禁止因为 token、终端行、工具事件等高频输入导致整页重排、整列表重建或滚动位置抖动。
 - **资源有界**：raw events、终端可见行、工具输出 preview、written-id 集合、待处理事件队列和错误日志都必须有明确上限或淘汰策略。新增缓存、Map、队列时必须同时定义生命周期和清理条件。
-- **Electron 桌面壳约束**：Electron 是验证和产品化本地 Agent 工作台后台正确性的首选桌面容器。主窗口必须保持 `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`、`backgroundThrottling: false`。Renderer 只能通过 preload 暴露的最小安全能力识别桌面环境。
-- **浏览器兼容开发**：Electron 专属优化不能破坏普通浏览器 dev mode。浏览器环境和 Electron 环境可以有布局差异，但业务路由、事件消费、状态一致性和主要交互语义必须共享同一套实现。
 
 ## 前端性能验收基线
 
