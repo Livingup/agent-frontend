@@ -194,7 +194,7 @@ Spread AI Console 是一个以 Chat UI 浅色工作区为品牌基底的 AgentRu
 ### Mobile surface rules
 
 - **Chat**：移动 Chat 主视图以消息流和 Composer 为中心。场景列表、工作目录、终端、执行 timeline、附件和诊断都属于辅助面，必须通过明确入口打开并能返回主消息流。Composer 在软键盘出现时仍可见或可恢复，发送/停止/确认按钮必须触摸可达；通信、LACP、提示音等状态控件在手机上必须进入可触摸的 inline 状态行或等价移动容器，不得沿用桌面 absolute 浮层坐标；移动附件入口必须显式提供图片/文件触摸按钮，不能只依赖拖拽、粘贴或隐藏纸夹图标。
-- **Mobile scene navigation**：mobile-web 在打开项目后必须常驻可触摸的 scene 导航闭环，至少展示“+ 新对话”和已打开 scene tabs；该 scene 导航应作为移动端最顶部的第一层 shell row，优先于主菜单、账号和其他全局操作出现。多 scene tabs 必须横向滑动显示，不得换行或挤压成不可识别的窄片；用户进入 LACP、日志、Settings 或资源管理页后仍应能通过这些入口返回 `/chat`。PC 浏览器 Web 与 Electron 壳已有顶部 scene tabs，不应为修复 mobile-web 问题而重排其导航。
+- **Mobile scene navigation**：mobile-web 在打开项目后必须常驻可触摸的 scene 导航闭环，至少展示“+ 新对话”和已打开 scene tabs；该 scene 导航应放在移动端顶部 header 同一行中主菜单下拉按钮后方的中间可用区域，右侧仍保留打开新标签页、账号图标等必要操作。多 scene tabs 必须横向滑动显示，不得换行或挤压成不可识别的窄片；用户进入 LACP、日志、Settings 或资源管理页后仍应能通过这些入口返回 `/chat`。PC 浏览器 Web 与 Electron 壳已有顶部 scene tabs，不应为修复 mobile-web 问题而重排其导航。
 - **Mobile auxiliary panels**：mobile-web 的工作区、执行监控和终端不使用桌面左/右分栏显隐开关；这些辅助面应通过 Chat 内部触摸 tab、sheet 或独立页面进入。桌面端仍可保留工作区/终端分栏开关和宽度调节。
 - **Terminal / execution monitor**：终端可以全屏或 bottom sheet 展开，保留复制、滚动、最新输出、停止/中断等关键操作。高频输出仍使用终端通道，不把输出行转换成大量 React 节点。
 - **Resource management**：列表页单列，搜索和过滤先于卡片；过滤 chip 超出时收进“更多”弹层或横向滚动，不能撑宽页面。详情页通过 route/sheet/drill-down 打开，提供清晰返回列表入口。

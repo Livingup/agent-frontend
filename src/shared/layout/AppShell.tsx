@@ -276,16 +276,6 @@ export function AppShell() {
 
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-app-bg text-app-primary">
-      {isMobileShell && (
-        <div
-          id="chat-scene-tabs-header-slot"
-          className={[
-            "flex h-10 shrink-0 min-w-0 items-end overflow-hidden border-b border-app-border/80 bg-app-shell px-1",
-            hasOpenedProject ? "" : "hidden",
-          ].join(" ")}
-        />
-      )}
-
       {/*
         header 的 drag/no-drag 与 padding 是分离的两件事：
         - `pl-2 pr-[140px]` 仅取决于是否运行在 Electron 桌面壳，用来给 Windows minimize/maximize/close
@@ -368,6 +358,15 @@ export function AppShell() {
               </div>
             )}
           </div>
+        )}
+        {isMobileShell && (
+          <div
+            id="chat-scene-tabs-header-slot"
+            className={[
+              "flex h-8 min-w-0 flex-1 items-end overflow-hidden",
+              hasOpenedProject ? "" : "hidden",
+            ].join(" ")}
+          />
         )}
         {isDesktopShell && hasOpenedProject && (
           <div className={[
