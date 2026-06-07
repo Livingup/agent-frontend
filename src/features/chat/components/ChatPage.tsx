@@ -1851,9 +1851,9 @@ export function ChatPage() {
         {activeSceneId && agentInstance ? (
           <header className={[
             "flex shrink-0 items-center border-b border-slate-200/80 bg-white/45 backdrop-blur",
-            isMobileLayout ? "min-h-10 gap-2 overflow-x-auto px-2 py-1" : "h-10 px-5",
+            isMobileLayout ? "mobile-horizontal-scrollbar-hidden min-h-10 gap-2 overflow-x-auto px-2 py-1" : "h-10 px-5",
           ].join(" ")}>
-            <div className={isMobileLayout ? "flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pr-1" : "flex min-w-0 items-center gap-2"}>
+            <div className={isMobileLayout ? "mobile-horizontal-scrollbar-hidden flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pr-1" : "flex min-w-0 items-center gap-2"}>
               <span className="min-w-0 truncate text-sm font-semibold">
                 {agentInstance.agent_definition_id}
               </span>
@@ -1948,7 +1948,7 @@ export function ChatPage() {
             />
           ) : isMobileLayout ? (
             <div className="relative flex h-full min-h-0 flex-col">
-              <div className="mb-2 flex shrink-0 gap-1 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white/70 p-1 text-xs shadow-[0_8px_20px_rgba(15,23,42,0.05)]">
+              <div className="mobile-horizontal-scrollbar-hidden mb-2 flex shrink-0 gap-1 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white/70 p-1 text-xs shadow-[0_8px_20px_rgba(15,23,42,0.05)]">
                 <button
                   type="button"
                   onClick={() => setMobilePanel("chat")}
@@ -2005,7 +2005,7 @@ export function ChatPage() {
                 {mobilePanel === "chat" ? (
                   <div className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white/65 shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
                     <div
-                      className="pointer-events-none absolute left-2 top-3 z-20 flex flex-col gap-2"
+                      className="pointer-events-none absolute left-1 top-3 z-20 flex flex-col gap-2"
                       aria-label="聊天状态控制"
                     >
                       <CommunicationStatusOverlay

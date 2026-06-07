@@ -130,7 +130,7 @@ export function WorkspaceTree({
   }
 
   return (
-    <aside className="flex min-h-0 flex-col border-r border-slate-200/80 bg-[#eef2f6] text-slate-900">
+    <aside className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-r border-slate-200/80 bg-[#eef2f6] text-slate-900">
       <div className="shrink-0 px-2 pt-3">
         <div
           className={[
@@ -204,7 +204,7 @@ export function WorkspaceTree({
           </div>
         ) : null}
       </div>
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="min-h-0 flex-1 touch-pan-y overflow-auto overscroll-contain">
         <div className="min-w-max px-2 pb-3 pt-1 text-sm">
           {status === "empty" ? (
             <div className="px-2 py-8 text-xs leading-5 text-slate-500">Open a workspace to initialize the file tree.</div>
