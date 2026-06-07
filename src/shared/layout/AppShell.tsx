@@ -402,10 +402,12 @@ export function AppShell() {
           用户可以从这片中央区域长按拖动整个 Electron 窗口；SceneTabsBar 内部的可点击按钮自身用 electron-no-drag 标记。
           没有这一改动，header 中央被 no-drag 占满，加上左右两侧的导航/工具栏 no-drag，整个 header 会失去可拖拽像素。
         */}
-        <div
-          id="chat-scene-tabs-header-slot"
-          className={isMobileShell ? "hidden" : "flex h-full min-w-0 flex-1 items-end justify-center overflow-hidden"}
-        />
+        {!isMobileShell && (
+          <div
+            id="chat-scene-tabs-header-slot"
+            className="flex h-full min-w-0 flex-1 items-end justify-center overflow-hidden"
+          />
+        )}
         {showHeaderActions && (
           <div className={[
             isMobileShell
@@ -503,6 +505,15 @@ export function AppShell() {
         )}
       </header>
 
+      {isMobileShell && (
+        <div
+          id="chat-scene-tabs-header-slot"
+          className={[
+            "flex h-10 shrink-0 min-w-0 items-end overflow-hidden border-b border-app-border/80 bg-app-shell px-1",
+            hasOpenedProject ? "" : "hidden",
+          ].join(" ")}
+        />
+      )}
 
       <div className="flex min-h-0 min-w-0 flex-1">
         {!isDesktopShell && !isMobileShell && hasOpenedProject && <aside className="flex w-12 shrink-0 flex-col items-center border-r border-app-border/80 bg-app-rail py-2">

@@ -1825,7 +1825,7 @@ export function ChatPage() {
 
   useEffect(() => {
     setSceneTabsPortalElement(document.getElementById("chat-scene-tabs-header-slot"))
-  }, [])
+  }, [isMobileLayout])
 
   useEffect(() => {
     applySceneCachePolicy()
