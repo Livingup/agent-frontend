@@ -636,11 +636,11 @@ export const Composer = memo(function Composer({
 
   return (
     <>
-      <div className={isMobilePresentation ? "shrink-0 border-t border-slate-200/80 bg-white/[0.52] px-2 pb-3 pt-2 backdrop-blur" : "shrink-0 border-t border-slate-200/80 bg-white/[0.36] px-3 pb-2 pt-4 backdrop-blur"}>
+      <div className={isMobilePresentation ? "shrink-0 border-t border-slate-200/80 bg-white px-3 pb-2 pt-2" : "shrink-0 border-t border-slate-200/80 bg-white/[0.36] px-3 pb-2 pt-4 backdrop-blur"}>
       <div
         onDragOver={(event) => event.preventDefault()}
         onDrop={handleDrop}
-        className={isMobilePresentation ? "rounded-2xl border border-slate-200/90 bg-white/[0.94] p-2.5 shadow-[0_12px_32px_rgba(15,23,42,0.12)]" : "rounded-2xl border border-slate-200/90 bg-white/[0.92] p-3 shadow-[0_16px_44px_rgba(15,23,42,0.12)]"}
+        className={isMobilePresentation ? "rounded-xl border border-slate-200 bg-white p-2 shadow-[0_4px_16px_rgba(15,23,42,0.06)]" : "rounded-2xl border border-slate-200/90 bg-white/[0.92] p-3 shadow-[0_16px_44px_rgba(15,23,42,0.12)]"}
       >
         {notice ? (
           <div className="mb-2 rounded-xl border border-amber-200/80 bg-amber-50/80 px-3 py-2 text-xs text-amber-900 shadow-sm">
@@ -667,10 +667,10 @@ export const Composer = memo(function Composer({
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           disabled={disabled}
-          className={isMobilePresentation ? "h-16 w-full resize-none bg-transparent px-1 text-[15px] leading-6 text-slate-900 outline-none placeholder:text-slate-400" : "h-20 w-full resize-none bg-transparent px-1 text-sm leading-6 text-slate-900 outline-none placeholder:text-slate-400"}
+          className={isMobilePresentation ? "h-12 w-full resize-none bg-transparent px-1 text-[15px] leading-6 text-slate-900 outline-none placeholder:text-slate-400" : "h-20 w-full resize-none bg-transparent px-1 text-sm leading-6 text-slate-900 outline-none placeholder:text-slate-400"}
           placeholder={placeholder}
         />
-        <div className={isMobilePresentation ? "mt-2 flex items-center justify-between gap-2" : "mt-2 flex items-center justify-between gap-3"}>
+        <div className={isMobilePresentation ? "mt-1.5 flex items-center justify-between gap-2" : "mt-2 flex items-center justify-between gap-3"}>
           <div className={isMobilePresentation ? "flex min-w-0 flex-wrap items-center gap-2 text-slate-600" : "flex items-center gap-2 text-slate-500"}>
             {isMobilePresentation ? (
               <>
@@ -678,7 +678,7 @@ export const Composer = memo(function Composer({
                   type="button"
                   onClick={() => openMobileFilePicker("file", fileInputRef.current)}
                   disabled={disabled}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white/85 px-3 text-xs font-medium text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-white hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
                   aria-label="选择图片或 PDF 附件"
                 >
                   <Paperclip size={15} />
@@ -770,8 +770,8 @@ export const Composer = memo(function Composer({
               aria-disabled={sendDisabled}
               title={sendDisabledReason ?? "发送消息"}
               className={[
-                "inline-flex items-center gap-2 rounded-xl px-4 font-medium transition",
-                isMobilePresentation ? "h-10 text-sm" : "py-2 text-xs",
+                "inline-flex items-center gap-2 px-4 font-medium transition",
+                isMobilePresentation ? "h-10 rounded-lg text-sm" : "rounded-xl py-2 text-xs",
                 sendDisabled
                   ? "cursor-not-allowed bg-slate-300 text-white shadow-none"
                   : "bg-app-accent text-white shadow-[0_10px_22px_rgba(38,58,99,0.18)] hover:bg-app-accent-hover",

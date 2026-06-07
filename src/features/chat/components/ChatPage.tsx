@@ -1889,7 +1889,7 @@ export function ChatPage() {
           </header>
         ) : null}
 
-        <div className={isMobileLayout ? "relative flex min-h-0 flex-1 flex-col px-2 py-2" : "relative flex min-h-0 flex-1 flex-col px-4 py-3"}>
+        <div className={isMobileLayout ? "relative flex min-h-0 flex-1 flex-col bg-white" : "relative flex min-h-0 flex-1 flex-col px-4 py-3"}>
           {!workspace ? (
             <WorkspacePicker
               value={workspacePathInput}
@@ -1948,13 +1948,13 @@ export function ChatPage() {
             />
           ) : isMobileLayout ? (
             <div className="relative flex h-full min-h-0 flex-col">
-              <div className="mobile-horizontal-scrollbar-hidden mb-2 flex shrink-0 gap-1 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white/70 p-1 text-xs shadow-[0_8px_20px_rgba(15,23,42,0.05)]">
+              <div className="mobile-horizontal-scrollbar-hidden flex shrink-0 gap-4 overflow-x-auto border-b border-slate-200/80 bg-white px-4 py-2 text-sm">
                 <button
                   type="button"
                   onClick={() => setMobilePanel("chat")}
                   className={[
-                    "inline-flex h-8 shrink-0 items-center rounded-xl px-3 font-medium transition",
-                    mobilePanel === "chat" ? "bg-app-accent text-white shadow-sm" : "text-slate-600 hover:bg-white hover:text-slate-950",
+                    "inline-flex h-9 shrink-0 items-center rounded-lg px-4 font-semibold transition",
+                    mobilePanel === "chat" ? "bg-app-accent text-white shadow-sm" : "text-slate-700 hover:bg-slate-100 hover:text-slate-950",
                   ].join(" ")}
                 >
                   聊天
@@ -1964,8 +1964,8 @@ export function ChatPage() {
                     type="button"
                     onClick={() => setMobilePanel("workspace")}
                     className={[
-                      "inline-flex h-8 shrink-0 items-center rounded-xl px-3 font-medium transition",
-                      mobilePanel === "workspace" ? "bg-app-accent text-white shadow-sm" : "text-slate-600 hover:bg-white hover:text-slate-950",
+                      "inline-flex h-9 shrink-0 items-center rounded-lg px-4 font-semibold transition",
+                      mobilePanel === "workspace" ? "bg-app-accent text-white shadow-sm" : "text-slate-700 hover:bg-slate-100 hover:text-slate-950",
                     ].join(" ")}
                   >
                     工作区
@@ -1976,8 +1976,8 @@ export function ChatPage() {
                     type="button"
                     onClick={() => setMobilePanel("monitor")}
                     className={[
-                      "inline-flex h-8 shrink-0 items-center rounded-xl px-3 font-medium transition",
-                      mobilePanel === "monitor" ? "bg-app-accent text-white shadow-sm" : "text-slate-600 hover:bg-white hover:text-slate-950",
+                      "inline-flex h-9 shrink-0 items-center rounded-lg px-4 font-semibold transition",
+                      mobilePanel === "monitor" ? "bg-app-accent text-white shadow-sm" : "text-slate-700 hover:bg-slate-100 hover:text-slate-950",
                     ].join(" ")}
                   >
                     执行
@@ -1988,8 +1988,8 @@ export function ChatPage() {
                     type="button"
                     onClick={() => setMobilePanel("terminal")}
                     className={[
-                      "inline-flex h-8 shrink-0 items-center rounded-xl px-3 font-medium transition",
-                      mobilePanel === "terminal" ? "bg-app-accent text-white shadow-sm" : "text-slate-600 hover:bg-white hover:text-slate-950",
+                      "inline-flex h-9 shrink-0 items-center rounded-lg px-4 font-semibold transition",
+                      mobilePanel === "terminal" ? "bg-app-accent text-white shadow-sm" : "text-slate-700 hover:bg-slate-100 hover:text-slate-950",
                     ].join(" ")}
                   >
                     终端
@@ -1997,15 +1997,15 @@ export function ChatPage() {
                 ) : null}
               </div>
               {mobileSendDiagnostic ? (
-                <div className="mb-2 shrink-0 rounded-xl border border-amber-200/80 bg-amber-50/90 px-3 py-2 text-xs text-amber-900 shadow-sm" role="status">
+                <div className="shrink-0 border-b border-amber-200/80 bg-amber-50/90 px-3 py-2 text-xs text-amber-900" role="status">
                   {mobileSendDiagnostic}
                 </div>
               ) : null}
               <div className="min-h-0 flex-1 overflow-hidden">
                 {mobilePanel === "chat" ? (
-                  <div className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white/65 shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
+                  <div className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-white">
                     <div
-                      className="pointer-events-none absolute left-1 top-3 z-20 flex flex-col gap-2"
+                      className="pointer-events-none absolute left-3 top-4 z-20 flex flex-col gap-3"
                       aria-label="聊天状态控制"
                     >
                       <CommunicationStatusOverlay
@@ -2022,6 +2022,7 @@ export function ChatPage() {
                         onSubmitUserMessage={submitUserMessage}
                         onRecallQueuedUserMessage={recallQueuedUserMessage}
                         submitDisabled={isActiveAgentSendPending}
+                        presentation="mobile"
                       />
                     </div>
                   </div>

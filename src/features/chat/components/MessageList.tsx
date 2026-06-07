@@ -62,16 +62,20 @@ type MessageListScrollState = {
   topMessageId: string | null
 }
 
+type MessageListPresentation = "desktop" | "mobile"
+
 export const MessageList = memo(function MessageList({
   sceneId,
   onSubmitUserMessage,
   onRecallQueuedUserMessage,
   submitDisabled,
+  presentation = "desktop",
 }: {
   sceneId: string
   onSubmitUserMessage: (text: string, interactionSelection?: InteractionSelection) => void
   onRecallQueuedUserMessage: (message: QueuedUserMessage) => void
   submitDisabled: boolean
+  presentation?: MessageListPresentation
 }) {
   const { messages, queuedUserMessages, pendingInteraction } = useChatStore(useShallow((state) => {
     const slice = state.scenes[sceneId]
@@ -212,6 +216,26 @@ export const MessageList = memo(function MessageList({
     previousRenderRef.current = { sceneId, messageCount: visibleMessages.length }
   }, [visibleMessages.length, sceneId])
 
+  const isMobilePresentation = presentation === "mobile"
+  const virtuosoClassName = isMobilePresentation ? "h-full min-h-0 w-full rounded-none" : "h-full min-h-0 w-full rounded-xl"
+  const hiddenNoticeWrapperClassName = isMobilePresentation ? "px-3 pb-1 pt-2" : "px-6 pb-1 pt-3"
+  const hiddenNoticeClassName = isMobilePresentation
+    ? "rounded-full border border-slate-200/70 bg-white/80 px-3 py-1 text-center text-[11px] text-slate-500"
+    : "rounded-full border border-slate-200/80 bg-white/70 px-3 py-1 text-center text-[11px] text-slate-500 shadow-[0_4px_14px_rgba(15,23,42,0.04)]"
+  const emptyPlaceholderClassName = isMobilePresentation ? "flex h-full items-center justify-center p-6" : "flex h-full items-center justify-center p-8"
+  const anchorRailClassName = isMobilePresentation
+    ? "pointer-events-none absolute bottom-4 right-1 top-4 z-10 w-3"
+    : "pointer-events-none absolute bottom-5 right-2.5 top-5 z-10 w-4"
+  const anchorButtonClassName = isMobilePresentation
+    ? "group pointer-events-auto absolute right-0 flex size-3 -translate-y-1/2 items-center justify-center rounded-full transition focus:outline-none"
+    : "group pointer-events-auto absolute right-0 flex size-4 -translate-y-1/2 items-center justify-center rounded-full transition focus:outline-none"
+  const anchorDotClassName = isMobilePresentation
+    ? "size-1.5 rounded-full bg-[#8fa0b3]/35 transition group-hover:bg-[#4f6f96]/65 group-focus:bg-[#4f6f96]/65 group-active:bg-[#263a63]/80"
+    : "size-2 rounded-full bg-[#8fa0b3]/75 transition group-hover:bg-[#4f6f96] group-focus:bg-[#4f6f96] group-active:bg-[#263a63]"
+  const scrollToBottomClassName = isMobilePresentation
+    ? "absolute bottom-3 left-1/2 z-20 inline-flex size-9 -translate-x-1/2 items-center justify-center rounded-full border border-slate-200/80 bg-white/[0.94] text-slate-600 shadow-[0_8px_22px_rgba(15,23,42,0.10)] transition hover:-translate-y-0.5 hover:border-slate-300 hover:bg-white hover:text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#4f6f96]/30"
+    : "absolute bottom-5 left-1/2 z-20 inline-flex size-10 -translate-x-1/2 items-center justify-center rounded-full border border-slate-200/90 bg-white/[0.92] text-slate-600 shadow-[0_12px_34px_rgba(15,23,42,0.14)] backdrop-blur transition hover:-translate-y-0.5 hover:border-slate-300 hover:bg-white hover:text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#4f6f96]/30"
+
   return (
     <div ref={containerRef} className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <Virtuoso
@@ -225,17 +249,17 @@ export const MessageList = memo(function MessageList({
         atBottomStateChange={handleAtBottomStateChange}
         rangeChanged={handleRangeChanged}
         totalListHeightChanged={setTotalListHeight}
-        className="h-full min-h-0 w-full rounded-xl"
+        className={virtuosoClassName}
         components={{
           Header: () => hiddenConversationMessageCount > 0 ? (
-            <div className="px-6 pb-1 pt-3">
-              <div className="rounded-full border border-slate-200/80 bg-white/70 px-3 py-1 text-center text-[11px] text-slate-500 shadow-[0_4px_14px_rgba(15,23,42,0.04)]">
+            <div className={hiddenNoticeWrapperClassName}>
+              <div className={hiddenNoticeClassName}>
                 已隐藏更早 {hiddenConversationMessageCount} 条消息，仅显示最近 {MAX_CONVERSATION_VISIBLE_MESSAGES} 条
               </div>
             </div>
           ) : null,
           EmptyPlaceholder: () => (
-            <div className="flex h-full items-center justify-center p-8">
+            <div className={emptyPlaceholderClassName}>
               <div className="max-w-md text-center">
                 <div className="text-lg font-semibold text-slate-950">Send your first message</div>
                 <div className="mt-2 text-sm text-slate-500">The Agent instance is ready. Use the left tree to select project files; terminal output appears on the right.</div>
@@ -253,7 +277,7 @@ export const MessageList = memo(function MessageList({
         )}
       />
       {hasScrollableMessages && userMessageAnchors.length > 0 ? (
-        <div className="pointer-events-none absolute bottom-5 right-2.5 top-5 z-10 w-4">
+        <div className={anchorRailClassName}>
           {userMessageAnchors.map((anchor) => (
             <button
               key={anchor.id}
@@ -261,10 +285,10 @@ export const MessageList = memo(function MessageList({
               onClick={() => scrollToIndex(anchor.index)}
               title={anchor.tooltipTitle}
               aria-label={anchor.ariaLabel}
-              className="group pointer-events-auto absolute right-0 flex size-4 -translate-y-1/2 items-center justify-center rounded-full transition focus:outline-none"
+              className={anchorButtonClassName}
               style={{ top: `${anchor.positionPercent}%` }}
             >
-              <span className="size-2 rounded-full bg-[#8fa0b3]/75 transition group-hover:bg-[#4f6f96] group-focus:bg-[#4f6f96] group-active:bg-[#263a63]" />
+              <span className={anchorDotClassName} />
             </button>
           ))}
         </div>
@@ -273,7 +297,7 @@ export const MessageList = memo(function MessageList({
         <button
           type="button"
           onClick={scrollToBottom}
-          className="absolute bottom-5 left-1/2 z-20 inline-flex size-10 -translate-x-1/2 items-center justify-center rounded-full border border-slate-200/90 bg-white/[0.92] text-slate-600 shadow-[0_12px_34px_rgba(15,23,42,0.14)] backdrop-blur transition hover:-translate-y-0.5 hover:border-slate-300 hover:bg-white hover:text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#4f6f96]/30"
+          className={scrollToBottomClassName}
           title="快速滑到最底部"
           aria-label="快速滑到最底部"
         >
