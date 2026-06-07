@@ -498,7 +498,9 @@ export function ChatPage() {
   const lifecycleState = usePageLifecycleState()
   const isMobileLayout = useIsMobileRuntimeLayout()
   const [mobileSendDiagnostic, setMobileSendDiagnostic] = useState<string | null>(null)
+  const [mobilePointerProbe, setMobilePointerProbe] = useState<{ label: string; x: number; y: number } | null>(null)
   const mobileSendDiagnosticTimerRef = useRef<number | null>(null)
+  const mobilePointerProbeTimerRef = useRef<number | null>(null)
   const showMobileSendDiagnostic = useCallback((message: string | null) => {
     if (mobileSendDiagnosticTimerRef.current !== null) {
       window.clearTimeout(mobileSendDiagnosticTimerRef.current)
@@ -512,11 +514,26 @@ export function ChatPage() {
       }, 4800)
     }
   }, [])
+  const showMobilePointerProbe = useCallback((label: string, x: number, y: number) => {
+    if (mobilePointerProbeTimerRef.current !== null) {
+      window.clearTimeout(mobilePointerProbeTimerRef.current)
+      mobilePointerProbeTimerRef.current = null
+    }
+    setMobilePointerProbe({ label, x, y })
+    mobilePointerProbeTimerRef.current = window.setTimeout(() => {
+      setMobilePointerProbe(null)
+      mobilePointerProbeTimerRef.current = null
+    }, 1800)
+  }, [])
   useEffect(() => {
     return () => {
       if (mobileSendDiagnosticTimerRef.current !== null) {
         window.clearTimeout(mobileSendDiagnosticTimerRef.current)
         mobileSendDiagnosticTimerRef.current = null
+      }
+      if (mobilePointerProbeTimerRef.current !== null) {
+        window.clearTimeout(mobilePointerProbeTimerRef.current)
+        mobilePointerProbeTimerRef.current = null
       }
     }
   }, [])
@@ -1363,6 +1380,24 @@ export function ChatPage() {
     })
   }
 
+  const handleMobilePointerProbe = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!isMobileLayout) return
+    const target = event.target instanceof HTMLElement ? event.target : null
+    const interactiveTarget = target?.closest("button,textarea,input,label,a,[role='button']")
+    const label = interactiveTarget instanceof HTMLElement
+      ? (interactiveTarget.getAttribute("aria-label") || interactiveTarget.textContent?.trim() || interactiveTarget.tagName.toLowerCase()).slice(0, 24)
+      : target?.tagName.toLowerCase() ?? "unknown"
+    chatDebug("mobile.pointer.probe", {
+      activeSceneId: activeSceneId ?? null,
+      agentInstanceId: agentInstance?.instance_id ?? null,
+      mobilePanel,
+      target: label,
+      x: Math.round(event.clientX),
+      y: Math.round(event.clientY),
+    })
+    showMobilePointerProbe(`触摸到达：${label}`, Math.max(12, event.clientX), Math.max(12, event.clientY))
+  }, [activeSceneId, agentInstance?.instance_id, isMobileLayout, mobilePanel, showMobilePointerProbe])
+
   const openWorkspace = (directoryPath: string) => {
     const path = directoryPath.trim()
     if (!path) return
@@ -1938,7 +1973,15 @@ export function ChatPage() {
               }
             />
           ) : isMobileLayout ? (
-            <>
+            <div className="relative flex h-full min-h-0 flex-col" onPointerUpCapture={handleMobilePointerProbe}>
+              {mobilePointerProbe ? (
+                <div
+                  className="pointer-events-none fixed z-50 rounded-full border border-cyan-200 bg-cyan-600/90 px-2 py-1 text-[10px] font-medium text-white shadow-lg"
+                  style={{ left: mobilePointerProbe.x, top: mobilePointerProbe.y, transform: "translate(-50%, -120%)" }}
+                >
+                  {mobilePointerProbe.label}
+                </div>
+              ) : null}
               <div className="mb-2 flex shrink-0 flex-wrap items-center gap-2 rounded-2xl border border-slate-200/80 bg-white/70 px-2 py-1.5 text-xs shadow-[0_8px_20px_rgba(15,23,42,0.05)]">
                 <CommunicationStatusOverlay
                   view={activeCommunicationView}
@@ -2055,7 +2098,7 @@ export function ChatPage() {
                   onDiagnostic={showMobileSendDiagnostic}
                 />
               ) : null}
-            </>
+            </div>
           ) : (
             <>
               <CommunicationStatusOverlay

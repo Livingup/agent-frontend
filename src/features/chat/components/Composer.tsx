@@ -250,12 +250,38 @@ export const Composer = memo(function Composer({
 
   const handleFiles = (files: FileList | File[]) => {
     const candidates = Array.from(files)
+    onDebug?.("composer.files.received", {
+      sceneId,
+      agentInstanceId: agentInstanceId ?? null,
+      composerScopeId,
+      presentation,
+      fileCount: candidates.length,
+      fileNames: candidates.map((file) => file.name),
+    })
+    if (isMobilePresentation) {
+      onDiagnostic?.(candidates.length > 0 ? `已选择 ${candidates.length} 个文件，正在校验…` : "没有读取到已选择的文件。")
+    }
     const supported = candidates.filter(isSupportedAttachmentFile)
     const fileReferenceCandidates = candidates.filter((file) => !isSupportedAttachmentFile(file))
     if (fileReferenceCandidates.length > 0) {
       void insertFileReferenceText(fileReferenceCandidates)
     }
-    if (supported.length === 0) return
+    if (supported.length === 0) {
+      onDebug?.("composer.files.unsupported", {
+        sceneId,
+        agentInstanceId: agentInstanceId ?? null,
+        composerScopeId,
+        presentation,
+        fileCount: candidates.length,
+      })
+      if (isMobilePresentation && candidates.length > 0) {
+        onDiagnostic?.("所选文件会作为路径文本插入，图片 / PDF 才会上传预览。")
+      }
+      return
+    }
+    if (isMobilePresentation) {
+      onDiagnostic?.(`开始上传 ${supported.length} 个附件…`)
+    }
     fileValidationChainRef.current = fileValidationChainRef.current.then(
       () => validateAndUploadFiles(supported),
       () => validateAndUploadFiles(supported),
@@ -503,7 +529,18 @@ export const Composer = memo(function Composer({
   }
 
   const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
-    if (event.target.files) handleFiles(event.target.files)
+    const files = event.target.files
+    onDebug?.("composer.file_input.change", {
+      sceneId,
+      agentInstanceId: agentInstanceId ?? null,
+      composerScopeId,
+      presentation,
+      fileCount: files?.length ?? 0,
+    })
+    if (isMobilePresentation) {
+      onDiagnostic?.(files && files.length > 0 ? `选择器返回 ${files.length} 个文件。` : "选择器没有返回文件。")
+    }
+    if (files) handleFiles(files)
     event.target.value = ""
   }
 
@@ -659,7 +696,28 @@ export const Composer = memo(function Composer({
                 sendDisabled,
                 sendDisabledReason,
               })}
-              onClick={() => submit("button")}
+              onPointerUp={(event) => {
+                if (!isMobilePresentation) return
+                event.preventDefault()
+                onDebug?.("composer.send.pointer_up", {
+                  sceneId,
+                  agentInstanceId: agentInstanceId ?? null,
+                  composerScopeId,
+                  presentation,
+                  draftLength: trimmedValue.length,
+                  readyAttachmentCount: readyAttachments.length,
+                  sendDisabled,
+                  sendDisabledReason,
+                })
+                submit("button")
+              }}
+              onClick={(event) => {
+                if (isMobilePresentation) {
+                  event.preventDefault()
+                  return
+                }
+                submit("button")
+              }}
               aria-disabled={sendDisabled}
               title={sendDisabledReason ?? "发送消息"}
               className={[
