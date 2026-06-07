@@ -528,14 +528,65 @@ export const Composer = memo(function Composer({
     })
   }
 
-  const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+  const openMobileFilePicker = (inputKind: "image" | "file", input: HTMLInputElement | null) => {
+    onDebug?.("composer.mobile_picker.button", {
+      sceneId,
+      agentInstanceId: agentInstanceId ?? null,
+      composerScopeId,
+      presentation,
+      inputKind,
+      disabled: Boolean(disabled),
+      hasInput: Boolean(input),
+    })
+    if (!input) {
+      onDiagnostic?.(`${inputKind === "image" ? "图片" : "文件"}选择器未挂载。`)
+      return
+    }
+    try {
+      input.click()
+      onDebug?.("composer.mobile_picker.click_called", {
+        sceneId,
+        agentInstanceId: agentInstanceId ?? null,
+        composerScopeId,
+        presentation,
+        inputKind,
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      onDebug?.("composer.mobile_picker.click_error", {
+        sceneId,
+        agentInstanceId: agentInstanceId ?? null,
+        composerScopeId,
+        presentation,
+        inputKind,
+        message,
+      })
+      onDiagnostic?.(`打开${inputKind === "image" ? "图片" : "文件"}选择器失败：${message}`)
+    }
+  }
+
+  const logFileInputEvent = (eventName: string, inputKind: "image" | "file", input: HTMLInputElement) => {
+    onDebug?.(`composer.file_input.${eventName}`, {
+      sceneId,
+      agentInstanceId: agentInstanceId ?? null,
+      composerScopeId,
+      presentation,
+      inputKind,
+      fileCount: input.files?.length ?? 0,
+      hasValue: Boolean(input.value),
+    })
+  }
+
+  const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>, inputKind: "image" | "file" = "file") => {
     const files = event.target.files
     onDebug?.("composer.file_input.change", {
       sceneId,
       agentInstanceId: agentInstanceId ?? null,
       composerScopeId,
       presentation,
+      inputKind,
       fileCount: files?.length ?? 0,
+      hasValue: Boolean(event.target.value),
     })
     if (isMobilePresentation) {
       onDiagnostic?.(files && files.length > 0 ? `选择器返回 ${files.length} 个文件。` : "选择器没有返回文件。")
@@ -614,7 +665,7 @@ export const Composer = memo(function Composer({
               <>
                 <button
                   type="button"
-                  onClick={() => imageInputRef.current?.click()}
+                  onClick={() => openMobileFilePicker("image", imageInputRef.current)}
                   disabled={disabled}
                   className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white/85 px-3 text-xs font-medium text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-white hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
                 >
@@ -623,7 +674,7 @@ export const Composer = memo(function Composer({
                 </button>
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={() => openMobileFilePicker("file", fileInputRef.current)}
                   disabled={disabled}
                   className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white/85 px-3 text-xs font-medium text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-white hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
                 >
@@ -636,7 +687,9 @@ export const Composer = memo(function Composer({
                   accept="image/jpeg,image/png,image/webp"
                   multiple
                   className="hidden"
-                  onChange={handleFileInputChange}
+                  onClick={(event) => logFileInputEvent("click", "image", event.currentTarget)}
+                  onInput={(event) => logFileInputEvent("input", "image", event.currentTarget)}
+                  onChange={(event) => handleFileInputChange(event, "image")}
                 />
                 <input
                   ref={fileInputRef}
@@ -644,7 +697,9 @@ export const Composer = memo(function Composer({
                   accept="image/jpeg,image/png,image/webp,application/pdf"
                   multiple
                   className="hidden"
-                  onChange={handleFileInputChange}
+                  onClick={(event) => logFileInputEvent("click", "file", event.currentTarget)}
+                  onInput={(event) => logFileInputEvent("input", "file", event.currentTarget)}
+                  onChange={(event) => handleFileInputChange(event, "file")}
                 />
               </>
             ) : (

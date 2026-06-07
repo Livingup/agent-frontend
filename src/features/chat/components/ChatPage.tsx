@@ -55,6 +55,7 @@ import { ExecutionMonitorPanel } from "@/features/chat/components/ExecutionMonit
 import { LacpInstanceRegistrationToggle } from "@/features/chat/components/LacpInstanceRegistrationToggle"
 import { LacpStatusOverlay } from "@/features/chat/components/LacpStatusOverlay"
 import { MessageList } from "@/features/chat/components/MessageList"
+import { MobileChatDebugLogPanel, type MobileChatDebugLogEntry } from "@/features/chat/components/MobileChatDebugLogPanel"
 import { RuntimePolicySwitcher } from "@/features/chat/components/RuntimePolicySwitcher"
 import { SceneSelector, type SceneFallbackLlm } from "@/features/chat/components/SceneSelector"
 import { SceneTabsBar, type SceneTabViewModel } from "@/features/chat/components/SceneTabsBar"
@@ -499,12 +500,55 @@ export function ChatPage() {
   const isMobileLayout = useIsMobileRuntimeLayout()
   const [mobileSendDiagnostic, setMobileSendDiagnostic] = useState<string | null>(null)
   const [mobilePointerProbe, setMobilePointerProbe] = useState<{ label: string; x: number; y: number } | null>(null)
+  const [mobileChatDebugLogs, setMobileChatDebugLogs] = useState<MobileChatDebugLogEntry[]>(() => {
+    if (typeof window === "undefined") return []
+    try {
+      const savedLogs = window.sessionStorage.getItem("spread.mobileChatDebugLogs")
+      if (!savedLogs) return []
+      const parsedLogs = JSON.parse(savedLogs) as MobileChatDebugLogEntry[]
+      return Array.isArray(parsedLogs) ? parsedLogs.slice(-200) : []
+    } catch {
+      return []
+    }
+  })
+  const mobileChatDebugLogSequenceRef = useRef(0)
   const mobileSendDiagnosticTimerRef = useRef<number | null>(null)
   const mobilePointerProbeTimerRef = useRef<number | null>(null)
+  const recordMobileChatDebugLog = useCallback((label: string, payload?: unknown) => {
+    chatDebug(label, payload)
+    if (!isMobileLayout) return
+    const now = new Date()
+    const entry: MobileChatDebugLogEntry = {
+      id: now.getTime() * 1000 + mobileChatDebugLogSequenceRef.current++,
+      time: `${now.toLocaleTimeString("zh-CN", { hour12: false })}.${String(now.getMilliseconds()).padStart(3, "0")}`,
+      label,
+      payload,
+    }
+    setMobileChatDebugLogs((current) => {
+      const next = [...current, entry].slice(-200)
+      try {
+        window.sessionStorage.setItem("spread.mobileChatDebugLogs", JSON.stringify(next))
+      } catch {
+        // sessionStorage 不可用时仍保留内存日志。
+      }
+      return next
+    })
+  }, [isMobileLayout])
+  const clearMobileChatDebugLogs = useCallback(() => {
+    setMobileChatDebugLogs([])
+    try {
+      window.sessionStorage.removeItem("spread.mobileChatDebugLogs")
+    } catch {
+      // ignore
+    }
+  }, [])
   const showMobileSendDiagnostic = useCallback((message: string | null) => {
     if (mobileSendDiagnosticTimerRef.current !== null) {
       window.clearTimeout(mobileSendDiagnosticTimerRef.current)
       mobileSendDiagnosticTimerRef.current = null
+    }
+    if (message) {
+      recordMobileChatDebugLog("mobile.diagnostic", { message })
     }
     setMobileSendDiagnostic(message)
     if (message) {
@@ -513,7 +557,7 @@ export function ChatPage() {
         mobileSendDiagnosticTimerRef.current = null
       }, 4800)
     }
-  }, [])
+  }, [recordMobileChatDebugLog])
   const showMobilePointerProbe = useCallback((label: string, x: number, y: number) => {
     if (mobilePointerProbeTimerRef.current !== null) {
       window.clearTimeout(mobilePointerProbeTimerRef.current)
@@ -537,6 +581,49 @@ export function ChatPage() {
       }
     }
   }, [])
+
+  useEffect(() => {
+    if (!isMobileLayout) return
+    const describeTarget = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return { tag: "unknown" }
+      const interactiveTarget = target.closest("button,textarea,input,label,a,[role='button']")
+      const element = interactiveTarget instanceof HTMLElement ? interactiveTarget : target
+      const input = element instanceof HTMLInputElement ? element : null
+      return {
+        tag: element.tagName.toLowerCase(),
+        label: (element.getAttribute("aria-label") || element.textContent?.trim() || element.getAttribute("type") || "").slice(0, 40),
+        inputType: input?.type ?? null,
+        accept: input?.accept || null,
+        fileCount: input?.files?.length ?? null,
+        hasValue: input ? Boolean(input.value) : null,
+      }
+    }
+    const logDomEvent = (event: Event) => {
+      recordMobileChatDebugLog(`dom.${event.type}.capture`, describeTarget(event.target))
+    }
+    const logFocus = () => recordMobileChatDebugLog("window.focus", { visibilityState: document.visibilityState })
+    const logPageShow = () => recordMobileChatDebugLog("window.pageshow", { visibilityState: document.visibilityState })
+    const logVisibility = () => recordMobileChatDebugLog("document.visibilitychange", { visibilityState: document.visibilityState })
+    recordMobileChatDebugLog("mobile.log.ready", {
+      href: window.location.href,
+      userAgent: navigator.userAgent,
+      viewport: `${window.innerWidth}x${window.innerHeight}`,
+    })
+    document.addEventListener("click", logDomEvent, true)
+    document.addEventListener("input", logDomEvent, true)
+    document.addEventListener("change", logDomEvent, true)
+    window.addEventListener("focus", logFocus)
+    window.addEventListener("pageshow", logPageShow)
+    document.addEventListener("visibilitychange", logVisibility)
+    return () => {
+      document.removeEventListener("click", logDomEvent, true)
+      document.removeEventListener("input", logDomEvent, true)
+      document.removeEventListener("change", logDomEvent, true)
+      window.removeEventListener("focus", logFocus)
+      window.removeEventListener("pageshow", logPageShow)
+      document.removeEventListener("visibilitychange", logVisibility)
+    }
+  }, [isMobileLayout, recordMobileChatDebugLog])
   useAgentInteractionSoundNotifications()
   const lifecycleStateRef = useRef(lifecycleState)
   // 延迟绑定的回调 ref：persistChatBubbleFromEvent / restoreSceneCommunication 函数在文件下方才声明，
@@ -988,7 +1075,7 @@ export function ChatPage() {
 
   const sendMessageMutation = useMutation({
     mutationFn: (args: { sceneId: string; instanceId: string; streamId: string | null; message: string; attachments: UserMessageAttachment[]; clientMessageId: string; interactionSelection?: InteractionSelection }) => {
-      chatDebug("send.api.start", {
+      recordMobileChatDebugLog("send.api.start", {
         sceneId: args.sceneId,
         instanceId: args.instanceId,
         streamId: args.streamId,
@@ -1010,7 +1097,7 @@ export function ChatPage() {
       })
     },
     onMutate: (variables) => {
-      chatDebug("send.mutation.start", {
+      recordMobileChatDebugLog("send.mutation.start", {
         sceneId: variables.sceneId,
         instanceId: variables.instanceId,
         streamId: variables.streamId,
@@ -1025,7 +1112,7 @@ export function ChatPage() {
       setSendPendingCountsByAgentInstanceId((current) => decrementPendingOperationCount(current, variables.instanceId))
     },
     onSuccess: (data, variables) => {
-      chatDebug("send.mutation.success", {
+      recordMobileChatDebugLog("send.mutation.success", {
         sceneId: variables.sceneId,
         instanceId: variables.instanceId,
         streamId: data.communication_stream_id,
@@ -1080,7 +1167,7 @@ export function ChatPage() {
     },
     onError: (error, variables) => {
       const errorMessage = error instanceof Error ? error.message : "Send failed."
-      chatDebug("send.mutation.error", {
+      recordMobileChatDebugLog("send.mutation.error", {
         sceneId: variables.sceneId,
         instanceId: variables.instanceId,
         streamId: variables.streamId,
@@ -1333,7 +1420,7 @@ export function ChatPage() {
     const trimmed = message.trim()
     const attachments = Array.isArray(attachmentsOrSelection) ? attachmentsOrSelection : []
     let interactionSelection = Array.isArray(attachmentsOrSelection) ? maybeSelection : attachmentsOrSelection
-    chatDebug("send.submitUserMessage.attempt", {
+    recordMobileChatDebugLog("send.submitUserMessage.attempt", {
       activeSceneId: activeSceneId ?? null,
       agentInstanceId: agentInstance?.instance_id ?? null,
       streamId,
@@ -1343,13 +1430,13 @@ export function ChatPage() {
     })
     if (!trimmed && attachments.length === 0) {
       const reason = "没有可发送内容：请输入消息，或先选择图片 / PDF 附件。"
-      chatDebug("send.submitUserMessage.blocked", { reason, activeSceneId: activeSceneId ?? null, agentInstanceId: agentInstance?.instance_id ?? null })
+      recordMobileChatDebugLog("send.submitUserMessage.blocked", { reason, activeSceneId: activeSceneId ?? null, agentInstanceId: agentInstance?.instance_id ?? null })
       showMobileSendDiagnostic(reason)
       return
     }
     if (!activeSceneId || !agentInstance) {
       const reason = !activeSceneId ? "当前没有可发送的会话。" : "当前会话尚未绑定 Agent 实例。"
-      chatDebug("send.submitUserMessage.blocked", { reason, activeSceneId: activeSceneId ?? null, agentInstanceId: agentInstance?.instance_id ?? null })
+      recordMobileChatDebugLog("send.submitUserMessage.blocked", { reason, activeSceneId: activeSceneId ?? null, agentInstanceId: agentInstance?.instance_id ?? null })
       showMobileSendDiagnostic(reason)
       return
     }
@@ -1360,7 +1447,7 @@ export function ChatPage() {
       }
     }
     const clientMessageId = `client-msg-${crypto.randomUUID()}`
-    chatDebug("send.submitUserMessage.mutate", {
+    recordMobileChatDebugLog("send.submitUserMessage.mutate", {
       sceneId: activeSceneId,
       instanceId: agentInstance.instance_id,
       streamId,
@@ -1387,7 +1474,7 @@ export function ChatPage() {
     const label = interactiveTarget instanceof HTMLElement
       ? (interactiveTarget.getAttribute("aria-label") || interactiveTarget.textContent?.trim() || interactiveTarget.tagName.toLowerCase()).slice(0, 24)
       : target?.tagName.toLowerCase() ?? "unknown"
-    chatDebug("mobile.pointer.probe", {
+    recordMobileChatDebugLog("mobile.pointer.probe", {
       activeSceneId: activeSceneId ?? null,
       agentInstanceId: agentInstance?.instance_id ?? null,
       mobilePanel,
@@ -1396,7 +1483,7 @@ export function ChatPage() {
       y: Math.round(event.clientY),
     })
     showMobilePointerProbe(`触摸到达：${label}`, Math.max(12, event.clientX), Math.max(12, event.clientY))
-  }, [activeSceneId, agentInstance?.instance_id, isMobileLayout, mobilePanel, showMobilePointerProbe])
+  }, [activeSceneId, agentInstance?.instance_id, isMobileLayout, mobilePanel, recordMobileChatDebugLog, showMobilePointerProbe])
 
   const openWorkspace = (directoryPath: string) => {
     const path = directoryPath.trim()
@@ -1974,6 +2061,7 @@ export function ChatPage() {
             />
           ) : isMobileLayout ? (
             <div className="relative flex h-full min-h-0 flex-col" onPointerUpCapture={handleMobilePointerProbe}>
+              <MobileChatDebugLogPanel entries={mobileChatDebugLogs} onClear={clearMobileChatDebugLogs} />
               {mobilePointerProbe ? (
                 <div
                   className="pointer-events-none fixed z-50 rounded-full border border-cyan-200 bg-cyan-600/90 px-2 py-1 text-[10px] font-medium text-white shadow-lg"
@@ -2094,7 +2182,7 @@ export function ChatPage() {
                     })
                   }
                   onSubmit={submitUserMessage}
-                  onDebug={chatDebug}
+                  onDebug={recordMobileChatDebugLog}
                   onDiagnostic={showMobileSendDiagnostic}
                 />
               ) : null}
