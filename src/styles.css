@@ -395,6 +395,17 @@ select {
   background-clip: content-box;
 }
 
+.mobile-scene-tabs-header-slot .scene-tabs-scroll-container {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.mobile-scene-tabs-header-slot .scene-tabs-scroll-container::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
 .execution-monitor-scrollbar {
   scrollbar-color: rgba(148, 163, 184, 0.32) transparent;
   scrollbar-width: thin;

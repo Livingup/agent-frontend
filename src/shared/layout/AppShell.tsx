@@ -363,7 +363,7 @@ export function AppShell() {
           <div
             id="chat-scene-tabs-header-slot"
             className={[
-              "flex h-8 min-w-0 flex-1 items-end overflow-hidden",
+              "mobile-scene-tabs-header-slot flex h-8 min-w-0 flex-1 items-end overflow-hidden",
               hasOpenedProject ? "" : "hidden",
             ].join(" ")}
           />

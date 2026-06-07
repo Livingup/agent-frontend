@@ -45,7 +45,7 @@ export function SceneTabsBar({
   onNewScene: () => void
 }) {
   return (
-    <div className="flex h-full w-full min-w-0 max-w-full items-end justify-start gap-2 overflow-x-auto whitespace-nowrap px-1 text-[11px] sm:gap-3 sm:px-3">
+    <div className="scene-tabs-scroll-container flex h-full w-full min-w-0 max-w-full items-end justify-start gap-2 overflow-x-auto whitespace-nowrap px-1 text-[11px] sm:gap-3 sm:px-3">
       <button
         type="button"
         onClick={onNewScene}
