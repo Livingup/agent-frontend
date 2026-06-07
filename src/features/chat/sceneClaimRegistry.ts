@@ -1,3 +1,5 @@
+import { createClientId } from "@/shared/utils/clientId"
+
 /**
  * Scene 占用注册表 —— 同浏览器内防止多 Tab 同时驱动同一 scene。
  *
@@ -17,10 +19,7 @@ const VERIFY_TIMEOUT_MS = 500
 type ClaimEntry = { tabId: string }
 type ClaimMap = Record<string, ClaimEntry>
 
-const SELF_TAB_ID =
-  typeof crypto !== "undefined" && "randomUUID" in crypto
-    ? `tab-${crypto.randomUUID()}`
-    : `tab-${Math.random().toString(36).slice(2)}-${Date.now()}`
+const SELF_TAB_ID = createClientId("tab")
 
 const heldKeys = new Set<string>()
 

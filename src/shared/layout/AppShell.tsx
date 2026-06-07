@@ -124,7 +124,9 @@ export function AppShell() {
   const isMobileShell = !isDesktopShell && isMobileLayout
   const runtimeSession = useRuntimeSession()
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
+  const [mobileNavMenuOpen, setMobileNavMenuOpen] = useState(false)
   const accountMenuRef = useRef<HTMLDivElement | null>(null)
+  const mobileNavMenuRef = useRef<HTMLDivElement | null>(null)
   const workspacePanelVisible = usePanelVisibilityStore((state) => state.workspacePanelVisible)
   const terminalPanelVisible = usePanelVisibilityStore((state) => state.terminalPanelVisible)
   const electronDragEnabled = usePanelVisibilityStore((state) => state.electronDragEnabled)
@@ -228,6 +230,29 @@ export function AppShell() {
   }, [accountMenuOpen])
 
   useEffect(() => {
+    if (!mobileNavMenuOpen) return
+    if (typeof document === "undefined") return
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (!mobileNavMenuRef.current?.contains(target)) {
+        setMobileNavMenuOpen(false)
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileNavMenuOpen(false)
+    }
+
+    document.addEventListener("pointerdown", handlePointerDown)
+    document.addEventListener("keydown", handleKeyDown)
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown)
+      document.removeEventListener("keydown", handleKeyDown)
+    }
+  }, [mobileNavMenuOpen])
+
+  useEffect(() => {
     if (hasOpenedProject || isChatRoute) return
     navigate("/chat", { replace: true })
   }, [hasOpenedProject, isChatRoute, navigate])
@@ -264,10 +289,74 @@ export function AppShell() {
         isMobileShell ? "px-2 py-1" : isDesktopShell ? "pl-2 pr-[140px]" : "px-3",
         applyDragRegion ? "electron-drag-region" : "",
       ].filter(Boolean).join(" ")}>
-        {isMobileShell && (
-          <div className="mr-2 flex min-w-0 items-center gap-2">
-            <span className="shrink-0 rounded-md bg-app-selected px-2 py-1 text-[11px] font-semibold text-app-primary">Spread AI</span>
-            <span className="min-w-0 truncate text-[11px] text-app-muted">{activeMain?.label ?? "Chat"}</span>
+        {isMobileShell && hasOpenedProject && (
+          <div ref={mobileNavMenuRef} className="electron-no-drag relative mr-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileNavMenuOpen((open) => !open)}
+              className="inline-flex h-8 max-w-[9.5rem] items-center gap-1.5 rounded-lg border border-app-border/80 bg-app-surface/90 px-2 text-[11px] font-medium text-app-primary shadow-sm transition hover:bg-app-surface-hover"
+              title="打开主菜单"
+              aria-label="打开主菜单"
+              aria-haspopup="menu"
+              aria-expanded={mobileNavMenuOpen}
+            >
+              {activeMain ? <activeMain.icon size={14} /> : <Bot size={14} />}
+              <span className="min-w-0 truncate">{activeMain?.label ?? "菜单"}</span>
+              <ChevronDown size={12} className={mobileNavMenuOpen ? "shrink-0 rotate-180 transition" : "shrink-0 transition"} />
+            </button>
+            {mobileNavMenuOpen && (
+              <div
+                role="menu"
+                className="absolute left-0 top-9 z-50 w-56 rounded-2xl border border-app-border/80 bg-app-surface/95 p-1.5 text-xs text-app-secondary shadow-card backdrop-blur"
+              >
+                {mainNavItems.map((item) => (
+                  <NavLink
+                    key={item.to}
+                    to={item.children?.[0]?.to ?? item.to}
+                    onClick={() => setMobileNavMenuOpen(false)}
+                    className={[
+                      "flex items-center gap-2 rounded-xl px-2.5 py-2 transition",
+                      activeMain?.to === item.to ? "bg-app-selected text-app-primary" : "text-app-muted hover:bg-app-surface-hover hover:text-app-primary",
+                    ].join(" ")}
+                    title={item.label}
+                    role="menuitem"
+                  >
+                    <item.icon size={15} />
+                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  </NavLink>
+                ))}
+                <div className="my-1 h-px bg-app-border/70" />
+                {sideNavItems.map((item) => (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    onClick={() => setMobileNavMenuOpen(false)}
+                    className={({ isActive }) => [
+                      "flex items-center gap-2 rounded-xl px-2.5 py-2 transition",
+                      isActive ? "bg-app-selected text-app-primary" : "text-app-muted hover:bg-app-surface-hover hover:text-app-primary",
+                    ].join(" ")}
+                    title={item.label}
+                    role="menuitem"
+                  >
+                    <item.icon size={15} />
+                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  </NavLink>
+                ))}
+                <NavLink
+                  to="/settings"
+                  onClick={() => setMobileNavMenuOpen(false)}
+                  className={({ isActive }) => [
+                    "flex items-center gap-2 rounded-xl px-2.5 py-2 transition",
+                    isActive ? "bg-app-selected text-app-primary" : "text-app-muted hover:bg-app-surface-hover hover:text-app-primary",
+                  ].join(" ")}
+                  title="Settings"
+                  role="menuitem"
+                >
+                  <Settings size={15} />
+                  <span className="min-w-0 flex-1 truncate">Settings</span>
+                </NavLink>
+              </div>
+            )}
           </div>
         )}
         {isDesktopShell && hasOpenedProject && (
@@ -414,49 +503,6 @@ export function AppShell() {
         )}
       </header>
 
-      {isMobileShell && hasOpenedProject && (
-        <nav className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-app-border/80 bg-app-rail px-2 py-1.5 text-[11px] text-app-muted">
-          {mainNavItems.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.children?.[0]?.to ?? item.to}
-              className={[
-                "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 transition",
-                activeMain?.to === item.to ? "bg-app-selected text-app-primary" : "hover:bg-app-surface-hover hover:text-app-primary",
-              ].join(" ")}
-              title={item.label}
-            >
-              <item.icon size={15} />
-              <span>{item.label}</span>
-            </NavLink>
-          ))}
-          {sideNavItems.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              className={({ isActive }) => [
-                "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 transition",
-                isActive ? "bg-app-selected text-app-primary" : "hover:bg-app-surface-hover hover:text-app-primary",
-              ].join(" ")}
-              title={item.label}
-            >
-              <item.icon size={15} />
-              <span>{item.label}</span>
-            </NavLink>
-          ))}
-          <NavLink
-            to="/settings"
-            className={({ isActive }) => [
-              "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 transition",
-              isActive ? "bg-app-selected text-app-primary" : "hover:bg-app-surface-hover hover:text-app-primary",
-            ].join(" ")}
-            title="Settings"
-          >
-            <Settings size={15} />
-            <span>Settings</span>
-          </NavLink>
-        </nav>
-      )}
 
       <div className="flex min-h-0 min-w-0 flex-1">
         {!isDesktopShell && !isMobileShell && hasOpenedProject && <aside className="flex w-12 shrink-0 flex-col items-center border-r border-app-border/80 bg-app-rail py-2">

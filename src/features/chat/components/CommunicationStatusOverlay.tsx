@@ -21,11 +21,36 @@ export function CommunicationStatusOverlay({
 }: {
   view: StatusViewModel | null
   onRetry: () => void
-  presentation?: "floating" | "inline"
+  presentation?: "floating" | "inline" | "rail"
 }) {
   if (!view) return null
   const Icon = view.tone === "danger" ? WifiOff : Wifi
   const colorClass = communicationIconColorForTone(view.tone)
+  if (presentation === "rail") {
+    const title = `前后端通信：${view.detail}${view.canRetry ? "，点击重新连接" : ""}`
+    const className = `pointer-events-auto inline-flex size-9 items-center justify-center rounded-full border border-slate-200/80 bg-white/90 shadow-[0_8px_18px_rgba(15,23,42,0.12)] transition-colors hover:bg-white hover:shadow-[0_10px_24px_rgba(15,23,42,0.16)] ${colorClass}`
+    const icon = <Icon className={`size-4 ${view.isBusy ? "animate-pulse" : ""}`} aria-hidden="true" />
+    return view.canRetry ? (
+      <button
+        type="button"
+        onClick={onRetry}
+        className={className}
+        title={title}
+        aria-label={`前后端通信：${view.label}，点击重新连接`}
+      >
+        {icon}
+      </button>
+    ) : (
+      <span
+        className={className}
+        title={title}
+        aria-label={`前后端通信：${view.label}`}
+        role="status"
+      >
+        {icon}
+      </span>
+    )
+  }
   // 任何 pending/warning/danger 都展开为卡片，避免错误信息只靠图标颜色难以察觉；
   // 只有 ok / neutral 状态保持紧凑图标。移动端使用 inline 布局，不占用桌面浮层坐标。
   const isCompact = view.tone === "ok" || view.tone === "neutral"

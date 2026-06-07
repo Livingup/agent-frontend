@@ -4,6 +4,7 @@ import { useShallow } from "zustand/react/shallow"
 import type { AgentRuntimeInstance, ChatBubbleMessageDto, PendingAgentUserMessage } from "@/features/chat/api/agentRuntimeApi"
 import type { UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 import { normalizeAttachmentList, requestAttachmentToUiAttachment } from "@/features/chat/model/attachments"
+import { createClientId } from "@/shared/utils/clientId"
 import type {
   AgentEvent,
   AskUserRequestedPayload,
@@ -352,7 +353,7 @@ export const useChatStore = create<ChatStore>((set) => ({
     set((state) =>
       patchSlice(state, sceneId, (slice) =>
         touchSceneActivity(appendMessage(slice, {
-          id: `assistant-${crypto.randomUUID()}`,
+          id: createClientId("assistant"),
           role: "assistant",
           createdAt: new Date().toISOString(),
           status: "completed",

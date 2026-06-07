@@ -8,16 +8,19 @@ export function LacpStatusOverlay({
   presentation = "floating",
 }: {
   status: LacpClientStatusResponse | null | undefined
-  presentation?: "floating" | "inline"
+  presentation?: "floating" | "inline" | "rail"
 }) {
   const view = lacpStatusView(status)
   const inline = presentation === "inline"
+  const rail = presentation === "rail"
   return (
     <span
       className={`pointer-events-auto inline-flex items-center justify-center transition-colors ${
-        inline
-          ? "h-8 gap-1.5 rounded-xl border border-slate-200/80 bg-white/80 px-2 text-[11px] font-medium shadow-sm"
-          : "absolute left-3 top-10 z-10 rounded-full p-1 hover:bg-white/70 hover:shadow-sm hover:backdrop-blur-sm"
+        rail
+          ? "size-9 rounded-full border border-slate-200/80 bg-white/90 shadow-[0_8px_18px_rgba(15,23,42,0.12)] hover:bg-white hover:shadow-[0_10px_24px_rgba(15,23,42,0.16)]"
+          : inline
+            ? "h-8 gap-1.5 rounded-xl border border-slate-200/80 bg-white/80 px-2 text-[11px] font-medium shadow-sm"
+            : "absolute left-3 top-10 z-10 rounded-full p-1 hover:bg-white/70 hover:shadow-sm hover:backdrop-blur-sm"
       } ${lacpIconColorForTone(view.tone)}`}
       title={`LACP WS：${view.detail}`}
       aria-label={`LACP WS：${view.label}`}

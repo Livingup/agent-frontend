@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 
 export type MobileChatDebugLogEntry = {
   id: number
@@ -29,11 +29,19 @@ export function MobileChatDebugLogPanel({
   entries: MobileChatDebugLogEntry[]
   onClear: () => void
 }) {
-  const [expanded, setExpanded] = useState(true)
+  const [expanded, setExpanded] = useState(false)
   const [copyStatus, setCopyStatus] = useState<string | null>(null)
+  const logTextAreaRef = useRef<HTMLTextAreaElement>(null)
   const logText = useMemo(() => entries.map(formatEntry).join("\n"), [entries])
   const latestEntry = entries[entries.length - 1]
   const latestLine = latestEntry ? formatEntry(latestEntry) : "暂无日志"
+
+  const selectLogText = () => {
+    const textarea = logTextAreaRef.current
+    if (!textarea) return
+    textarea.focus()
+    textarea.setSelectionRange(0, textarea.value.length)
+  }
 
   const copyLogs = async () => {
     if (!logText) {
@@ -44,21 +52,27 @@ export function MobileChatDebugLogPanel({
       await navigator.clipboard.writeText(logText)
       setCopyStatus("已复制")
     } catch {
-      setCopyStatus("复制失败，请长按下方文本框全选复制")
+      selectLogText()
+      try {
+        const copied = document.execCommand("copy")
+        setCopyStatus(copied ? "已复制" : "复制失败，日志已选中，请手动复制")
+      } catch {
+        setCopyStatus("复制失败，日志已选中，请手动复制")
+      }
     }
     window.setTimeout(() => setCopyStatus(null), 2200)
   }
 
   if (!expanded) {
     return (
-      <div className="fixed bottom-24 left-2 z-[70] max-w-[calc(100vw-1rem)]">
+      <div className="fixed right-2 top-2 z-[70]">
         <button
           type="button"
           onClick={() => setExpanded(true)}
-          className="rounded-full border border-slate-700/70 bg-slate-950/90 px-3 py-2 text-left text-[11px] font-medium text-white shadow-2xl"
+          aria-label="展开手机日志"
+          className="rounded-full border border-slate-700/70 bg-slate-950/90 px-3 py-1.5 text-[11px] font-semibold text-white shadow-2xl"
         >
-          <span className="mr-2 rounded-full bg-cyan-400 px-1.5 py-0.5 text-[10px] text-slate-950">LOG {entries.length}</span>
-          <span>{latestLine.slice(0, 48)}</span>
+          日志 {entries.length}
         </button>
       </div>
     )
@@ -79,8 +93,10 @@ export function MobileChatDebugLogPanel({
       </div>
       {copyStatus ? <div className="mb-1 rounded-lg bg-amber-300 px-2 py-1 text-[11px] font-medium text-amber-950">{copyStatus}</div> : null}
       <textarea
+        ref={logTextAreaRef}
         readOnly
         value={logText}
+        onFocus={(event) => event.currentTarget.select()}
         className="h-44 max-h-[38vh] w-full resize-none rounded-xl border border-slate-700 bg-slate-900 p-2 font-mono text-[10px] leading-4 text-slate-100 outline-none"
         aria-label="手机诊断日志，可长按全选复制"
       />

@@ -125,6 +125,7 @@ import { usePageLifecycleState } from "@/shared/hooks/usePageLifecycleState"
 import { useIsMobileRuntimeLayout } from "@/shared/hooks/useRuntimeLayoutMode"
 import { HttpError } from "@/shared/api/httpClient"
 import { detectRuntimeClientKind, getOrCreateRuntimeDeviceId } from "@/shared/api/runtimeAccess"
+import { createClientId } from "@/shared/utils/clientId"
 import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
 import { useShallow } from "zustand/react/shallow"
 
@@ -447,7 +448,7 @@ function decrementPendingOperationCount(counts: PendingOperationCounts, key: str
 
 function localChatBubbleFromRequest(sceneId: string, body: CreateChatBubbleMessageRequest, createdAt: string): ChatBubbleMessageDto {
   return {
-    bubble_id: body.bubble_id ?? `chat-bubble-${crypto.randomUUID()}`,
+    bubble_id: body.bubble_id ?? createClientId("chat-bubble"),
     scene_id: sceneId,
     agent_instance_id: body.agent_instance_id ?? null,
     task_id: body.task_id ?? null,
@@ -610,14 +611,12 @@ export function ChatPage() {
       viewport: `${window.innerWidth}x${window.innerHeight}`,
     })
     document.addEventListener("click", logDomEvent, true)
-    document.addEventListener("input", logDomEvent, true)
     document.addEventListener("change", logDomEvent, true)
     window.addEventListener("focus", logFocus)
     window.addEventListener("pageshow", logPageShow)
     document.addEventListener("visibilitychange", logVisibility)
     return () => {
       document.removeEventListener("click", logDomEvent, true)
-      document.removeEventListener("input", logDomEvent, true)
       document.removeEventListener("change", logDomEvent, true)
       window.removeEventListener("focus", logFocus)
       window.removeEventListener("pageshow", logPageShow)
@@ -1446,7 +1445,7 @@ export function ChatPage() {
         interactionSelection = { interactionMessageId: pendingInteraction.eventId }
       }
     }
-    const clientMessageId = `client-msg-${crypto.randomUUID()}`
+    const clientMessageId = createClientId("client-msg")
     recordMobileChatDebugLog("send.submitUserMessage.mutate", {
       sceneId: activeSceneId,
       instanceId: agentInstance.instance_id,
@@ -2070,15 +2069,6 @@ export function ChatPage() {
                   {mobilePointerProbe.label}
                 </div>
               ) : null}
-              <div className="mb-2 flex shrink-0 flex-wrap items-center gap-2 rounded-2xl border border-slate-200/80 bg-white/70 px-2 py-1.5 text-xs shadow-[0_8px_20px_rgba(15,23,42,0.05)]">
-                <CommunicationStatusOverlay
-                  view={activeCommunicationView}
-                  onRetry={retryActiveCommunication}
-                  presentation="inline"
-                />
-                <LacpStatusOverlay status={lacpStatusQuery.data} presentation="inline" />
-                <AgentInteractionSoundToggle agentInstanceId={agentInstance.instance_id} presentation="inline" />
-              </div>
               <div className="mb-2 flex shrink-0 gap-1 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white/70 p-1 text-xs shadow-[0_8px_20px_rgba(15,23,42,0.05)]">
                 <button
                   type="button"
@@ -2134,13 +2124,27 @@ export function ChatPage() {
               ) : null}
               <div className="min-h-0 flex-1 overflow-hidden">
                 {mobilePanel === "chat" ? (
-                  <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white/65 shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
-                    <MessageList
-                      sceneId={activeSceneId}
-                      onSubmitUserMessage={submitUserMessage}
-                      onRecallQueuedUserMessage={recallQueuedUserMessage}
-                      submitDisabled={isActiveAgentSendPending}
-                    />
+                  <div className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white/65 shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
+                    <div
+                      className="pointer-events-none absolute left-2 top-3 z-20 flex flex-col gap-2"
+                      aria-label="聊天状态控制"
+                    >
+                      <CommunicationStatusOverlay
+                        view={activeCommunicationView}
+                        onRetry={retryActiveCommunication}
+                        presentation="rail"
+                      />
+                      <LacpStatusOverlay status={lacpStatusQuery.data} presentation="rail" />
+                      <AgentInteractionSoundToggle agentInstanceId={agentInstance.instance_id} presentation="rail" />
+                    </div>
+                    <div className="min-h-0 flex-1 pl-11">
+                      <MessageList
+                        sceneId={activeSceneId}
+                        onSubmitUserMessage={submitUserMessage}
+                        onRecallQueuedUserMessage={recallQueuedUserMessage}
+                        submitDisabled={isActiveAgentSendPending}
+                      />
+                    </div>
                   </div>
                 ) : mobilePanel === "workspace" && workspace ? (
                   <div className="h-full min-h-0 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_10px_28px_rgba(15,23,42,0.06)]">

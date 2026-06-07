@@ -16,6 +16,7 @@ import {
 import { CopyablePreviewImage } from "@/features/chat/components/CopyablePreviewImage"
 import { ResourceLocatorPanel, useResourceLocatorDetails } from "@/features/chat/components/ResourceLocatorPanel"
 import { useChatStore } from "@/features/chat/model/chatStore"
+import { createClientId } from "@/shared/utils/clientId"
 
 const SUPPORTED_ATTACHMENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"])
 const FILE_URI_FALLBACK_NOTICE = "获取不到文本 URI，已插入文件名。"
@@ -77,7 +78,6 @@ export const Composer = memo(function Composer({
   })
   const setComposerDraft = useChatStore((state) => state.setComposerDraft)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const imageInputRef = useRef<HTMLInputElement>(null)
   const textAreaRef = useRef<HTMLTextAreaElement>(null)
   const noticeTimerByScopeIdRef = useRef<Map<string, number>>(new Map())
   const [attachmentsByScopeId, setAttachmentsByScopeId] = useState<Record<string, ComposerAttachment[]>>({})
@@ -104,6 +104,26 @@ export const Composer = memo(function Composer({
         : null
   const sendDisabled = Boolean(sendDisabledReason)
   const isMobilePresentation = presentation === "mobile"
+
+  const readCurrentDraft = () => {
+    const slice = useChatStore.getState().scenes[sceneId]
+    if (!slice) return ""
+    if (!agentInstanceId) return slice.composerDraft
+    return slice.composerDraftsByAgentInstanceId?.[agentInstanceId] ?? ""
+  }
+
+  const updateComposerDraft = (nextValue: string, source: "input" | "change") => {
+    if (readCurrentDraft() === nextValue) return
+    setComposerDraft(sceneId, nextValue, agentInstanceId)
+    onDebug?.("composer.draft.change", {
+      sceneId,
+      agentInstanceId: agentInstanceId ?? null,
+      composerScopeId,
+      presentation,
+      source,
+      draftLength: nextValue.trim().length,
+    })
+  }
 
   const applyAttachments = (updater: (current: ComposerAttachment[]) => ComposerAttachment[]) => {
     const scopeId = composerScopeId
@@ -321,7 +341,7 @@ export const Composer = memo(function Composer({
 
   const uploadFiles = async (files: File[], candidates: CandidateFileInput[]) => {
     const drafts: ComposerAttachment[] = files.map((file, index) => ({
-      localId: `local-${crypto.randomUUID()}`,
+      localId: createClientId("local"),
       status: "uploading",
       kind: file.type === "application/pdf" ? "pdf" : "image",
       resourceId: "",
@@ -642,17 +662,8 @@ export const Composer = memo(function Composer({
         <textarea
           ref={textAreaRef}
           value={value}
-          onChange={(event) => {
-            const nextValue = event.target.value
-            setComposerDraft(sceneId, nextValue, agentInstanceId)
-            onDebug?.("composer.draft.change", {
-              sceneId,
-              agentInstanceId: agentInstanceId ?? null,
-              composerScopeId,
-              presentation,
-              draftLength: nextValue.trim().length,
-            })
-          }}
+          onInput={(event) => updateComposerDraft(event.currentTarget.value, "input")}
+          onChange={(event) => updateComposerDraft(event.currentTarget.value, "change")}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           disabled={disabled}
@@ -665,32 +676,15 @@ export const Composer = memo(function Composer({
               <>
                 <button
                   type="button"
-                  onClick={() => openMobileFilePicker("image", imageInputRef.current)}
-                  disabled={disabled}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white/85 px-3 text-xs font-medium text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-white hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <ImageIcon size={15} />
-                  图片
-                </button>
-                <button
-                  type="button"
                   onClick={() => openMobileFilePicker("file", fileInputRef.current)}
                   disabled={disabled}
                   className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white/85 px-3 text-xs font-medium text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-white hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
+                  aria-label="选择图片或 PDF 附件"
                 >
-                  <FileText size={15} />
-                  文件
+                  <Paperclip size={15} />
+                  <span>附件</span>
+                  <span className="text-[10px] font-normal text-slate-500">图片/PDF</span>
                 </button>
-                <input
-                  ref={imageInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  multiple
-                  className="hidden"
-                  onClick={(event) => logFileInputEvent("click", "image", event.currentTarget)}
-                  onInput={(event) => logFileInputEvent("input", "image", event.currentTarget)}
-                  onChange={(event) => handleFileInputChange(event, "image")}
-                />
                 <input
                   ref={fileInputRef}
                   type="file"
