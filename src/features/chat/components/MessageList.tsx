@@ -213,7 +213,7 @@ export const MessageList = memo(function MessageList({
   }, [visibleMessages.length, sceneId])
 
   return (
-    <div ref={containerRef} className="relative min-h-0 flex-1 overflow-hidden">
+    <div ref={containerRef} className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <Virtuoso
         key={sceneId}
         ref={virtuosoRef}
@@ -225,7 +225,7 @@ export const MessageList = memo(function MessageList({
         atBottomStateChange={handleAtBottomStateChange}
         rangeChanged={handleRangeChanged}
         totalListHeightChanged={setTotalListHeight}
-        className="rounded-xl"
+        className="h-full min-h-0 w-full rounded-xl"
         components={{
           Header: () => hiddenConversationMessageCount > 0 ? (
             <div className="px-6 pb-1 pt-3">

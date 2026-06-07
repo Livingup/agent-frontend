@@ -2137,7 +2137,7 @@ export function ChatPage() {
                       <LacpStatusOverlay status={lacpStatusQuery.data} presentation="rail" />
                       <AgentInteractionSoundToggle agentInstanceId={agentInstance.instance_id} presentation="rail" />
                     </div>
-                    <div className="flex min-h-0 flex-1 overflow-hidden pl-11">
+                    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden pl-11">
                       <MessageList
                         sceneId={activeSceneId}
                         onSubmitUserMessage={submitUserMessage}
