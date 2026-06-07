@@ -5,18 +5,26 @@ import type { StatusTone } from "@/features/chat/runtime/communicationHealth"
 
 export function LacpStatusOverlay({
   status,
+  presentation = "floating",
 }: {
   status: LacpClientStatusResponse | null | undefined
+  presentation?: "floating" | "inline"
 }) {
   const view = lacpStatusView(status)
+  const inline = presentation === "inline"
   return (
     <span
-      className={`pointer-events-auto absolute left-3 top-10 z-10 inline-flex items-center justify-center rounded-full p-1 transition-colors hover:bg-white/70 hover:shadow-sm hover:backdrop-blur-sm ${lacpIconColorForTone(view.tone)}`}
+      className={`pointer-events-auto inline-flex items-center justify-center transition-colors ${
+        inline
+          ? "h-8 gap-1.5 rounded-xl border border-slate-200/80 bg-white/80 px-2 text-[11px] font-medium shadow-sm"
+          : "absolute left-3 top-10 z-10 rounded-full p-1 hover:bg-white/70 hover:shadow-sm hover:backdrop-blur-sm"
+      } ${lacpIconColorForTone(view.tone)}`}
       title={`LACP WS：${view.detail}`}
       aria-label={`LACP WS：${view.label}`}
       role="status"
     >
       <RadioTower className={`size-4 ${view.isBusy ? "animate-pulse" : ""}`} aria-hidden="true" />
+      {inline ? <span>LACP</span> : null}
     </span>
   )
 }

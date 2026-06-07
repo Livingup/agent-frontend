@@ -193,7 +193,7 @@ Spread AI Console 是一个以 Chat UI 浅色工作区为品牌基底的 AgentRu
 
 ### Mobile surface rules
 
-- **Chat**：移动 Chat 主视图以消息流和 Composer 为中心。场景列表、工作目录、终端、执行 timeline、附件和诊断都属于辅助面，必须通过明确入口打开并能返回主消息流。Composer 在软键盘出现时仍可见或可恢复，发送/停止/确认按钮必须触摸可达。
+- **Chat**：移动 Chat 主视图以消息流和 Composer 为中心。场景列表、工作目录、终端、执行 timeline、附件和诊断都属于辅助面，必须通过明确入口打开并能返回主消息流。Composer 在软键盘出现时仍可见或可恢复，发送/停止/确认按钮必须触摸可达；通信、LACP、提示音等状态控件在手机上必须进入可触摸的 inline 状态行或等价移动容器，不得沿用桌面 absolute 浮层坐标；移动附件入口必须显式提供图片/文件触摸按钮，不能只依赖拖拽、粘贴或隐藏纸夹图标。
 - **Terminal / execution monitor**：终端可以全屏或 bottom sheet 展开，保留复制、滚动、最新输出、停止/中断等关键操作。高频输出仍使用终端通道，不把输出行转换成大量 React 节点。
 - **Resource management**：列表页单列，搜索和过滤先于卡片；过滤 chip 超出时收进“更多”弹层或横向滚动，不能撑宽页面。详情页通过 route/sheet/drill-down 打开，提供清晰返回列表入口。
 - **Settings / forms**：单列表单、分组标题、低密度说明、可触摸控件；主操作可以 sticky 到底部但不得遮住输入。保存失败、校验错误和跳过/重试必须与桌面语义一致。

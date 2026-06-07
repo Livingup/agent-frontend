@@ -17,16 +17,31 @@ import type { StatusTone, StatusViewModel } from "@/features/chat/runtime/commun
 export function CommunicationStatusOverlay({
   view,
   onRetry,
+  presentation = "floating",
 }: {
   view: StatusViewModel | null
   onRetry: () => void
+  presentation?: "floating" | "inline"
 }) {
   if (!view) return null
   const Icon = view.tone === "danger" ? WifiOff : Wifi
   const colorClass = communicationIconColorForTone(view.tone)
-  // 任何 pending/warning/danger 都展开为卡片浮层，避免错误信息只靠图标颜色
-  // 难以察觉；只有 ok / neutral 状态保持紧凑图标。
+  // 任何 pending/warning/danger 都展开为卡片，避免错误信息只靠图标颜色难以察觉；
+  // 只有 ok / neutral 状态保持紧凑图标。移动端使用 inline 布局，不占用桌面浮层坐标。
   const isCompact = view.tone === "ok" || view.tone === "neutral"
+  if (presentation === "inline" && isCompact) {
+    return (
+      <span
+        className={`pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white/80 px-2 text-[11px] font-medium shadow-sm ${colorClass}`}
+        title={`前后端通信：${view.detail}`}
+        aria-label={`前后端通信：${view.label}`}
+        role="status"
+      >
+        <Icon className="size-4" aria-hidden="true" />
+        <span>通信</span>
+      </span>
+    )
+  }
   if (isCompact) {
     return (
       <span
@@ -44,7 +59,9 @@ export function CommunicationStatusOverlay({
   const showDetail = Boolean(view.detail) && view.detail !== headline
   return (
     <div
-      className={`pointer-events-auto absolute left-3 top-3 z-10 flex max-w-md items-start gap-2 rounded-md border px-3 py-2 text-xs shadow-md ${classes.banner}`}
+      className={`pointer-events-auto flex items-start gap-2 rounded-md border px-3 py-2 text-xs shadow-md ${
+        presentation === "inline" ? "min-w-[12rem] flex-1" : "absolute left-3 top-3 z-10 max-w-md"
+      } ${classes.banner}`}
       role={view.tone === "danger" ? "alert" : "status"}
       aria-label={`前后端通信：${view.label}`}
     >

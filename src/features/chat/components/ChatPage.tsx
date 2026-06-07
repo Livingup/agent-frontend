@@ -497,6 +497,29 @@ export function ChatPage() {
   const chatBubblePersistence = useChatBubblePersistence()
   const lifecycleState = usePageLifecycleState()
   const isMobileLayout = useIsMobileRuntimeLayout()
+  const [mobileSendDiagnostic, setMobileSendDiagnostic] = useState<string | null>(null)
+  const mobileSendDiagnosticTimerRef = useRef<number | null>(null)
+  const showMobileSendDiagnostic = useCallback((message: string | null) => {
+    if (mobileSendDiagnosticTimerRef.current !== null) {
+      window.clearTimeout(mobileSendDiagnosticTimerRef.current)
+      mobileSendDiagnosticTimerRef.current = null
+    }
+    setMobileSendDiagnostic(message)
+    if (message) {
+      mobileSendDiagnosticTimerRef.current = window.setTimeout(() => {
+        setMobileSendDiagnostic(null)
+        mobileSendDiagnosticTimerRef.current = null
+      }, 4800)
+    }
+  }, [])
+  useEffect(() => {
+    return () => {
+      if (mobileSendDiagnosticTimerRef.current !== null) {
+        window.clearTimeout(mobileSendDiagnosticTimerRef.current)
+        mobileSendDiagnosticTimerRef.current = null
+      }
+    }
+  }, [])
   useAgentInteractionSoundNotifications()
   const lifecycleStateRef = useRef(lifecycleState)
   // 延迟绑定的回调 ref：persistChatBubbleFromEvent / restoreSceneCommunication 函数在文件下方才声明，
@@ -947,8 +970,17 @@ export function ChatPage() {
   })
 
   const sendMessageMutation = useMutation({
-    mutationFn: (args: { sceneId: string; instanceId: string; streamId: string | null; message: string; attachments: UserMessageAttachment[]; clientMessageId: string; interactionSelection?: InteractionSelection }) =>
-      sendAgentInstanceMessage(args.instanceId, {
+    mutationFn: (args: { sceneId: string; instanceId: string; streamId: string | null; message: string; attachments: UserMessageAttachment[]; clientMessageId: string; interactionSelection?: InteractionSelection }) => {
+      chatDebug("send.api.start", {
+        sceneId: args.sceneId,
+        instanceId: args.instanceId,
+        streamId: args.streamId,
+        messageLength: args.message.length,
+        attachmentCount: args.attachments.length,
+        clientMessageId: args.clientMessageId,
+        hasInteractionSelection: Boolean(args.interactionSelection),
+      })
+      return sendAgentInstanceMessage(args.instanceId, {
         user_message: args.message,
         attachments: args.attachments.map(attachmentToRequest),
         client_message_id: args.clientMessageId,
@@ -958,14 +990,33 @@ export function ChatPage() {
           preferred_text_format: "html",
           supported_text_formats: ["html", "markdown", "plain_text", "json"],
         },
-      }),
+      })
+    },
     onMutate: (variables) => {
+      chatDebug("send.mutation.start", {
+        sceneId: variables.sceneId,
+        instanceId: variables.instanceId,
+        streamId: variables.streamId,
+        messageLength: variables.message.length,
+        attachmentCount: variables.attachments.length,
+        clientMessageId: variables.clientMessageId,
+      })
+      showMobileSendDiagnostic("正在发送消息…")
       setSendPendingCountsByAgentInstanceId((current) => incrementPendingOperationCount(current, variables.instanceId))
     },
     onSettled: (_data, _error, variables) => {
       setSendPendingCountsByAgentInstanceId((current) => decrementPendingOperationCount(current, variables.instanceId))
     },
     onSuccess: (data, variables) => {
+      chatDebug("send.mutation.success", {
+        sceneId: variables.sceneId,
+        instanceId: variables.instanceId,
+        streamId: data.communication_stream_id,
+        clientMessageId: data.client_message_id ?? variables.clientMessageId,
+        queuedForLater: Boolean(data.queued_for_later),
+        pendingMessageId: data.pending_message_id ?? null,
+      })
+      showMobileSendDiagnostic(data.queued_for_later ? "消息已进入待发送队列。" : "消息已提交。")
       if (variables.interactionSelection) {
         chatBubblePersistence.enqueue({
           id: `patch-selection:${variables.interactionSelection.interactionMessageId}:${variables.interactionSelection.optionId ?? "free-text"}`,
@@ -1012,6 +1063,16 @@ export function ChatPage() {
     },
     onError: (error, variables) => {
       const errorMessage = error instanceof Error ? error.message : "Send failed."
+      chatDebug("send.mutation.error", {
+        sceneId: variables.sceneId,
+        instanceId: variables.instanceId,
+        streamId: variables.streamId,
+        clientMessageId: variables.clientMessageId,
+        messageLength: variables.message.length,
+        attachmentCount: variables.attachments.length,
+        errorMessage,
+      })
+      showMobileSendDiagnostic(`发送失败：${errorMessage}`)
       markQueuedUserMessageFailed(variables.sceneId, variables.clientMessageId, errorMessage)
       appendAssistantMessage(
         variables.sceneId,
@@ -1255,8 +1316,26 @@ export function ChatPage() {
     const trimmed = message.trim()
     const attachments = Array.isArray(attachmentsOrSelection) ? attachmentsOrSelection : []
     let interactionSelection = Array.isArray(attachmentsOrSelection) ? maybeSelection : attachmentsOrSelection
-    if (!trimmed && attachments.length === 0) return
-    if (!activeSceneId || !agentInstance) return
+    chatDebug("send.submitUserMessage.attempt", {
+      activeSceneId: activeSceneId ?? null,
+      agentInstanceId: agentInstance?.instance_id ?? null,
+      streamId,
+      messageLength: trimmed.length,
+      attachmentCount: attachments.length,
+      hasInteractionSelection: Boolean(interactionSelection),
+    })
+    if (!trimmed && attachments.length === 0) {
+      const reason = "没有可发送内容：请输入消息，或先选择图片 / PDF 附件。"
+      chatDebug("send.submitUserMessage.blocked", { reason, activeSceneId: activeSceneId ?? null, agentInstanceId: agentInstance?.instance_id ?? null })
+      showMobileSendDiagnostic(reason)
+      return
+    }
+    if (!activeSceneId || !agentInstance) {
+      const reason = !activeSceneId ? "当前没有可发送的会话。" : "当前会话尚未绑定 Agent 实例。"
+      chatDebug("send.submitUserMessage.blocked", { reason, activeSceneId: activeSceneId ?? null, agentInstanceId: agentInstance?.instance_id ?? null })
+      showMobileSendDiagnostic(reason)
+      return
+    }
     if (!interactionSelection) {
       const pendingInteraction = useChatStore.getState().scenes[activeSceneId]?.pendingInteraction
       if (pendingInteraction) {
@@ -1264,6 +1343,15 @@ export function ChatPage() {
       }
     }
     const clientMessageId = `client-msg-${crypto.randomUUID()}`
+    chatDebug("send.submitUserMessage.mutate", {
+      sceneId: activeSceneId,
+      instanceId: agentInstance.instance_id,
+      streamId,
+      messageLength: trimmed.length,
+      attachmentCount: attachments.length,
+      clientMessageId,
+      hasInteractionSelection: Boolean(interactionSelection),
+    })
     sendMessageMutation.mutate({
       sceneId: activeSceneId,
       instanceId: agentInstance.instance_id,
@@ -1851,12 +1939,15 @@ export function ChatPage() {
             />
           ) : isMobileLayout ? (
             <>
-              <CommunicationStatusOverlay
-                view={activeCommunicationView}
-                onRetry={retryActiveCommunication}
-              />
-              <LacpStatusOverlay status={lacpStatusQuery.data} />
-              <AgentInteractionSoundToggle agentInstanceId={agentInstance.instance_id} />
+              <div className="mb-2 flex shrink-0 flex-wrap items-center gap-2 rounded-2xl border border-slate-200/80 bg-white/70 px-2 py-1.5 text-xs shadow-[0_8px_20px_rgba(15,23,42,0.05)]">
+                <CommunicationStatusOverlay
+                  view={activeCommunicationView}
+                  onRetry={retryActiveCommunication}
+                  presentation="inline"
+                />
+                <LacpStatusOverlay status={lacpStatusQuery.data} presentation="inline" />
+                <AgentInteractionSoundToggle agentInstanceId={agentInstance.instance_id} presentation="inline" />
+              </div>
               <div className="mb-2 flex shrink-0 gap-1 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white/70 p-1 text-xs shadow-[0_8px_20px_rgba(15,23,42,0.05)]">
                 <button
                   type="button"
@@ -1905,6 +1996,11 @@ export function ChatPage() {
                   </button>
                 ) : null}
               </div>
+              {mobileSendDiagnostic ? (
+                <div className="mb-2 shrink-0 rounded-xl border border-amber-200/80 bg-amber-50/90 px-3 py-2 text-xs text-amber-900 shadow-sm" role="status">
+                  {mobileSendDiagnostic}
+                </div>
+              ) : null}
               <div className="min-h-0 flex-1 overflow-hidden">
                 {mobilePanel === "chat" ? (
                   <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white/65 shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
@@ -1947,6 +2043,7 @@ export function ChatPage() {
                   placeholder={`Send to ${agentInstance.agent_definition_id}, instance ${agentInstance.instance_id}`}
                   isRunning={runStatus === "running"}
                   isInterrupting={isActiveAgentInterruptPending}
+                  presentation="mobile"
                   onInterrupt={() =>
                     interruptMutation.mutate({
                       sceneId: activeSceneId,
@@ -1954,6 +2051,8 @@ export function ChatPage() {
                     })
                   }
                   onSubmit={submitUserMessage}
+                  onDebug={chatDebug}
+                  onDiagnostic={showMobileSendDiagnostic}
                 />
               ) : null}
             </>
@@ -1997,6 +2096,7 @@ export function ChatPage() {
                   })
                 }
                 onSubmit={submitUserMessage}
+                onDebug={chatDebug}
               />
             </>
           )}

@@ -50,8 +50,11 @@ export const Composer = memo(function Composer({
   placeholder = "输入消息，或使用 / 触发指令",
   isRunning = false,
   isInterrupting = false,
+  presentation = "desktop",
   onInterrupt,
   onSubmit,
+  onDebug,
+  onDiagnostic,
 }: {
   sceneId: string
   agentInstanceId?: string | null
@@ -59,8 +62,11 @@ export const Composer = memo(function Composer({
   placeholder?: string
   isRunning?: boolean
   isInterrupting?: boolean
+  presentation?: "desktop" | "mobile"
   onInterrupt?: () => void
   onSubmit: (message: string, attachments?: UserMessageAttachment[]) => void
+  onDebug?: (label: string, payload?: unknown) => void
+  onDiagnostic?: (message: string) => void
 }) {
   const composerScopeId = agentInstanceId ?? sceneId
   const value = useChatStore((state) => {
@@ -71,6 +77,7 @@ export const Composer = memo(function Composer({
   })
   const setComposerDraft = useChatStore((state) => state.setComposerDraft)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const imageInputRef = useRef<HTMLInputElement>(null)
   const textAreaRef = useRef<HTMLTextAreaElement>(null)
   const noticeTimerByScopeIdRef = useRef<Map<string, number>>(new Map())
   const [attachmentsByScopeId, setAttachmentsByScopeId] = useState<Record<string, ComposerAttachment[]>>({})
@@ -87,6 +94,16 @@ export const Composer = memo(function Composer({
   const imagePreviewLocatorDetails = useResourceLocatorDetails(imagePreview?.resourceId)
   const isUploading = attachments.some((attachment) => attachment.status === "uploading" || attachment.status === "cancelling")
   const readyAttachments = attachments.filter((attachment) => attachment.status === "ready")
+  const trimmedValue = value.trim()
+  const sendDisabledReason = disabled
+    ? "上一条消息仍在发送，请稍候。"
+    : isUploading
+      ? "附件仍在上传，请等上传完成后再发送。"
+      : !trimmedValue && readyAttachments.length === 0
+        ? "请输入消息，或先选择图片 / PDF 附件。"
+        : null
+  const sendDisabled = Boolean(sendDisabledReason)
+  const isMobilePresentation = presentation === "mobile"
 
   const applyAttachments = (updater: (current: ComposerAttachment[]) => ComposerAttachment[]) => {
     const scopeId = composerScopeId
@@ -121,10 +138,47 @@ export const Composer = memo(function Composer({
     }
   }, [])
 
-  const submit = () => {
+  useEffect(() => {
+    onDebug?.("composer.state", {
+      sceneId,
+      agentInstanceId: agentInstanceId ?? null,
+      composerScopeId,
+      presentation,
+      draftLength: trimmedValue.length,
+      attachmentCount: attachments.length,
+      readyAttachmentCount: readyAttachments.length,
+      isUploading,
+      disabled: Boolean(disabled),
+      sendDisabled,
+      sendDisabledReason,
+    })
+  }, [agentInstanceId, attachments.length, composerScopeId, disabled, isUploading, onDebug, presentation, readyAttachments.length, sceneId, sendDisabled, sendDisabledReason, trimmedValue.length])
+
+  const submit = (source: "button" | "keyboard" = "button") => {
     const text = value.trim()
-    if ((!text && readyAttachments.length === 0) || disabled || isUploading) return
+    const debugPayload = {
+      sceneId,
+      agentInstanceId: agentInstanceId ?? null,
+      composerScopeId,
+      source,
+      presentation,
+      draftLength: text.length,
+      attachmentCount: attachments.length,
+      readyAttachmentCount: readyAttachments.length,
+      isUploading,
+      disabled: Boolean(disabled),
+      sendDisabled,
+      sendDisabledReason,
+    }
+    onDebug?.("composer.submit.attempt", debugPayload)
+    if (sendDisabledReason) {
+      showNotice(sendDisabledReason)
+      onDiagnostic?.(sendDisabledReason)
+      onDebug?.("composer.submit.blocked", { ...debugPayload, reason: sendDisabledReason })
+      return
+    }
     onSubmit(text, readyAttachments)
+    onDebug?.("composer.submit.dispatched", debugPayload)
     setComposerDraft(sceneId, "", agentInstanceId)
     clearAttachments()
   }
@@ -138,7 +192,7 @@ export const Composer = memo(function Composer({
     if (event.key !== "Enter") return
     if (event.shiftKey) return
     event.preventDefault()
-    submit()
+    submit("keyboard")
   }
 
   const showNotice = (message: string) => {
@@ -472,15 +526,13 @@ export const Composer = memo(function Composer({
     if (droppedText) insertTextAtCursor(droppedText)
   }
 
-  const sendDisabled = disabled || isUploading || (!value.trim() && readyAttachments.length === 0)
-
   return (
     <>
-      <div className="shrink-0 border-t border-slate-200/80 bg-white/[0.36] px-3 pb-2 pt-4 backdrop-blur">
+      <div className={isMobilePresentation ? "shrink-0 border-t border-slate-200/80 bg-white/[0.52] px-2 pb-3 pt-2 backdrop-blur" : "shrink-0 border-t border-slate-200/80 bg-white/[0.36] px-3 pb-2 pt-4 backdrop-blur"}>
       <div
         onDragOver={(event) => event.preventDefault()}
         onDrop={handleDrop}
-        className="rounded-2xl border border-slate-200/90 bg-white/[0.92] p-3 shadow-[0_16px_44px_rgba(15,23,42,0.12)]"
+        className={isMobilePresentation ? "rounded-2xl border border-slate-200/90 bg-white/[0.94] p-2.5 shadow-[0_12px_32px_rgba(15,23,42,0.12)]" : "rounded-2xl border border-slate-200/90 bg-white/[0.92] p-3 shadow-[0_16px_44px_rgba(15,23,42,0.12)]"}
       >
         {notice ? (
           <div className="mb-2 rounded-xl border border-amber-200/80 bg-amber-50/80 px-3 py-2 text-xs text-amber-900 shadow-sm">
@@ -502,30 +554,82 @@ export const Composer = memo(function Composer({
         <textarea
           ref={textAreaRef}
           value={value}
-          onChange={(event) => setComposerDraft(sceneId, event.target.value, agentInstanceId)}
+          onChange={(event) => {
+            const nextValue = event.target.value
+            setComposerDraft(sceneId, nextValue, agentInstanceId)
+            onDebug?.("composer.draft.change", {
+              sceneId,
+              agentInstanceId: agentInstanceId ?? null,
+              composerScopeId,
+              presentation,
+              draftLength: nextValue.trim().length,
+            })
+          }}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           disabled={disabled}
-          className="h-20 w-full resize-none bg-transparent px-1 text-sm leading-6 text-slate-900 outline-none placeholder:text-slate-400"
+          className={isMobilePresentation ? "h-16 w-full resize-none bg-transparent px-1 text-[15px] leading-6 text-slate-900 outline-none placeholder:text-slate-400" : "h-20 w-full resize-none bg-transparent px-1 text-sm leading-6 text-slate-900 outline-none placeholder:text-slate-400"}
           placeholder={placeholder}
         />
-        <div className="mt-2 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-slate-500">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={disabled}
-              className="rounded-lg p-1.5 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Paperclip size={16} />
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              className="hidden"
-              onChange={handleFileInputChange}
-            />
+        <div className={isMobilePresentation ? "mt-2 flex items-center justify-between gap-2" : "mt-2 flex items-center justify-between gap-3"}>
+          <div className={isMobilePresentation ? "flex min-w-0 flex-wrap items-center gap-2 text-slate-600" : "flex items-center gap-2 text-slate-500"}>
+            {isMobilePresentation ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => imageInputRef.current?.click()}
+                  disabled={disabled}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white/85 px-3 text-xs font-medium text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-white hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <ImageIcon size={15} />
+                  图片
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={disabled}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white/85 px-3 text-xs font-medium text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-white hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <FileText size={15} />
+                  文件
+                </button>
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  multiple
+                  className="hidden"
+                  onChange={handleFileInputChange}
+                />
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,application/pdf"
+                  multiple
+                  className="hidden"
+                  onChange={handleFileInputChange}
+                />
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={disabled}
+                  className="rounded-lg p-1.5 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Paperclip size={16} />
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,application/pdf"
+                  multiple
+                  className="hidden"
+                  onChange={handleFileInputChange}
+                />
+              </>
+            )}
           </div>
           <div className="flex items-center gap-2">
             {isRunning && onInterrupt ? (
@@ -544,9 +648,27 @@ export const Composer = memo(function Composer({
               </button>
             ) : null}
             <button
-              onClick={submit}
-              disabled={sendDisabled}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#263a63] px-4 py-2 text-xs font-medium text-white shadow-[0_10px_22px_rgba(38,58,99,0.18)] transition hover:bg-[#304875] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
+              type="button"
+              onPointerDown={() => onDebug?.("composer.send.pointer_down", {
+                sceneId,
+                agentInstanceId: agentInstanceId ?? null,
+                composerScopeId,
+                presentation,
+                draftLength: trimmedValue.length,
+                readyAttachmentCount: readyAttachments.length,
+                sendDisabled,
+                sendDisabledReason,
+              })}
+              onClick={() => submit("button")}
+              aria-disabled={sendDisabled}
+              title={sendDisabledReason ?? "发送消息"}
+              className={[
+                "inline-flex items-center gap-2 rounded-xl px-4 font-medium transition",
+                isMobilePresentation ? "h-10 text-sm" : "py-2 text-xs",
+                sendDisabled
+                  ? "cursor-not-allowed bg-slate-300 text-white shadow-none"
+                  : "bg-app-accent text-white shadow-[0_10px_22px_rgba(38,58,99,0.18)] hover:bg-app-accent-hover",
+              ].join(" ")}
             >
               {isUploading ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
               发送
