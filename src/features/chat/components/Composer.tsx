@@ -785,23 +785,25 @@ export const Composer = memo(function Composer({
       </div>
       </div>
       {imagePreview ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-6" onClick={() => setImagePreviewByScopeId((current) => ({ ...current, [composerScopeId]: null }))}>
-          <div className="relative max-h-full max-w-5xl overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
+        <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-slate-950/80 p-3 sm:items-center sm:p-6" onClick={() => setImagePreviewByScopeId((current) => ({ ...current, [composerScopeId]: null }))}>
+          <div className="relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl sm:max-h-[calc(100vh-3rem)]" onClick={(event) => event.stopPropagation()}>
             <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
               <div className="min-w-0 truncate text-sm font-medium text-slate-900">{imagePreview.title}</div>
               <button type="button" onClick={() => setImagePreviewByScopeId((current) => ({ ...current, [composerScopeId]: null }))} className="inline-flex size-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900">
                 <X size={16} />
               </button>
             </div>
-            <div className="max-h-[calc(100vh-10rem)] overflow-auto bg-slate-100 p-4">
-              <CopyablePreviewImage
-                src={imagePreview.url}
-                alt={imagePreview.title}
-                preferredMimeType={imagePreview.preferredMimeType}
-                className="mx-auto max-h-[calc(100vh-12rem)] max-w-full rounded-lg object-contain"
-              />
+            <div className="min-h-0 flex-1 overflow-auto bg-slate-100">
+              <div className="p-3 sm:p-4">
+                <CopyablePreviewImage
+                  src={imagePreview.url}
+                  alt={imagePreview.title}
+                  preferredMimeType={imagePreview.preferredMimeType}
+                  className="mx-auto max-h-[52dvh] max-w-full rounded-lg object-contain sm:max-h-[calc(100vh-12rem)]"
+                />
+              </div>
+              <ResourceLocatorPanel details={imagePreviewLocatorDetails} tone="light" />
             </div>
-            <ResourceLocatorPanel details={imagePreviewLocatorDetails} tone="light" />
           </div>
         </div>
       ) : null}

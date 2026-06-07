@@ -1137,9 +1137,9 @@ function ImagePreviewDialog({
   }, [onClose])
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6" role="dialog" aria-modal="true" aria-label={`预览图片 ${title}`}>
+    <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/75 p-3 sm:items-center sm:p-6" role="dialog" aria-modal="true" aria-label={`预览图片 ${title}`}>
       <button type="button" aria-label="关闭图片预览" className="absolute inset-0 cursor-default" onClick={onClose} />
-      <div className="relative z-10 flex max-h-full w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-slate-950 text-slate-100 shadow-2xl">
+      <div className="relative z-10 flex max-h-[calc(100dvh-1.5rem)] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-slate-950 text-slate-100 shadow-2xl sm:max-h-[calc(100vh-3rem)]">
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
           <div className="min-w-0">
             <div className="truncate text-sm font-semibold">{title}</div>
@@ -1149,15 +1149,17 @@ function ImagePreviewDialog({
             <X size={16} />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto bg-black p-4">
-          <CopyablePreviewImage
-            src={fileResourceContentUrl(resourceId)}
-            alt={title}
-            preferredMimeType={preferredMimeType}
-            className="mx-auto max-h-[calc(100vh-13rem)] max-w-full object-contain"
-          />
+        <div className="min-h-0 flex-1 overflow-auto bg-black">
+          <div className="p-3 sm:p-4">
+            <CopyablePreviewImage
+              src={fileResourceContentUrl(resourceId)}
+              alt={title}
+              preferredMimeType={preferredMimeType}
+              className="mx-auto max-h-[52dvh] max-w-full object-contain sm:max-h-[calc(100vh-13rem)]"
+            />
+          </div>
+          <ResourceLocatorPanel details={locatorDetails} />
         </div>
-        <ResourceLocatorPanel details={locatorDetails} />
       </div>
     </div>,
     document.body,
