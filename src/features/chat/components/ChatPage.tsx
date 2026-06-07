@@ -55,7 +55,6 @@ import { ExecutionMonitorPanel } from "@/features/chat/components/ExecutionMonit
 import { LacpInstanceRegistrationToggle } from "@/features/chat/components/LacpInstanceRegistrationToggle"
 import { LacpStatusOverlay } from "@/features/chat/components/LacpStatusOverlay"
 import { MessageList } from "@/features/chat/components/MessageList"
-import { MobileChatDebugLogPanel, type MobileChatDebugLogEntry } from "@/features/chat/components/MobileChatDebugLogPanel"
 import { RuntimePolicySwitcher } from "@/features/chat/components/RuntimePolicySwitcher"
 import { SceneSelector, type SceneFallbackLlm } from "@/features/chat/components/SceneSelector"
 import { SceneTabsBar, type SceneTabViewModel } from "@/features/chat/components/SceneTabsBar"
@@ -500,48 +499,9 @@ export function ChatPage() {
   const lifecycleState = usePageLifecycleState()
   const isMobileLayout = useIsMobileRuntimeLayout()
   const [mobileSendDiagnostic, setMobileSendDiagnostic] = useState<string | null>(null)
-  const [mobilePointerProbe, setMobilePointerProbe] = useState<{ label: string; x: number; y: number } | null>(null)
-  const [mobileChatDebugLogs, setMobileChatDebugLogs] = useState<MobileChatDebugLogEntry[]>(() => {
-    if (typeof window === "undefined") return []
-    try {
-      const savedLogs = window.sessionStorage.getItem("spread.mobileChatDebugLogs")
-      if (!savedLogs) return []
-      const parsedLogs = JSON.parse(savedLogs) as MobileChatDebugLogEntry[]
-      return Array.isArray(parsedLogs) ? parsedLogs.slice(-200) : []
-    } catch {
-      return []
-    }
-  })
-  const mobileChatDebugLogSequenceRef = useRef(0)
   const mobileSendDiagnosticTimerRef = useRef<number | null>(null)
-  const mobilePointerProbeTimerRef = useRef<number | null>(null)
   const recordMobileChatDebugLog = useCallback((label: string, payload?: unknown) => {
     chatDebug(label, payload)
-    if (!isMobileLayout) return
-    const now = new Date()
-    const entry: MobileChatDebugLogEntry = {
-      id: now.getTime() * 1000 + mobileChatDebugLogSequenceRef.current++,
-      time: `${now.toLocaleTimeString("zh-CN", { hour12: false })}.${String(now.getMilliseconds()).padStart(3, "0")}`,
-      label,
-      payload,
-    }
-    setMobileChatDebugLogs((current) => {
-      const next = [...current, entry].slice(-200)
-      try {
-        window.sessionStorage.setItem("spread.mobileChatDebugLogs", JSON.stringify(next))
-      } catch {
-        // sessionStorage 不可用时仍保留内存日志。
-      }
-      return next
-    })
-  }, [isMobileLayout])
-  const clearMobileChatDebugLogs = useCallback(() => {
-    setMobileChatDebugLogs([])
-    try {
-      window.sessionStorage.removeItem("spread.mobileChatDebugLogs")
-    } catch {
-      // ignore
-    }
   }, [])
   const showMobileSendDiagnostic = useCallback((message: string | null) => {
     if (mobileSendDiagnosticTimerRef.current !== null) {
@@ -559,70 +519,15 @@ export function ChatPage() {
       }, 4800)
     }
   }, [recordMobileChatDebugLog])
-  const showMobilePointerProbe = useCallback((label: string, x: number, y: number) => {
-    if (mobilePointerProbeTimerRef.current !== null) {
-      window.clearTimeout(mobilePointerProbeTimerRef.current)
-      mobilePointerProbeTimerRef.current = null
-    }
-    setMobilePointerProbe({ label, x, y })
-    mobilePointerProbeTimerRef.current = window.setTimeout(() => {
-      setMobilePointerProbe(null)
-      mobilePointerProbeTimerRef.current = null
-    }, 1800)
-  }, [])
   useEffect(() => {
     return () => {
       if (mobileSendDiagnosticTimerRef.current !== null) {
         window.clearTimeout(mobileSendDiagnosticTimerRef.current)
         mobileSendDiagnosticTimerRef.current = null
       }
-      if (mobilePointerProbeTimerRef.current !== null) {
-        window.clearTimeout(mobilePointerProbeTimerRef.current)
-        mobilePointerProbeTimerRef.current = null
-      }
     }
   }, [])
 
-  useEffect(() => {
-    if (!isMobileLayout) return
-    const describeTarget = (target: EventTarget | null) => {
-      if (!(target instanceof HTMLElement)) return { tag: "unknown" }
-      const interactiveTarget = target.closest("button,textarea,input,label,a,[role='button']")
-      const element = interactiveTarget instanceof HTMLElement ? interactiveTarget : target
-      const input = element instanceof HTMLInputElement ? element : null
-      return {
-        tag: element.tagName.toLowerCase(),
-        label: (element.getAttribute("aria-label") || element.textContent?.trim() || element.getAttribute("type") || "").slice(0, 40),
-        inputType: input?.type ?? null,
-        accept: input?.accept || null,
-        fileCount: input?.files?.length ?? null,
-        hasValue: input ? Boolean(input.value) : null,
-      }
-    }
-    const logDomEvent = (event: Event) => {
-      recordMobileChatDebugLog(`dom.${event.type}.capture`, describeTarget(event.target))
-    }
-    const logFocus = () => recordMobileChatDebugLog("window.focus", { visibilityState: document.visibilityState })
-    const logPageShow = () => recordMobileChatDebugLog("window.pageshow", { visibilityState: document.visibilityState })
-    const logVisibility = () => recordMobileChatDebugLog("document.visibilitychange", { visibilityState: document.visibilityState })
-    recordMobileChatDebugLog("mobile.log.ready", {
-      href: window.location.href,
-      userAgent: navigator.userAgent,
-      viewport: `${window.innerWidth}x${window.innerHeight}`,
-    })
-    document.addEventListener("click", logDomEvent, true)
-    document.addEventListener("change", logDomEvent, true)
-    window.addEventListener("focus", logFocus)
-    window.addEventListener("pageshow", logPageShow)
-    document.addEventListener("visibilitychange", logVisibility)
-    return () => {
-      document.removeEventListener("click", logDomEvent, true)
-      document.removeEventListener("change", logDomEvent, true)
-      window.removeEventListener("focus", logFocus)
-      window.removeEventListener("pageshow", logPageShow)
-      document.removeEventListener("visibilitychange", logVisibility)
-    }
-  }, [isMobileLayout, recordMobileChatDebugLog])
   useAgentInteractionSoundNotifications()
   const lifecycleStateRef = useRef(lifecycleState)
   // 延迟绑定的回调 ref：persistChatBubbleFromEvent / restoreSceneCommunication 函数在文件下方才声明，
@@ -1466,23 +1371,6 @@ export function ChatPage() {
     })
   }
 
-  const handleMobilePointerProbe = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!isMobileLayout) return
-    const target = event.target instanceof HTMLElement ? event.target : null
-    const interactiveTarget = target?.closest("button,textarea,input,label,a,[role='button']")
-    const label = interactiveTarget instanceof HTMLElement
-      ? (interactiveTarget.getAttribute("aria-label") || interactiveTarget.textContent?.trim() || interactiveTarget.tagName.toLowerCase()).slice(0, 24)
-      : target?.tagName.toLowerCase() ?? "unknown"
-    recordMobileChatDebugLog("mobile.pointer.probe", {
-      activeSceneId: activeSceneId ?? null,
-      agentInstanceId: agentInstance?.instance_id ?? null,
-      mobilePanel,
-      target: label,
-      x: Math.round(event.clientX),
-      y: Math.round(event.clientY),
-    })
-    showMobilePointerProbe(`触摸到达：${label}`, Math.max(12, event.clientX), Math.max(12, event.clientY))
-  }, [activeSceneId, agentInstance?.instance_id, isMobileLayout, mobilePanel, recordMobileChatDebugLog, showMobilePointerProbe])
 
   const openWorkspace = (directoryPath: string) => {
     const path = directoryPath.trim()
@@ -2059,16 +1947,7 @@ export function ChatPage() {
               }
             />
           ) : isMobileLayout ? (
-            <div className="relative flex h-full min-h-0 flex-col" onPointerUpCapture={handleMobilePointerProbe}>
-              <MobileChatDebugLogPanel entries={mobileChatDebugLogs} onClear={clearMobileChatDebugLogs} />
-              {mobilePointerProbe ? (
-                <div
-                  className="pointer-events-none fixed z-50 rounded-full border border-cyan-200 bg-cyan-600/90 px-2 py-1 text-[10px] font-medium text-white shadow-lg"
-                  style={{ left: mobilePointerProbe.x, top: mobilePointerProbe.y, transform: "translate(-50%, -120%)" }}
-                >
-                  {mobilePointerProbe.label}
-                </div>
-              ) : null}
+            <div className="relative flex h-full min-h-0 flex-col">
               <div className="mb-2 flex shrink-0 gap-1 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white/70 p-1 text-xs shadow-[0_8px_20px_rgba(15,23,42,0.05)]">
                 <button
                   type="button"
@@ -2137,7 +2016,7 @@ export function ChatPage() {
                       <LacpStatusOverlay status={lacpStatusQuery.data} presentation="rail" />
                       <AgentInteractionSoundToggle agentInstanceId={agentInstance.instance_id} presentation="rail" />
                     </div>
-                    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden pl-11">
+                    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                       <MessageList
                         sceneId={activeSceneId}
                         onSubmitUserMessage={submitUserMessage}
