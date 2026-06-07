@@ -276,6 +276,16 @@ export function AppShell() {
 
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-app-bg text-app-primary">
+      {isMobileShell && (
+        <div
+          id="chat-scene-tabs-header-slot"
+          className={[
+            "flex h-10 shrink-0 min-w-0 items-end overflow-hidden border-b border-app-border/80 bg-app-shell px-1",
+            hasOpenedProject ? "" : "hidden",
+          ].join(" ")}
+        />
+      )}
+
       {/*
         header 的 drag/no-drag 与 padding 是分离的两件事：
         - `pl-2 pr-[140px]` 仅取决于是否运行在 Electron 桌面壳，用来给 Windows minimize/maximize/close
@@ -414,7 +424,7 @@ export function AppShell() {
               ? "electron-no-drag ml-auto flex shrink-0 items-center gap-1"
               : "electron-no-drag ml-2 flex shrink-0 items-center gap-1 border-l border-app-border/80 pl-2",
           ].join(" ")}>
-            {hasOpenedProject && isChatRoute && (
+            {hasOpenedProject && isChatRoute && !isMobileShell && (
               <button
                 type="button"
                 onClick={toggleWorkspacePanel}
@@ -431,7 +441,7 @@ export function AppShell() {
                 <PanelLeftIcon size={14} filled={workspacePanelVisible} />
               </button>
             )}
-            {hasOpenedProject && isChatRoute && (
+            {hasOpenedProject && isChatRoute && !isMobileShell && (
               <button
                 type="button"
                 onClick={toggleTerminalPanel}
@@ -468,11 +478,18 @@ export function AppShell() {
                   aria-label={`当前账号：${accountLabel}`}
                   aria-haspopup="menu"
                   aria-expanded={accountMenuOpen}
-                  className="inline-flex h-7 max-w-40 items-center gap-1 rounded-md px-2 text-[11px] text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary"
+                  className={[
+                    "inline-flex items-center rounded-md text-[11px] text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary",
+                    isMobileShell ? "h-8 w-8 justify-center" : "h-7 max-w-40 gap-1 px-2",
+                  ].join(" ")}
                 >
-                  <UserCircle size={14} />
-                  <span className="max-w-24 truncate">{accountLabel}</span>
-                  <ChevronDown size={12} className={accountMenuOpen ? "rotate-180 transition" : "transition"} />
+                  <UserCircle size={isMobileShell ? 16 : 14} />
+                  {!isMobileShell ? (
+                    <>
+                      <span className="max-w-24 truncate">{accountLabel}</span>
+                      <ChevronDown size={12} className={accountMenuOpen ? "rotate-180 transition" : "transition"} />
+                    </>
+                  ) : null}
                 </button>
                 {accountMenuOpen && (
                   <div
@@ -504,16 +521,6 @@ export function AppShell() {
           </div>
         )}
       </header>
-
-      {isMobileShell && (
-        <div
-          id="chat-scene-tabs-header-slot"
-          className={[
-            "flex h-10 shrink-0 min-w-0 items-end overflow-hidden border-b border-app-border/80 bg-app-shell px-1",
-            hasOpenedProject ? "" : "hidden",
-          ].join(" ")}
-        />
-      )}
 
       <div className="flex min-h-0 min-w-0 flex-1">
         {!isDesktopShell && !isMobileShell && hasOpenedProject && <aside className="flex w-12 shrink-0 flex-col items-center border-r border-app-border/80 bg-app-rail py-2">

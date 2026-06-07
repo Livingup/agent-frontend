@@ -45,11 +45,11 @@ export function SceneTabsBar({
   onNewScene: () => void
 }) {
   return (
-    <div className="flex h-full w-full min-w-0 max-w-full items-end justify-start gap-3 overflow-x-auto px-3 text-[11px]">
+    <div className="flex h-full w-full min-w-0 max-w-full items-end justify-start gap-3 overflow-x-auto whitespace-nowrap px-3 text-[11px]">
       <button
         type="button"
         onClick={onNewScene}
-        className="electron-no-drag mb-1 mr-1 inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900"
+        className="electron-no-drag mb-1 mr-1 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900"
         title="返回场景选择页面并创建新对话"
       >
         <Plus size={12} />
@@ -63,7 +63,7 @@ export function SceneTabsBar({
           <div
             key={slice.sceneId}
             className={[
-              "electron-no-drag group inline-flex items-center gap-1.5 px-2 transition",
+              "electron-no-drag group inline-flex shrink-0 items-center gap-1.5 px-2 transition",
               isActive ? ACTIVE_SCENE_TAB_CLASS : INACTIVE_SCENE_TAB_CLASS,
             ].join(" ")}
           >
