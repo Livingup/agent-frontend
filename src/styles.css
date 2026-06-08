@@ -261,12 +261,12 @@ select {
 
 .html-document table {
   display: block;
-  width: max-content;
-  min-width: min(34rem, 100%);
+  width: fit-content;
   max-width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: hidden;
   border: 1px solid rgb(var(--app-border) / 0.76);
   border-radius: 0.75rem;
   font-size: 0.84rem;
