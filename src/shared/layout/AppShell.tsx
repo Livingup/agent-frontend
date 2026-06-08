@@ -98,9 +98,9 @@ const mainNavItems = [
     label: "LLM",
     icon: Brain,
     children: [
+      { to: "/llm/policies", label: "Policies", icon: FileText },
       { to: "/llm/providers", label: "Providers", icon: Server },
       { to: "/llm/models", label: "Models", icon: Cpu },
-      { to: "/llm/policies", label: "Policies", icon: FileText },
     ],
   },
   { to: "/context-compression", label: "Compression", icon: Archive },

@@ -20,14 +20,11 @@ import {
 
 import {
   getObjectStorageSettings,
-  getSkillSettings,
   getSystemSettings,
   updateObjectStorageSettings,
-  updateSkillSettings,
   type ObjectStorageSettings,
   type ObjectStorageSettingsBody,
   type PersistenceInventoryItem,
-  type SkillSettings,
   type SystemSettingsSnapshot,
 } from "@/features/settings/settingsApi"
 
@@ -175,18 +172,10 @@ export function SettingsPage() {
   const queryClient = useQueryClient()
   const systemSettingsQuery = useQuery({ queryKey: ["settings", "system-settings"], queryFn: getSystemSettings })
   const objectStorageQuery = useQuery({ queryKey: ["settings", "object-storage"], queryFn: getObjectStorageSettings })
-  const skillSettingsQuery = useQuery({ queryKey: ["settings", "skill"], queryFn: getSkillSettings })
   const objectStorageMutation = useMutation({
     mutationFn: updateObjectStorageSettings,
     onSuccess: (next) => {
       queryClient.setQueryData(["settings", "object-storage"], next)
-    },
-  })
-  const skillSettingsMutation = useMutation({
-    mutationFn: updateSkillSettings,
-    onSuccess: (next) => {
-      queryClient.setQueryData(["settings", "skill"], next)
-      queryClient.invalidateQueries({ queryKey: ["skills"] })
     },
   })
 
@@ -203,12 +192,6 @@ export function SettingsPage() {
         objectStorageSaving={objectStorageMutation.isPending}
         objectStorageSaveError={objectStorageMutation.error}
         onSaveObjectStorage={(body) => objectStorageMutation.mutate(body)}
-        skillSettings={skillSettingsQuery.data}
-        skillLoading={skillSettingsQuery.isLoading}
-        skillError={skillSettingsQuery.error}
-        skillSaving={skillSettingsMutation.isPending}
-        skillSaveError={skillSettingsMutation.error}
-        onSaveSkill={(skillsDir) => skillSettingsMutation.mutate({ skills_dir: skillsDir })}
       />
 
       <SystemSettingsPanel
@@ -260,12 +243,6 @@ function UserSettingsPanel({
   objectStorageSaving,
   objectStorageSaveError,
   onSaveObjectStorage,
-  skillSettings,
-  skillLoading,
-  skillError,
-  skillSaving,
-  skillSaveError,
-  onSaveSkill,
 }: {
   objectStorageSettings: ObjectStorageSettings | undefined
   objectStorageLoading: boolean
@@ -273,15 +250,9 @@ function UserSettingsPanel({
   objectStorageSaving: boolean
   objectStorageSaveError: unknown
   onSaveObjectStorage: (body: ObjectStorageSettingsBody) => void
-  skillSettings: SkillSettings | undefined
-  skillLoading: boolean
-  skillError: unknown
-  skillSaving: boolean
-  skillSaveError: unknown
-  onSaveSkill: (skillsDir: string) => void
 }) {
   return (
-    <section className="mb-7 grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(22rem,0.8fr)]">
+    <section className="mb-7">
       <ObjectStorageSettingsCard
         settings={objectStorageSettings}
         isLoading={objectStorageLoading}
@@ -289,14 +260,6 @@ function UserSettingsPanel({
         saving={objectStorageSaving}
         saveError={objectStorageSaveError}
         onSave={onSaveObjectStorage}
-      />
-      <SkillSettingsCard
-        settings={skillSettings}
-        isLoading={skillLoading}
-        error={skillError}
-        saving={skillSaving}
-        saveError={skillSaveError}
-        onSave={onSaveSkill}
       />
     </section>
   )
@@ -381,57 +344,6 @@ function ObjectStorageSettingsCard({
           object_storage_access_key_secret: accessKeySecret.trim() ? accessKeySecret : undefined,
           connect_timeout_seconds: settings.connect_timeout_seconds,
         })}
-      />
-    </section>
-  )
-}
-
-function SkillSettingsCard({
-  settings,
-  isLoading,
-  error,
-  saving,
-  saveError,
-  onSave,
-}: {
-  settings: SkillSettings | undefined
-  isLoading: boolean
-  error: unknown
-  saving: boolean
-  saveError: unknown
-  onSave: (skillsDir: string) => void
-}) {
-  const [skillsDir, setSkillsDir] = useState("")
-
-  useEffect(() => {
-    if (!settings) return
-    setSkillsDir(settings.skills_dir)
-  }, [settings])
-
-  if (isLoading) return <LoadingCard label="正在加载 Skill 用户设置" />
-  if (error || !settings) return <ErrorCard title="Skill 设置加载失败" error={error} />
-
-  const dirty = skillsDir !== settings.skills_dir
-  const validationError = !skillsDir.trim() ? "Skill 根目录不能为空。" : null
-
-  return (
-    <section className="rounded-2xl border border-app-border/80 bg-app-surface/80">
-      <div className="border-b border-app-border/80 px-5 py-4">
-        <h2 className="text-lg font-semibold text-app-primary">Skill 用户设置</h2>
-        <p className="mt-1 text-sm leading-6 text-app-secondary">Skill 根目录保存到共享用户数据库，dev 和 release 共同使用。</p>
-      </div>
-      <div className="p-5">
-        <SettingsField label="Skill 根目录" hint="包含各个 Skill 子目录，每个子目录内应有 SKILL.md。">
-          <input value={skillsDir} onChange={(event) => setSkillsDir(event.target.value)} className={inputClassName} />
-        </SettingsField>
-      </div>
-      <SettingsFooter
-        dbPath={settings.db_path}
-        dirty={dirty}
-        saving={saving}
-        validationError={validationError}
-        saveError={saveError}
-        onSave={() => onSave(skillsDir.trim())}
       />
     </section>
   )

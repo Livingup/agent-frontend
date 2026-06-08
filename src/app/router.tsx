@@ -31,7 +31,7 @@ export const router = createBrowserRouter([
       { path: "agents/prompts", element: <PromptsPage /> },
       { path: "mcp", element: <McpPage /> },
       { path: "skills", element: <SkillsPage /> },
-      { path: "llm", element: <Navigate to="/llm/providers" replace /> },
+      { path: "llm", element: <Navigate to="/llm/policies" replace /> },
       { path: "llm/providers", element: <LlmPage resource="providers" /> },
       { path: "llm/models", element: <LlmPage resource="models" /> },
       { path: "llm/policies", element: <LlmPage resource="policies" /> },
