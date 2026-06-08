@@ -73,7 +73,7 @@ export function PromptsPage() {
             onBack={() => setEditing(null)}
           />
         }
-        detail={<SnippetEditor editing={editing} onClose={() => setEditing(null)} />}
+        detail={<SnippetEditor key={selectedKey} editing={editing} onClose={() => setEditing(null)} />}
       />
     )
   }
