@@ -758,7 +758,7 @@ function JsonStringNode({
   const displayedValue = expanded ? value : shortJsonString(value)
   return (
     <JsonToggleLine depth={depth} name={name} expanded={expanded} onToggle={() => onToggle(path, value)}>
-      <span className="break-all text-emerald-700">{JSON.stringify(displayedValue)}</span>
+      <span className="break-all text-green-800">{JSON.stringify(displayedValue)}</span>
       {!expanded && value.length > displayedValue.length ? <span className="ml-2 text-slate-600">{value.length} chars</span> : null}
       {trailingComma ? <span className="text-app-muted">,</span> : null}
     </JsonToggleLine>
