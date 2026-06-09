@@ -17,6 +17,17 @@ export type GetContextCompressionMarkdownRequest = {
   archiveJobId?: string | null
 }
 
+export type ContextCompressionWorkerReadableContent = {
+  worker_name: string
+  title: string
+  content_markdown: string
+}
+
+export type ContextCompressionWorkerContentsResponse = {
+  job_id: string
+  workers: ContextCompressionWorkerReadableContent[]
+}
+
 export function getContextCompressionMarkdown(request: GetContextCompressionMarkdownRequest) {
   const params = new URLSearchParams()
   if (request.summaryMessageId) params.set("summary_message_id", request.summaryMessageId)
@@ -27,5 +38,11 @@ export function getContextCompressionMarkdown(request: GetContextCompressionMark
   const query = params.toString()
   return requestJson<ContextCompressionMarkdownResponse>(
     `/api/context-compression/conversations/${encodeURIComponent(request.targetConversationId)}/compressed-markdown${query ? `?${query}` : ""}`,
+  )
+}
+
+export function getContextCompressionWorkerContents(archiveJobId: string) {
+  return requestJson<ContextCompressionWorkerContentsResponse>(
+    `/api/context-compression/jobs/${encodeURIComponent(archiveJobId)}/worker-contents`,
   )
 }
