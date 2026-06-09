@@ -92,8 +92,8 @@ function contextCompressionStageLabel(stage: string): string {
   if (stage === "started") return "准备上下文压缩"
   if (stage === "range_planned") return "规划压缩范围"
   if (stage === "workers") return "并发压缩"
-  if (stage === "assembly") return "组装压缩摘要"
-  if (stage === "verification") return "校验压缩结果"
+  if (stage === "assembly") return "生成压缩草稿"
+  if (stage === "verification") return "校验并编辑压缩结果"
   if (stage === "conversation_rebind") return "切换压缩后会话"
   if (stage === "completed") return "压缩完成"
   if (stage === "failed") return "压缩失败"
@@ -139,8 +139,8 @@ const CONTEXT_COMPRESSION_WORKER_TITLES: Record<string, string> = {
   observations_evidence: "工具观察与外部事实",
   decisions_rationale: "决策与理由",
   todos_risks: "待办与风险",
-  FinalAssemblerWorker: "最终 Markdown 汇编",
-  FinalVerifierWorker: "压缩结果校验",
+  FinalAssemblerWorker: "最终汇编（兼容）",
+  FinalVerifierWorker: "压缩结果校验与编辑",
 }
 
 const CONTEXT_COMPRESSION_TRANSLATED_WORKER_TITLES = new Set(Object.values(CONTEXT_COMPRESSION_WORKER_TITLES))
