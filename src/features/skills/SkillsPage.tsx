@@ -259,7 +259,7 @@ function SkillDetailView({ skill }: { skill: SkillInfo }) {
                   }}
                 >
                   {skill.group || "default"}
-                  <span className="ml-2 font-semibold text-app-accent underline decoration-app-accent-muted/60 underline-offset-2 group-hover:text-app-accent-hover">编辑</span>
+                  <span className="ml-2 font-semibold text-blue-600 group-hover:text-blue-700">编辑</span>
                 </button>
               )}
             </dd>
