@@ -1,4 +1,4 @@
-import { useCallback } from "react"
+import { useCallback, useMemo } from "react"
 
 import { deleteSceneTerminal } from "@/features/chat/api/agentRuntimeApi"
 import { TerminalPanel } from "@/features/chat/components/TerminalPanel"
@@ -22,12 +22,12 @@ export function TerminalPanelContainer({
   workspacePath: string | null
   agentInstanceId?: string | null
 }) {
-  const terminalSessions = useChatStore((state) => {
-    const scene = state.scenes[sceneId]
-    const allSessions = scene?.terminalSessions ?? EMPTY_TERMINAL_SESSIONS
-    if (!agentInstanceId) return allSessions
-    return allSessions.filter((session) => session.agentInstanceId === agentInstanceId || (!session.agentInstanceId && agentInstanceId === scene?.rootAgentInstanceId))
-  })
+  const allTerminalSessions = useChatStore((state) => state.scenes[sceneId]?.terminalSessions ?? EMPTY_TERMINAL_SESSIONS)
+  const rootAgentInstanceId = useChatStore((state) => state.scenes[sceneId]?.rootAgentInstanceId ?? null)
+  const terminalSessions = useMemo(() => {
+    if (!agentInstanceId) return allTerminalSessions
+    return allTerminalSessions.filter((session) => session.agentInstanceId === agentInstanceId || (!session.agentInstanceId && agentInstanceId === rootAgentInstanceId))
+  }, [agentInstanceId, allTerminalSessions, rootAgentInstanceId])
   const removeTerminalSessions = useChatStore((state) => state.removeTerminalSessions)
   const handleCloseTerminal = useCallback(async (terminalId: string) => {
     if (!workspacePath) throw new Error("缺少 workspacePath，无法关闭终端。")

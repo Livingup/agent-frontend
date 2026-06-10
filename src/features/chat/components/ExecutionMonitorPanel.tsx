@@ -61,12 +61,12 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
   hasTerminalPanel: boolean
   presentation?: "sidebar" | "full"
 }) {
-  const messages = useChatStore((state) => {
-    const scene = state.scenes[sceneId]
-    const allMessages = scene?.messages ?? EMPTY_MESSAGES
+  const allMessages = useChatStore((state) => state.scenes[sceneId]?.messages ?? EMPTY_MESSAGES)
+  const rootAgentInstanceId = useChatStore((state) => state.scenes[sceneId]?.rootAgentInstanceId ?? null)
+  const messages = useMemo(() => {
     if (!agentInstanceId) return allMessages
-    return allMessages.filter((message) => message.agentInstanceId === agentInstanceId || (!message.agentInstanceId && agentInstanceId === scene?.rootAgentInstanceId))
-  })
+    return allMessages.filter((message) => message.agentInstanceId === agentInstanceId || (!message.agentInstanceId && agentInstanceId === rootAgentInstanceId))
+  }, [agentInstanceId, allMessages, rootAgentInstanceId])
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const widthSizerRef = useRef<HTMLDivElement | null>(null)
   const [measuredMonitorWidthPx, setMeasuredMonitorWidthPx] = useState<number | null>(null)
