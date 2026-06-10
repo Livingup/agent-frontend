@@ -17,6 +17,7 @@ import type {
   TerminalSessionStartedPayload,
   TokenUsage,
   SubagentCreatedPayload,
+  SubagentReleasedPayload,
   UserMessageAcceptedPayload,
 } from "@/features/chat/model/agentEvents"
 import type { ChatMessage, InteractionSelection, PendingInteraction, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
@@ -112,6 +113,7 @@ export type ChatStore = {
   setAgentInstance: (sceneId: string, instance: AgentRuntimeInstance | null, options?: { syncRunStatus?: boolean }) => void
   setSceneAgentInventory: (sceneId: string, agentInstances: AgentRuntimeInstance[], parentChildRelations?: AgentParentChildRelationResponse[], rootAgentInstanceId?: string | null, selectedAgentInstanceId?: string | null) => void
   selectAgentInstance: (sceneId: string, agentInstanceId: string) => void
+  closeAgentInstancePanel: (sceneId: string, agentInstanceId: string) => void
   setStreamId: (sceneId: string, streamId: string | null) => void
   setRootAgentInstanceId: (sceneId: string, rootAgentInstanceId: string | null) => void
   setComposerDraft: (sceneId: string, draft: string, agentInstanceId?: string | null) => void
@@ -352,6 +354,31 @@ export const useChatStore = create<ChatStore>((set) => ({
           agentInstance: selected,
           selectedAgentInstanceId: agentInstanceId,
           runStatus: selected.status ?? slice.runStatus,
+        }
+      }),
+    ),
+  closeAgentInstancePanel: (sceneId, agentInstanceId) =>
+    set((state) =>
+      patchSlice(state, sceneId, (slice) => {
+        if (!agentInstanceId || agentInstanceId === slice.rootAgentInstanceId) return slice
+        if (!slice.agentInstances[agentInstanceId]) return slice
+        const { [agentInstanceId]: _closed, ...agentInstances } = slice.agentInstances
+        const agentInstanceOrder = slice.agentInstanceOrder.filter((instanceId) => instanceId !== agentInstanceId)
+        const parentChildRelations = slice.parentChildRelations.filter(
+          (relation) => relation.child_instance_id !== agentInstanceId && relation.parent_instance_id !== agentInstanceId,
+        )
+        const selectedAgentInstanceId = slice.selectedAgentInstanceId === agentInstanceId
+          ? slice.rootAgentInstanceId ?? agentInstanceOrder[0] ?? null
+          : slice.selectedAgentInstanceId
+        const selectedAgent = selectedAgentInstanceId ? agentInstances[selectedAgentInstanceId] ?? null : null
+        return {
+          ...slice,
+          agentInstances,
+          agentInstanceOrder,
+          parentChildRelations,
+          selectedAgentInstanceId,
+          agentInstance: selectedAgent,
+          runStatus: selectedAgent?.status ?? slice.runStatus,
         }
       }),
     ),
@@ -671,10 +698,25 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
   }
 
   if (event.type === "agent.subagent.completed" || event.type === "agent.subagent.failed") {
-    return markAgentInstanceEnded(
+    const payload = event.payload as { released_agent_instance_ids?: string[] }
+    const releasedAgentInstanceIds = payload.released_agent_instance_ids?.length
+      ? payload.released_agent_instance_ids
+      : eventAgentInstanceId ? [eventAgentInstanceId] : []
+    return markAgentInstancesReleased(
       baseState,
-      eventAgentInstanceId,
+      releasedAgentInstanceIds,
       event.type === "agent.subagent.failed" ? "failed" : "completed",
+      event.type,
+    )
+  }
+
+  if (event.type === "agent.subagent.released") {
+    const payload = event.payload as SubagentReleasedPayload
+    return markAgentInstancesReleased(
+      baseState,
+      payload.released_agent_instance_ids?.length ? payload.released_agent_instance_ids : [payload.child_agent_instance_id],
+      "released",
+      payload.reason ?? event.type,
     )
   }
 
@@ -1135,17 +1177,39 @@ function addSubagentCreatedEvent(state: SceneSlice, payload: SubagentCreatedPayl
   }
 }
 
-function markAgentInstanceEnded(state: SceneSlice, agentInstanceId: string | undefined, status: string): SceneSlice {
-  if (!agentInstanceId) return state
-  const current = state.agentInstances[agentInstanceId]
-  if (!current) return state
-  const updated = { ...current, status }
-  const agentInstances = { ...state.agentInstances, [agentInstanceId]: updated }
+function markAgentInstancesReleased(
+  state: SceneSlice,
+  agentInstanceIds: string[],
+  status: string,
+  releaseReason?: string | null,
+ ): SceneSlice {
+  const uniqueIds = [...new Set(agentInstanceIds.filter(Boolean))]
+  if (uniqueIds.length === 0) return state
+  const releasedIdSet = new Set(uniqueIds)
+  const agentInstances = { ...state.agentInstances }
+  for (const agentInstanceId of uniqueIds) {
+    const current = state.agentInstances[agentInstanceId]
+    if (current) {
+      agentInstances[agentInstanceId] = { ...current, status }
+    }
+  }
+  const parentChildRelations = state.parentChildRelations.map((relation) =>
+    releasedIdSet.has(relation.child_instance_id)
+      ? {
+          ...relation,
+          released: true,
+          release_reason: releaseReason ?? relation.release_reason ?? status,
+          released_at: relation.released_at ?? new Date().toISOString(),
+        }
+      : relation,
+  )
+  const selectedAgent = state.selectedAgentInstanceId ? agentInstances[state.selectedAgentInstanceId] ?? null : null
   return {
     ...state,
     agentInstances,
-    agentInstance: state.selectedAgentInstanceId === agentInstanceId ? updated : state.agentInstance,
-    runStatus: state.selectedAgentInstanceId === agentInstanceId ? status : state.runStatus,
+    parentChildRelations,
+    agentInstance: selectedAgent ?? state.agentInstance,
+    runStatus: state.selectedAgentInstanceId && releasedIdSet.has(state.selectedAgentInstanceId) ? status : state.runStatus,
   }
 }
 

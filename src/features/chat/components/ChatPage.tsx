@@ -499,6 +499,30 @@ function selectedAgentStatus(instance: AgentRuntimeInstance | null, fallbackStat
   return instance?.status ?? fallbackStatus
 }
 
+function isReleasedAgentStatus(status: string): boolean {
+  return status === "released" || status === "completed" || status === "failed" || status === "cancelled"
+}
+
+function effectiveAgentPanelStatus(
+  instance: AgentRuntimeInstance | null,
+  rootAgentInstanceId: string | null,
+  fallbackStatus: string,
+): string {
+  const status = selectedAgentStatus(instance, fallbackStatus)
+  if (!instance || instance.instance_id === rootAgentInstanceId) return status
+  if (isReleasedAgentStatus(status)) return status
+  return isReleasedAgentStatus(fallbackStatus) ? "released" : status
+}
+
+function isReleasedChildAgentPanel(
+  instance: AgentRuntimeInstance | null,
+  rootAgentInstanceId: string | null,
+  fallbackStatus: string,
+): boolean {
+  if (!instance || instance.instance_id === rootAgentInstanceId) return false
+  return isReleasedAgentStatus(effectiveAgentPanelStatus(instance, rootAgentInstanceId, fallbackStatus))
+}
+
 function localChatBubbleFromRequest(sceneId: string, body: CreateChatBubbleMessageRequest, createdAt: string): ChatBubbleMessageDto {
   return {
     bubble_id: body.bubble_id ?? createClientId("chat-bubble"),
@@ -599,6 +623,7 @@ export function ChatPage() {
   const setAgentInstance = useChatStore((state) => state.setAgentInstance)
   const setSceneAgentInventory = useChatStore((state) => state.setSceneAgentInventory)
   const selectAgentInstance = useChatStore((state) => state.selectAgentInstance)
+  const closeAgentInstancePanel = useChatStore((state) => state.closeAgentInstancePanel)
   const setStreamId = useChatStore((state) => state.setStreamId)
   const appendUserMessage = useChatStore((state) => state.appendUserMessage)
   const enqueueUserMessage = useChatStore((state) => state.enqueueUserMessage)
@@ -1952,27 +1977,47 @@ export function ChatPage() {
                 const isSelected = candidate.instance_id === agentInstance.instance_id
                 const displayName = agentDefinitionDisplayName(availableAgents, candidate.agent_definition_id)
                 const isRootAgent = candidate.instance_id === rootAgentInstanceId
+                const candidateStatus = effectiveAgentPanelStatus(candidate, rootAgentInstanceId, runStatus)
+                const isReleasedChildAgent = isReleasedChildAgentPanel(candidate, rootAgentInstanceId, runStatus)
                 const parentInstanceId = parentAgentInstanceIdOf(parentChildRelations, candidate.instance_id, rootAgentInstanceId)
                 const title = [
                   displayName,
                   `定义 ${candidate.agent_definition_id}`,
                   `实例 ${shortInstanceId(candidate.instance_id)} (${candidate.instance_id})`,
                   isRootAgent ? "根 Agent" : parentInstanceId ? `父 Agent ${shortInstanceId(parentInstanceId)} (${parentInstanceId})` : "子 Agent",
-                  `状态 ${selectedAgentStatus(candidate, runStatus)}`,
+                  `状态 ${candidateStatus}`,
                 ].join("\n")
                 if (!isSelected) {
                   return (
-                    <button
+                    <div
                       key={candidate.instance_id}
-                      type="button"
                       role="tab"
                       aria-selected="false"
-                      onClick={() => selectAgentInstance(activeSceneId, candidate.instance_id)}
                       title={title}
-                      className="inline-flex h-8 max-w-40 shrink-0 items-center gap-1.5 rounded-md border border-transparent px-2 text-xs font-medium text-slate-500 transition hover:border-slate-200 hover:bg-white/85 hover:text-slate-900"
+                      className="inline-flex h-8 max-w-44 shrink-0 items-center gap-1 rounded-md border border-transparent px-2 text-xs font-medium text-slate-500 transition hover:border-slate-200 hover:bg-white/85 hover:text-slate-900"
                     >
-                      <span className="truncate">{displayName}</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => selectAgentInstance(activeSceneId, candidate.instance_id)}
+                        className="min-w-0 truncate"
+                      >
+                        {displayName}
+                      </button>
+                      {isReleasedChildAgent ? (
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            closeAgentInstancePanel(activeSceneId, candidate.instance_id)
+                          }}
+                          className="inline-flex size-5 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                          title="关闭已释放的子 Agent 面板"
+                          aria-label="关闭已释放的子 Agent 面板"
+                        >
+                          <X size={12} />
+                        </button>
+                      ) : null}
+                    </div>
                   )
                 }
                 return (
@@ -1993,10 +2038,22 @@ export function ChatPage() {
                         {isRootAgent ? "root" : "child"}
                       </span>
                     </button>
-                    <AgentStatusBadge status={selectedAgentStatus(candidate, runStatus)} hasInstance />
-                    <LacpInstanceRegistrationToggle instanceId={candidate.instance_id} />
-                    <TokenMeterContainer sceneId={activeSceneId} />
-                    <RuntimePolicySwitcher
+                    <AgentStatusBadge status={candidateStatus} hasInstance />
+                    {isReleasedChildAgent ? (
+                      <button
+                        type="button"
+                        onClick={() => closeAgentInstancePanel(activeSceneId, candidate.instance_id)}
+                        className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                        title="关闭已释放的子 Agent 面板"
+                        aria-label="关闭已释放的子 Agent 面板"
+                      >
+                        <X size={13} />
+                      </button>
+                    ) : (
+                      <>
+                        <LacpInstanceRegistrationToggle instanceId={candidate.instance_id} />
+                        <TokenMeterContainer sceneId={activeSceneId} />
+                        <RuntimePolicySwitcher
                       agent={availableAgents.find((agent) => agent.agent_id === candidate.agent_definition_id) ?? null}
                       instance={candidate}
                       policies={availablePolicies}
@@ -2010,7 +2067,9 @@ export function ChatPage() {
                           llmPolicyGroupId: policyGroupId,
                         })
                       }
-                    />
+                        />
+                      </>
+                    )}
                   </div>
                 )
               })}
@@ -2161,7 +2220,7 @@ export function ChatPage() {
                         agentInstanceId={agentInstance.instance_id}
                         onSubmitUserMessage={submitUserMessage}
                         onRecallQueuedUserMessage={recallQueuedUserMessage}
-                        submitDisabled={isActiveAgentSendPending}
+                        submitDisabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus)}
                         presentation="mobile"
                       />
                     </div>
@@ -2194,9 +2253,9 @@ export function ChatPage() {
                 <Composer
                   sceneId={activeSceneId}
                   agentInstanceId={agentInstance.instance_id}
-                  disabled={isActiveAgentSendPending}
-                  placeholder={`Send to ${agentInstance.agent_definition_id}, instance ${agentInstance.instance_id}`}
-                  isRunning={runStatus === "running"}
+                  disabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus)}
+                  placeholder={isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus) ? "该子 Agent 已结束，不能继续输入。" : `Send to ${agentInstance.agent_definition_id}, instance ${agentInstance.instance_id}`}
+                  isRunning={runStatus === "running" && !isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus)}
                   isInterrupting={isActiveAgentInterruptPending}
                   presentation="mobile"
                   onInterrupt={() =>
@@ -2226,7 +2285,7 @@ export function ChatPage() {
                     agentInstanceId={agentInstance.instance_id}
                     onSubmitUserMessage={submitUserMessage}
                     onRecallQueuedUserMessage={recallQueuedUserMessage}
-                    submitDisabled={isActiveAgentSendPending}
+                    submitDisabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus)}
                   />
                 </div>
                 {executionMonitorSceneId ? (
@@ -2241,9 +2300,9 @@ export function ChatPage() {
               <Composer
                 sceneId={activeSceneId}
                 agentInstanceId={agentInstance.instance_id}
-                disabled={isActiveAgentSendPending}
-                placeholder={`Send to ${agentInstance.agent_definition_id}, instance ${agentInstance.instance_id}`}
-                isRunning={runStatus === "running"}
+                disabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus)}
+                placeholder={isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus) ? "该子 Agent 已结束，不能继续输入。" : `Send to ${agentInstance.agent_definition_id}, instance ${agentInstance.instance_id}`}
+                isRunning={runStatus === "running" && !isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus)}
                 isInterrupting={isActiveAgentInterruptPending}
                 onInterrupt={() =>
                   interruptMutation.mutate({

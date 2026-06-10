@@ -18,6 +18,7 @@ export const KNOWN_AGENT_EVENT_TYPES = [
   "agent.subagent.created",
   "agent.subagent.completed",
   "agent.subagent.failed",
+  "agent.subagent.released",
   "agent.execution.interrupted",
   "agent.assistant.message.received",
   "agent.lifecycle.message",
@@ -114,6 +115,14 @@ export type SubagentCreatedPayload = {
   released: boolean
   created_at: string
   agent_instance?: unknown
+}
+
+export type SubagentReleasedPayload = {
+  task_id: string
+  parent_agent_instance_id: string
+  child_agent_instance_id: string
+  released_agent_instance_ids?: string[]
+  reason?: string | null
 }
 
 export type UserMessageAcceptedPayload = {

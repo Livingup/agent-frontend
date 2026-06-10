@@ -34,6 +34,7 @@ export function getAgentInstanceStatusView(status: string, hasInstance: boolean)
   if (status === "running") return { label: "执行中", tone: "ok" }
   if (status === "paused") return { label: "等待用户", tone: "warning" }
   if (status === "failed" || status === "cancelled") return { label: "已停止", tone: "danger" }
+  if (status === "released") return { label: "已释放", tone: "neutral" }
   if (status === "completed") return { label: "已完成", tone: "neutral" }
   return { label: "空闲", tone: "neutral" }
 }
