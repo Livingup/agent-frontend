@@ -146,7 +146,7 @@ export const MessageList = memo(function MessageList({
   const userMessageAnchors = useMemo(() => {
     const maxIndex = Math.max(1, visibleMessages.length - 1)
     return visibleMessages.flatMap((message, index) => {
-      if (message.role !== "user" || isRemoteAgentMessage(message)) return []
+      if (message.role !== "user" || isAgentSourceMessage(message)) return []
       const sentAt = new Date(message.createdAt).toLocaleTimeString()
       const textPreview = message.content.text.trim().replace(/\s+/g, " ").slice(0, 80)
       const navigationLabel = `跳转到 ${sentAt} 发送的消息`
@@ -403,6 +403,9 @@ function MessageItemView({
   }
   if (message.content.metadata?.bubble_kind === "tool_call") {
     return <ToolCallBubble message={message} />
+  }
+  if (isLocalAgentMessage(message)) {
+    return <LocalAgentBubble message={message} />
   }
   if (isRemoteAgentMessage(message)) {
     return <RemoteAgentBubble message={message} />
@@ -911,6 +914,73 @@ function RemoteAgentBubble({ message }: { message: ChatMessage }) {
         </div>
         <article className={`${AGENT_FLAT_BUBBLE_CLASS} max-w-full`}>
           {workspace ? <div className="mb-2 max-w-full truncate text-xs font-medium text-slate-600" title={workspace}>工作区 {workspace}</div> : null}
+          <MessageContent text={displayText} format={message.content.text_format} />
+          {message.attachments && message.attachments.length > 0 ? (
+            <AttachmentGrid attachments={message.attachments} />
+          ) : null}
+        </article>
+      </div>
+    </div>
+  )
+}
+
+function LocalAgentBubble({ message }: { message: ChatMessage }) {
+  const metadata = message.content.metadata ?? {}
+  const localAgent = recordMetadata(metadata.local_agent) ?? {}
+  const name = textMetadata(localAgent.name) ?? textMetadata(localAgent.agent_definition_id) ?? "本地 Agent"
+  const agentDefinitionId = textMetadata(localAgent.agent_definition_id)
+  const instanceId = textMetadata(localAgent.instance_id)
+  const displayText = textMetadata(metadata.display_text) ?? message.content.text
+  const [copySucceeded, setCopySucceeded] = useState(false)
+  const copyFeedbackTimeoutRef = useRef<number | null>(null)
+  useEffect(() => {
+    return () => {
+      if (copyFeedbackTimeoutRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimeoutRef.current)
+      }
+    }
+  }, [])
+  const handleCopyMessage = () => {
+    void writeClipboardText(displayText)
+      .then(() => {
+        setCopySucceeded(true)
+        if (copyFeedbackTimeoutRef.current !== null) {
+          window.clearTimeout(copyFeedbackTimeoutRef.current)
+        }
+        copyFeedbackTimeoutRef.current = window.setTimeout(() => {
+          setCopySucceeded(false)
+          copyFeedbackTimeoutRef.current = null
+        }, COPY_FEEDBACK_DURATION_MS)
+      })
+      .catch((error) => {
+        console.warn("[chat] copy message failed:", error)
+      })
+  }
+  return (
+    <div className={AGENT_MESSAGE_ROW_CLASS}>
+      <div className={AGENT_MESSAGE_GROUP_CLASS}>
+        <div className={CHAT_META_CLASS}>
+          <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">本地 Agent</span>
+          <span className="max-w-40 truncate font-semibold text-slate-900" title={name}>{name}</span>
+          {agentDefinitionId ? <span className="max-w-36 truncate text-slate-600" title={agentDefinitionId}>{agentDefinitionId}</span> : null}
+          {instanceId ? <span className="max-w-36 truncate text-slate-600" title={instanceId}>{instanceId}</span> : null}
+          <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
+          {message.status === "accepted" ? <span>已接收</span> : null}
+          <button
+            type="button"
+            onClick={handleCopyMessage}
+            className={`${CHAT_META_BUTTON_BASE_CLASS} ${
+              copySucceeded
+                ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 focus:ring-emerald-400"
+                : CHAT_META_BUTTON_IDLE_CLASS
+            }`}
+            title={copySucceeded ? "已复制" : "复制消息内容"}
+            aria-label={copySucceeded ? "已复制消息内容" : "复制消息内容"}
+          >
+            {copySucceeded ? <Check size={13} /> : <Copy size={13} />}
+          </button>
+        </div>
+        <article className={`${AGENT_FLAT_BUBBLE_CLASS} max-w-full`}>
           <MessageContent text={displayText} format={message.content.text_format} />
           {message.attachments && message.attachments.length > 0 ? (
             <AttachmentGrid attachments={message.attachments} />
@@ -1457,9 +1527,18 @@ function ToolParameterTabButton({
   )
 }
 
+function isAgentSourceMessage(message: ChatMessage): boolean {
+  return isRemoteAgentMessage(message) || isLocalAgentMessage(message)
+}
+
 function isRemoteAgentMessage(message: ChatMessage): boolean {
   const metadata = message.content.metadata ?? {}
   return metadata.source_type === "remote_agent" || metadata.transport === "lacp" || message.content.channel === "lacp"
+}
+
+function isLocalAgentMessage(message: ChatMessage): boolean {
+  const metadata = message.content.metadata ?? {}
+  return metadata.source_type === "local_agent" || metadata.transport === "subagent" || message.content.channel === "subagent"
 }
 
 function textMetadata(value: unknown): string | null {
