@@ -21,6 +21,8 @@ import {
   removeAgentInstancePendingUserMessage,
   sendAgentInstanceMessage,
   switchAgentInstanceLlmPolicy,
+  type AgentParentChildRelationResponse,
+  type AgentRuntimeInstance,
   type ChatBubbleMessageDto,
   type CreateChatBubbleMessageRequest,
   type SceneDiagnosticsResponse,
@@ -445,6 +447,29 @@ function decrementPendingOperationCount(counts: PendingOperationCounts, key: str
   return { ...counts, [key]: currentCount - 1 }
 }
 
+function agentDefinitionDisplayName(definitions: AgentDefinition[], agentDefinitionId: string): string {
+  const definition = definitions.find((agent) => agent.agent_id === agentDefinitionId)
+  return definition?.name?.trim() || agentDefinitionId
+}
+
+function shortInstanceId(instanceId: string): string {
+  return instanceId.length > 8 ? instanceId.slice(0, 8) : instanceId
+}
+
+function parentAgentInstanceIdOf(
+  relations: AgentParentChildRelationResponse[],
+  childInstanceId: string,
+  rootAgentInstanceId: string | null,
+  ): string | null {
+  if (childInstanceId === rootAgentInstanceId) return null
+  const relation = relations.find((candidate) => candidate.child_instance_id === childInstanceId && !candidate.released)
+  return relation?.parent_instance_id ?? null
+}
+
+function selectedAgentStatus(instance: AgentRuntimeInstance | null, fallbackStatus: string): string {
+  return instance?.status ?? fallbackStatus
+}
+
 function localChatBubbleFromRequest(sceneId: string, body: CreateChatBubbleMessageRequest, createdAt: string): ChatBubbleMessageDto {
   return {
     bubble_id: body.bubble_id ?? createClientId("chat-bubble"),
@@ -543,6 +568,8 @@ export function ChatPage() {
   const markSceneDirty = useChatStore((state) => state.markSceneDirty)
   const markSceneRestoring = useChatStore((state) => state.markSceneRestoring)
   const setAgentInstance = useChatStore((state) => state.setAgentInstance)
+  const setSceneAgentInventory = useChatStore((state) => state.setSceneAgentInventory)
+  const selectAgentInstance = useChatStore((state) => state.selectAgentInstance)
   const setStreamId = useChatStore((state) => state.setStreamId)
   const appendUserMessage = useChatStore((state) => state.appendUserMessage)
   const enqueueUserMessage = useChatStore((state) => state.enqueueUserMessage)
@@ -560,6 +587,15 @@ export function ChatPage() {
     const slice = state.activeSceneId ? state.scenes[state.activeSceneId] ?? null : null
     return {
       agentInstance: slice?.agentInstance ?? null,
+      agentInstances: slice
+        ? slice.agentInstanceOrder.flatMap((instanceId) => {
+            const instance = slice.agentInstances[instanceId]
+            return instance ? [instance] : []
+          })
+        : [],
+      rootAgentInstanceId: slice?.rootAgentInstanceId ?? null,
+      selectedAgentInstanceId: slice?.selectedAgentInstanceId ?? null,
+      parentChildRelations: slice?.parentChildRelations ?? [],
       runStatus: slice?.runStatus ?? "created",
       streamId: slice?.streamId ?? null,
       terminalCount: slice?.terminalSessions.length ?? 0,
@@ -573,6 +609,8 @@ export function ChatPage() {
       slice.messageCount || slice.messages.length,
       slice.runStatus,
       Boolean(slice.pendingInteraction),
+      slice.selectedAgentInstanceId,
+      slice.agentInstanceOrder.join(","),
     ])),
   ))
   const sceneCacheStateKeys = useChatStore(useShallow((state) =>
@@ -591,12 +629,18 @@ export function ChatPage() {
         number,
         string,
         boolean,
+        string | null,
+        string,
       ]
       return { sceneId, sceneName, messageCount, runStatus, hasPendingInteraction }
     }),
     [openedSceneTabKeys],
   )
   const agentInstance = activeSceneSummary.agentInstance
+  const sceneAgentInstances = activeSceneSummary.agentInstances
+  const rootAgentInstanceId = activeSceneSummary.rootAgentInstanceId
+  const selectedAgentInstanceId = activeSceneSummary.selectedAgentInstanceId
+  const parentChildRelations = activeSceneSummary.parentChildRelations
   const runStatus = activeSceneSummary.runStatus
   const streamId = activeSceneSummary.streamId
   const workspaceSplitContainerRef = useRef<HTMLDivElement | null>(null)
@@ -610,7 +654,7 @@ export function ChatPage() {
   const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null)
   const [sendPendingCountsByAgentInstanceId, setSendPendingCountsByAgentInstanceId] = useState<PendingOperationCounts>({})
   const [interruptPendingCountsByAgentInstanceId, setInterruptPendingCountsByAgentInstanceId] = useState<PendingOperationCounts>({})
-  const activeAgentInstanceId = agentInstance?.instance_id ?? null
+  const activeAgentInstanceId = selectedAgentInstanceId ?? agentInstance?.instance_id ?? null
   const isActiveAgentSendPending = activeAgentInstanceId ? (sendPendingCountsByAgentInstanceId[activeAgentInstanceId] ?? 0) > 0 : false
   const isActiveAgentInterruptPending = activeAgentInstanceId ? (interruptPendingCountsByAgentInstanceId[activeAgentInstanceId] ?? 0) > 0 : false
   const communicationHealthStatesRef = useRef(communicationHealthStates)
@@ -916,7 +960,15 @@ export function ChatPage() {
         consecutiveHeartbeatErrors: 0,
         errorMessage: undefined,
       }))
-      setAgentInstance(sceneId, response.root_agent_instance)
+      const attachedAgentInstances = response.agent_instances?.length
+        ? response.agent_instances
+        : [response.root_agent_instance]
+      setSceneAgentInventory(
+        sceneId,
+        attachedAgentInstances,
+        response.parent_child_relations ?? [],
+        response.root_agent_instance.instance_id,
+      )
       setStreamId(sceneId, response.communication_stream_id)
       hydrateSceneFromBubbles(sceneId, chatBubbles)
       sceneCommunication.mergeCursor(sceneId, latestSeq)
@@ -930,11 +982,13 @@ export function ChatPage() {
         scene: summarizeSceneRuntime(useChatStore.getState().scenes[sceneId]),
       })
       hydrateTerminalSessions(sceneId, terminalSessions)
-      restoreQueuedUserMessages(
-        sceneId,
-        response.root_agent_instance.pending_user_messages ?? [],
-        response.root_agent_instance.instance_id,
-      )
+      for (const restoredInstance of attachedAgentInstances) {
+        restoreQueuedUserMessages(
+          sceneId,
+          restoredInstance.pending_user_messages ?? [],
+          restoredInstance.instance_id,
+        )
+      }
       sceneCommunication.connectEventStream(sceneId, response.event_stream_url)
       // 启动心跳定时器，维持后端按 client_session_id 区分的 scene presence 活跃。
       sceneCommunication.startHeartbeat(sceneId, currentWorkspacePath ?? null, response.client_session_id ?? null)
@@ -1345,8 +1399,12 @@ export function ChatPage() {
       return
     }
     if (!interactionSelection) {
-      const pendingInteraction = useChatStore.getState().scenes[activeSceneId]?.pendingInteraction
-      if (pendingInteraction) {
+      const scene = useChatStore.getState().scenes[activeSceneId]
+      const pendingInteraction = scene?.pendingInteraction
+      const pendingMessage = pendingInteraction
+        ? scene?.messages.find((candidate) => candidate.id === pendingInteraction.eventId)
+        : null
+      if (pendingInteraction && pendingMessage?.agentInstanceId === agentInstance.instance_id) {
         interactionSelection = { interactionMessageId: pendingInteraction.eventId }
       }
     }
@@ -1850,37 +1908,86 @@ export function ChatPage() {
       >
         {activeSceneId && agentInstance ? (
           <header className={[
-            "flex shrink-0 items-center border-b border-slate-200/80 bg-white/45 backdrop-blur",
-            isMobileLayout ? "mobile-horizontal-scrollbar-hidden min-h-10 gap-2 overflow-x-auto px-2 py-1" : "h-10 px-5",
+            "flex shrink-0 items-stretch border-b border-slate-200/80 bg-white/45 backdrop-blur",
+            isMobileLayout ? "mobile-horizontal-scrollbar-hidden min-h-11 gap-1 overflow-x-auto px-2 py-1" : "min-h-11 px-4 py-1",
           ].join(" ")}>
-            <div className={isMobileLayout ? "mobile-horizontal-scrollbar-hidden flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pr-1" : "flex min-w-0 items-center gap-2"}>
-              <span className="min-w-0 truncate text-sm font-semibold">
-                {agentInstance.agent_definition_id}
-              </span>
-              <AgentStatusBadge status={runStatus} hasInstance />
-              <LacpInstanceRegistrationToggle instanceId={agentInstance.instance_id} />
-              <TokenMeterContainer sceneId={activeSceneId} />
-              <RuntimePolicySwitcher
-                agent={availableAgents.find((agent) => agent.agent_id === agentInstance.agent_definition_id) ?? null}
-                instance={agentInstance}
-                policies={availablePolicies}
-                isSwitching={switchPolicyMutation.isPending}
-                error={switchPolicyMutation.error instanceof Error ? switchPolicyMutation.error.message : null}
-                onBeforeOpen={refetchChatConfigOptions}
-                onSwitch={(policyGroupId) =>
-                  switchPolicyMutation.mutate({
-                    sceneId: activeSceneId!,
-                    instanceId: agentInstance.instance_id,
-                    llmPolicyGroupId: policyGroupId,
-                  })
+            <div
+              role="tablist"
+              aria-label="当前场景 Agent 实例"
+              className={isMobileLayout ? "mobile-horizontal-scrollbar-hidden flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto" : "flex min-w-0 flex-1 items-stretch gap-1.5 overflow-x-auto"}
+            >
+              {(sceneAgentInstances.length > 0 ? sceneAgentInstances : [agentInstance]).map((candidate) => {
+                const isSelected = candidate.instance_id === agentInstance.instance_id
+                const displayName = agentDefinitionDisplayName(availableAgents, candidate.agent_definition_id)
+                const isRootAgent = candidate.instance_id === rootAgentInstanceId
+                const parentInstanceId = parentAgentInstanceIdOf(parentChildRelations, candidate.instance_id, rootAgentInstanceId)
+                const title = [
+                  displayName,
+                  `定义 ${candidate.agent_definition_id}`,
+                  `实例 ${shortInstanceId(candidate.instance_id)} (${candidate.instance_id})`,
+                  isRootAgent ? "根 Agent" : parentInstanceId ? `父 Agent ${shortInstanceId(parentInstanceId)} (${parentInstanceId})` : "子 Agent",
+                  `状态 ${selectedAgentStatus(candidate, runStatus)}`,
+                ].join("\n")
+                if (!isSelected) {
+                  return (
+                    <button
+                      key={candidate.instance_id}
+                      type="button"
+                      role="tab"
+                      aria-selected="false"
+                      onClick={() => selectAgentInstance(activeSceneId, candidate.instance_id)}
+                      title={title}
+                      className="inline-flex h-8 max-w-40 shrink-0 items-center gap-1.5 rounded-md border border-transparent px-2 text-xs font-medium text-slate-500 transition hover:border-slate-200 hover:bg-white/85 hover:text-slate-900"
+                    >
+                      <span className="truncate">{displayName}</span>
+                    </button>
+                  )
                 }
-              />
+                return (
+                  <div
+                    key={candidate.instance_id}
+                    role="tab"
+                    aria-selected="true"
+                    title={title}
+                    className="inline-flex min-w-[18rem] max-w-full shrink-0 items-center gap-2 rounded-lg border border-slate-200/90 bg-white/95 px-2.5 py-1 text-xs shadow-[0_8px_22px_rgba(15,23,42,0.08)]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => selectAgentInstance(activeSceneId, candidate.instance_id)}
+                      className="flex min-w-0 items-center gap-1.5 text-left"
+                    >
+                      <span className="min-w-0 truncate text-sm font-semibold text-slate-950">{displayName}</span>
+                      <span className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-500">
+                        {isRootAgent ? "root" : "child"}
+                      </span>
+                    </button>
+                    <AgentStatusBadge status={selectedAgentStatus(candidate, runStatus)} hasInstance />
+                    <LacpInstanceRegistrationToggle instanceId={candidate.instance_id} />
+                    <TokenMeterContainer sceneId={activeSceneId} />
+                    <RuntimePolicySwitcher
+                      agent={availableAgents.find((agent) => agent.agent_id === candidate.agent_definition_id) ?? null}
+                      instance={candidate}
+                      policies={availablePolicies}
+                      isSwitching={switchPolicyMutation.isPending}
+                      error={switchPolicyMutation.error instanceof Error ? switchPolicyMutation.error.message : null}
+                      onBeforeOpen={refetchChatConfigOptions}
+                      onSwitch={(policyGroupId) =>
+                        switchPolicyMutation.mutate({
+                          sceneId: activeSceneId!,
+                          instanceId: candidate.instance_id,
+                          llmPolicyGroupId: policyGroupId,
+                        })
+                      }
+                    />
+                  </div>
+                )
+              })}
             </div>
             <button
               type="button"
               onClick={runActiveSceneDiagnostics}
               disabled={diagnosticsMutation.isPending}
-              className="ml-auto inline-flex h-7 items-center gap-1.5 rounded-md border border-slate-200 bg-white/90 px-2.5 text-xs font-medium text-slate-600 shadow-[0_4px_14px_rgba(15,23,42,0.05)] transition hover:border-slate-300 hover:text-slate-950 disabled:cursor-wait disabled:opacity-60"
+              className="ml-2 inline-flex h-8 shrink-0 items-center gap-1.5 self-center rounded-md border border-slate-200 bg-white/90 px-2.5 text-xs font-medium text-slate-600 shadow-[0_4px_14px_rgba(15,23,42,0.05)] transition hover:border-slate-300 hover:text-slate-950 disabled:cursor-wait disabled:opacity-60"
               title="只读诊断当前对话卡住原因"
             >
               {diagnosticsMutation.isPending ? <Loader2 size={13} className="animate-spin" /> : <Stethoscope size={13} />}
@@ -2019,6 +2126,7 @@ export function ChatPage() {
                     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                       <MessageList
                         sceneId={activeSceneId}
+                        agentInstanceId={agentInstance.instance_id}
                         onSubmitUserMessage={submitUserMessage}
                         onRecallQueuedUserMessage={recallQueuedUserMessage}
                         submitDisabled={isActiveAgentSendPending}
@@ -2042,11 +2150,11 @@ export function ChatPage() {
                   </div>
                 ) : mobilePanel === "monitor" && executionMonitorSceneId ? (
                   <div className="h-full min-h-0 overflow-hidden rounded-2xl border border-app-border/80 bg-app-bg shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
-                    <ExecutionMonitorPanel sceneId={executionMonitorSceneId} hasTerminalPanel={false} presentation="full" />
+                    <ExecutionMonitorPanel sceneId={executionMonitorSceneId} agentInstanceId={agentInstance.instance_id} hasTerminalPanel={false} presentation="full" />
                   </div>
                 ) : mobilePanel === "terminal" && terminalPanelSceneId ? (
                   <div className="h-full min-h-0 overflow-hidden rounded-2xl border border-app-border/80 bg-app-bg shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
-                    <TerminalPanelContainer sceneId={terminalPanelSceneId} workspacePath={currentWorkspacePath} />
+                    <TerminalPanelContainer sceneId={terminalPanelSceneId} workspacePath={currentWorkspacePath} agentInstanceId={agentInstance.instance_id} />
                   </div>
                 ) : null}
               </div>
@@ -2083,6 +2191,7 @@ export function ChatPage() {
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                   <MessageList
                     sceneId={activeSceneId}
+                    agentInstanceId={agentInstance.instance_id}
                     onSubmitUserMessage={submitUserMessage}
                     onRecallQueuedUserMessage={recallQueuedUserMessage}
                     submitDisabled={isActiveAgentSendPending}
@@ -2093,7 +2202,7 @@ export function ChatPage() {
                     className="flex h-full min-h-0 shrink-0 flex-col overflow-hidden rounded-2xl border border-app-border/80 bg-app-bg shadow-[0_12px_34px_rgba(15,23,42,0.08)]"
                     aria-label="工具流水"
                   >
-                    <ExecutionMonitorPanel sceneId={executionMonitorSceneId} hasTerminalPanel={false} />
+                    <ExecutionMonitorPanel sceneId={executionMonitorSceneId} agentInstanceId={agentInstance.instance_id} hasTerminalPanel={false} />
                   </aside>
                 ) : null}
               </div>
@@ -2146,7 +2255,7 @@ export function ChatPage() {
           </div>
 
           <div className="flex min-h-0 min-w-0 flex-col border-l border-app-border/80 bg-app-bg">
-            <TerminalPanelContainer sceneId={terminalPanelSceneId} workspacePath={currentWorkspacePath} />
+            <TerminalPanelContainer sceneId={terminalPanelSceneId} workspacePath={currentWorkspacePath} agentInstanceId={agentInstance?.instance_id ?? null} />
           </div>
         </>
       ) : null}

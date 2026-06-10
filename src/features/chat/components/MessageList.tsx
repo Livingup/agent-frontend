@@ -66,12 +66,14 @@ type MessageListPresentation = "desktop" | "mobile"
 
 export const MessageList = memo(function MessageList({
   sceneId,
+  agentInstanceId,
   onSubmitUserMessage,
   onRecallQueuedUserMessage,
   submitDisabled,
   presentation = "desktop",
 }: {
   sceneId: string
+  agentInstanceId?: string | null
   onSubmitUserMessage: (text: string, interactionSelection?: InteractionSelection) => void
   onRecallQueuedUserMessage: (message: QueuedUserMessage) => void
   submitDisabled: boolean
@@ -79,10 +81,20 @@ export const MessageList = memo(function MessageList({
 }) {
   const { messages, queuedUserMessages, pendingInteraction } = useChatStore(useShallow((state) => {
     const slice = state.scenes[sceneId]
+    const allMessages = slice?.messages ?? EMPTY_MESSAGES
+    const visibleMessages = agentInstanceId
+      ? allMessages.filter((message) => message.agentInstanceId === agentInstanceId || (!message.agentInstanceId && agentInstanceId === slice?.rootAgentInstanceId))
+      : allMessages
+    const pendingInteraction = slice?.pendingInteraction ?? null
+    const pendingInteractionVisible = pendingInteraction
+      ? visibleMessages.some((message) => message.id === pendingInteraction.eventId)
+      : false
     return {
-      messages: slice?.messages ?? EMPTY_MESSAGES,
-      queuedUserMessages: slice?.queuedUserMessages ?? EMPTY_QUEUED_USER_MESSAGES,
-      pendingInteraction: slice?.pendingInteraction ?? null,
+      messages: visibleMessages,
+      queuedUserMessages: agentInstanceId
+        ? (slice?.queuedUserMessages ?? EMPTY_QUEUED_USER_MESSAGES).filter((message) => message.agentInstanceId === agentInstanceId)
+        : slice?.queuedUserMessages ?? EMPTY_QUEUED_USER_MESSAGES,
+      pendingInteraction: pendingInteractionVisible ? pendingInteraction : null,
     }
   }))
   const allVisibleMessages = useMemo(() => messages.filter(isConversationVisibleMessage), [messages])
@@ -239,7 +251,7 @@ export const MessageList = memo(function MessageList({
   return (
     <div ref={containerRef} className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <Virtuoso
-        key={sceneId}
+        key={`${sceneId}:${agentInstanceId ?? "all"}`}
         ref={virtuosoRef}
         data={visibleMessages}
         initialTopMostItemIndex={initialTopMostItemIndex}

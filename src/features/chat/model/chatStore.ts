@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import { useShallow } from "zustand/react/shallow"
 
-import type { AgentRuntimeInstance, ChatBubbleMessageDto, PendingAgentUserMessage } from "@/features/chat/api/agentRuntimeApi"
+import type { AgentParentChildRelationResponse, AgentRuntimeInstance, ChatBubbleMessageDto, PendingAgentUserMessage } from "@/features/chat/api/agentRuntimeApi"
 import type { UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 import { normalizeAttachmentList, requestAttachmentToUiAttachment } from "@/features/chat/model/attachments"
 import { createClientId } from "@/shared/utils/clientId"
@@ -16,6 +16,7 @@ import type {
   TerminalSessionCompletedPayload,
   TerminalSessionStartedPayload,
   TokenUsage,
+  SubagentCreatedPayload,
   UserMessageAcceptedPayload,
 } from "@/features/chat/model/agentEvents"
 import type { ChatMessage, InteractionSelection, PendingInteraction, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
@@ -78,7 +79,11 @@ export type SceneSlice = {
   taskId: string
   runStatus: string
   agentInstance: AgentRuntimeInstance | null
+  agentInstances: Record<string, AgentRuntimeInstance>
+  agentInstanceOrder: string[]
+  parentChildRelations: AgentParentChildRelationResponse[]
   rootAgentInstanceId: string | null
+  selectedAgentInstanceId: string | null
   messages: ChatMessage[]
   queuedUserMessages: QueuedUserMessage[]
   terminalSessions: TerminalSession[]
@@ -105,6 +110,8 @@ export type ChatStore = {
   markSceneRestoring: (sceneId: string, isRestoring: boolean, reason?: SceneRestoreReason) => void
   resetScene: (sceneId: string) => void
   setAgentInstance: (sceneId: string, instance: AgentRuntimeInstance | null, options?: { syncRunStatus?: boolean }) => void
+  setSceneAgentInventory: (sceneId: string, agentInstances: AgentRuntimeInstance[], parentChildRelations?: AgentParentChildRelationResponse[], rootAgentInstanceId?: string | null, selectedAgentInstanceId?: string | null) => void
+  selectAgentInstance: (sceneId: string, agentInstanceId: string) => void
   setStreamId: (sceneId: string, streamId: string | null) => void
   setRootAgentInstanceId: (sceneId: string, rootAgentInstanceId: string | null) => void
   setComposerDraft: (sceneId: string, draft: string, agentInstanceId?: string | null) => void
@@ -140,7 +147,11 @@ function createEmptySceneSlice(sceneId: string, sceneName: string): SceneSlice {
     taskId: "",
     runStatus: "created",
     agentInstance: null,
+    agentInstances: {},
+    agentInstanceOrder: [],
+    parentChildRelations: [],
     rootAgentInstanceId: null,
+    selectedAgentInstanceId: null,
     messages: [],
     queuedUserMessages: [],
     terminalSessions: [],
@@ -267,14 +278,80 @@ export const useChatStore = create<ChatStore>((set) => ({
         const snapshotContextWindow = typeof contextUsage?.context_window_max === "number" && contextUsage.context_window_max > 0
           ? contextUsage.context_window_max
           : null
+        if (!instance) {
+          return {
+            ...slice,
+            runStatus: syncRunStatus ? "created" : slice.runStatus,
+            agentInstance: null,
+            agentInstances: {},
+            agentInstanceOrder: [],
+            parentChildRelations: [],
+            rootAgentInstanceId: null,
+            selectedAgentInstanceId: null,
+            lastTokenUsage: contextUsage ? snapshotTokenUsage : slice.lastTokenUsage,
+            contextWindowMax: contextUsage ? snapshotContextWindow : slice.contextWindowMax,
+          }
+        }
+        const agentInstances = { ...slice.agentInstances, [instance.instance_id]: instance }
+        const agentInstanceOrder = slice.agentInstanceOrder.includes(instance.instance_id)
+          ? slice.agentInstanceOrder
+          : [...slice.agentInstanceOrder, instance.instance_id]
+        const selectedAgentInstanceId = slice.selectedAgentInstanceId && agentInstances[slice.selectedAgentInstanceId]
+          ? slice.selectedAgentInstanceId
+          : instance.instance_id
+        const selectedAgentInstance = agentInstances[selectedAgentInstanceId] ?? instance
         return {
           ...slice,
-          taskId: instance?.task_id ?? slice.taskId,
-          runStatus: syncRunStatus ? instance?.status ?? "created" : slice.runStatus,
-          agentInstance: instance,
-          rootAgentInstanceId: instance?.instance_id ?? null,
+          taskId: instance.task_id ?? slice.taskId,
+          runStatus: syncRunStatus ? selectedAgentInstance.status ?? instance.status ?? "created" : slice.runStatus,
+          agentInstance: selectedAgentInstance,
+          agentInstances,
+          agentInstanceOrder,
+          rootAgentInstanceId: slice.rootAgentInstanceId ?? instance.instance_id,
+          selectedAgentInstanceId,
           lastTokenUsage: contextUsage ? snapshotTokenUsage : slice.lastTokenUsage,
           contextWindowMax: contextUsage ? snapshotContextWindow : slice.contextWindowMax,
+        }
+      }),
+    ),
+  setSceneAgentInventory: (sceneId, agentInstances, parentChildRelations = [], rootAgentInstanceId = null, selectedAgentInstanceId = null) =>
+    set((state) =>
+      patchSlice(state, sceneId, (slice) => {
+        const nextInstances = Object.fromEntries(
+          agentInstances.map((instance) => [instance.instance_id, instance]),
+        ) as Record<string, AgentRuntimeInstance>
+        const nextOrder = agentInstances.map((instance) => instance.instance_id)
+        const resolvedRootAgentInstanceId = rootAgentInstanceId && nextInstances[rootAgentInstanceId]
+          ? rootAgentInstanceId
+          : agentInstances[0]?.instance_id ?? null
+        const requestedSelection = selectedAgentInstanceId
+          ?? (slice.selectedAgentInstanceId && nextInstances[slice.selectedAgentInstanceId] ? slice.selectedAgentInstanceId : null)
+          ?? resolvedRootAgentInstanceId
+        const selectedId = requestedSelection && nextInstances[requestedSelection] ? requestedSelection : resolvedRootAgentInstanceId
+        const selectedAgent = selectedId ? nextInstances[selectedId] ?? null : null
+        return {
+          ...slice,
+          taskId: selectedAgent?.task_id ?? agentInstances[0]?.task_id ?? slice.taskId,
+          runStatus: selectedAgent?.status ?? slice.runStatus,
+          agentInstance: selectedAgent,
+          agentInstances: nextInstances,
+          agentInstanceOrder: nextOrder,
+          parentChildRelations,
+          rootAgentInstanceId: resolvedRootAgentInstanceId,
+          selectedAgentInstanceId: selectedId,
+        }
+      }),
+    ),
+  selectAgentInstance: (sceneId, agentInstanceId) =>
+    set((state) =>
+      patchSlice(state, sceneId, (slice) => {
+        const selected = slice.agentInstances[agentInstanceId]
+        if (!selected) return slice
+        return {
+          ...slice,
+          agentInstance: selected,
+          selectedAgentInstanceId: agentInstanceId,
+          runStatus: selected.status ?? slice.runStatus,
         }
       }),
     ),
@@ -298,7 +375,7 @@ export const useChatStore = create<ChatStore>((set) => ({
           content: { text, text_format: "plain_text", channel: "web" },
           attachments,
           clientMessageId,
-          agentInstanceId: slice.rootAgentInstanceId ?? undefined,
+          agentInstanceId: slice.selectedAgentInstanceId ?? slice.rootAgentInstanceId ?? undefined,
         })
         return touchSceneActivity(finalizeUserSubmission(appended, interactionSelection))
       }),
@@ -428,7 +505,8 @@ export const useChatStore = create<ChatStore>((set) => ({
   restoreQueuedUserMessages: (sceneId, pendingMessages, agentInstanceId) =>
     set((state) =>
       patchSlice(state, sceneId, (slice) => {
-        const queuedUserMessages = pendingMessages
+        const targetAgentInstanceId = agentInstanceId ?? slice.rootAgentInstanceId ?? undefined
+        const restoredQueuedUserMessages = pendingMessages
           .filter((message) => !slice.messages.some((accepted) => accepted.clientMessageId === (message.client_message_id ?? message.message_id)))
           .map<QueuedUserMessage>((message) => ({
             id: message.message_id,
@@ -438,8 +516,12 @@ export const useChatStore = create<ChatStore>((set) => ({
             attachments: (message.attachments ?? []).map(requestAttachmentToUiAttachment),
             createdAt: message.received_at,
             status: "queued",
-            agentInstanceId: agentInstanceId ?? slice.rootAgentInstanceId ?? undefined,
+            agentInstanceId: targetAgentInstanceId,
           }))
+        const queuedUserMessages = [
+          ...slice.queuedUserMessages.filter((message) => message.agentInstanceId !== targetAgentInstanceId),
+          ...restoredQueuedUserMessages,
+        ]
         return { ...slice, queuedUserMessages }
       }),
     ),
@@ -582,6 +664,18 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
 
   if (event.type === "agent.task.cancelled") {
     return { ...baseState, runStatus: "cancelled" }
+  }
+
+  if (event.type === "agent.subagent.created") {
+    return addSubagentCreatedEvent(baseState, event.payload as SubagentCreatedPayload)
+  }
+
+  if (event.type === "agent.subagent.completed" || event.type === "agent.subagent.failed") {
+    return markAgentInstanceEnded(
+      baseState,
+      eventAgentInstanceId,
+      event.type === "agent.subagent.failed" ? "failed" : "completed",
+    )
   }
 
   if (event.type === "agent.execution.interrupted") {
@@ -1008,6 +1102,53 @@ function messageIdentityKeys(message: ChatMessage): string[] {
   return keys
 }
 
+function addSubagentCreatedEvent(state: SceneSlice, payload: SubagentCreatedPayload): SceneSlice {
+  const maybeInstance = payload.agent_instance
+  if (!maybeInstance || typeof maybeInstance !== "object") return state
+  const instance = maybeInstance as AgentRuntimeInstance
+  if (!instance.instance_id) return state
+  const agentInstances = { ...state.agentInstances, [instance.instance_id]: instance }
+  const agentInstanceOrder = state.agentInstanceOrder.includes(instance.instance_id)
+    ? state.agentInstanceOrder
+    : [...state.agentInstanceOrder, instance.instance_id]
+  const relation: AgentParentChildRelationResponse = {
+    relation_id: payload.relation_id,
+    task_id: payload.task_id,
+    parent_instance_id: payload.parent_agent_instance_id,
+    child_instance_id: payload.child_agent_instance_id,
+    created_at: payload.created_at,
+    released: payload.released,
+  }
+  const parentChildRelations = [
+    ...state.parentChildRelations.filter((existing) => existing.relation_id !== relation.relation_id),
+    relation,
+  ]
+  const selectedAgentInstanceId = state.selectedAgentInstanceId ?? state.rootAgentInstanceId ?? instance.instance_id
+  return {
+    ...state,
+    taskId: instance.task_id ?? state.taskId,
+    agentInstances,
+    agentInstanceOrder,
+    parentChildRelations,
+    selectedAgentInstanceId,
+    agentInstance: selectedAgentInstanceId ? agentInstances[selectedAgentInstanceId] ?? state.agentInstance : state.agentInstance,
+  }
+}
+
+function markAgentInstanceEnded(state: SceneSlice, agentInstanceId: string | undefined, status: string): SceneSlice {
+  if (!agentInstanceId) return state
+  const current = state.agentInstances[agentInstanceId]
+  if (!current) return state
+  const updated = { ...current, status }
+  const agentInstances = { ...state.agentInstances, [agentInstanceId]: updated }
+  return {
+    ...state,
+    agentInstances,
+    agentInstance: state.selectedAgentInstanceId === agentInstanceId ? updated : state.agentInstance,
+    runStatus: state.selectedAgentInstanceId === agentInstanceId ? status : state.runStatus,
+  }
+}
+
 function applyComposerDraft(state: SceneSlice, agentInstanceId: string | null | undefined, draft: string): SceneSlice {
   if (!agentInstanceId) return { ...state, composerDraft: draft }
   return {
@@ -1172,6 +1313,7 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
       attachments: payload.attachments?.map(requestAttachmentToUiAttachment) ?? [],
       clientMessageId,
       backendMessageId: payload.user_message_id ?? null,
+      agentInstanceId: event.metadata.agent_instance_id ?? state.selectedAgentInstanceId ?? state.rootAgentInstanceId ?? undefined,
     })
   }
   return nextState

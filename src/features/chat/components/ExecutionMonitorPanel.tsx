@@ -52,14 +52,21 @@ type ExecutionMonitorBlock = ExecutionMonitorExecutionBlock | ExecutionMonitorTa
  */
 export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
   sceneId,
+  agentInstanceId,
   hasTerminalPanel,
   presentation = "sidebar",
 }: {
   sceneId: string
+  agentInstanceId?: string | null
   hasTerminalPanel: boolean
   presentation?: "sidebar" | "full"
 }) {
-  const messages = useChatStore((state) => state.scenes[sceneId]?.messages ?? EMPTY_MESSAGES)
+  const messages = useChatStore((state) => {
+    const scene = state.scenes[sceneId]
+    const allMessages = scene?.messages ?? EMPTY_MESSAGES
+    if (!agentInstanceId) return allMessages
+    return allMessages.filter((message) => message.agentInstanceId === agentInstanceId || (!message.agentInstanceId && agentInstanceId === scene?.rootAgentInstanceId))
+  })
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const widthSizerRef = useRef<HTMLDivElement | null>(null)
   const [measuredMonitorWidthPx, setMeasuredMonitorWidthPx] = useState<number | null>(null)

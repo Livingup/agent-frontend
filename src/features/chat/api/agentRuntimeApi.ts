@@ -377,11 +377,25 @@ export type AttachSceneRequest = {
   client_kind?: string | null
 }
 
+export type AgentParentChildRelationResponse = {
+  relation_id: string
+  task_id: string
+  parent_instance_id: string
+  child_instance_id: string
+  created_at: string
+  released_at?: string | null
+  release_reason?: string | null
+  released_by_agent_instance_id?: string | null
+  released: boolean
+}
+
 export type AttachSceneResponse = {
   // resumed | created；recreated 仅为旧后端兼容值
   mode: string
   task: AgentRuntimeTask
   root_agent_instance: AgentRuntimeInstance
+  agent_instances?: AgentRuntimeInstance[]
+  parent_child_relations?: AgentParentChildRelationResponse[]
   communication_stream_id: string
   event_stream_url: string
   client_session_id?: string | null

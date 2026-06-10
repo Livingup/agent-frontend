@@ -15,6 +15,9 @@ export const KNOWN_AGENT_EVENT_TYPES = [
   "agent.task.completed",
   "agent.task.failed",
   "agent.task.cancelled",
+  "agent.subagent.created",
+  "agent.subagent.completed",
+  "agent.subagent.failed",
   "agent.execution.interrupted",
   "agent.assistant.message.received",
   "agent.lifecycle.message",
@@ -100,6 +103,17 @@ export type FrontendMessage = {
   text_format: TextFormat
   channel?: string | null
   metadata?: Record<string, unknown>
+}
+
+export type SubagentCreatedPayload = {
+  task_id: string
+  parent_agent_instance_id: string
+  child_agent_instance_id: string
+  child_agent_definition_id: string
+  relation_id: string
+  released: boolean
+  created_at: string
+  agent_instance?: unknown
 }
 
 export type UserMessageAcceptedPayload = {

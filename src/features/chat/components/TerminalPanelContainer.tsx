@@ -16,11 +16,18 @@ const EMPTY_TERMINAL_SESSIONS: TerminalSession[] = []
 export function TerminalPanelContainer({
   sceneId,
   workspacePath,
+  agentInstanceId,
 }: {
   sceneId: string
   workspacePath: string | null
+  agentInstanceId?: string | null
 }) {
-  const terminalSessions = useChatStore((state) => state.scenes[sceneId]?.terminalSessions ?? EMPTY_TERMINAL_SESSIONS)
+  const terminalSessions = useChatStore((state) => {
+    const scene = state.scenes[sceneId]
+    const allSessions = scene?.terminalSessions ?? EMPTY_TERMINAL_SESSIONS
+    if (!agentInstanceId) return allSessions
+    return allSessions.filter((session) => session.agentInstanceId === agentInstanceId || (!session.agentInstanceId && agentInstanceId === scene?.rootAgentInstanceId))
+  })
   const removeTerminalSessions = useChatStore((state) => state.removeTerminalSessions)
   const handleCloseTerminal = useCallback(async (terminalId: string) => {
     if (!workspacePath) throw new Error("缺少 workspacePath，无法关闭终端。")
