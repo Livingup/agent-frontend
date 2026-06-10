@@ -79,24 +79,33 @@ export const MessageList = memo(function MessageList({
   submitDisabled: boolean
   presentation?: MessageListPresentation
 }) {
-  const { messages, queuedUserMessages, pendingInteraction } = useChatStore(useShallow((state) => {
+  const { allMessages, allQueuedUserMessages, rawPendingInteraction, rootAgentInstanceId } = useChatStore(useShallow((state) => {
     const slice = state.scenes[sceneId]
-    const allMessages = slice?.messages ?? EMPTY_MESSAGES
-    const visibleMessages = agentInstanceId
-      ? allMessages.filter((message) => message.agentInstanceId === agentInstanceId || (!message.agentInstanceId && agentInstanceId === slice?.rootAgentInstanceId))
-      : allMessages
-    const pendingInteraction = slice?.pendingInteraction ?? null
-    const pendingInteractionVisible = pendingInteraction
-      ? visibleMessages.some((message) => message.id === pendingInteraction.eventId)
-      : false
     return {
-      messages: visibleMessages,
-      queuedUserMessages: agentInstanceId
-        ? (slice?.queuedUserMessages ?? EMPTY_QUEUED_USER_MESSAGES).filter((message) => message.agentInstanceId === agentInstanceId)
-        : slice?.queuedUserMessages ?? EMPTY_QUEUED_USER_MESSAGES,
-      pendingInteraction: pendingInteractionVisible ? pendingInteraction : null,
+      allMessages: slice?.messages ?? EMPTY_MESSAGES,
+      allQueuedUserMessages: slice?.queuedUserMessages ?? EMPTY_QUEUED_USER_MESSAGES,
+      rawPendingInteraction: slice?.pendingInteraction ?? null,
+      rootAgentInstanceId: slice?.rootAgentInstanceId ?? null,
     }
   }))
+  const messages = useMemo(
+    () => agentInstanceId
+      ? allMessages.filter((message) => message.agentInstanceId === agentInstanceId || (!message.agentInstanceId && agentInstanceId === rootAgentInstanceId))
+      : allMessages,
+    [agentInstanceId, allMessages, rootAgentInstanceId],
+  )
+  const queuedUserMessages = useMemo(
+    () => agentInstanceId
+      ? allQueuedUserMessages.filter((message) => message.agentInstanceId === agentInstanceId)
+      : allQueuedUserMessages,
+    [agentInstanceId, allQueuedUserMessages],
+  )
+  const pendingInteraction = useMemo(
+    () => rawPendingInteraction && messages.some((message) => message.id === rawPendingInteraction.eventId)
+      ? rawPendingInteraction
+      : null,
+    [messages, rawPendingInteraction],
+  )
   const allVisibleMessages = useMemo(() => messages.filter(isConversationVisibleMessage), [messages])
   const hiddenConversationMessageCount = Math.max(0, allVisibleMessages.length - MAX_CONVERSATION_VISIBLE_MESSAGES)
   const visibleMessages = useMemo(() => {

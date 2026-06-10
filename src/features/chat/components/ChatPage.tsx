@@ -132,6 +132,33 @@ import { useShallow } from "zustand/react/shallow"
 
 const EMPTY_WORKSPACE_NODES: WorkspaceNode[] = []
 
+type ActiveSceneSummary = {
+  agentInstance: AgentRuntimeInstance | null
+  agentInstancesById: Record<string, AgentRuntimeInstance>
+  agentInstanceOrder: string[]
+  rootAgentInstanceId: string | null
+  selectedAgentInstanceId: string | null
+  parentChildRelations: AgentParentChildRelationResponse[]
+  runStatus: SceneSlice["runStatus"]
+  streamId: string | null
+  terminalCount: number
+}
+
+const EMPTY_AGENT_INSTANCES_BY_ID: Record<string, AgentRuntimeInstance> = {}
+const EMPTY_AGENT_INSTANCE_ORDER: string[] = []
+const EMPTY_PARENT_CHILD_RELATIONS: AgentParentChildRelationResponse[] = []
+const EMPTY_ACTIVE_SCENE_SUMMARY: ActiveSceneSummary = {
+  agentInstance: null,
+  agentInstancesById: EMPTY_AGENT_INSTANCES_BY_ID,
+  agentInstanceOrder: EMPTY_AGENT_INSTANCE_ORDER,
+  rootAgentInstanceId: null,
+  selectedAgentInstanceId: null,
+  parentChildRelations: EMPTY_PARENT_CHILD_RELATIONS,
+  runStatus: "created",
+  streamId: null,
+  terminalCount: 0,
+}
+
 function isChatDebugEnabled(): boolean {
   if (typeof window === "undefined") return false
   const value = window.localStorage.getItem(CHAT_DEBUG_STORAGE_KEY)
@@ -585,22 +612,19 @@ export function ChatPage() {
   const clearAllScenes = useChatStore((state) => state.clearAllScenes)
   // chatStore selectors (active slice + opened scenes)
   const activeSceneId = useChatStore((state) => state.activeSceneId)
-  const activeSceneSummary = useChatStore(useShallow((state) => {
+  const activeSceneSummary = useChatStore(useShallow((state): ActiveSceneSummary => {
     const slice = state.activeSceneId ? state.scenes[state.activeSceneId] ?? null : null
+    if (!slice) return EMPTY_ACTIVE_SCENE_SUMMARY
     return {
-      agentInstance: slice?.agentInstance ?? null,
-      agentInstances: slice
-        ? slice.agentInstanceOrder.flatMap((instanceId) => {
-            const instance = slice.agentInstances[instanceId]
-            return instance ? [instance] : []
-          })
-        : [],
-      rootAgentInstanceId: slice?.rootAgentInstanceId ?? null,
-      selectedAgentInstanceId: slice?.selectedAgentInstanceId ?? null,
-      parentChildRelations: slice?.parentChildRelations ?? [],
-      runStatus: slice?.runStatus ?? "created",
-      streamId: slice?.streamId ?? null,
-      terminalCount: slice?.terminalSessions.length ?? 0,
+      agentInstance: slice.agentInstance,
+      agentInstancesById: slice.agentInstances,
+      agentInstanceOrder: slice.agentInstanceOrder,
+      rootAgentInstanceId: slice.rootAgentInstanceId,
+      selectedAgentInstanceId: slice.selectedAgentInstanceId,
+      parentChildRelations: slice.parentChildRelations,
+      runStatus: slice.runStatus,
+      streamId: slice.streamId,
+      terminalCount: slice.terminalSessions.length,
     }
   }))
   const openedSceneIds = useChatStore(useShallow((state) => Object.keys(state.scenes)))
@@ -639,7 +663,13 @@ export function ChatPage() {
     [openedSceneTabKeys],
   )
   const agentInstance = activeSceneSummary.agentInstance
-  const sceneAgentInstances = activeSceneSummary.agentInstances
+  const sceneAgentInstances = useMemo(
+    () => activeSceneSummary.agentInstanceOrder.flatMap((instanceId) => {
+      const instance = activeSceneSummary.agentInstancesById[instanceId]
+      return instance ? [instance] : []
+    }),
+    [activeSceneSummary.agentInstanceOrder, activeSceneSummary.agentInstancesById],
+  )
   const rootAgentInstanceId = activeSceneSummary.rootAgentInstanceId
   const selectedAgentInstanceId = activeSceneSummary.selectedAgentInstanceId
   const parentChildRelations = activeSceneSummary.parentChildRelations
