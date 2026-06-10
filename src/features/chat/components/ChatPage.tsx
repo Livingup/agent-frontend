@@ -62,7 +62,7 @@ import { SceneSelector, type SceneFallbackLlm } from "@/features/chat/components
 import { SceneTabsBar, type SceneTabViewModel } from "@/features/chat/components/SceneTabsBar"
 import { TerminalPanelContainer } from "@/features/chat/components/TerminalPanelContainer"
 import { TokenMeterContainer } from "@/features/chat/components/TokenMeterContainer"
-import { WorkspaceTree, type WorkspaceTreeStatus } from "@/features/chat/components/WorkspaceTree"
+import { WorkspaceTree, type WorkspaceNode, type WorkspaceTreeStatus } from "@/features/chat/components/WorkspaceTree"
 import { useChatStore, type SceneRestoreReason, type SceneSlice } from "@/features/chat/model/chatStore"
 import { useSceneUiStore } from "@/features/chat/model/sceneStore"
 import { useWorkspaceUiStore } from "@/features/chat/model/workspaceStore"
@@ -129,6 +129,8 @@ import { detectRuntimeClientKind, getOrCreateRuntimeDeviceId } from "@/shared/ap
 import { createClientId } from "@/shared/utils/clientId"
 import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
 import { useShallow } from "zustand/react/shallow"
+
+const EMPTY_WORKSPACE_NODES: WorkspaceNode[] = []
 
 function isChatDebugEnabled(): boolean {
   if (typeof window === "undefined") return false
@@ -1864,7 +1866,7 @@ export function ChatPage() {
           <WorkspaceTree
             workspaceName={workspace?.name ?? currentWorkspace?.name ?? null}
             workspacePath={workspace?.path ?? currentWorkspace?.path ?? null}
-            nodes={workspace?.children ?? []}
+            nodes={workspace?.children ?? EMPTY_WORKSPACE_NODES}
             status={workspaceTreeStatus}
             selectedPath={selectedPath}
             error={workspaceMutation.error instanceof Error ? workspaceMutation.error.message : null}
@@ -2139,7 +2141,7 @@ export function ChatPage() {
                     <WorkspaceTree
                       workspaceName={workspace?.name ?? currentWorkspace?.name ?? null}
                       workspacePath={workspace?.path ?? currentWorkspace?.path ?? null}
-                      nodes={workspace?.children ?? []}
+                      nodes={workspace?.children ?? EMPTY_WORKSPACE_NODES}
                       status={workspaceTreeStatus}
                       selectedPath={selectedPath}
                       error={workspaceMutation.error instanceof Error ? workspaceMutation.error.message : null}
