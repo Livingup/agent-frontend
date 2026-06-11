@@ -4,7 +4,7 @@
  * 设计边界：
  * - SSE transport、HTTP heartbeat presence、re-attach restore、后端 control plane 是独立信号轴。
  * - 业务 SSE event / ping / open 都是 SSE transport activity；只要最近仍有 SSE activity，
- *   heartbeat 或 diagnostics 延迟就不能被折叠成“实时流断开/重连中”。
+ *   heartbeat 或其他控制面延迟就不能被折叠成“实时流断开/重连中”。
  * - HTTP heartbeat 只表达 Scene presence 租约续期；404 expired 才表示需要重新 attach presence。
  */
 
@@ -31,7 +31,7 @@ export type CommunicationHealthState = {
   heartbeatStatus: CommunicationHeartbeatStatus
   /** re-attach 恢复状态，主要服务 presence/scene attach，不默认等于实时流断开。 */
   restoreStatus: CommunicationRestoreStatus
-  /** REST health/diagnostics/attach 等控制面状态。 */
+  /** REST health/attach 等控制面状态。 */
   backendStatus: CommunicationBackendStatus
   /** 最近业务 communication message 创建时间（来自后端 message.created_at）。 */
   lastEventAt?: string
@@ -76,7 +76,7 @@ export const IDLE_COMMUNICATION_HEALTH_STATE: CommunicationHealthState = {
 }
 
 /**
- * 判断 SSE transport 当前是否可用。该判断只看 SSE 轴，不受 heartbeat/diagnostics 失败影响。
+ * 判断 SSE transport 当前是否可用。该判断只看 SSE 轴，不受 heartbeat 或控制面失败影响。
  */
 export function hasUsableSseTransport(state: CommunicationHealthState): boolean {
   return state.sseStatus === "connected"

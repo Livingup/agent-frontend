@@ -49,7 +49,6 @@ export function createNetworkTraceId(prefix = "net") {
 export function networkOperationFromPath(path: string): string {
   const pathname = safePathname(path)
   if (pathname === "/api/health") return "health"
-  if (pathname.includes("/diagnostics")) return "diagnostics"
   if (pathname.includes("/attach")) return "attach"
   if (pathname.includes("/heartbeat")) return "heartbeat"
   if (pathname.includes("/events")) return "sse"
@@ -148,7 +147,7 @@ function scheduleNetworkLogFlush() {
 function shouldPersistRecord(record: RendererNetworkEvent): boolean {
   if (record.type.includes("error") || record.type.includes("timeout") || record.type.includes("close")) return true
   if (record.duration_ms !== undefined && record.duration_ms >= 1000) return true
-  if (record.operation === "health" || record.operation === "attach" || record.operation === "diagnostics") return true
+  if (record.operation === "health" || record.operation === "attach") return true
   if (record.request_type === "sse") return true
   if (!record.type.endsWith("success")) return true
   const now = Date.now()
