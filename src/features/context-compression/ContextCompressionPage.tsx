@@ -120,7 +120,7 @@ export function ContextCompressionPage() {
         next,
       )
       queryClient.invalidateQueries({ queryKey: ["context-compression", "workers"] })
-      setEditorMessage({ tone: "info", text: "已保存自定义 prompt。" })
+      setEditorMessage({ tone: "info", text: "已保存用户自定义 override。" })
     },
     onError: (error) => {
       setEditorMessage({
@@ -144,7 +144,7 @@ export function ContextCompressionPage() {
         next,
       )
       queryClient.invalidateQueries({ queryKey: ["context-compression", "workers"] })
-      setEditorMessage({ tone: "info", text: "已恢复内置默认 prompt。" })
+      setEditorMessage({ tone: "info", text: "已清除自定义 override，当前使用代码内置默认 prompt。" })
     },
     onError: (error) => {
       setEditorMessage({
@@ -500,7 +500,7 @@ function WorkerDetailPanel({
           containerClassName="min-w-[15rem]"
         />
         <span className="text-app-muted">
-          仅切换当前编辑的 prompt 变体；运行模式仍为 {INPUT_MODE_LABELS[runtimeInputMode]}。
+          仅切换当前编辑的 prompt 变体；运行模式仍为 {INPUT_MODE_LABELS[runtimeInputMode]}。PG 只保存用户自定义 override，默认 prompt 来自当前代码版本。
         </span>
       </div>
 
@@ -525,11 +525,13 @@ function WorkerDetailPanel({
               </span>
             ) : (
               <span className="rounded-md border border-blue-400/30 bg-blue-500/10 px-2 py-0.5 text-blue-200">
-                使用用户自定义
+                使用用户自定义 override
               </span>
             )}
             <span>当前变体：{INPUT_MODE_LABELS[promptEditMode]}</span>
-            <span>更新于 {formatDateTime(promptDetail.updated_at)}</span>
+            {promptDetail.updated_at ? (
+              <span>override 更新于 {formatDateTime(promptDetail.updated_at)}</span>
+            ) : null}
           </div>
 
           <div className="min-h-0 flex-1">
@@ -565,7 +567,7 @@ function WorkerDetailPanel({
               onClick={onResetPrompt}
               disabled={resetting || promptDetail.use_default}
               className="ml-auto inline-flex h-8 items-center gap-1 rounded-md border border-app-border/80 bg-app-surface/80 px-3 text-xs text-app-secondary transition hover:border-amber-300/40 hover:text-amber-200 disabled:cursor-not-allowed disabled:opacity-40"
-              title="清空自定义内容，恢复为内置默认 prompt"
+              title="清空 PG 中的用户自定义 override，恢复使用代码内置默认 prompt"
             >
               {resetting ? (
                 <Loader2 size={12} className="animate-spin" />
@@ -593,7 +595,7 @@ function WorkerDetailPanel({
           promptDetail.default_text !== promptDetail.effective_text ? (
             <details className="rounded-md border border-app-border/80 bg-app-surface/70 px-3 py-2 text-xs text-app-secondary">
               <summary className="cursor-pointer text-app-secondary">
-                查看内置默认 prompt（只读）
+                查看当前代码内置默认 prompt（只读）
               </summary>
               <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-5 text-app-secondary">
                 {promptDetail.default_text}

@@ -4,7 +4,7 @@ export type ContextCompressionInputMode = "native_multimodal_history" | "transcr
 
 export type ContextCompressionPromptStatus = {
   use_default: boolean
-  updated_at: string
+  updated_at: string | null
 }
 
 export type ContextCompressionWorkerGroup = "section" | "final_assembly" | "final_verification"
@@ -46,7 +46,7 @@ export type ContextCompressionWorkerPromptDetail = {
   default_text: string
   override_text: string | null
   effective_text: string
-  updated_at: string
+  updated_at: string | null
 }
 
 export type ContextCompressionWorkerPromptUpdateBody = {

@@ -12,7 +12,6 @@ import type { TokenUsage } from "@/features/chat/model/agentEvents"
 
 const BACKEND_HEALTH_TIMEOUT_MS = 3000
 const SCENE_ATTACH_TIMEOUT_MS = 15000
-const SCENE_DIAGNOSTICS_TIMEOUT_MS = 15000
 export const COMMUNICATION_SSE_PING_EVENT_TYPE = "communication.ping"
 
 export type BackendHealthResponse = {
@@ -402,27 +401,6 @@ export type AttachSceneResponse = {
   active_client_count?: number
 }
 
-export type SceneDiagnosticsRequest = {
-  workspace_path?: string | null
-  agent_instance_id?: string | null
-  task_id?: string | null
-  communication_stream_id?: string | null
-  frontend_snapshot?: Record<string, unknown>
-}
-
-export type SceneDiagnosticsResponse = {
-  status: string
-  diagnosis: {
-    category?: string
-    severity?: string
-    title?: string
-    description?: string
-    [key: string]: unknown
-  }
-  evidence: Record<string, unknown>
-  matched_rules: Array<Record<string, unknown>>
-}
-
 export type SceneTerminal = {
   terminal_id: string
   cwd?: string | null
@@ -487,14 +465,6 @@ export function attachScene(sceneId: string, body: AttachSceneRequest) {
     method: "POST",
     body,
     timeoutMs: SCENE_ATTACH_TIMEOUT_MS,
-  })
-}
-
-export function diagnoseScene(sceneId: string, body: SceneDiagnosticsRequest) {
-  return requestJson<SceneDiagnosticsResponse>(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/diagnostics`, {
-    method: "POST",
-    body,
-    timeoutMs: SCENE_DIAGNOSTICS_TIMEOUT_MS,
   })
 }
 

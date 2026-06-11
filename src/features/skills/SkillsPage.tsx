@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Loader2, Save } from "lucide-react"
+import { Loader2 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import ReactMarkdown from "react-markdown"
 
@@ -157,62 +157,40 @@ function SkillRepositorySettingsCard({
   const validationError = !skillsDir.trim() ? "Skill 根目录不能为空。" : null
 
   return (
-    <section className="mb-4 rounded-2xl border border-app-border/80 bg-app-surface/80">
-      <div className="border-b border-app-border/80 px-5 py-4">
-        <h2 className="text-lg font-semibold text-app-primary">Skill 仓库设置</h2>
-        <p className="mt-1 text-sm leading-6 text-app-secondary">
-          Skill 根目录直接决定本页扫描与展示的 Skill 仓库来源。修改后会立即重新扫描当前 Skill 仓库。
-        </p>
+    <section className="mb-3">
+      <div className="mb-2">
+        <h2 className="text-base font-semibold text-app-primary">Skill 根目录</h2>
+        <p className="mt-1 truncate text-xs text-app-muted">包含各个 Skill 子目录，保存后立即重新扫描。</p>
       </div>
       {isLoading ? (
-        <div className="flex items-center gap-2 px-5 py-4 text-sm text-app-secondary">
+        <div className="flex items-center gap-2 text-sm text-app-secondary">
           <Loader2 size={16} className="animate-spin" />
-          正在加载 Skill 仓库设置
+          正在加载 Skill 根目录
         </div>
       ) : error || !settings ? (
-        <div className="p-5">
-          <div className={themeClassNames.state.dangerAlert}>{getErrorMessage(error, "Skill 仓库设置加载失败。")}</div>
-        </div>
+        <div className={themeClassNames.state.dangerAlert}>{getErrorMessage(error, "Skill 根目录加载失败。")}</div>
       ) : (
-        <>
-          <div className="grid gap-4 p-5 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-end">
-            <label className="block">
-              <div className="mb-1.5 flex flex-wrap items-baseline gap-2">
-                <span className="text-sm font-medium text-app-primary">Skill 根目录</span>
-                <span className="text-xs text-app-muted">包含各个 Skill 子目录，每个子目录内应有 SKILL.md。</span>
-              </div>
-              <input
-                value={skillsDir}
-                onChange={(event) => setSkillsDir(event.target.value)}
-                className={`${themeClassNames.form.input} h-10 w-full px-3 font-mono text-sm`}
-              />
-            </label>
-            <div className="flex flex-col gap-2 xl:items-end">
-              <button
-                type="button"
-                disabled={!dirty || saving || Boolean(validationError)}
-                onClick={() => onSave(skillsDir.trim())}
-                className={themeClassNames.button.primaryCompact}
-              >
-                {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-                保存 Skill 根目录
-              </button>
-              <span className="text-xs text-app-muted">设置数据库：<span className="font-mono">{settings.db_path}</span></span>
-            </div>
+        <div className="space-y-2">
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              aria-label="Skill 根目录"
+              value={skillsDir}
+              onChange={(event) => setSkillsDir(event.target.value)}
+              className={`${themeClassNames.form.input} h-10 min-w-0 flex-1 px-3 font-mono text-sm`}
+            />
+            <button
+              type="button"
+              disabled={!dirty || saving || Boolean(validationError)}
+              onClick={() => onSave(skillsDir.trim())}
+              className={`${themeClassNames.button.primaryCompact} h-10 shrink-0 gap-1.5`}
+            >
+              {saving ? <Loader2 size={14} className="animate-spin" /> : null}
+              保存
+            </button>
           </div>
-          <div className="space-y-3 px-5 pb-5">
-            <div className="flex flex-wrap items-center gap-3 text-xs">
-              <span className="rounded-full bg-app-selected px-2.5 py-1 text-app-secondary">
-                当前生效目录：<span className="font-mono text-app-primary">{settings.skills_dir}</span>
-              </span>
-              <span className="text-app-muted">
-                {settings.updated_at ? `上次保存：${formatUpdatedAt(settings.updated_at)}` : "尚未保存用户覆盖，当前使用产品默认目录。"}
-              </span>
-            </div>
-            {validationError ? <div className={themeClassNames.state.warningAlert}>{validationError}</div> : null}
-            {saveError ? <div className={themeClassNames.state.dangerAlert}>{getErrorMessage(saveError, "Skill 仓库设置保存失败。")}</div> : null}
-          </div>
-        </>
+          {validationError ? <div className={themeClassNames.state.warningAlert}>{validationError}</div> : null}
+          {saveError ? <div className={themeClassNames.state.dangerAlert}>{getErrorMessage(saveError, "Skill 根目录保存失败。")}</div> : null}
+        </div>
       )}
     </section>
   )
@@ -274,14 +252,14 @@ function SkillDetailView({ skill }: { skill: SkillInfo }) {
               ) : (
                 <button
                   type="button"
-                  className="text-left text-app-secondary hover:text-app-accent"
+                  className="group text-left text-app-secondary hover:text-app-accent"
                   onClick={() => {
                     setGroupDraft(skill.group || "default")
                     setEditingGroup(true)
                   }}
                 >
                   {skill.group || "default"}
-                  <span className="ml-1.5 text-app-muted">编辑</span>
+                  <span className="ml-2 font-semibold text-blue-600 group-hover:text-blue-700">编辑</span>
                 </button>
               )}
             </dd>
@@ -328,9 +306,4 @@ function MetaField({ label, value, mono }: { label: string; value: string; mono?
 
 function getErrorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback
-}
-
-function formatUpdatedAt(value: string) {
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
 }
