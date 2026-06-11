@@ -1314,11 +1314,17 @@ function accumulateTokenUsage(totals: TokenUsageTotals, usage: TokenUsage): Toke
   }
 }
 
+function normalizeMessageTextFormat(value: unknown): ChatMessage["content"]["text_format"] {
+  if (value === "html" || value === "markdown" || value === "json" || value === "diff" || value === "plain_text") return value
+  return "plain_text"
+}
+
 function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPayload, event: AgentEvent): SceneSlice {
   const pendingMessageId = payload.pending_message_id ?? undefined
   const clientMessageId = payload.client_message_id ?? undefined
   const messageMetadata = payload.metadata ?? {}
   const messageChannel = payload.channel ?? "web"
+  const acceptedTextFormat = normalizeMessageTextFormat(messageMetadata.text_format)
   const acceptedText = typeof messageMetadata.display_text === "string" && messageMetadata.display_text.length > 0
     ? messageMetadata.display_text
     : payload.text
@@ -1337,7 +1343,7 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
       role: "user",
       createdAt: event.created_at,
       status: "accepted",
-      content: { text: acceptedText || queuedMessage.text, text_format: "plain_text", channel: messageChannel, metadata: messageMetadata },
+      content: { text: acceptedText || queuedMessage.text, text_format: acceptedTextFormat, channel: messageChannel, metadata: messageMetadata },
       attachments: acceptedAttachments,
       clientMessageId: queuedMessage.clientMessageId,
       backendMessageId: payload.user_message_id ?? null,
@@ -1356,6 +1362,7 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
         attachments: acceptedAttachments ?? message.attachments,
         content: {
           ...message.content,
+          text_format: acceptedTextFormat,
           channel: messageChannel,
           metadata: { ...(message.content.metadata ?? {}), ...messageMetadata },
         },
@@ -1373,7 +1380,7 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
       role: "user",
       createdAt: event.created_at,
       status: "accepted",
-      content: { text: acceptedText, text_format: "plain_text", channel: messageChannel, metadata: messageMetadata },
+      content: { text: acceptedText, text_format: acceptedTextFormat, channel: messageChannel, metadata: messageMetadata },
       attachments: payload.attachments?.map(requestAttachmentToUiAttachment) ?? [],
       clientMessageId,
       backendMessageId: payload.user_message_id ?? null,
