@@ -216,7 +216,7 @@ Spread AI Console 是一个以 Chat UI 浅色工作区为品牌基底的 AgentRu
 Chat 区域相邻的轻量辅助导航 rail 不再只是 Chat 局部规则，而是全站导航壳层的权威参考。rail 背景应贴近 Chat 主面板的 mist gray / soft ivory 中性色，边界使用低对比 slate 分隔线；图标、hover 和 active 状态使用蓝灰或深靛蓝小面积强调，保证可读和可点击，但避免形成突兀的深色竖条。
 
 ## Chat Conversation Visual System
-Chat 对话区必须保持同一产品和功能结构，只做视觉层级收敛：顶部栏、场景 Tab、左侧工作目录树、中间消息流、右侧终端入口、右侧时间线和底部 Composer 都应保留原信息架构。页面底色使用 refined soft ivory 与 mist gray neutrals，例如 `#F6F8FB`、`#F8FAFC`、`#EEF2F6`；主消息卡片使用白色或近白色半透明表面，配合 1px 低对比边框、柔和圆角和轻阴影，不使用重边框、大面积渐变或高饱和装饰。用户消息气泡使用低饱和深靛蓝 / blue-gray，例如 `#263A63`，白色文字，允许轻微深度但不使用强烈霓虹、强渐变或亮蓝紫。Agent 回复、工具调用、诊断、附件和场景选择卡片使用高级浅色卡片体系，token、耗时、ID、retry、时间戳等调试元信息必须保留但降低对比度，成为清晰可读的二级信息。状态图标和右侧 dotted timeline 使用低饱和 teal / blue-gray，运行、成功、失败仍需可辨识，但不能抢占主视觉。底部输入区应呈现为 refined floating composer：柔和边框、细腻阴影、muted placeholder、克制发送按钮，保持附件、@、上传、发送和中断能力不变。
+Chat 对话区必须保持同一产品和功能结构，只做视觉层级收敛：顶部栏、场景 Tab、左侧工作目录树、中间消息流、右侧终端入口、右侧时间线和底部 Composer 都应保留原信息架构。页面底色使用 refined soft ivory 与 mist gray neutrals，例如 `#F6F8FB`、`#F8FAFC`、`#EEF2F6`；主消息卡片使用白色或近白色半透明表面，配合 1px 低对比边框、柔和圆角和轻阴影，不使用重边框、大面积渐变或高饱和装饰。用户消息气泡使用低饱和深靛蓝 / blue-gray，例如 `#263A63`，白色文字，允许轻微深度但不使用强烈霓虹、强渐变或亮蓝紫。Agent 回复、工具调用、诊断、附件和场景选择卡片使用高级浅色卡片体系，token、耗时、ID、retry、时间戳等调试元信息必须保留但降低对比度，成为清晰可读的二级信息。Agent 普通回复、local_agent 子 Agent 和 remote_agent 远程 Agent 的结构化正文（HTML/Markdown）必须复用同一套 document 内容样式，避免同一消息流里 HTML 与 Markdown 出现两套标题、列表、表格或代码块视觉；普通用户深色气泡保持用户消息自身样式。状态图标和右侧 dotted timeline 使用低饱和 teal / blue-gray，运行、成功、失败仍需可辨识，但不能抢占主视觉。底部输入区应呈现为 refined floating composer：柔和边框、细腻阴影、muted placeholder、克制发送按钮，保持附件、@、上传、发送和中断能力不变。
 
 ## Context Compression Lifecycle Bubble
 

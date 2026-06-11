@@ -98,6 +98,8 @@ select {
 .html-document {
   max-width: 100%;
   color: rgb(var(--app-text-primary));
+  font-size: 0.925rem;
+  line-height: 1.72;
   overflow-wrap: anywhere;
 }
 
@@ -169,6 +171,15 @@ select {
   border-top: 1px solid rgb(var(--app-border) / 0.55);
 }
 
+.html-document > h1,
+.html-document > h2,
+.html-document > h3,
+.html-document > p,
+.html-document > ol,
+.html-document > ul,
+.html-document > blockquote,
+.html-document > pre,
+.html-document > table,
 .html-document section > p,
 .html-document section > ol,
 .html-document section > ul,
@@ -177,6 +188,10 @@ select {
 .html-document section > table,
 .html-document footer > ol {
   margin-top: 0.65rem;
+}
+
+.html-document > :first-child {
+  margin-top: 0;
 }
 
 .html-document ol,

@@ -39,7 +39,7 @@ const markdownComponents: Components = {
  * 按 Runtime text_format 渲染聊天消息内容。
  *
  * - `format="html"` 直接渲染 message_user 等 Runtime 已声明为 HTML fragment 的内容，不经过 Markdown 解析。
- * - `format="markdown"` 使用 react-markdown + remark-gfm。
+ * - `format="markdown"` 使用 react-markdown + remark-gfm；非深色气泡复用统一 `.html-document` 文档样式。
  * - `format="json"` 使用 <pre> 代码块；用户侧 `plain_text` / `diff` 直接显示原文本，不再套内层代码块。
  *
  * `inverted=true` 表示消息渲染在深色背景上（如品牌靖蓝用户气泡），
@@ -64,11 +64,11 @@ export function MessageContent({ text, format, inverted = false }: MessageConten
     return <pre className="overflow-auto whitespace-pre-wrap rounded-lg bg-app-surface-muted p-3 text-sm leading-6 text-app-primary">{text}</pre>
   }
 
-  const proseClassName = inverted
+  const markdownClassName = inverted
     ? "prose-stream prose prose-invert max-w-none text-sm leading-6 text-white prose-p:my-2 prose-ul:my-2 prose-li:my-1 prose-strong:text-white prose-code:text-slate-100 prose-a:text-white hover:prose-a:text-white"
-    : "prose-stream prose max-w-none text-sm leading-6 text-app-primary prose-p:my-2 prose-ul:my-2 prose-li:my-1 prose-strong:text-app-primary prose-headings:text-app-primary prose-a:text-app-accent hover:prose-a:text-app-accent-hover"
+    : "html-document"
   return (
-    <div className={proseClassName}>
+    <div className={markdownClassName}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={markdownComponents}>
         {text}
       </ReactMarkdown>
