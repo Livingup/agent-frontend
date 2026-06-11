@@ -167,7 +167,7 @@ export const MessageList = memo(function MessageList({
   const userMessageAnchors = useMemo(() => {
     const maxIndex = Math.max(1, visibleMessages.length - 1)
     return visibleMessages.flatMap((message, index) => {
-      if (message.role !== "user" || isAgentSourceMessage(message)) return []
+      if (message.role !== "user") return []
       const sentAt = new Date(message.createdAt).toLocaleTimeString()
       const textPreview = message.content.text.trim().replace(/\s+/g, " ").slice(0, 80)
       const navigationLabel = `跳转到 ${sentAt} 发送的消息`
@@ -1703,16 +1703,14 @@ function ToolParameterTabButton({
   )
 }
 
-function isAgentSourceMessage(message: ChatMessage): boolean {
-  return isRemoteAgentMessage(message) || isLocalAgentMessage(message)
-}
-
 function isRemoteAgentMessage(message: ChatMessage): boolean {
+  if (message.role === "remote_agent") return true
   const metadata = message.content.metadata ?? {}
   return metadata.source_type === "remote_agent" || metadata.transport === "lacp" || message.content.channel === "lacp"
 }
 
 function isLocalAgentMessage(message: ChatMessage): boolean {
+  if (message.role === "local_agent") return true
   const metadata = message.content.metadata ?? {}
   return metadata.source_type === "local_agent" || metadata.transport === "subagent" || message.content.channel === "subagent"
 }

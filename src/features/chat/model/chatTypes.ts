@@ -12,9 +12,11 @@ export type InteractionSelection = {
   optionId?: string
 }
 
+export type ChatMessageRole = "user" | "agent" | "local_agent" | "remote_agent" | "system" | "assistant"
+
 export type ChatMessage = {
   id: string
-  role: "user" | "assistant" | "system"
+  role: ChatMessageRole
   createdAt: string
   status: "sending" | "accepted" | "completed" | "streaming" | "failed"
   content: FrontendMessage
@@ -60,7 +62,7 @@ export type PendingInteraction = AskUserRequestedPayload & {
 export function makeTextMessage(id: string, text: string, text_format: TextFormat = "markdown"): ChatMessage {
   return {
     id,
-    role: "assistant",
+    role: "agent",
     createdAt: new Date().toISOString(),
     status: "completed",
     content: {

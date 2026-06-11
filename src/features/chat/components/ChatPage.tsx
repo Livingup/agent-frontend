@@ -268,6 +268,22 @@ function recordValue(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
+function textFormatValue(value: unknown, fallback: ChatBubbleMessageDto["text_format"]): ChatBubbleMessageDto["text_format"] {
+  return value === "html" || value === "markdown" || value === "json" || value === "diff" || value === "plain_text"
+    ? value
+    : fallback
+}
+
+function chatBubbleRoleFromAcceptedMessage(metadata: Record<string, unknown>, channel: string | null): ChatBubbleMessageDto["role"] {
+  const sourceType = textValue(metadata.source_type)
+  const transport = textValue(metadata.transport)
+  const metadataChannel = textValue(metadata.channel)
+  const actualChannel = channel ?? metadataChannel
+  if (sourceType === "local_agent" || transport === "subagent" || actualChannel === "subagent") return "local_agent"
+  if (sourceType === "remote_agent" || transport === "lacp" || actualChannel === "lacp") return "remote_agent"
+  return "user"
+}
+
 function buildTaskBoundaryBubbleBody(
   event: AgentEvent,
   agentInstanceId: string | null,
@@ -281,7 +297,7 @@ function buildTaskBoundaryBubbleBody(
     agent_instance_id: agentInstanceId,
     task_id: taskId,
     conversation_id: conversationId,
-    role: "assistant",
+    role: "agent",
     status: metadata.task_status === "failed" ? "failed" : "completed",
     text: taskBoundaryBubbleText(metadata),
     text_format: "plain_text",
@@ -318,7 +334,7 @@ function buildExecutionProcessBubbleBody(
     agent_instance_id: agentInstanceId,
     task_id: taskId,
     conversation_id: conversationId,
-    role: "assistant",
+    role: "agent",
     status,
     text: executionProcessText(metadata),
     text_format: "plain_text",
@@ -363,7 +379,7 @@ function buildContextCompressionBubbleBody(
     agent_instance_id: agentInstanceId,
     task_id: taskId,
     conversation_id: conversationId,
-    role: "assistant",
+    role: "agent",
     status,
     text: contextCompressionBubbleText(metadata),
     text_format: "plain_text",
@@ -1430,6 +1446,8 @@ export function ChatPage() {
       const persistedText = typeof messageMetadata.display_text === "string" && messageMetadata.display_text.length > 0
         ? messageMetadata.display_text
         : payload.text
+      const persistedChannel = payload.channel ?? "web"
+      const persistedRole = chatBubbleRoleFromAcceptedMessage(messageMetadata, persistedChannel)
       label = "accepted user bubble"
       hydrateLocalBubble = true
       body = {
@@ -1437,11 +1455,11 @@ export function ChatPage() {
         agent_instance_id: agentInstanceId,
         task_id: taskId,
         conversation_id: conversationId,
-        role: "user",
+        role: persistedRole,
         status: "accepted",
         text: persistedText,
-        text_format: "plain_text",
-        channel: payload.channel ?? "web",
+        text_format: persistedRole === "user" ? "plain_text" : textFormatValue(messageMetadata.text_format, "markdown"),
+        channel: persistedChannel,
         client_message_id: payload.client_message_id ?? null,
         backend_message_id: payload.user_message_id ?? null,
         pending_message_id: payload.pending_message_id ?? null,
@@ -1463,7 +1481,7 @@ export function ChatPage() {
         agent_instance_id: agentInstanceId,
         task_id: taskId,
         conversation_id: conversationId,
-        role: "assistant",
+        role: "agent",
         status: payload.loop_control.decision === "fail" ? "failed" : "completed",
         text: payload.frontend_message.text,
         text_format: payload.frontend_message.text_format,
@@ -1491,7 +1509,7 @@ export function ChatPage() {
         agent_instance_id: agentInstanceId,
         task_id: taskId,
         conversation_id: conversationId,
-        role: "assistant",
+        role: "agent",
         status: "completed",
         text: payload.question.text,
         text_format: payload.question.text_format,
@@ -1519,7 +1537,7 @@ export function ChatPage() {
         agent_instance_id: agentInstanceId,
         task_id: taskId,
         conversation_id: conversationId,
-        role: "assistant",
+        role: "agent",
         status: "failed",
         text: `Agent 执行中断：${payload.error_message || "未知错误"}`,
         text_format: "markdown",

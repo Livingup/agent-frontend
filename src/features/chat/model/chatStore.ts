@@ -20,7 +20,7 @@ import type {
   SubagentReleasedPayload,
   UserMessageAcceptedPayload,
 } from "@/features/chat/model/agentEvents"
-import type { ChatMessage, InteractionSelection, PendingInteraction, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
+import type { ChatMessage, ChatMessageRole, InteractionSelection, PendingInteraction, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
 import {
   COLD_AFTER_INACTIVE_MS,
   MAX_COLD_MESSAGES,
@@ -458,7 +458,7 @@ export const useChatStore = create<ChatStore>((set) => ({
       patchSlice(state, sceneId, (slice) =>
         touchSceneActivity(appendMessage(slice, {
           id: createClientId("assistant"),
-          role: "assistant",
+          role: "agent",
           createdAt: new Date().toISOString(),
           status: "completed",
           content: { text, text_format: "markdown", channel: "web" },
@@ -733,7 +733,7 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
     const payload = event.payload as LifecycleFrontendMessagePayload
     const message: ChatMessage = {
       id: event.message_id,
-      role: "assistant",
+      role: "agent",
       createdAt: event.created_at,
       status: payload.loop_control.decision === "fail" ? "failed" : "completed",
       content: payload.frontend_message,
@@ -753,7 +753,7 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
     }
     const message: ChatMessage = {
       id: event.message_id,
-      role: "assistant",
+      role: "agent",
       createdAt: event.created_at,
       status: "completed",
       content: {
@@ -1226,14 +1226,15 @@ function applyComposerDraft(state: SceneSlice, agentInstanceId: string | null | 
 }
 
 function chatBubbleToMessage(bubble: ChatBubbleMessageDto): ChatMessage {
+  const role = normalizeMessageRole(bubble.role, bubble.metadata, bubble.channel)
   return {
     id: bubble.bubble_id,
-    role: bubble.role,
+    role,
     createdAt: bubble.created_at,
     status: bubble.status,
     content: {
       text: bubble.text,
-      text_format: bubble.role === "user" ? "plain_text" : bubble.text_format,
+      text_format: role === "user" ? "plain_text" : normalizeMessageTextFormat(bubble.text_format),
       channel: bubble.channel ?? "web",
       metadata: bubble.metadata,
     },
@@ -1256,7 +1257,7 @@ function chatBubbleToMessage(bubble: ChatBubbleMessageDto): ChatMessage {
 function restorePendingInteractionFromMessages(messages: ChatMessage[]): PendingInteraction | null {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
-    if (message.role === "user") return null
+    if (!isAgentResponseRole(message.role)) return null
     if (message.interactionState !== "pending") continue
 
     const metadata = message.content.metadata ?? {}
@@ -1319,12 +1320,35 @@ function normalizeMessageTextFormat(value: unknown): ChatMessage["content"]["tex
   return "plain_text"
 }
 
+function normalizeMessageRole(value: unknown, metadata?: Record<string, unknown> | null, channel?: string | null): ChatMessageRole {
+  if (value === "local_agent" || value === "remote_agent" || value === "agent" || value === "system") return value
+  const sourceRole = agentSourceRole(metadata, channel)
+  if (sourceRole) return sourceRole
+  if (value === "assistant") return "agent"
+  return "user"
+}
+
+function agentSourceRole(metadata?: Record<string, unknown> | null, channel?: string | null): ChatMessageRole | null {
+  const sourceType = typeof metadata?.source_type === "string" ? metadata.source_type : null
+  const transport = typeof metadata?.transport === "string" ? metadata.transport : null
+  const metadataChannel = typeof metadata?.channel === "string" ? metadata.channel : null
+  const actualChannel = channel ?? metadataChannel
+  if (sourceType === "local_agent" || transport === "subagent" || actualChannel === "subagent") return "local_agent"
+  if (sourceType === "remote_agent" || transport === "lacp" || actualChannel === "lacp") return "remote_agent"
+  return null
+}
+
+function isAgentResponseRole(role: ChatMessageRole): boolean {
+  return role === "agent" || role === "assistant"
+}
+
 function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPayload, event: AgentEvent): SceneSlice {
   const pendingMessageId = payload.pending_message_id ?? undefined
   const clientMessageId = payload.client_message_id ?? undefined
   const messageMetadata = payload.metadata ?? {}
   const messageChannel = payload.channel ?? "web"
-  const acceptedTextFormat = normalizeMessageTextFormat(messageMetadata.text_format)
+  const acceptedRole = normalizeMessageRole("user", messageMetadata, messageChannel)
+  const acceptedTextFormat = acceptedRole === "user" ? "plain_text" : normalizeMessageTextFormat(messageMetadata.text_format ?? "markdown")
   const acceptedText = typeof messageMetadata.display_text === "string" && messageMetadata.display_text.length > 0
     ? messageMetadata.display_text
     : payload.text
@@ -1340,7 +1364,7 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
     }
     return appendMessage(withoutQueuedMessages, {
       id: event.message_id,
-      role: "user",
+      role: acceptedRole,
       createdAt: event.created_at,
       status: "accepted",
       content: { text: acceptedText || queuedMessage.text, text_format: acceptedTextFormat, channel: messageChannel, metadata: messageMetadata },
@@ -1357,6 +1381,7 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
       const acceptedAttachments = payload.attachments?.map(requestAttachmentToUiAttachment)
       return {
         ...message,
+        role: acceptedRole,
         status: "accepted" as const,
         backendMessageId: payload.user_message_id ?? null,
         attachments: acceptedAttachments ?? message.attachments,
@@ -1377,7 +1402,7 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
   if (!matched) {
     nextState = appendMessage(nextState, {
       id: event.message_id,
-      role: "user",
+      role: acceptedRole,
       createdAt: event.created_at,
       status: "accepted",
       content: { text: acceptedText, text_format: acceptedTextFormat, channel: messageChannel, metadata: messageMetadata },
