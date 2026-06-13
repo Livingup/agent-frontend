@@ -218,6 +218,8 @@ Chat 区域相邻的轻量辅助导航 rail 不再只是 Chat 局部规则，而
 ## Chat Conversation Visual System
 Chat 对话区必须保持同一产品和功能结构，只做视觉层级收敛：顶部栏、场景 Tab、左侧工作目录树、中间消息流、右侧终端入口、右侧时间线和底部 Composer 都应保留原信息架构。页面底色使用 refined soft ivory 与 mist gray neutrals，例如 `#F6F8FB`、`#F8FAFC`、`#EEF2F6`；主消息卡片使用白色或近白色半透明表面，配合 1px 低对比边框、柔和圆角和轻阴影，不使用重边框、大面积渐变或高饱和装饰。用户消息气泡使用低饱和深靛蓝 / blue-gray，例如 `#263A63`，白色文字，允许轻微深度但不使用强烈霓虹、强渐变或亮蓝紫。Agent 回复、工具调用、诊断、附件和场景选择卡片使用高级浅色卡片体系，token、耗时、ID、retry、时间戳等调试元信息必须保留但降低对比度，成为清晰可读的二级信息。Agent 普通回复、local_agent 子 Agent 和 remote_agent 远程 Agent 的结构化正文（HTML/Markdown）必须复用同一套 document 内容样式，避免同一消息流里 HTML 与 Markdown 出现两套标题、列表、表格或代码块视觉；普通用户深色气泡保持用户消息自身样式。状态图标和右侧 dotted timeline 使用低饱和 teal / blue-gray，运行、成功、失败仍需可辨识，但不能抢占主视觉。底部输入区应呈现为 refined floating composer：柔和边框、细腻阴影、muted placeholder、克制发送按钮，保持附件、@、上传、发送和中断能力不变。
 
+多 Agent Chat 场景的布局归属必须保持清晰：顶部 Agent 实例标签列表属于当前 scene 的共享导航区域，用于在同一 scene 内切换 root/subagent/远程协作 Agent；消息流、底部 Composer、执行监控投影和右侧/移动端终端入口属于当前选中 agentInstanceId 的私有工作区。某个 Agent 创建终端或产生执行输出时，只能影响该 Agent 自己的对话区域、终端区域和移动端终端入口，不能让同一 scene 下其它无终端 Agent 出现空的右侧终端栏或被挤占布局。
+
 ## Context Compression Lifecycle Bubble
 
 上下文压缩完成、压缩中、失败或跳过等生命周期事件在 Chat 消息流中使用浅紫识别体系：外层事件气泡使用 `#F5F1FF` 背景和 `#DDD2FF` 边框，标题、整体状态图标和编号使用 `#6D4AFF` 作为“AI 记忆/上下文处理”的识别色。内部“压缩后的完整 Markdown 摘要”必须作为独立阅读面板呈现：面板 header 使用 `#EEE8FF` 浅紫标题条、`#4F3BC9` 标题文字和 `#DDD2FF` 下边线；正文区域保持 `#FFFFFF` 或极接近白色，避免紫色影响路径、代码和 Markdown 内容阅读。外层浅紫表示生命周期事件类型，内部 header 浅紫表示摘要区块标题，正文白底负责高可读内容。

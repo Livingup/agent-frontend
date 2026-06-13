@@ -139,7 +139,7 @@ type ActiveSceneSummary = {
   parentChildRelations: AgentParentChildRelationResponse[]
   runStatus: SceneSlice["runStatus"]
   streamId: string | null
-  terminalCount: number
+  activeAgentTerminalCount: number
 }
 
 const EMPTY_AGENT_INSTANCES_BY_ID: Record<string, AgentRuntimeInstance> = {}
@@ -154,7 +154,7 @@ const EMPTY_ACTIVE_SCENE_SUMMARY: ActiveSceneSummary = {
   parentChildRelations: EMPTY_PARENT_CHILD_RELATIONS,
   runStatus: "created",
   streamId: null,
-  terminalCount: 0,
+  activeAgentTerminalCount: 0,
 }
 
 function isChatDebugEnabled(): boolean {
@@ -605,6 +605,14 @@ export function ChatPage() {
   const activeSceneSummary = useChatStore(useShallow((state): ActiveSceneSummary => {
     const slice = state.activeSceneId ? state.scenes[state.activeSceneId] ?? null : null
     if (!slice) return EMPTY_ACTIVE_SCENE_SUMMARY
+    const activeAgentInstanceId = slice.selectedAgentInstanceId ?? slice.agentInstance?.instance_id ?? slice.rootAgentInstanceId
+    const activeAgentTerminalCount = activeAgentInstanceId
+      ? slice.terminalSessions.reduce((count, session) => {
+          const visibleForActiveAgent = session.agentInstanceId === activeAgentInstanceId
+            || (!session.agentInstanceId && activeAgentInstanceId === slice.rootAgentInstanceId)
+          return visibleForActiveAgent ? count + 1 : count
+        }, 0)
+      : 0
     return {
       agentInstance: slice.agentInstance,
       agentInstancesById: slice.agentInstances,
@@ -614,7 +622,7 @@ export function ChatPage() {
       parentChildRelations: slice.parentChildRelations,
       runStatus: slice.runStatus,
       streamId: slice.streamId,
-      terminalCount: slice.terminalSessions.length,
+      activeAgentTerminalCount,
     }
   }))
   const openedSceneIds = useChatStore(useShallow((state) => Object.keys(state.scenes)))
@@ -678,12 +686,12 @@ export function ChatPage() {
   const isActiveAgentSendPending = activeAgentInstanceId ? (sendPendingCountsByAgentInstanceId[activeAgentInstanceId] ?? 0) > 0 : false
   const isActiveAgentInterruptPending = activeAgentInstanceId ? (interruptPendingCountsByAgentInstanceId[activeAgentInstanceId] ?? 0) > 0 : false
   const communicationHealthStatesRef = useRef(communicationHealthStates)
-  // header 上的 toggle 控制用户偏好；终端面板还要求至少有一个终端会话才会真的渲染。
+  // header 上的 toggle 控制用户偏好；终端面板还要求当前选中 Agent 至少有一个可见终端会话才会真的渲染。
   const workspacePanelVisible = usePanelVisibilityStore((state) => state.workspacePanelVisible)
   const terminalPanelVisible = usePanelVisibilityStore((state) => state.terminalPanelVisible)
   const showWorkspacePanel = !isMobileLayout && workspacePanelVisible
   const executionMonitorSceneId = activeSceneId
-  const terminalPanelSceneId = activeSceneId && terminalPanelVisible && activeSceneSummary.terminalCount > 0 ? activeSceneId : null
+  const terminalPanelSceneId = activeSceneId && terminalPanelVisible && activeSceneSummary.activeAgentTerminalCount > 0 ? activeSceneId : null
   const showTerminalPanel = !isMobileLayout && terminalPanelSceneId !== null
   const activeCommunicationHealthState = activeSceneId
     ? communicationHealthStates[activeSceneId] ?? IDLE_COMMUNICATION_HEALTH_STATE
