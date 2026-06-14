@@ -94,6 +94,7 @@ const NETWORK_MAX_STRING_LENGTH = 500
 const PROXY_REST_HEALTH_TIMEOUT_MS = 5000
 const PROXY_REST_CONTROL_TIMEOUT_MS = 15000
 const PROXY_REST_DEFAULT_TIMEOUT_MS = 65000
+const PROXY_REST_MAX_SOCKETS = 128
 const PROXY_SSE_OPEN_TIMEOUT_MS = 15000
 const PROXY_SSE_MAX_SOCKETS = 128
 const PROXY_HOP_BY_HOP_HEADERS = new Set([
@@ -114,6 +115,8 @@ let networkLogFlushTimer = null
 let networkLogFlushInFlight = false
 let networkSnapshotTimer = null
 let droppedNetworkLogRecords = 0
+const restHttpAgent = new http.Agent({ keepAlive: true, maxSockets: PROXY_REST_MAX_SOCKETS })
+const restHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: PROXY_REST_MAX_SOCKETS })
 const sseHttpAgent = new http.Agent({ keepAlive: true, maxSockets: PROXY_SSE_MAX_SOCKETS })
 const sseHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: PROXY_SSE_MAX_SOCKETS })
 
@@ -360,18 +363,19 @@ async function proxyApiRequest(request, pathname, search) {
   if (requestType === "sse") {
     return proxySseRequestWithNodeHttp({ request, targetUrl, pathname, search, traceId, method, startedAt })
   }
-  return proxyRestRequestWithNetFetch({ request, targetUrl, pathname, search, traceId, method, startedAt })
+  return proxyRestRequestWithNodeHttp({ request, targetUrl, pathname, search, traceId, method, startedAt })
 }
 
-async function proxyRestRequestWithNetFetch({ request, targetUrl, pathname, search, traceId, method, startedAt }) {
+async function proxyRestRequestWithNodeHttp({ request, targetUrl, pathname, search, traceId, method, startedAt }) {
   activeProxyRestRequests += 1
   const timeoutMs = proxyRestTimeoutMs(pathname)
+  const proxyTransport = "node_http_rest"
   recordNetworkEvent({
     layer: "electron",
     type: "proxy.request.start",
     trace_id: traceId,
     request_type: "rest",
-    proxy_transport: "electron_net_fetch",
+    proxy_transport: proxyTransport,
     method,
     path: safeProxyPath(pathname, search),
     target_url: safeProxyTargetUrl(targetUrl),
@@ -379,66 +383,22 @@ async function proxyRestRequestWithNetFetch({ request, targetUrl, pathname, sear
     active_rest: activeProxyRestRequests,
     active_sse: activeProxySseStreams,
   })
-  // 关键：把 renderer 端 fetch abort 信号和主进程超时统一转发给上游 net.fetch。
-  // Electron 协议处理器不能在 renderer 已超时后继续保留未完成 REST 上游请求。
-  // 否则 active REST 会持续堆积，health / diagnose / heartbeat 等控制面请求会继续排队。
-  // SSE 已拆到独立 Node HTTP streaming transport，不再与 REST 共用该 net.fetch 通道。
-  const upstreamAbortController = new AbortController()
-  let timeoutFired = false
-  const timeout = setTimeout(() => {
-    timeoutFired = true
-    const error = new Error(`Proxy request timed out after ${timeoutMs}ms`)
-    error.name = "TimeoutError"
-    upstreamAbortController.abort(error)
-  }, timeoutMs)
-  timeout.unref?.()
-  const abortFromRenderer = () => {
-    if (!upstreamAbortController.signal.aborted) {
-      upstreamAbortController.abort(request.signal.reason)
-    }
-  }
-  if (request.signal.aborted) abortFromRenderer()
-  else request.signal.addEventListener("abort", abortFromRenderer, { once: true })
-  const init = {
-    method: request.method,
-    headers: request.headers,
-    signal: upstreamAbortController.signal,
-  }
-  if (!["GET", "HEAD"].includes(request.method.toUpperCase())) {
-    init.body = request.body
-    init.duplex = "half"
-  }
-  let response
+  // REST 也使用显式 Node HTTP(S) agent，避免桌面端业务容量继续依赖 Chromium 对单 host 的连接池。
+  // SSE 使用独立 Node HTTP streaming transport；REST 与 SSE 分离后，长连接不会耗尽短请求通道。
+  let bodyBuffer = null
   try {
-    response = await net.fetch(targetUrl, init)
-    const firstByteMs = Date.now() - startedAt
-    recordNetworkEvent({
-      layer: "electron",
-      type: "proxy.response.headers",
-      trace_id: traceId,
-      request_type: "rest",
-      proxy_transport: "electron_net_fetch",
-      method,
-      path: safeProxyPath(pathname, search),
-      status: response.status,
-      first_byte_ms: firstByteMs,
-      duration_ms: firstByteMs,
-      active_rest: activeProxyRestRequests,
-      active_sse: activeProxySseStreams,
-    })
+    if (!["GET", "HEAD"].includes(method)) {
+      bodyBuffer = Buffer.from(await request.arrayBuffer())
+    }
   } catch (error) {
     activeProxyRestRequests = Math.max(activeProxyRestRequests - 1, 0)
-    const eventType = timeoutFired
-      ? "proxy.request.timeout"
-      : request.signal.aborted
-        ? "proxy.request.aborted"
-        : "proxy.request.error"
+    const eventType = request.signal.aborted ? "proxy.request.aborted" : "proxy.request.error"
     recordNetworkEvent({
       layer: "electron",
       type: eventType,
       trace_id: traceId,
       request_type: "rest",
-      proxy_transport: "electron_net_fetch",
+      proxy_transport: proxyTransport,
       method,
       path: safeProxyPath(pathname, search),
       duration_ms: Date.now() - startedAt,
@@ -446,39 +406,240 @@ async function proxyRestRequestWithNetFetch({ request, targetUrl, pathname, sear
       active_rest: activeProxyRestRequests,
       active_rest_after: activeProxyRestRequests,
       active_sse: activeProxySseStreams,
-      error_type: error?.name || "proxy_error",
+      error_type: error?.name || "request_body_error",
       error_message: error?.message ?? String(error),
     })
-    const status = timeoutFired ? 504 : request.signal.aborted ? 499 : 502
     return new Response(error?.message ?? "Proxy request failed", {
-      status,
+      status: request.signal.aborted ? 499 : 502,
       headers: { "content-type": "text/plain; charset=utf-8" },
     })
-  } finally {
-    clearTimeout(timeout)
-    request.signal.removeEventListener("abort", abortFromRenderer)
   }
-  activeProxyRestRequests = Math.max(activeProxyRestRequests - 1, 0)
-  const durationMs = Date.now() - startedAt
-  recordNetworkEvent({
-    layer: "electron",
-    type: durationMs >= NETWORK_REST_ERROR_MS
-      ? "proxy.rest.error_slow"
-      : durationMs >= NETWORK_REST_WARN_MS
-        ? "proxy.rest.slow"
-        : "proxy.rest.complete",
-    trace_id: traceId,
-    request_type: "rest",
-    proxy_transport: "electron_net_fetch",
-    method,
-    path: safeProxyPath(pathname, search),
-    status: response.status,
-    duration_ms: durationMs,
-    active_rest: activeProxyRestRequests,
-    active_rest_after: activeProxyRestRequests,
-    active_sse: activeProxySseStreams,
+
+  return new Promise((resolve) => {
+    const target = new URL(targetUrl)
+    const isHttps = target.protocol === "https:"
+    const transport = isHttps ? https : http
+    const headers = headersForNodeProxy(request.headers)
+    if (bodyBuffer && bodyBuffer.byteLength > 0 && !hasHeader(headers, "content-length")) {
+      headers["content-length"] = String(bodyBuffer.byteLength)
+    }
+    let responseStarted = false
+    let settledBeforeResponse = false
+    let upstreamDestroyed = false
+    let restFinished = false
+    let timeoutFired = false
+    let timeout = null
+    let upstreamRequest = null
+
+    const cleanup = () => {
+      if (timeout !== null) {
+        clearTimeout(timeout)
+        timeout = null
+      }
+      request.signal.removeEventListener("abort", abortFromRenderer)
+    }
+    const finishBeforeResponse = (eventType, status, error) => {
+      if (responseStarted || settledBeforeResponse) return
+      settledBeforeResponse = true
+      cleanup()
+      activeProxyRestRequests = Math.max(activeProxyRestRequests - 1, 0)
+      recordNetworkEvent({
+        layer: "electron",
+        type: eventType,
+        trace_id: traceId,
+        request_type: "rest",
+        proxy_transport: proxyTransport,
+        method,
+        path: safeProxyPath(pathname, search),
+        duration_ms: Date.now() - startedAt,
+        timeout_ms: timeoutMs,
+        active_rest: activeProxyRestRequests,
+        active_rest_after: activeProxyRestRequests,
+        active_sse: activeProxySseStreams,
+        error_type: error?.name || eventType,
+        error_message: error?.message ?? String(error ?? eventType),
+      })
+      resolve(new Response(error?.message ?? "Proxy request failed", {
+        status,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      }))
+    }
+    const finishAfterResponse = (reason, status, bytes, error = null) => {
+      if (restFinished) return
+      restFinished = true
+      cleanup()
+      activeProxyRestRequests = Math.max(activeProxyRestRequests - 1, 0)
+      const durationMs = Date.now() - startedAt
+      const eventType = error
+        ? "proxy.request.error"
+        : durationMs >= NETWORK_REST_ERROR_MS
+          ? "proxy.rest.error_slow"
+          : durationMs >= NETWORK_REST_WARN_MS
+            ? "proxy.rest.slow"
+            : "proxy.rest.complete"
+      recordNetworkEvent({
+        layer: "electron",
+        type: eventType,
+        trace_id: traceId,
+        request_type: "rest",
+        proxy_transport: proxyTransport,
+        method,
+        path: safeProxyPath(pathname, search),
+        status,
+        duration_ms: durationMs,
+        bytes,
+        close_reason: reason,
+        active_rest: activeProxyRestRequests,
+        active_rest_after: activeProxyRestRequests,
+        active_sse: activeProxySseStreams,
+        error_type: error?.name,
+        error_message: error?.message,
+      })
+    }
+    const destroyUpstream = (reason, error = null) => {
+      if (upstreamDestroyed) return
+      upstreamDestroyed = true
+      recordNetworkEvent({
+        layer: "electron",
+        type: "proxy.rest.upstream_destroy",
+        trace_id: traceId,
+        request_type: "rest",
+        proxy_transport: proxyTransport,
+        method,
+        path: safeProxyPath(pathname, search),
+        duration_ms: Date.now() - startedAt,
+        close_reason: reason,
+        active_rest: activeProxyRestRequests,
+        active_sse: activeProxySseStreams,
+        error_type: error?.name,
+        error_message: error?.message,
+      })
+      upstreamRequest?.destroy(error ?? new Error(reason))
+    }
+    const abortFromRenderer = () => {
+      destroyUpstream("renderer_abort")
+      if (responseStarted) {
+        finishAfterResponse("renderer_abort", null, 0, request.signal.reason instanceof Error ? request.signal.reason : null)
+      } else {
+        finishBeforeResponse("proxy.request.aborted", 499, request.signal.reason)
+      }
+    }
+
+    upstreamRequest = transport.request({
+      protocol: target.protocol,
+      hostname: target.hostname,
+      port: target.port || (isHttps ? 443 : 80),
+      method,
+      path: `${target.pathname}${target.search}`,
+      headers,
+      agent: isHttps ? restHttpsAgent : restHttpAgent,
+    })
+    timeout = setTimeout(() => {
+      timeoutFired = true
+      const error = new Error(`Proxy request timed out after ${timeoutMs}ms`)
+      error.name = "TimeoutError"
+      destroyUpstream("timeout", error)
+      finishBeforeResponse("proxy.request.timeout", 504, error)
+    }, timeoutMs)
+    timeout.unref?.()
+    if (request.signal.aborted) abortFromRenderer()
+    else request.signal.addEventListener("abort", abortFromRenderer, { once: true })
+
+    upstreamRequest.on("response", (upstreamResponse) => {
+      if (settledBeforeResponse) {
+        upstreamResponse.destroy()
+        return
+      }
+      responseStarted = true
+      if (timeout !== null) {
+        clearTimeout(timeout)
+        timeout = null
+      }
+      const firstByteMs = Date.now() - startedAt
+      recordNetworkEvent({
+        layer: "electron",
+        type: "proxy.response.headers",
+        trace_id: traceId,
+        request_type: "rest",
+        proxy_transport: proxyTransport,
+        method,
+        path: safeProxyPath(pathname, search),
+        status: upstreamResponse.statusCode,
+        first_byte_ms: firstByteMs,
+        duration_ms: firstByteMs,
+        active_rest: activeProxyRestRequests,
+        active_sse: activeProxySseStreams,
+      })
+      let bytes = 0
+      let paused = false
+      const monitoredBody = new ReadableStream({
+        start(controller) {
+          upstreamResponse.on("data", (chunk) => {
+            if (restFinished) return
+            bytes += chunk.byteLength
+            try {
+              controller.enqueue(new Uint8Array(chunk))
+              if (controller.desiredSize !== null && controller.desiredSize <= 0) {
+                paused = true
+                upstreamResponse.pause()
+              }
+            } catch (error) {
+              destroyUpstream("stream_enqueue_error", error)
+              controller.error(error)
+              finishAfterResponse("stream_enqueue_error", upstreamResponse.statusCode, bytes, error)
+            }
+          })
+          upstreamResponse.on("end", () => {
+            if (restFinished) return
+            controller.close()
+            finishAfterResponse("backend_end", upstreamResponse.statusCode, bytes)
+          })
+          upstreamResponse.on("error", (error) => {
+            if (restFinished) return
+            controller.error(error)
+            finishAfterResponse("read_error", upstreamResponse.statusCode, bytes, error)
+          })
+          upstreamResponse.on("close", () => {
+            if (restFinished) return
+            controller.close()
+            finishAfterResponse(upstreamDestroyed ? "upstream_destroyed" : "upstream_close", upstreamResponse.statusCode, bytes)
+          })
+        },
+        pull() {
+          if (paused) {
+            paused = false
+            upstreamResponse.resume()
+          }
+        },
+        cancel(reason) {
+          destroyUpstream("renderer_cancel")
+          finishAfterResponse("renderer_cancel", upstreamResponse.statusCode, bytes, reason instanceof Error ? reason : null)
+        },
+      })
+      resolve(new Response(monitoredBody, {
+        status: upstreamResponse.statusCode ?? 502,
+        statusText: upstreamResponse.statusMessage,
+        headers: headersFromNodeResponse(upstreamResponse.headers),
+      }))
+    })
+    upstreamRequest.on("error", (error) => {
+      if (settledBeforeResponse) return
+      if (responseStarted) {
+        finishAfterResponse(upstreamDestroyed ? "upstream_destroyed" : "upstream_error", null, 0, error)
+        return
+      }
+      const eventType = timeoutFired
+        ? "proxy.request.timeout"
+        : request.signal.aborted
+          ? "proxy.request.aborted"
+          : "proxy.request.error"
+      finishBeforeResponse(eventType, timeoutFired ? 504 : request.signal.aborted ? 499 : 502, error)
+    })
+    if (!upstreamDestroyed && !settledBeforeResponse) {
+      if (bodyBuffer && bodyBuffer.byteLength > 0) upstreamRequest.end(bodyBuffer)
+      else upstreamRequest.end()
+    }
   })
-  return response
 }
 
 function proxySseRequestWithNodeHttp({ request, targetUrl, pathname, search, traceId, method, startedAt }) {
@@ -693,6 +854,10 @@ function headersForNodeProxy(headers) {
     result[key] = value
   })
   return result
+}
+
+function hasHeader(headers, targetKey) {
+  return Object.keys(headers).some((key) => key.toLowerCase() === targetKey.toLowerCase())
 }
 
 function headersFromNodeResponse(headers) {

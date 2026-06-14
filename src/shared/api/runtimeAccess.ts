@@ -68,9 +68,10 @@ export function normalizeRuntimeApiBaseUrl(value: string | null | undefined): st
 
 export function resolveRuntimeApiUrl(pathOrUrl: string): string {
   if (isAbsoluteHttpUrl(pathOrUrl) || pathOrUrl.startsWith("data:")) return pathOrUrl
+  const normalizedPath = pathOrUrl.startsWith("/") ? pathOrUrl : `/${pathOrUrl}`
+  if (isRuntimeApiBaseUrlManagedByDesktop()) return normalizedPath
   const baseUrl = getRuntimeApiBaseUrl()
   if (!baseUrl) return pathOrUrl
-  const normalizedPath = pathOrUrl.startsWith("/") ? pathOrUrl : `/${pathOrUrl}`
   return `${baseUrl}${normalizedPath}`
 }
 
