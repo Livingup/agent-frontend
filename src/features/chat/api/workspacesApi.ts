@@ -17,13 +17,24 @@ export type WorkspaceGitStatusRequest = {
   workspace_path: string
 }
 
+export type WorkspaceGitRepositoryStatus = {
+  repository_path: string
+  relative_path: string
+  branch: string | null
+  dirty: boolean
+  display_text: string | null
+  reason: string | null
+}
+
 export type WorkspaceGitStatusResponse = {
   workspace_path: string
+  repositories: WorkspaceGitRepositoryStatus[]
   is_git_repository_root: boolean
   branch: string | null
   dirty: boolean
   display_text: string | null
   reason: string | null
+  scan_truncated: boolean
 }
 
 export function loadWorkspaceTree(body: WorkspaceTreeRequest) {

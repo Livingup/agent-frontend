@@ -21,7 +21,7 @@ import {
 import { useEffect, useRef, useState } from "react"
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom"
 
-import { loadWorkspaceGitStatus } from "@/features/chat/api/workspacesApi"
+import { loadWorkspaceGitStatus, type WorkspaceGitRepositoryStatus, type WorkspaceGitStatusResponse } from "@/features/chat/api/workspacesApi"
 import { ChatPage } from "@/features/chat/components/ChatPage"
 import { useSceneUiStore } from "@/features/chat/model/sceneStore"
 import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
@@ -112,6 +112,46 @@ const sideNavItems = [
   { to: "/logs", label: "日志", icon: FileSearch },
 ]
 
+type WorkspaceGitStatusViewItem = {
+  key: string
+  label: string
+  title: string
+  dirty: boolean
+}
+
+function getWorkspaceGitStatusViewItems(response: WorkspaceGitStatusResponse | undefined): WorkspaceGitStatusViewItem[] {
+  if (!response) return []
+  const repositories = getWorkspaceGitRepositories(response)
+  const showRelativePath = repositories.length > 1
+  return repositories.map((repository) => {
+    const statusText = repository.display_text || repository.branch || "HEAD"
+    const label = showRelativePath ? `${repository.relative_path}: ${statusText}` : statusText
+    const dirtyText = repository.dirty ? "有未提交更新" : "干净"
+    const reasonText = repository.reason ? `；原因: ${repository.reason}` : ""
+    return {
+      key: repository.repository_path || repository.relative_path,
+      label,
+      title: `Git 仓库: ${repository.relative_path}\n路径: ${repository.repository_path}\n状态: ${statusText}（${dirtyText}）${reasonText}`,
+      dirty: repository.dirty,
+    }
+  })
+}
+
+function getWorkspaceGitRepositories(response: WorkspaceGitStatusResponse): WorkspaceGitRepositoryStatus[] {
+  if (response.repositories?.length) return response.repositories
+  if (!response.is_git_repository_root) return []
+  return [
+    {
+      repository_path: response.workspace_path,
+      relative_path: ".",
+      branch: response.branch,
+      dirty: response.dirty,
+      display_text: response.display_text,
+      reason: response.reason,
+    },
+  ]
+}
+
 export function AppShell() {
   const location = useLocation()
   const navigate = useNavigate()
@@ -146,9 +186,10 @@ export function AppShell() {
     staleTime: 5_000,
     refetchInterval: hasOpenedProject ? 10_000 : false,
   })
-  const workspaceGitStatusText = workspaceGitStatusQuery.data?.is_git_repository_root
-    ? workspaceGitStatusQuery.data.display_text
-    : null
+  const workspaceGitStatusItems = getWorkspaceGitStatusViewItems(workspaceGitStatusQuery.data)
+  const workspaceGitStatusTitle = workspaceGitStatusItems.length
+    ? workspaceGitStatusItems.map((item) => item.title).join("\n")
+    : undefined
   // inspectorOverlayActive：自动检测 IDE 注入的「选择元素」浮层是否处于选择模式。
   // 多数选择器浮层（Windsurf / Cascade / React DevTools 等）进入选择模式时会把 <html>
   // 或 <body> 的 cursor 切到 'crosshair'。我们用 MutationObserver 监听 style/class 变化，
@@ -612,10 +653,17 @@ export function AppShell() {
         <footer className={[
           "flex h-6 shrink-0 items-center justify-between border-t border-app-border/80 bg-app-shell px-3 text-[11px] text-app-muted",
         ].join(" ")}>
-          <div title={workspaceGitStatusText ? `Git 分支: ${workspaceGitStatusText}` : undefined}>
-            {workspaceGitStatusText}
+          <div className="flex min-w-0 flex-1 items-center overflow-hidden whitespace-nowrap" title={workspaceGitStatusTitle}>
+            {workspaceGitStatusItems.map((item, index) => (
+              <span key={item.key} className="inline-flex min-w-0 items-center gap-1">
+                {index > 0 ? <span aria-hidden="true">|</span> : null}
+                <span className={item.dirty ? "truncate text-emerald-600" : "truncate"} title={item.title}>
+                  {item.label}
+                </span>
+              </span>
+            ))}
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex shrink-0 items-center gap-4">
             <span className="text-emerald-600">Agent: Not selected</span>
             <span>MCP</span>
             <span>Context</span>
