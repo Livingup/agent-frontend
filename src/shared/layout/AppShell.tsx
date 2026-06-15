@@ -121,20 +121,31 @@ type WorkspaceGitStatusViewItem = {
 
 function getWorkspaceGitStatusViewItems(response: WorkspaceGitStatusResponse | undefined): WorkspaceGitStatusViewItem[] {
   if (!response) return []
-  const repositories = getWorkspaceGitRepositories(response)
-  const showRelativePath = repositories.length > 1
-  return repositories.map((repository) => {
+  return getWorkspaceGitRepositories(response).map((repository) => {
+    const repositoryName = getRepositoryDisplayName(repository)
     const statusText = repository.display_text || repository.branch || "HEAD"
-    const label = showRelativePath ? `${repository.relative_path}: ${statusText}` : statusText
     const dirtyText = repository.dirty ? "有未提交更新" : "干净"
     const reasonText = repository.reason ? `；原因: ${repository.reason}` : ""
     return {
       key: repository.repository_path || repository.relative_path,
-      label,
-      title: `Git 仓库: ${repository.relative_path}\n路径: ${repository.repository_path}\n状态: ${statusText}（${dirtyText}）${reasonText}`,
+      label: `${repositoryName} ${statusText}`,
+      title: `Git 仓库: ${repositoryName}\n相对路径: ${repository.relative_path}\n路径: ${repository.repository_path}\n状态: ${statusText}（${dirtyText}）${reasonText}`,
       dirty: repository.dirty,
     }
   })
+}
+
+function getRepositoryDisplayName(repository: WorkspaceGitRepositoryStatus): string {
+  const pathName = getPathBaseName(repository.repository_path)
+  if (pathName) return pathName
+  const relativeName = repository.relative_path === "." ? null : getPathBaseName(repository.relative_path)
+  return relativeName || "Git"
+}
+
+function getPathBaseName(path: string | null | undefined): string | null {
+  const normalizedPath = path?.replace(/\\/g, "/").replace(/\/+$/, "")
+  if (!normalizedPath) return null
+  return normalizedPath.split("/").filter(Boolean).pop() || null
 }
 
 function getWorkspaceGitRepositories(response: WorkspaceGitStatusResponse): WorkspaceGitRepositoryStatus[] {
@@ -653,13 +664,19 @@ export function AppShell() {
         <footer className={[
           "flex h-6 shrink-0 items-center justify-between border-t border-app-border/80 bg-app-shell px-3 text-[11px] text-app-muted",
         ].join(" ")}>
-          <div className="flex min-w-0 flex-1 items-center overflow-hidden whitespace-nowrap" title={workspaceGitStatusTitle}>
-            {workspaceGitStatusItems.map((item, index) => (
-              <span key={item.key} className="inline-flex min-w-0 items-center gap-1">
-                {index > 0 ? <span aria-hidden="true">|</span> : null}
-                <span className={item.dirty ? "truncate text-emerald-600" : "truncate"} title={item.title}>
-                  {item.label}
-                </span>
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap" title={workspaceGitStatusTitle}>
+            {workspaceGitStatusItems.map((item) => (
+              <span
+                key={item.key}
+                className={[
+                  "inline-flex h-4 min-w-0 max-w-[180px] shrink items-center rounded border px-1.5 leading-4",
+                  item.dirty
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600"
+                    : "border-app-border/70 bg-app-surface/60 text-app-muted",
+                ].join(" ")}
+                title={item.title}
+              >
+                <span className="truncate">{item.label}</span>
               </span>
             ))}
           </div>
