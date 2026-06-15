@@ -570,6 +570,17 @@ async function proxyRestRequestWithNodeHttp({ request, targetUrl, pathname, sear
         active_rest: activeProxyRestRequests,
         active_sse: activeProxySseStreams,
       })
+      const responseStatus = upstreamResponse.statusCode ?? 502
+      if (isHttpResponseWithoutBody(method, responseStatus)) {
+        upstreamResponse.resume()
+        finishAfterResponse("no_body", responseStatus, 0)
+        resolve(new Response(null, {
+          status: responseStatus,
+          statusText: upstreamResponse.statusMessage,
+          headers: headersFromNodeResponse(upstreamResponse.headers),
+        }))
+        return
+      }
       let bytes = 0
       let paused = false
       const monitoredBody = new ReadableStream({
@@ -858,6 +869,10 @@ function headersForNodeProxy(headers) {
 
 function hasHeader(headers, targetKey) {
   return Object.keys(headers).some((key) => key.toLowerCase() === targetKey.toLowerCase())
+}
+
+function isHttpResponseWithoutBody(method, status) {
+  return method === "HEAD" || status === 204 || status === 205 || status === 304
 }
 
 function headersFromNodeResponse(headers) {
