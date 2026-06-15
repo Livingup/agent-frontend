@@ -8,9 +8,13 @@ export type WorkspaceNode = {
   path: string
   type: "folder" | "file"
   children?: WorkspaceNode[]
+  children_loaded?: boolean
 }
 
 export type WorkspaceTreeStatus = "empty" | "loading" | "ready" | "error"
+
+const EMPTY_LOADING_DIRECTORY_PATHS: ReadonlySet<string> = new Set()
+const EMPTY_DIRECTORY_LOAD_ERRORS: Record<string, string | undefined> = {}
 
 export function WorkspaceTree({
   workspaceName,
@@ -20,8 +24,11 @@ export function WorkspaceTree({
   selectedPath,
   error,
   isRefreshing,
+  loadingDirectoryPaths,
+  directoryLoadErrors,
   onRefresh,
   onSelectNode,
+  onLoadDirectory,
 }: {
   workspaceName: string | null
   workspacePath: string | null
@@ -30,8 +37,11 @@ export function WorkspaceTree({
   selectedPath?: string | null
   error?: string | null
   isRefreshing?: boolean
+  loadingDirectoryPaths?: ReadonlySet<string>
+  directoryLoadErrors?: Record<string, string | undefined>
   onRefresh?: () => void
   onSelectNode?: (node: WorkspaceNode) => void
+  onLoadDirectory?: (node: WorkspaceNode) => void
 }) {
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => collectExpandedPaths(nodes))
   const [selectedFilePaths, setSelectedFilePaths] = useState<Set<string>>(() => new Set())
@@ -40,6 +50,8 @@ export function WorkspaceTree({
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const hasWorkspace = Boolean(workspaceName && workspacePath)
   const isTreeBusy = status === "loading" || Boolean(isRefreshing)
+  const activeLoadingDirectoryPaths = loadingDirectoryPaths ?? EMPTY_LOADING_DIRECTORY_PATHS
+  const activeDirectoryLoadErrors = directoryLoadErrors ?? EMPTY_DIRECTORY_LOAD_ERRORS
   const normalizedSearchQuery = searchQuery.trim().toLowerCase()
   const visibleNodes = useMemo(
     () => filterWorkspaceNodes(nodes, normalizedSearchQuery),
@@ -117,7 +129,13 @@ export function WorkspaceTree({
 
     setSelectedFilePaths(node.type === "file" ? new Set([node.path]) : new Set())
     onSelectNode?.(node)
-    if (node.type === "folder") togglePath(node.path)
+    if (node.type === "folder") {
+      const willExpand = !expandedPaths.has(node.path)
+      togglePath(node.path)
+      if (willExpand && node.children_loaded === false && !activeLoadingDirectoryPaths.has(node.path)) {
+        onLoadDirectory?.(node)
+      }
+    }
   }
 
   const handleFileDragStart = (node: WorkspaceNode, event: DragEvent<HTMLButtonElement>) => {
@@ -228,6 +246,8 @@ export function WorkspaceTree({
                     selectedPath={selectedPath ?? null}
                     selectedFilePaths={selectedFilePaths}
                     expandedPaths={visibleExpandedPaths}
+                    loadingDirectoryPaths={activeLoadingDirectoryPaths}
+                    directoryLoadErrors={activeDirectoryLoadErrors}
                     highlightQuery={normalizedSearchQuery}
                     onNodeClick={handleNodeClick}
                     onFileDragStart={handleFileDragStart}
@@ -248,6 +268,8 @@ function TreeNode({
   selectedPath,
   selectedFilePaths,
   expandedPaths,
+  loadingDirectoryPaths,
+  directoryLoadErrors,
   highlightQuery,
   onNodeClick,
   onFileDragStart,
@@ -257,6 +279,8 @@ function TreeNode({
   selectedPath: string | null
   selectedFilePaths: Set<string>
   expandedPaths: Set<string>
+  loadingDirectoryPaths: ReadonlySet<string>
+  directoryLoadErrors: Record<string, string | undefined>
   highlightQuery: string
   onNodeClick: (node: WorkspaceNode, event: MouseEvent<HTMLButtonElement>) => void
   onFileDragStart: (node: WorkspaceNode, event: DragEvent<HTMLButtonElement>) => void
@@ -265,6 +289,8 @@ function TreeNode({
   const isOpen = isFolder && expandedPaths.has(node.path)
   const isMultiSelected = !isFolder && selectedFilePaths.has(node.path)
   const isSelected = isFolder ? selectedPath === node.path : isMultiSelected
+  const isLoadingChildren = isFolder && loadingDirectoryPaths.has(node.path)
+  const loadError = isFolder ? directoryLoadErrors[node.path] : undefined
 
   return (
     <div>
@@ -286,7 +312,9 @@ function TreeNode({
         ].join(" ")}
         style={{ paddingLeft: `${depth * 14 + 8}px` }}
       >
-        {isFolder ? isOpen ? <ChevronDown size={14} className="shrink-0" /> : <ChevronRight size={14} className="shrink-0" /> : <span className="w-3.5 shrink-0" />}
+        {isFolder ? (
+          isLoadingChildren ? <Loader2 size={14} className="shrink-0 animate-spin" /> : isOpen ? <ChevronDown size={14} className="shrink-0" /> : <ChevronRight size={14} className="shrink-0" />
+        ) : <span className="w-3.5 shrink-0" />}
         {isFolder ? <Folder size={14} className="shrink-0 text-[#4f6f96]" /> : <FileText size={14} className="shrink-0 text-slate-500" />}
         <span className="whitespace-nowrap">
           {isFolder || !highlightQuery ? node.name : <HighlightedFileName name={node.name} normalizedQuery={highlightQuery} />}
@@ -294,6 +322,17 @@ function TreeNode({
       </button>
       {isOpen ? (
         <div>
+          {isLoadingChildren ? (
+            <div className="flex h-6 items-center gap-1.5 pr-2 text-xs text-slate-500" style={{ paddingLeft: `${(depth + 1) * 14 + 8}px` }}>
+              <Loader2 size={12} className="shrink-0 animate-spin" />
+              <span className="whitespace-nowrap">加载目录中...</span>
+            </div>
+          ) : null}
+          {loadError ? (
+            <div className="max-w-[18rem] truncate pr-2 text-xs text-red-700" style={{ paddingLeft: `${(depth + 1) * 14 + 8}px` }} title={loadError}>
+              加载失败：{loadError}
+            </div>
+          ) : null}
           {node.children?.map((child) => (
             <TreeNode
               key={child.path}
@@ -302,6 +341,8 @@ function TreeNode({
               selectedPath={selectedPath}
               selectedFilePaths={selectedFilePaths}
               expandedPaths={expandedPaths}
+              loadingDirectoryPaths={loadingDirectoryPaths}
+              directoryLoadErrors={directoryLoadErrors}
               highlightQuery={highlightQuery}
               onNodeClick={onNodeClick}
               onFileDragStart={onFileDragStart}

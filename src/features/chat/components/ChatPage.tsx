@@ -129,6 +129,9 @@ import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
 import { useShallow } from "zustand/react/shallow"
 
 const EMPTY_WORKSPACE_NODES: WorkspaceNode[] = []
+const WORKSPACE_TREE_INITIAL_MAX_DEPTH = 2
+const WORKSPACE_TREE_LAZY_MAX_DEPTH = 1
+const WORKSPACE_TREE_MAX_ENTRIES_PER_DIRECTORY = 80
 
 type ActiveSceneSummary = {
   agentInstance: AgentRuntimeInstance | null
@@ -186,6 +189,36 @@ function isBackendStartupConnectionError(error: unknown): boolean {
 
 function shouldRetryRecentWorkspacesQuery(failureCount: number, error: unknown): boolean {
   return failureCount < 30 && isBackendStartupConnectionError(error)
+}
+
+function mergeWorkspaceTreeDirectoryChildren(
+  nodes: WorkspaceNode[],
+  directoryPath: string,
+  children: WorkspaceNode[],
+): { nodes: WorkspaceNode[]; updated: boolean } {
+  let updated = false
+  const nextNodes = nodes.map((node) => {
+    if (node.type === "folder" && node.path === directoryPath) {
+      updated = true
+      return { ...node, children, children_loaded: true }
+    }
+    if (node.type !== "folder" || !node.children?.length) return node
+    const result = mergeWorkspaceTreeDirectoryChildren(node.children, directoryPath, children)
+    if (!result.updated) return node
+    updated = true
+    return { ...node, children: result.nodes }
+  })
+  return updated ? { nodes: nextNodes, updated: true } : { nodes, updated: false }
+}
+
+function mergeWorkspaceDirectoryChildren(
+  workspace: WorkspaceTreeResponse,
+  directoryPath: string,
+  children: WorkspaceNode[],
+): WorkspaceTreeResponse {
+  if (workspace.path === directoryPath) return { ...workspace, children }
+  const result = mergeWorkspaceTreeDirectoryChildren(workspace.children, directoryPath, children)
+  return result.updated ? { ...workspace, children: result.nodes } : workspace
 }
 
 function hasActiveSseTransport(state: CommunicationHealthState): boolean {
@@ -536,6 +569,8 @@ export function ChatPage() {
   const resetProject = useSceneUiStore((state) => state.resetProject)
   const [workspacePathInput, setWorkspacePathInput] = useState(currentWorkspace?.path ?? "")
   const [workspace, setWorkspace] = useState<WorkspaceTreeResponse | null>(null)
+  const [loadingDirectoryPaths, setLoadingDirectoryPaths] = useState<Set<string>>(() => new Set())
+  const [directoryLoadErrors, setDirectoryLoadErrors] = useState<Record<string, string | undefined>>({})
   const autoLoadedWorkspacePathRef = useRef<string | null>(null)
   const claimedSceneKeysRef = useRef<Set<string>>(new Set())
   const chatBubblePersistence = useChatBubblePersistence()
@@ -838,8 +873,8 @@ export function ChatPage() {
     mutationFn: ({ directoryPath }: { directoryPath: string; mode: "open" | "refresh" }) =>
       loadWorkspaceTree({
         directory_path: directoryPath,
-        max_depth: 2,
-        max_entries_per_directory: 80,
+        max_depth: WORKSPACE_TREE_INITIAL_MAX_DEPTH,
+        max_entries_per_directory: WORKSPACE_TREE_MAX_ENTRIES_PER_DIRECTORY,
       }),
     onSuccess: (data, variables) => {
       if (variables.mode === "open") {
@@ -858,9 +893,45 @@ export function ChatPage() {
         clearAllScenes()
       }
       setWorkspace(data)
+      setLoadingDirectoryPaths(new Set())
+      setDirectoryLoadErrors({})
       setWorkspacePathInput(data.path)
       setCurrentWorkspace({ name: data.name, path: data.path })
       if (variables.mode === "open") resetProject()
+    },
+  })
+
+  const workspaceDirectoryMutation = useMutation({
+    mutationFn: ({ directoryPath }: { directoryPath: string }) =>
+      loadWorkspaceTree({
+        directory_path: directoryPath,
+        max_depth: WORKSPACE_TREE_LAZY_MAX_DEPTH,
+        max_entries_per_directory: WORKSPACE_TREE_MAX_ENTRIES_PER_DIRECTORY,
+      }),
+    onMutate: (variables) => {
+      setLoadingDirectoryPaths((current) => new Set(current).add(variables.directoryPath))
+      setDirectoryLoadErrors((current) => {
+        if (!current[variables.directoryPath]) return current
+        const next = { ...current }
+        delete next[variables.directoryPath]
+        return next
+      })
+    },
+    onSuccess: (data, variables) => {
+      setWorkspace((current) => current
+        ? mergeWorkspaceDirectoryChildren(current, variables.directoryPath, data.children)
+        : current)
+    },
+    onError: (error, variables) => {
+      const message = error instanceof Error ? error.message : "目录加载失败。"
+      setDirectoryLoadErrors((current) => ({ ...current, [variables.directoryPath]: message }))
+    },
+    onSettled: (_data, _error, variables) => {
+      setLoadingDirectoryPaths((current) => {
+        const next = new Set(current)
+        next.delete(variables.directoryPath)
+        return next
+      })
     },
   })
 
@@ -1416,6 +1487,13 @@ export function ChatPage() {
     workspaceMutation.mutate({ directoryPath: path, mode: "refresh" })
   }
 
+  const loadWorkspaceDirectory = (node: WorkspaceNode) => {
+    if (node.type !== "folder" || node.children_loaded !== false) return
+    const path = node.path.trim()
+    if (!path || loadingDirectoryPaths.has(path)) return
+    workspaceDirectoryMutation.mutate({ directoryPath: path })
+  }
+
   // P1-6 抽取：recordHeartbeatResult / sendSceneHeartbeat / handleHeartbeatExpired / useEffect heartbeatExpiredHandlerRef
   // 已全部下沉至 sceneCommunication manager（详见 hooks/useSceneCommunication.ts 与 runtime/sceneCommunication.ts）。
   // requestReattach 回调走 restoreSceneCommunicationRef.current，同 heartbeat_expired 路径语义一致。
@@ -1844,8 +1922,11 @@ export function ChatPage() {
             selectedPath={selectedPath}
             error={workspaceMutation.error instanceof Error ? workspaceMutation.error.message : null}
             isRefreshing={workspaceMutation.isPending && Boolean(workspace)}
+            loadingDirectoryPaths={loadingDirectoryPaths}
+            directoryLoadErrors={directoryLoadErrors}
             onRefresh={() => refreshWorkspaceTree(workspace?.path ?? currentWorkspace?.path ?? null)}
             onSelectNode={(node) => setSelectedPath(node.path)}
+            onLoadDirectory={loadWorkspaceDirectory}
           />
 
           <div
@@ -2143,8 +2224,11 @@ export function ChatPage() {
                       selectedPath={selectedPath}
                       error={workspaceMutation.error instanceof Error ? workspaceMutation.error.message : null}
                       isRefreshing={workspaceMutation.isPending && Boolean(workspace)}
+                      loadingDirectoryPaths={loadingDirectoryPaths}
+                      directoryLoadErrors={directoryLoadErrors}
                       onRefresh={() => refreshWorkspaceTree(workspace?.path ?? currentWorkspace?.path ?? null)}
                       onSelectNode={(node) => setSelectedPath(node.path)}
+                      onLoadDirectory={loadWorkspaceDirectory}
                     />
                   </div>
                 ) : mobilePanel === "monitor" && executionMonitorSceneId ? (
