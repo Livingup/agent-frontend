@@ -114,7 +114,8 @@ const sideNavItems = [
 
 type WorkspaceGitStatusViewItem = {
   key: string
-  label: string
+  repositoryName: string
+  statusText: string
   title: string
   dirty: boolean
 }
@@ -128,7 +129,8 @@ function getWorkspaceGitStatusViewItems(response: WorkspaceGitStatusResponse | u
     const reasonText = repository.reason ? `；原因: ${repository.reason}` : ""
     return {
       key: repository.repository_path || repository.relative_path,
-      label: `${repositoryName} ${statusText}`,
+      repositoryName,
+      statusText,
       title: `Git 仓库: ${repositoryName}\n相对路径: ${repository.relative_path}\n路径: ${repository.repository_path}\n状态: ${statusText}（${dirtyText}）${reasonText}`,
       dirty: repository.dirty,
     }
@@ -664,19 +666,16 @@ export function AppShell() {
         <footer className={[
           "flex h-6 shrink-0 items-center justify-between border-t border-app-border/80 bg-app-shell px-3 text-[11px] text-app-muted",
         ].join(" ")}>
-          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap" title={workspaceGitStatusTitle}>
-            {workspaceGitStatusItems.map((item) => (
-              <span
-                key={item.key}
-                className={[
-                  "inline-flex h-4 min-w-0 max-w-[180px] shrink items-center rounded border px-1.5 leading-4",
-                  item.dirty
-                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600"
-                    : "border-app-border/70 bg-app-surface/60 text-app-muted",
-                ].join(" ")}
-                title={item.title}
-              >
-                <span className="truncate">{item.label}</span>
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden whitespace-nowrap" title={workspaceGitStatusTitle}>
+            {workspaceGitStatusItems.map((item, index) => (
+              <span key={item.key} className="inline-flex min-w-0 items-center gap-1.5" title={item.title}>
+                {index > 0 ? <span className="shrink-0 text-app-muted/45" aria-hidden="true">|</span> : null}
+                <span className="min-w-0 max-w-[120px] truncate text-app-secondary">
+                  {item.repositoryName}
+                </span>
+                <span className={item.dirty ? "min-w-0 max-w-[90px] truncate text-emerald-600" : "min-w-0 max-w-[90px] truncate text-app-muted"}>
+                  {item.statusText}
+                </span>
               </span>
             ))}
           </div>
