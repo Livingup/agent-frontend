@@ -4,12 +4,14 @@ import { AlertTriangle, Check, ChevronDown, ChevronRight, Clipboard, Database, F
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
 import {
-  executeLogsCleanup,
+  createLogsCleanupJob,
   getLlmHttpTrace,
+  getLogsCleanupJob,
   getLogsOverview,
-  previewLogsCleanup,
   type LlmHttpTrace,
   type LogsCleanupCategory,
+  type LogsCleanupJob,
+  type LogsCleanupMode,
   type LogsCleanupResponse,
   type LogsLifecycleFilter,
 } from "@/features/logs/logsApi"
@@ -48,7 +50,6 @@ const LOGS_WORKSPACE_TABS: Array<{ id: LogsWorkspaceTab; label: string; path: st
 const CLEANUP_LIFECYCLE_OPTIONS: Array<{ value: LogsLifecycleFilter; label: string }> = [
   { value: "ended_tasks", label: "已结束任务" },
   { value: "archived_scenes", label: "已归档 Scene" },
-  { value: "closed_scenes", label: "已关闭 Scene" },
 ]
 
 const CLEANUP_CATEGORY_OPTIONS: Array<{ value: LogsCleanupCategory; label: string }> = [
@@ -162,24 +163,55 @@ function LogsOverviewPanel() {
 function LogsCleanupPanel() {
   const [selectedLifecycle, setSelectedLifecycle] = useState<LogsLifecycleFilter[]>([])
   const [selectedCategories, setSelectedCategories] = useState<LogsCleanupCategory[]>([])
-  const previewMutation = useMutation({ mutationFn: previewLogsCleanup })
-  const executeMutation = useMutation({ mutationFn: executeLogsCleanup })
+  const [currentJobId, setCurrentJobId] = useState<string | null>(null)
+  const [lastPreviewJob, setLastPreviewJob] = useState<LogsCleanupJob | null>(null)
+  const [lastExecuteJob, setLastExecuteJob] = useState<LogsCleanupJob | null>(null)
+  const [jobError, setJobError] = useState<unknown>(null)
   const request = useMemo(() => ({ lifecycle_filters: selectedLifecycle, categories: selectedCategories }), [selectedLifecycle, selectedCategories])
   const requestKey = JSON.stringify(request)
-  const previewKey = previewMutation.data ? JSON.stringify({ lifecycle_filters: previewMutation.data.lifecycle_filters, categories: previewMutation.data.categories }) : ""
-  const canPreview = selectedLifecycle.length > 0 && selectedCategories.length > 0 && !previewMutation.isPending
-  const canExecute = Boolean(previewMutation.data && previewKey === requestKey && previewMutation.data.total_matched_count > 0 && !executeMutation.isPending)
-  const result = executeMutation.data ?? previewMutation.data
+  const previewKey = lastPreviewJob?.result ? JSON.stringify({ lifecycle_filters: lastPreviewJob.result.lifecycle_filters, categories: lastPreviewJob.result.categories }) : ""
+  const activeJobQuery = useQuery({
+    queryKey: ["logs", "cleanup-job", currentJobId],
+    queryFn: () => getLogsCleanupJob(currentJobId ?? ""),
+    enabled: Boolean(currentJobId),
+    refetchInterval: (query) => {
+      const status = query.state.data?.status
+      return status === "queued" || status === "running" ? 1000 : false
+    },
+  })
+  const activeJob = activeJobQuery.data
+  const isJobRunning = activeJob?.status === "queued" || activeJob?.status === "running"
+  const createJobMutation = useMutation({
+    mutationFn: ({ mode, request }: { mode: LogsCleanupMode; request: { lifecycle_filters: LogsLifecycleFilter[]; categories: LogsCleanupCategory[] } }) =>
+      createLogsCleanupJob(mode, request),
+    onSuccess: (job) => {
+      setCurrentJobId(job.job_id)
+      setJobError(null)
+      if (job.mode === "preview") setLastExecuteJob(null)
+    },
+    onError: (error) => setJobError(error),
+  })
+  useEffect(() => {
+    if (!activeJob || activeJob.status === "queued" || activeJob.status === "running") return
+    if (activeJob.mode === "preview") setLastPreviewJob(activeJob)
+    if (activeJob.mode === "execute") setLastExecuteJob(activeJob)
+    if (activeJob.status === "failed") setJobError(activeJob.error_message ? new Error(activeJob.error_message) : new Error("日志清理任务失败"))
+  }, [activeJob])
+  const canPreview = selectedLifecycle.length > 0 && selectedCategories.length > 0 && !createJobMutation.isPending && !isJobRunning
+  const canExecute = Boolean(lastPreviewJob?.result && previewKey === requestKey && lastPreviewJob.result.total_matched_count > 0 && !createJobMutation.isPending && !isJobRunning)
+  const result = lastExecuteJob?.result ?? lastPreviewJob?.result ?? undefined
 
   const handlePreview = () => {
-    executeMutation.reset()
-    previewMutation.mutate(request)
+    setLastExecuteJob(null)
+    setJobError(null)
+    createJobMutation.mutate({ mode: "preview", request })
   }
 
   const handleExecute = () => {
     if (!canExecute) return
-    if (!window.confirm("确认执行日志清理？该操作只删除当前预览命中的已勾选类别。")) return
-    executeMutation.mutate(request)
+    if (!window.confirm("确认执行日志清理？该操作只删除当前预览命中的已勾选类别，并会在后台串行执行。")) return
+    setJobError(null)
+    createJobMutation.mutate({ mode: "execute", request })
   }
 
   return (
@@ -230,7 +262,7 @@ function LogsCleanupPanel() {
                 className="inline-flex h-9 items-center gap-2 rounded-md bg-blue-600 px-4 text-sm font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-app-selected disabled:text-app-muted"
               >
                 <Search size={15} />
-                {previewMutation.isPending ? "预览中" : "预览影响"}
+                {createJobMutation.isPending || (isJobRunning && activeJob?.mode === "preview") ? "预览任务运行中" : "预览影响"}
               </button>
               <button
                 type="button"
@@ -239,14 +271,30 @@ function LogsCleanupPanel() {
                 className="inline-flex h-9 items-center gap-2 rounded-md bg-red-600 px-4 text-sm font-medium text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:bg-app-selected disabled:text-app-muted"
               >
                 <Trash2 size={15} />
-                {executeMutation.isPending ? "清理中" : "执行删除"}
+                {createJobMutation.isPending || (isJobRunning && activeJob?.mode === "execute") ? "删除任务运行中" : "执行删除"}
               </button>
             </div>
-            {previewMutation.isError ? <InlineError error={previewMutation.error} /> : null}
-            {executeMutation.isError ? <InlineError error={executeMutation.error} /> : null}
+            <CleanupJobStatus job={activeJob ?? lastExecuteJob ?? lastPreviewJob} />
+            {jobError ? <InlineError error={jobError} /> : null}
+            {activeJobQuery.isError ? <InlineError error={activeJobQuery.error} /> : null}
           </div>
         </section>
         <CleanupResultPanel result={result} />
+      </div>
+    </div>
+  )
+}
+
+function CleanupJobStatus({ job }: { job: LogsCleanupJob | null | undefined }) {
+  if (!job) return null
+  const statusLabel =
+    job.status === "queued" ? "排队中" : job.status === "running" ? "运行中" : job.status === "succeeded" ? "已完成" : "失败"
+  return (
+    <div className="rounded-md border border-app-border/70 bg-app-surface-muted/40 px-3 py-2 text-xs leading-5 text-app-secondary">
+      <div className="font-medium text-app-primary">异步任务：{statusLabel}</div>
+      <div className="mt-1 font-mono text-app-muted">ID {job.job_id}</div>
+      <div className="mt-1 text-app-muted">
+        模式 {job.mode === "execute" ? "执行删除" : "预览影响"} · 条件 {job.lifecycle_filters.join(" / ")} · 类别 {job.categories.length}
       </div>
     </div>
   )

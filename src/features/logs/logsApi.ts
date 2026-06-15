@@ -64,7 +64,7 @@ export type LogsCleanupCategory =
   | "context_compression_archive"
   | "terminal_history"
 
-export type LogsLifecycleFilter = "ended_tasks" | "archived_scenes" | "closed_scenes"
+export type LogsLifecycleFilter = "ended_tasks" | "archived_scenes"
 
 export type LogsCleanupRequest = {
   lifecycle_filters: LogsLifecycleFilter[]
@@ -78,8 +78,10 @@ export type LogsCleanupCategoryResult = {
   deleted_count: number
 }
 
+export type LogsCleanupMode = "preview" | "execute"
+
 export type LogsCleanupResponse = {
-  mode: "preview" | "execute"
+  mode: LogsCleanupMode
   lifecycle_filters: LogsLifecycleFilter[]
   categories: LogsCleanupCategory[]
   scope: {
@@ -91,6 +93,22 @@ export type LogsCleanupResponse = {
   total_deleted_count: number
 }
 
+export type LogsCleanupJobStatus = "queued" | "running" | "succeeded" | "failed"
+
+export type LogsCleanupJob = {
+  job_id: string
+  mode: LogsCleanupMode
+  status: LogsCleanupJobStatus
+  lifecycle_filters: LogsLifecycleFilter[]
+  categories: LogsCleanupCategory[]
+  created_at: string
+  updated_at: string
+  started_at: string | null
+  completed_at: string | null
+  result: LogsCleanupResponse | null
+  error_message: string | null
+}
+
 export function getLlmHttpTrace(llmRequestId: string): Promise<LlmHttpTrace> {
   return requestJson<LlmHttpTrace>(`/api/llm-http-traces/${encodeURIComponent(llmRequestId)}`)
 }
@@ -99,10 +117,13 @@ export function getLogsOverview(): Promise<LogsOverview> {
   return requestJson<LogsOverview>("/api/logs/overview")
 }
 
-export function previewLogsCleanup(request: LogsCleanupRequest): Promise<LogsCleanupResponse> {
-  return requestJson<LogsCleanupResponse>("/api/logs/cleanup/preview", { method: "POST", body: request })
+export function createLogsCleanupJob(mode: LogsCleanupMode, request: LogsCleanupRequest): Promise<LogsCleanupJob> {
+  return requestJson<LogsCleanupJob>("/api/logs/cleanup/jobs", {
+    method: "POST",
+    body: { mode, ...request },
+  })
 }
 
-export function executeLogsCleanup(request: LogsCleanupRequest): Promise<LogsCleanupResponse> {
-  return requestJson<LogsCleanupResponse>("/api/logs/cleanup/execute", { method: "POST", body: request })
+export function getLogsCleanupJob(jobId: string): Promise<LogsCleanupJob> {
+  return requestJson<LogsCleanupJob>(`/api/logs/cleanup/jobs/${encodeURIComponent(jobId)}`)
 }

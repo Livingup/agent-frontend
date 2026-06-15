@@ -150,7 +150,7 @@ export function SceneSelector({
     },
   })
 
-  const scenes = scenesQuery.data ?? []
+  const scenes = (scenesQuery.data ?? []).filter((scene) => scene.status !== "archived")
   const isLoading = scenesQuery.isLoading
   const isCreating = createSceneMutation.isPending
   const isLoadingAgents = agentsQuery.isLoading || policiesQuery.isLoading
@@ -356,13 +356,13 @@ export function SceneSelector({
                         type="button"
                         onClick={(event) => {
                           event.stopPropagation()
-                          if (window.confirm(`删除对话场景 "${scene.name}"？相关消息历史不会被清除。`)) {
+                          if (window.confirm(`归档并从对话列表移除 "${scene.name}"？相关消息历史不会被清除，后续可通过日志清理清除已归档 Scene 数据。`)) {
                             deleteSceneMutation.mutate(scene.scene_id)
                           }
                         }}
                         className="absolute right-3 top-3 hidden rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] text-slate-500 hover:border-red-400 hover:text-red-600 group-hover:block"
                       >
-                        删除
+                        归档
                       </button>
                     )}
                   </li>
