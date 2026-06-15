@@ -7,6 +7,7 @@ import {
   createLogsCleanupJob,
   getLlmHttpTrace,
   getLogsCleanupJob,
+  getLogsCleanupJobs,
   getLogsOverview,
   type LlmHttpTrace,
   type LogsCleanupCategory,
@@ -167,9 +168,21 @@ function LogsCleanupPanel() {
   const [lastPreviewJob, setLastPreviewJob] = useState<LogsCleanupJob | null>(null)
   const [lastExecuteJob, setLastExecuteJob] = useState<LogsCleanupJob | null>(null)
   const [jobError, setJobError] = useState<unknown>(null)
+  const [jobStatusTick, setJobStatusTick] = useState(() => Date.now())
   const request = useMemo(() => ({ lifecycle_filters: selectedLifecycle, categories: selectedCategories }), [selectedLifecycle, selectedCategories])
   const requestKey = JSON.stringify(request)
   const previewKey = lastPreviewJob?.result ? JSON.stringify({ lifecycle_filters: lastPreviewJob.result.lifecycle_filters, categories: lastPreviewJob.result.categories }) : ""
+  const pendingExecuteJobsQuery = useQuery({
+    queryKey: ["logs", "cleanup-jobs", "pending-execute"],
+    queryFn: () => getLogsCleanupJobs({ limit: 5, activeOnly: true }),
+    refetchInterval: (query) => {
+      const hasPendingExecuteJob = (query.state.data?.items ?? []).some((job) => job.status === "queued" || job.status === "running")
+      return hasPendingExecuteJob && !currentJobId ? 2000 : false
+    },
+    refetchIntervalInBackground: true,
+    retry: 2,
+  })
+  const pendingExecuteJobs = pendingExecuteJobsQuery.data?.items ?? []
   const activeJobQuery = useQuery({
     queryKey: ["logs", "cleanup-job", currentJobId],
     queryFn: () => getLogsCleanupJob(currentJobId ?? ""),
@@ -178,9 +191,17 @@ function LogsCleanupPanel() {
       const status = query.state.data?.status
       return status === "queued" || status === "running" ? 1000 : false
     },
+    refetchIntervalInBackground: true,
+    retry: 2,
   })
   const activeJob = activeJobQuery.data
-  const isJobRunning = activeJob?.status === "queued" || activeJob?.status === "running"
+  const isActiveJobVisible = activeJob?.status === "queued" || activeJob?.status === "running"
+  const displayedJob = isActiveJobVisible ? activeJob : null
+  const isJobRunning = isActiveJobVisible
+  const lastJobRefreshAt = activeJobQuery.dataUpdatedAt > 0 ? activeJobQuery.dataUpdatedAt : null
+  const activeJobElapsedMs = activeJob ? Math.max(0, jobStatusTick - new Date(activeJob.created_at).getTime()) : 0
+  const activeJobRefreshLagMs = lastJobRefreshAt ? Math.max(0, jobStatusTick - lastJobRefreshAt) : null
+  const isPollingJob = Boolean(currentJobId && isJobRunning)
   const createJobMutation = useMutation({
     mutationFn: ({ mode, request }: { mode: LogsCleanupMode; request: { lifecycle_filters: LogsLifecycleFilter[]; categories: LogsCleanupCategory[] } }) =>
       createLogsCleanupJob(mode, request),
@@ -192,11 +213,28 @@ function LogsCleanupPanel() {
     onError: (error) => setJobError(error),
   })
   useEffect(() => {
+    if (!isPollingJob) return
+    const timerId = window.setInterval(() => setJobStatusTick(Date.now()), 1000)
+    return () => window.clearInterval(timerId)
+  }, [isPollingJob])
+
+  useEffect(() => {
+    if (currentJobId) return
+    const recoverableJob = pendingExecuteJobs.find((job) => job.status === "queued" || job.status === "running")
+    if (!recoverableJob) return
+    setCurrentJobId(recoverableJob.job_id)
+    setJobError(null)
+    setJobStatusTick(Date.now())
+  }, [currentJobId, pendingExecuteJobs])
+
+  useEffect(() => {
     if (!activeJob || activeJob.status === "queued" || activeJob.status === "running") return
     if (activeJob.mode === "preview") setLastPreviewJob(activeJob)
     if (activeJob.mode === "execute") setLastExecuteJob(activeJob)
     if (activeJob.status === "failed") setJobError(activeJob.error_message ? new Error(activeJob.error_message) : new Error("日志清理任务失败"))
-  }, [activeJob])
+    setCurrentJobId(null)
+    void pendingExecuteJobsQuery.refetch()
+  }, [activeJob, pendingExecuteJobsQuery])
   const canPreview = selectedLifecycle.length > 0 && selectedCategories.length > 0 && !createJobMutation.isPending && !isJobRunning
   const canExecute = Boolean(lastPreviewJob?.result && previewKey === requestKey && lastPreviewJob.result.total_matched_count > 0 && !createJobMutation.isPending && !isJobRunning)
   const result = lastExecuteJob?.result ?? lastPreviewJob?.result ?? undefined
@@ -250,9 +288,9 @@ function LogsCleanupPanel() {
                 ))}
               </div>
             </div>
-            <div className="rounded-md border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-100">
-              <div className="flex items-center gap-2 font-medium text-amber-200"><ShieldAlert size={14} />受保护存储不会删除</div>
-              <div className="mt-1 text-amber-100/90">Conversation history / Agent Trace Markdown / File resources/archive</div>
+            <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">
+              <div className="flex items-center gap-2 font-semibold text-amber-950"><ShieldAlert size={14} className="text-amber-700" />受保护存储不会删除</div>
+              <div className="mt-1 text-amber-900">Conversation history / Agent Trace Markdown / File resources/archive</div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -261,7 +299,7 @@ function LogsCleanupPanel() {
                 onClick={handlePreview}
                 className="inline-flex h-9 items-center gap-2 rounded-md bg-blue-600 px-4 text-sm font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-app-selected disabled:text-app-muted"
               >
-                <Search size={15} />
+                {createJobMutation.isPending || (isJobRunning && activeJob?.mode === "preview") ? <RefreshCw size={15} className="animate-spin" /> : <Search size={15} />}
                 {createJobMutation.isPending || (isJobRunning && activeJob?.mode === "preview") ? "预览任务运行中" : "预览影响"}
               </button>
               <button
@@ -270,41 +308,185 @@ function LogsCleanupPanel() {
                 onClick={handleExecute}
                 className="inline-flex h-9 items-center gap-2 rounded-md bg-red-600 px-4 text-sm font-medium text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:bg-app-selected disabled:text-app-muted"
               >
-                <Trash2 size={15} />
+                {createJobMutation.isPending || (isJobRunning && activeJob?.mode === "execute") ? <RefreshCw size={15} className="animate-spin" /> : <Trash2 size={15} />}
                 {createJobMutation.isPending || (isJobRunning && activeJob?.mode === "execute") ? "删除任务运行中" : "执行删除"}
               </button>
             </div>
-            <CleanupJobStatus job={activeJob ?? lastExecuteJob ?? lastPreviewJob} />
+            <CleanupRecoveryStatus
+              isLoading={pendingExecuteJobsQuery.isLoading}
+              isError={pendingExecuteJobsQuery.isError}
+              error={pendingExecuteJobsQuery.error}
+              activeCount={pendingExecuteJobsQuery.data?.active_count ?? pendingExecuteJobs.length}
+              retentionNote={pendingExecuteJobsQuery.data?.retention_note}
+              onRetry={() => void pendingExecuteJobsQuery.refetch()}
+            />
+            <CleanupJobStatus
+              job={displayedJob}
+              isPolling={isPollingJob}
+              isFetching={activeJobQuery.isFetching}
+              isError={activeJobQuery.isError}
+              lastRefreshAt={lastJobRefreshAt}
+              elapsedMs={activeJobElapsedMs}
+              refreshLagMs={activeJobRefreshLagMs}
+              onRetry={() => void activeJobQuery.refetch()}
+            />
             {jobError ? <InlineError error={jobError} /> : null}
-            {activeJobQuery.isError ? <InlineError error={activeJobQuery.error} /> : null}
+            {activeJobQuery.isError ? <InlineError error={activeJobQuery.error} prefix="轮询任务状态失败" /> : null}
           </div>
         </section>
-        <CleanupResultPanel result={result} />
+        <CleanupResultPanel result={result} activeJob={displayedJob} isPolling={isPollingJob} elapsedMs={activeJobElapsedMs} />
       </div>
     </div>
   )
 }
 
-function CleanupJobStatus({ job }: { job: LogsCleanupJob | null | undefined }) {
-  if (!job) return null
-  const statusLabel =
-    job.status === "queued" ? "排队中" : job.status === "running" ? "运行中" : job.status === "succeeded" ? "已完成" : "失败"
+function CleanupRecoveryStatus({
+  isLoading,
+  isError,
+  error,
+  activeCount,
+  retentionNote,
+  onRetry,
+}: {
+  isLoading: boolean
+  isError: boolean
+  error: unknown
+  activeCount: number
+  retentionNote: string | undefined
+  onRetry: () => void
+}) {
+  if (isError) {
+    return (
+      <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs leading-5 text-red-950">
+        <div className="flex flex-wrap items-center gap-2">
+          <AlertTriangle size={14} className="text-red-700" />
+          <span className="font-semibold">查询未完成删除任务失败：{errorText(error)}</span>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-red-300 bg-white px-2 text-[11px] font-medium text-red-800 transition hover:bg-red-100"
+          >
+            <RefreshCw size={12} />
+            重试查询
+          </button>
+        </div>
+      </div>
+    )
+  }
+  if (isLoading) {
+    return (
+      <div className="flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800">
+        <RefreshCw size={14} className="animate-spin text-slate-600" />
+        正在查询未完成的数据删除任务…
+      </div>
+    )
+  }
+  if (activeCount <= 0) return null
   return (
-    <div className="rounded-md border border-app-border/70 bg-app-surface-muted/40 px-3 py-2 text-xs leading-5 text-app-secondary">
-      <div className="font-medium text-app-primary">异步任务：{statusLabel}</div>
-      <div className="mt-1 font-mono text-app-muted">ID {job.job_id}</div>
-      <div className="mt-1 text-app-muted">
-        模式 {job.mode === "execute" ? "执行删除" : "预览影响"} · 条件 {job.lifecycle_filters.join(" / ")} · 类别 {job.categories.length}
-      </div>
+    <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs leading-5 text-blue-950">
+      <div className="flex items-center gap-2 font-semibold"><RefreshCw size={14} className="animate-spin text-blue-700" />已恢复 {activeCount} 个未完成删除任务，正在继续轮询。</div>
+      {retentionNote ? <div className="mt-1 text-blue-900">{retentionNote}</div> : null}
     </div>
   )
 }
 
-function CleanupResultPanel({ result }: { result: LogsCleanupResponse | undefined }) {
+function CleanupJobStatus({
+  job,
+  isPolling,
+  isFetching,
+  isError,
+  lastRefreshAt,
+  elapsedMs,
+  refreshLagMs,
+  onRetry,
+}: {
+  job: LogsCleanupJob | null | undefined
+  isPolling: boolean
+  isFetching: boolean
+  isError: boolean
+  lastRefreshAt: number | null
+  elapsedMs: number
+  refreshLagMs: number | null
+  onRetry: () => void
+}) {
+  if (!job) return null
+  const statusLabel = job.status === "queued" ? "排队中" : job.status === "running" ? "运行中" : job.status === "succeeded" ? "已完成" : job.status === "cancelled" ? "已取消" : "失败"
+  const isActive = job.status === "queued" || job.status === "running"
+  const jobTitle = job.mode === "execute" ? "未完成删除任务" : "预览任务"
+  const pollingText = isPolling
+    ? isFetching
+      ? "正在轮询任务状态…本次刷新中"
+      : `正在轮询任务状态…每 1 秒自动刷新${refreshLagMs !== null ? `，距上次响应 ${formatDuration(refreshLagMs)}` : ""}`
+    : job.status === "succeeded"
+      ? "任务已完成，轮询已停止"
+      : job.status === "failed"
+        ? "任务失败，轮询已停止"
+        : job.status === "cancelled"
+          ? "任务已取消，轮询已停止"
+          : "等待任务状态"
+  return (
+    <div
+      className={[
+        "rounded-md border px-3 py-2 text-xs leading-5",
+        isActive ? "border-blue-200 bg-blue-50 text-blue-950" : job.status === "failed" ? "border-red-200 bg-red-50 text-red-950" : "border-app-border/70 bg-app-surface-muted/40 text-app-secondary",
+      ].join(" ")}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex items-center gap-2 font-semibold text-blue-950">
+          {isActive ? <RefreshCw size={14} className="animate-spin text-blue-700" /> : job.status === "succeeded" ? <Check size={14} className="text-emerald-700" /> : <AlertTriangle size={14} className="text-red-700" />}
+          {jobTitle}：{statusLabel}
+        </div>
+        {isPolling ? <span className="rounded-full border border-blue-300 bg-white px-2 py-0.5 font-mono text-[10px] font-medium text-blue-800">自动轮询中</span> : null}
+      </div>
+      <div className="mt-1 font-mono text-blue-900">ID {job.job_id}</div>
+      <div className="mt-1 text-blue-900">
+        模式 {job.mode === "execute" ? "执行删除" : "预览影响"} · 状态 {job.status} · 条件 {formatLifecycleFilters(job.lifecycle_filters)} · 类别 {formatCleanupCategories(job.categories)}
+      </div>
+      <div className="mt-1 text-blue-950">
+        {pollingText} · 已耗时 {formatDuration(elapsedMs)}
+        {lastRefreshAt ? ` · 上次刷新 ${formatTime(lastRefreshAt)}` : " · 尚未收到首次状态"}
+      </div>
+      {isError ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-red-950">
+          <span>轮询请求失败，可能是网络波动或后端暂不可达。</span>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-red-300 bg-white px-2 text-[11px] font-medium text-red-800 transition hover:bg-red-100"
+          >
+            <RefreshCw size={12} />
+            立即重试
+          </button>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function CleanupResultPanel({
+  result,
+  activeJob,
+  isPolling,
+  elapsedMs,
+}: {
+  result: LogsCleanupResponse | undefined
+  activeJob: LogsCleanupJob | null | undefined
+  isPolling: boolean
+  elapsedMs: number
+}) {
   if (!result) {
     return (
       <section className="rounded-lg border border-app-border/80 bg-app-surface/80 p-4">
-        <div className="text-sm font-semibold text-app-primary">预览结果</div>
+        <div className="flex items-center justify-between gap-3">
+          <div className="text-sm font-semibold text-app-primary">预览结果</div>
+          {isPolling && activeJob ? <ActiveJobBadge job={activeJob} elapsedMs={elapsedMs} /> : null}
+        </div>
+        {isPolling && activeJob ? (
+          <div className="mt-4 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs leading-5 text-blue-950">
+            <div className="inline-flex items-center gap-2 font-semibold"><RefreshCw size={14} className="animate-spin text-blue-700" />{activeJob.mode === "execute" ? "删除任务正在后台执行" : "预览任务正在后台执行"}</div>
+            <div className="mt-1 text-blue-900">当前状态 {activeJob.status}，前端正在轮询任务状态，结果会在任务完成后自动刷新显示。</div>
+          </div>
+        ) : null}
       </section>
     )
   }
@@ -312,7 +494,10 @@ function CleanupResultPanel({ result }: { result: LogsCleanupResponse | undefine
     <section className="overflow-hidden rounded-lg border border-app-border/80 bg-app-surface/80">
       <div className="flex items-center justify-between gap-3 border-b border-app-border/80 px-4 py-3">
         <div className="text-sm font-semibold text-app-primary">{result.mode === "execute" ? "删除结果" : "预览结果"}</div>
-        <div className="font-mono text-xs text-app-muted">Task {result.scope.task_count} · Scene {result.scope.scene_count}</div>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {isPolling && activeJob ? <ActiveJobBadge job={activeJob} elapsedMs={elapsedMs} /> : null}
+          <div className="font-mono text-xs text-app-muted">Task {result.scope.task_count} · Scene {result.scope.scene_count}</div>
+        </div>
       </div>
       <div className="overflow-auto">
         <table className="min-w-full text-left text-xs">
@@ -343,17 +528,36 @@ function CleanupResultPanel({ result }: { result: LogsCleanupResponse | undefine
   )
 }
 
-function InlineError({ error }: { error: unknown }) {
+function ActiveJobBadge({ job, elapsedMs }: { job: LogsCleanupJob; elapsedMs: number }) {
   return (
-    <div className="flex items-center gap-2 rounded-md border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-100">
-      <AlertTriangle size={14} />
-      {errorText(error)}
+    <span className="inline-flex items-center gap-1 rounded-full border border-blue-300 bg-blue-50 px-2 py-1 text-[11px] font-medium text-blue-800">
+      <RefreshCw size={12} className="animate-spin text-blue-700" />
+      {job.mode === "execute" ? "删除" : "预览"} {job.status} · {formatDuration(elapsedMs)}
+    </span>
+  )
+}
+
+function InlineError({ error, prefix }: { error: unknown; prefix?: string }) {
+  return (
+    <div className="flex items-center gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-950">
+      <AlertTriangle size={14} className="text-red-700" />
+      {prefix ? `${prefix}：` : ""}{errorText(error)}
     </div>
   )
 }
 
 function toggleSelection<T extends string>(values: T[], value: T): T[] {
   return values.includes(value) ? values.filter((item) => item !== value) : [...values, value]
+}
+
+function formatLifecycleFilters(filters: LogsLifecycleFilter[]): string {
+  if (filters.length === 0) return "未选择"
+  return filters.map((filter) => CLEANUP_LIFECYCLE_OPTIONS.find((option) => option.value === filter)?.label ?? filter).join(" / ")
+}
+
+function formatCleanupCategories(categories: LogsCleanupCategory[]): string {
+  if (categories.length === 0) return "未选择"
+  return categories.map((category) => CLEANUP_CATEGORY_OPTIONS.find((option) => option.value === category)?.label ?? category).join(" / ")
 }
 
 function formatBytes(value: number): string {
@@ -366,6 +570,18 @@ function formatBytes(value: number): string {
     unitIndex += 1
   }
   return `${size >= 10 || unitIndex === 0 ? size.toFixed(0) : size.toFixed(1)} ${units[unitIndex]}`
+}
+
+function formatDuration(valueMs: number): string {
+  if (!Number.isFinite(valueMs) || valueMs <= 0) return "0 秒"
+  const totalSeconds = Math.floor(valueMs / 1000)
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return minutes > 0 ? `${minutes} 分 ${seconds} 秒` : `${seconds} 秒`
+}
+
+function formatTime(valueMs: number): string {
+  return new Date(valueMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
 }
 
 function errorText(error: unknown): string {

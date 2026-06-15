@@ -93,7 +93,7 @@ export type LogsCleanupResponse = {
   total_deleted_count: number
 }
 
-export type LogsCleanupJobStatus = "queued" | "running" | "succeeded" | "failed"
+export type LogsCleanupJobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled"
 
 export type LogsCleanupJob = {
   job_id: string
@@ -109,6 +109,13 @@ export type LogsCleanupJob = {
   error_message: string | null
 }
 
+export type LogsCleanupJobsResponse = {
+  items: LogsCleanupJob[]
+  active_count: number
+  volatile: boolean
+  retention_note: string
+}
+
 export function getLlmHttpTrace(llmRequestId: string): Promise<LlmHttpTrace> {
   return requestJson<LlmHttpTrace>(`/api/llm-http-traces/${encodeURIComponent(llmRequestId)}`)
 }
@@ -122,6 +129,14 @@ export function createLogsCleanupJob(mode: LogsCleanupMode, request: LogsCleanup
     method: "POST",
     body: { mode, ...request },
   })
+}
+
+export function getLogsCleanupJobs(options: { limit?: number; activeOnly?: boolean } = {}): Promise<LogsCleanupJobsResponse> {
+  const params = new URLSearchParams()
+  if (options.limit !== undefined) params.set("limit", String(options.limit))
+  if (options.activeOnly !== undefined) params.set("active_only", String(options.activeOnly))
+  const query = params.toString()
+  return requestJson<LogsCleanupJobsResponse>(`/api/logs/cleanup/jobs${query ? `?${query}` : ""}`)
 }
 
 export function getLogsCleanupJob(jobId: string): Promise<LogsCleanupJob> {
