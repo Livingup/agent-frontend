@@ -130,7 +130,7 @@ import { useShallow } from "zustand/react/shallow"
 
 const EMPTY_WORKSPACE_NODES: WorkspaceNode[] = []
 const WORKSPACE_TREE_INITIAL_MAX_DEPTH = 2
-const WORKSPACE_TREE_LAZY_MAX_DEPTH = 1
+const WORKSPACE_TREE_LAZY_MAX_DEPTH = 2
 const WORKSPACE_TREE_MAX_ENTRIES_PER_DIRECTORY = 80
 
 type ActiveSceneSummary = {

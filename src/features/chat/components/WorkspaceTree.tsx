@@ -48,6 +48,7 @@ export function WorkspaceTree({
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
   const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const expandedPathsWorkspaceRef = useRef<string | null>(null)
   const hasWorkspace = Boolean(workspaceName && workspacePath)
   const isTreeBusy = status === "loading" || Boolean(isRefreshing)
   const activeLoadingDirectoryPaths = loadingDirectoryPaths ?? EMPTY_LOADING_DIRECTORY_PATHS
@@ -63,9 +64,25 @@ export function WorkspaceTree({
   )
 
   useEffect(() => {
-    setExpandedPaths(collectExpandedPaths(nodes))
+    setExpandedPaths((current) => {
+      if (!workspacePath) {
+        expandedPathsWorkspaceRef.current = null
+        return new Set()
+      }
+
+      if (expandedPathsWorkspaceRef.current !== workspacePath) {
+        if (nodes.length === 0) return new Set()
+        expandedPathsWorkspaceRef.current = workspacePath
+        return collectExpandedPaths(nodes)
+      }
+
+      return mergeLoadedExpandedPaths(current, nodes)
+    })
+  }, [nodes, workspacePath])
+
+  useEffect(() => {
     setSelectedFilePaths(new Set())
-  }, [nodes])
+  }, [workspacePath])
 
   useEffect(() => {
     if (!hasWorkspace) setSearchOpen(false)
@@ -375,6 +392,26 @@ function collectExpandedPaths(nodes: WorkspaceNode[]): Set<string> {
   const visit = (node: WorkspaceNode) => {
     if (node.type !== "folder") return
     if ((node.children?.length ?? 0) > 0) paths.add(node.path)
+    node.children?.forEach(visit)
+  }
+  nodes.forEach(visit)
+  return paths
+}
+
+function mergeLoadedExpandedPaths(current: Set<string>, nodes: WorkspaceNode[]): Set<string> {
+  const loadedFolderPaths = collectLoadedFolderPaths(nodes)
+  const next = new Set<string>()
+  for (const path of current) {
+    if (loadedFolderPaths.has(path)) next.add(path)
+  }
+  return next
+}
+
+function collectLoadedFolderPaths(nodes: WorkspaceNode[]): Set<string> {
+  const paths = new Set<string>()
+  const visit = (node: WorkspaceNode) => {
+    if (node.type !== "folder") return
+    paths.add(node.path)
     node.children?.forEach(visit)
   }
   nodes.forEach(visit)
