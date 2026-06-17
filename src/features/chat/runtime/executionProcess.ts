@@ -1553,6 +1553,40 @@ function llmIdFromPayload(event: AgentEvent, payload: { llm_request_id?: string;
   return `llm-${payload.llm_request_id ?? payload.llm_call_id ?? event.message_id}`
 }
 
+export function executionProcessEventLlmId(event: AgentEvent): string | null {
+  if (!event.type.startsWith("llm.")) return null
+  const payload = recordValue(event.payload)
+  if (!payload) return null
+  return llmIdFromPayload(event, {
+    llm_request_id: textValue(payload.llm_request_id) ?? undefined,
+    llm_call_id: textValue(payload.llm_call_id) ?? undefined,
+  })
+}
+
+export function executionProcessHasLlm(metadata: ExecutionProcessMetadata, llmId: string): boolean {
+  return metadata.iterations.some((iteration) => iteration.llm?.id === llmId)
+}
+
+export function executionProcessEventToolCallId(event: AgentEvent): string | null {
+  if (!event.type.startsWith("llm.tool_call.") && !event.type.startsWith("tool.call.")) return null
+  const payload = recordValue(event.payload)
+  return textValue(payload?.tool_call_id)
+}
+
+export function executionProcessHasTool(metadata: ExecutionProcessMetadata, toolCallId: string): boolean {
+  return metadata.iterations.some((iteration) => (
+    iteration.tools.some((tool) => tool.tool_call_id === toolCallId)
+  ))
+}
+
+export function executionProcessHasOpenActivity(metadata: ExecutionProcessMetadata): boolean {
+  return metadata.iterations.some((iteration) => {
+    const llm = iteration.llm
+    if (llm && (llm.status === "waiting" || llm.status === "thinking")) return true
+    return iteration.tools.some((tool) => tool.status === "running")
+  })
+}
+
 function findExecutionProcessLlm(
   metadata: ExecutionProcessMetadata,
   llmId: string,

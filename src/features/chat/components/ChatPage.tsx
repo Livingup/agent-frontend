@@ -85,6 +85,11 @@ import {
   contextCompressionBubbleStatus,
   contextCompressionBubbleText,
   contextCompressionEventJobId,
+  executionProcessEventLlmId,
+  executionProcessEventToolCallId,
+  executionProcessHasOpenActivity,
+  executionProcessHasLlm,
+  executionProcessHasTool,
   executionProcessStatus,
   executionProcessText,
   isContextCompressionEvent,
@@ -92,6 +97,7 @@ import {
   isExecutionProcessEvent,
   isExecutionProcessMessage,
   isTaskBoundaryEvent,
+  isTaskBoundaryMessage,
   normalizeContextCompressionBubbleMetadata,
   normalizeExecutionProcessMetadata,
   reduceContextCompressionBubbleMetadata,
@@ -344,11 +350,12 @@ function buildExecutionProcessBubbleBody(
   sceneId: string,
   event: AgentEvent,
   agentInstanceId: string | null,
+  rootAgentInstanceId: string | null,
   taskId: string | null,
   conversationId: string | null,
 ): CreateChatBubbleMessageRequest | null {
   if (!isExecutionProcessEvent(event)) return null
-  const current = findOpenExecutionProcessMessage(sceneId, agentInstanceId)
+  const current = findOpenExecutionProcessMessage(sceneId, event, agentInstanceId, rootAgentInstanceId, taskId, conversationId)
   const bubbleId = current?.id ?? `execution-process-${event.message_id}`
   const metadata = reduceExecutionProcessMetadata(
     normalizeExecutionProcessMetadata(current?.content.metadata),
@@ -422,17 +429,59 @@ function buildContextCompressionBubbleBody(
   }
 }
 
-function findOpenExecutionProcessMessage(sceneId: string, agentInstanceId: string | null) {
+function findOpenExecutionProcessMessage(
+  sceneId: string,
+  event: AgentEvent,
+  agentInstanceId: string | null,
+  rootAgentInstanceId: string | null,
+  taskId: string | null,
+  conversationId: string | null,
+) {
   const messages = useChatStore.getState().scenes[sceneId]?.messages ?? []
+  const llmId = executionProcessEventLlmId(event)
+  const toolCallId = executionProcessEventToolCallId(event)
+  const candidates: Array<{ message: (typeof messages)[number]; metadata: ExecutionProcessMetadata }> = []
+
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
-    if (isExecutionProcessMessage(message)) {
-      if (!agentInstanceId || !message.agentInstanceId || message.agentInstanceId === agentInstanceId) return message
+    if (!isExecutionProcessMessage(message)) {
+      if (isTaskBoundaryMessage(message) && isExecutionProcessMessageOwnedByAgent(message, agentInstanceId, rootAgentInstanceId)) break
       continue
     }
-    return null
+    if (!isExecutionProcessMessageOwnedByAgent(message, agentInstanceId, rootAgentInstanceId)) continue
+    const metadata = normalizeExecutionProcessMetadata(message.content.metadata)
+    if (!isExecutionProcessMessageInScope(metadata, taskId, conversationId)) continue
+    if (llmId && executionProcessHasLlm(metadata, llmId)) return message
+    if (toolCallId && executionProcessHasTool(metadata, toolCallId)) return message
+    candidates.push({ message, metadata })
   }
-  return null
+
+  const openCandidate = candidates.find((candidate) => executionProcessHasOpenActivity(candidate.metadata))
+  return openCandidate?.message ?? null
+}
+
+function isExecutionProcessMessageOwnedByAgent(
+  message: { agentInstanceId?: string },
+  agentInstanceId: string | null,
+  rootAgentInstanceId: string | null,
+): boolean {
+  if (!agentInstanceId) return true
+  if (message.agentInstanceId === agentInstanceId) return true
+  return !message.agentInstanceId && agentInstanceId === rootAgentInstanceId
+}
+
+function isExecutionProcessMessageInScope(
+  metadata: ExecutionProcessMetadata,
+  taskId: string | null,
+  conversationId: string | null,
+): boolean {
+  return isNullableStringEqual(textValue(metadata.task_id) ?? null, taskId)
+    && isNullableStringEqual(textValue(metadata.conversation_id) ?? null, conversationId)
+}
+
+function isNullableStringEqual(left: string | null, right: string | null): boolean {
+  if (!left || !right) return true
+  return left === right
 }
 
 /**
@@ -1650,7 +1699,14 @@ export function ChatPage() {
     } else if (isExecutionProcessEvent(event)) {
       label = "execution process bubble"
       hydrateLocalBubble = true
-      body = buildExecutionProcessBubbleBody(sceneId, event, agentInstanceId, taskId, conversationId)
+      body = buildExecutionProcessBubbleBody(
+        sceneId,
+        event,
+        agentInstanceId,
+        useChatStore.getState().scenes[sceneId]?.rootAgentInstanceId ?? null,
+        taskId,
+        conversationId,
+      )
     }
 
     if (!label || !body) return
@@ -2029,17 +2085,18 @@ export function ChatPage() {
                     aria-selected="true"
                     title={title}
                     className={[
-                      "relative inline-flex max-w-full shrink-0 items-center gap-2 text-xs",
-                      "after:absolute after:bottom-0 after:left-0 after:h-px after:w-11 after:bg-app-accent",
-                      "before:absolute before:bottom-0 before:left-0 before:h-2 before:w-px before:bg-app-accent",
+                      "inline-flex max-w-full shrink-0 items-center gap-2 text-xs",
                       isMobileLayout ? "h-10 min-w-[13rem] pr-2" : "h-9 min-w-[18rem] pr-2",
                     ].join(" ")}
                   >
                     <button
                       type="button"
                       onClick={() => selectAgentInstance(activeSceneId, candidate.instance_id)}
-                      className="flex min-w-0 items-center gap-1.5 rounded-sm text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-app-accent/30"
+                      className="relative ml-1.5 flex min-w-0 items-center gap-1.5 rounded-sm text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-app-accent/30"
                     >
+                      <svg aria-hidden="true" viewBox="0 0 8 8" className="absolute -left-1.5 -top-1.5 size-2 overflow-visible text-blue-500">
+                        <path d="M7 1 A6 6 0 0 0 1 7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                      </svg>
                       <span className="min-w-0 truncate text-sm font-semibold text-app-primary">{displayName}</span>
                       <span className="shrink-0 text-[11px] font-medium text-app-accent">
                         {isRootAgent ? "root" : "child"}
