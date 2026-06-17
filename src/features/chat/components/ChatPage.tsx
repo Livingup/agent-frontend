@@ -1965,12 +1965,12 @@ export function ChatPage() {
         {activeSceneId && agentInstance ? (
           <header className={[
             "flex shrink-0 items-stretch border-b border-slate-200/80 bg-white/45 backdrop-blur",
-            isMobileLayout ? "mobile-horizontal-scrollbar-hidden min-h-11 gap-1 overflow-x-auto px-2 py-1" : "min-h-11 px-4 py-1",
+            isMobileLayout ? "mobile-horizontal-scrollbar-hidden min-h-12 gap-1 overflow-x-auto px-2 py-1" : "min-h-11 px-4 py-1",
           ].join(" ")}>
             <div
               role="tablist"
               aria-label="当前场景 Agent 实例"
-              className={isMobileLayout ? "mobile-horizontal-scrollbar-hidden flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto" : "flex min-w-0 flex-1 items-stretch gap-1.5 overflow-x-auto"}
+              className={isMobileLayout ? "mobile-horizontal-scrollbar-hidden flex min-w-0 flex-1 items-stretch gap-3 overflow-x-auto" : "flex min-w-0 flex-1 items-stretch gap-6 overflow-x-auto"}
             >
               {(sceneAgentInstances.length > 0 ? sceneAgentInstances : [agentInstance]).map((candidate) => {
                 const isSelected = candidate.instance_id === agentInstance.instance_id
@@ -1993,12 +1993,15 @@ export function ChatPage() {
                       role="tab"
                       aria-selected="false"
                       title={title}
-                      className="inline-flex h-8 max-w-44 shrink-0 items-center gap-1 rounded-md border border-transparent px-2 text-xs font-medium text-slate-500 transition hover:border-slate-200 hover:bg-white/85 hover:text-slate-900"
+                      className={isMobileLayout
+                        ? "inline-flex h-10 max-w-40 shrink-0 items-center gap-1 px-1.5 text-sm font-medium text-app-muted transition hover:text-app-primary"
+                        : "inline-flex h-9 max-w-44 shrink-0 items-center gap-1 px-1 text-sm font-medium text-app-muted transition hover:text-app-primary"
+                      }
                     >
                       <button
                         type="button"
                         onClick={() => selectAgentInstance(activeSceneId, candidate.instance_id)}
-                        className="min-w-0 truncate"
+                        className="min-w-0 truncate rounded-sm px-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-app-accent/30"
                       >
                         {displayName}
                       </button>
@@ -2025,15 +2028,20 @@ export function ChatPage() {
                     role="tab"
                     aria-selected="true"
                     title={title}
-                    className="inline-flex min-w-[18rem] max-w-full shrink-0 items-center gap-2 rounded-lg border border-slate-200/90 bg-white/95 px-2.5 py-1 text-xs shadow-[0_8px_22px_rgba(15,23,42,0.08)]"
+                    className={[
+                      "relative inline-flex max-w-full shrink-0 items-center gap-2 text-xs",
+                      "after:absolute after:bottom-0 after:left-0 after:h-px after:w-11 after:bg-app-accent",
+                      "before:absolute before:bottom-0 before:left-0 before:h-2 before:w-px before:bg-app-accent",
+                      isMobileLayout ? "h-10 min-w-[13rem] pr-2" : "h-9 min-w-[18rem] pr-2",
+                    ].join(" ")}
                   >
                     <button
                       type="button"
                       onClick={() => selectAgentInstance(activeSceneId, candidate.instance_id)}
-                      className="flex min-w-0 items-center gap-1.5 text-left"
+                      className="flex min-w-0 items-center gap-1.5 rounded-sm text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-app-accent/30"
                     >
-                      <span className="min-w-0 truncate text-sm font-semibold text-slate-950">{displayName}</span>
-                      <span className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-500">
+                      <span className="min-w-0 truncate text-sm font-semibold text-app-primary">{displayName}</span>
+                      <span className="shrink-0 text-[11px] font-medium text-app-accent">
                         {isRootAgent ? "root" : "child"}
                       </span>
                     </button>
