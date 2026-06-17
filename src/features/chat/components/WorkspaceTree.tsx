@@ -43,7 +43,7 @@ export function WorkspaceTree({
   onSelectNode?: (node: WorkspaceNode) => void
   onLoadDirectory?: (node: WorkspaceNode) => void
 }) {
-  const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => collectExpandedPaths(nodes))
+  const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => collectInitiallyExpandedPaths(nodes))
   const [selectedFilePaths, setSelectedFilePaths] = useState<Set<string>>(() => new Set())
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
@@ -73,10 +73,10 @@ export function WorkspaceTree({
       if (expandedPathsWorkspaceRef.current !== workspacePath) {
         if (nodes.length === 0) return new Set()
         expandedPathsWorkspaceRef.current = workspacePath
-        return collectExpandedPaths(nodes)
+        return collectInitiallyExpandedPaths(nodes)
       }
 
-      return mergeLoadedExpandedPaths(current, nodes)
+      return retainExistingExpandedPaths(current, nodes)
     })
   }, [nodes, workspacePath])
 
@@ -398,16 +398,22 @@ function collectExpandedPaths(nodes: WorkspaceNode[]): Set<string> {
   return paths
 }
 
-function mergeLoadedExpandedPaths(current: Set<string>, nodes: WorkspaceNode[]): Set<string> {
-  const loadedFolderPaths = collectLoadedFolderPaths(nodes)
+function collectInitiallyExpandedPaths(nodes: WorkspaceNode[]): Set<string> {
+  return collectExpandedPaths(nodes)
+}
+
+function retainExistingExpandedPaths(current: Set<string>, nodes: WorkspaceNode[]): Set<string> {
+  // 懒加载会让 folder 拿到 children，但“已加载/有 children”不等于“用户要展开”。
+  // 同 workspace 的 nodes 更新时只保留仍存在于新树中的显式展开路径，避免点击 A 后把兄弟 B 一起展开。
+  const existingFolderPaths = collectFolderPaths(nodes)
   const next = new Set<string>()
   for (const path of current) {
-    if (loadedFolderPaths.has(path)) next.add(path)
+    if (existingFolderPaths.has(path)) next.add(path)
   }
   return next
 }
 
-function collectLoadedFolderPaths(nodes: WorkspaceNode[]): Set<string> {
+function collectFolderPaths(nodes: WorkspaceNode[]): Set<string> {
   const paths = new Set<string>()
   const visit = (node: WorkspaceNode) => {
     if (node.type !== "folder") return
