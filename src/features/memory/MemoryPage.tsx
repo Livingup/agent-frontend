@@ -164,7 +164,7 @@ export function MemoryPage() {
   const hasActiveFiltering = Boolean(search.trim() || activeGroup)
   const listEntries = filteredEntries.length > 0 || hasActiveFiltering ? filteredEntries : entries
   const groupOptions = useMemo(
-    () => toMemoryGroupFilterOptions(filterOptionsFromCounts(countBy(entries, (entry) => getMemoryGroup(entry, agentDefinitionsById)), entries.length)),
+    () => filterOptionsFromCounts(countBy(entries, (entry) => getMemoryGroup(entry, agentDefinitionsById)), entries.length),
     [agentDefinitionsById, entries],
   )
 
@@ -227,7 +227,7 @@ export function MemoryPage() {
               onSelect={handleSelectEntry}
               getKey={(entry) => entry.agent_id}
               getTitle={(entry) => getMemoryTitle(entry, agentDefinitionsById)}
-              getGroup={(entry) => getMemoryGroupLabel(getMemoryGroup(entry, agentDefinitionsById))}
+              getGroup={(entry) => getMemoryGroup(entry, agentDefinitionsById)}
               onBack={handleBackToList}
             />
           }
@@ -260,49 +260,53 @@ export function MemoryPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-app-bg text-app-primary">
-      <ResourceManagementLayout
-        searchValue={search}
-        onSearchChange={setSearch}
-        searchPlaceholder="搜索 Agent 名称 / ID / 摘要 / Agent分组..."
-        primaryFilters={groupOptions}
-        activePrimary={activeGroup}
-        onPrimaryChange={setActiveGroup}
-        action={
-          <button type="button" onClick={handleRefresh} className={`${themeClassNames.button.secondary} gap-1.5`}>
-            <RefreshCw size={14} className={memoryListQuery.isFetching ? "animate-spin" : ""} />
-            刷新
-          </button>
-        }
-      >
-        <MemoryWarning />
-        <StatusText
-          isLoading={memoryListQuery.isLoading}
-          error={memoryListQuery.error}
-          empty={!memoryListQuery.isLoading && !memoryListQuery.error && entries.length > 0 && filteredEntries.length === 0}
-        />
-        {!memoryListQuery.isLoading && !memoryListQuery.error && entries.length === 0 ? (
-          <EmptyMemoryState memoryRootExists={memoryListQuery.data?.memory_root_exists ?? false} />
-        ) : null}
-        {filteredEntries.length > 0 ? (
-          <ResourceGrid>
-            {filteredEntries.map((entry) => (
-              <ResourceCard
-                key={entry.key}
-                title={getMemoryTitle(entry, agentDefinitionsById)}
-                identifier={entry.agent_id}
-                description={getMemorySummary(entry, agentDefinitionsById)}
-                badges={
-                  <>
-                    <span className={themeClassNames.badge.neutral}>{getMemoryGroupLabel(getMemoryGroup(entry, agentDefinitionsById))}</span>
-                    <span className="text-[10px] text-app-muted">更新时间：{formatTimestamp(entry.modified_at)}</span>
-                  </>
-                }
-                onClick={() => handleSelectEntry(entry)}
-              />
-            ))}
-          </ResourceGrid>
-        ) : null}
-      </ResourceManagementLayout>
+      <div className="shrink-0 px-4 pt-4 sm:px-6 sm:pt-5">
+        <MemoryHomeHeader />
+      </div>
+      <div className="min-h-0 flex-1">
+        <ResourceManagementLayout
+          searchValue={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="搜索 Agent 名称 / ID / 摘要..."
+          primaryFilters={groupOptions}
+          activePrimary={activeGroup}
+          onPrimaryChange={setActiveGroup}
+          action={
+            <button type="button" onClick={handleRefresh} className={`${themeClassNames.button.secondary} gap-1.5`}>
+              <RefreshCw size={14} className={memoryListQuery.isFetching ? "animate-spin" : ""} />
+              刷新
+            </button>
+          }
+        >
+          <StatusText
+            isLoading={memoryListQuery.isLoading}
+            error={memoryListQuery.error}
+            empty={!memoryListQuery.isLoading && !memoryListQuery.error && entries.length > 0 && filteredEntries.length === 0}
+          />
+          {!memoryListQuery.isLoading && !memoryListQuery.error && entries.length === 0 ? (
+            <EmptyMemoryState memoryRootExists={memoryListQuery.data?.memory_root_exists ?? false} />
+          ) : null}
+          {filteredEntries.length > 0 ? (
+            <ResourceGrid>
+              {filteredEntries.map((entry) => (
+                <ResourceCard
+                  key={entry.key}
+                  title={getMemoryTitle(entry, agentDefinitionsById)}
+                  identifier={entry.agent_id}
+                  description={getMemorySummary(entry, agentDefinitionsById)}
+                  badges={
+                    <>
+                      <span>{getMemoryGroup(entry, agentDefinitionsById)}</span>
+                      <span className="text-[10px] text-app-muted">更新时间：{formatTimestamp(entry.modified_at)}</span>
+                    </>
+                  }
+                  onClick={() => handleSelectEntry(entry)}
+                />
+              ))}
+            </ResourceGrid>
+          ) : null}
+        </ResourceManagementLayout>
+      </div>
     </div>
   )
 }
@@ -366,7 +370,6 @@ function MemoryDetailView({
       }
     >
       <div className="space-y-4">
-        <MemoryWarning />
         <div className="grid grid-cols-1 gap-x-8 gap-y-3 rounded-lg border border-app-border/80 bg-app-surface/70 p-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
           <MetaField label="Agent ID" value={entry.agent_id} />
           <MetaField label="显示名" value={agentDefinition?.name ?? entry.agent_id} />
@@ -390,7 +393,7 @@ function MemoryDetailView({
             {message.text}
           </div>
         ) : null}
-        <section className="flex min-h-[28rem] min-w-0 flex-col">
+        <section className="flex min-w-0 flex-col">
           <div className="mb-2 text-xs font-medium text-app-muted">Markdown 原文</div>
           <textarea
             value={draftContent}
@@ -398,7 +401,8 @@ function MemoryDetailView({
             disabled={!editing || loading || Boolean(error)}
             spellCheck={false}
             placeholder="当前记忆为空。"
-            className={`${themeClassNames.form.textarea} min-h-[28rem] flex-1 resize-none p-3 font-mono text-xs leading-relaxed`}
+            rows={getMarkdownTextareaRows(draftContent)}
+            className={`${themeClassNames.form.textarea} max-h-[60vh] min-h-64 resize-y p-3 font-mono text-xs leading-relaxed`}
           />
         </section>
       </div>
@@ -428,11 +432,14 @@ function EmptyMemoryState({ memoryRootExists }: { memoryRootExists: boolean }) {
   )
 }
 
-function MemoryWarning() {
+function MemoryHomeHeader() {
   return (
-    <div className="rounded-xl border border-app-warning-border bg-app-warning-surface px-4 py-3 text-xs leading-relaxed text-app-warning">
-      这是 Agent 长期项目记忆，会影响后续 Agent 在当前项目中的行为。请谨慎修改；保存时会用 SHA256 做并发校验，避免静默覆盖外部更新。
-    </div>
+    <section className="mb-3">
+      <div className="mb-2">
+        <h2 className="text-base font-semibold text-app-primary">Memory</h2>
+        <p className="mt-1 text-xs text-app-muted">各个Agent当前项目的长期记忆</p>
+      </div>
+    </section>
   )
 }
 
@@ -459,7 +466,6 @@ function useFilteredEntries(
         [
           entry.agent_id,
           group,
-          getMemoryGroupLabel(group),
           getMemoryTitle(entry, agentDefinitionsById),
           getMemorySummary(entry, agentDefinitionsById),
           formatTimestamp(entry.modified_at),
@@ -500,13 +506,6 @@ function getMemoryGroup(entry: WorkspaceMemoryEntry, agentDefinitionsById: Map<s
   return agentDefinitionsById.get(entry.agent_id)?.group || getAgentGroup(entry.agent_id)
 }
 
-function getMemoryGroupLabel(group: string) {
-  return `Agent分组：${group}`
-}
-
-function toMemoryGroupFilterOptions(options: ReturnType<typeof filterOptionsFromCounts>) {
-  return options.map((option) => (option.value === "__all" ? { ...option, label: "全部Agent分组" } : { ...option, label: getMemoryGroupLabel(option.label) }))
-}
 
 function getMemorySummary(entry: WorkspaceMemoryEntry, agentDefinitionsById: Map<string, AgentDefinition>) {
   const summary = entry.summary?.trim()
@@ -514,6 +513,11 @@ function getMemorySummary(entry: WorkspaceMemoryEntry, agentDefinitionsById: Map
   const agentDefinition = agentDefinitionsById.get(entry.agent_id)
   if (agentDefinition?.description?.trim()) return agentDefinition.description
   return `${getMemoryTitle(entry, agentDefinitionsById)} 的项目记忆文件，可手动编辑并保存 Markdown 原文。`
+}
+
+function getMarkdownTextareaRows(content: string) {
+  const lineCount = content ? content.split(/\r\n|\r|\n/).length : 1
+  return Math.min(26, Math.max(12, lineCount + 2))
 }
 
 function formatTimestamp(timestamp: number) {
