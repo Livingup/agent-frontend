@@ -174,12 +174,12 @@ export const MessageList = memo(function MessageList({
     })
   }, [patchConversationScrollState, scrollScopeId])
   const handleRangeChanged = useCallback((range: ListRange) => {
-    if (restoreGenerationRef.current > 0) return
     const currentVisibleMessages = visibleMessagesRef.current
     const startIdx = range.startIndex
     const topMessageId = startIdx >= 0 && startIdx < currentVisibleMessages.length
       ? currentVisibleMessages[startIdx]?.id ?? null
       : null
+    if (restoreGenerationRef.current > 0) return
     patchConversationScrollState(scrollScopeId, {
       isAtBottom: isAtBottomRef.current,
       topMessageId,
@@ -203,7 +203,7 @@ export const MessageList = memo(function MessageList({
     const nextIsAtBottom = savedScrollState?.isAtBottom ?? true
     isAtBottomRef.current = nextIsAtBottom
     setIsAtBottom((currentIsAtBottom) => currentIsAtBottom === nextIsAtBottom ? currentIsAtBottom : nextIsAtBottom)
-  }, [savedScrollState?.isAtBottom, scrollScopeId])
+  }, [scrollScopeId])
 
   useLayoutEffect(() => {
     if (!isScrollScopeSwitchRender) return
@@ -237,7 +237,7 @@ export const MessageList = memo(function MessageList({
       cancelAnimationFrame(rafId)
       if (restoreGenerationRef.current === restoreGeneration) restoreGenerationRef.current = 0
     }
-  }, [isScrollScopeSwitchRender, savedScrollState?.isAtBottom, savedScrollState?.topMessageId])
+  }, [isScrollScopeSwitchRender, savedScrollState?.isAtBottom, savedScrollState?.topMessageId, scrollScopeId])
 
   const handleTotalListHeightChanged = useCallback((nextTotalListHeight: number) => {
     if (totalListHeightRef.current === nextTotalListHeight) return
@@ -261,12 +261,8 @@ export const MessageList = memo(function MessageList({
   useEffect(() => {
     if (visibleMessages.length === 0) {
       removeConversationScrollState(scrollScopeId)
-      return
     }
-    patchConversationScrollState(scrollScopeId, {
-      isAtBottom,
-    })
-  }, [isAtBottom, patchConversationScrollState, removeConversationScrollState, scrollScopeId, visibleMessages.length])
+  }, [removeConversationScrollState, scrollScopeId, visibleMessages.length])
 
   useEffect(() => {
     previousRenderRef.current = { scrollScopeId, visibleIdentityKey }
