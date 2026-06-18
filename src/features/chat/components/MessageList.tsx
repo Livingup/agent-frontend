@@ -125,15 +125,10 @@ export const MessageList = memo(function MessageList({
   const [isAtBottom, setIsAtBottom] = useState(savedScrollState?.isAtBottom ?? true)
   const [viewportHeight, setViewportHeight] = useState(0)
   const [totalListHeight, setTotalListHeight] = useState(0)
-  const shouldRestorePreviousPosition = savedScrollState?.isAtBottom === false
-  const savedTopMessageIndex = shouldRestorePreviousPosition && savedScrollState?.topMessageId && visibleMessages.length > 0
-    ? visibleMessages.findIndex((message) => message.id === savedScrollState.topMessageId)
-    : -1
-  const initialTopMostItemIndex = visibleMessages.length === 0
-    ? undefined
-    : savedTopMessageIndex >= 0
-      ? { index: savedTopMessageIndex, align: "start" as const, behavior: "auto" as const }
-      : { index: visibleMessages.length - 1, align: "end" as const, behavior: "auto" as const }
+  const totalListHeightRef = useRef(0)
+  const pendingTotalListHeightRafRef = useRef<number | null>(null)
+  const isAtBottomRef = useRef(isAtBottom)
+  isAtBottomRef.current = isAtBottom
   const previousRender = previousRenderRef.current
   const isScrollScopeSwitchRender = previousRender.scrollScopeId !== scrollScopeId
   const isConversationVisibleIdentityChanged = previousRender.visibleIdentityKey !== visibleIdentityKey
@@ -169,7 +164,10 @@ export const MessageList = memo(function MessageList({
     return atBottom ? "auto" : false
   }, [isConversationVisibleIdentityChanged, isScrollScopeSwitchRender])
   const handleAtBottomStateChange = useCallback((atBottom: boolean) => {
-    setIsAtBottom(atBottom)
+    if (isAtBottomRef.current !== atBottom) {
+      isAtBottomRef.current = atBottom
+      setIsAtBottom(atBottom)
+    }
     if (restoreGenerationRef.current > 0) return
     patchConversationScrollState(scrollScopeId, {
       isAtBottom: atBottom,
@@ -183,15 +181,18 @@ export const MessageList = memo(function MessageList({
       ? currentVisibleMessages[startIdx]?.id ?? null
       : null
     patchConversationScrollState(scrollScopeId, {
-      isAtBottom,
+      isAtBottom: isAtBottomRef.current,
       topMessageId,
     })
-  }, [isAtBottom, patchConversationScrollState, scrollScopeId])
+  }, [patchConversationScrollState, scrollScopeId])
 
   useEffect(() => {
     const element = containerRef.current
     if (!element) return
-    const updateViewportHeight = () => setViewportHeight(element.clientHeight)
+    const updateViewportHeight = () => {
+      const nextViewportHeight = element.clientHeight
+      setViewportHeight((currentViewportHeight) => currentViewportHeight === nextViewportHeight ? currentViewportHeight : nextViewportHeight)
+    }
     updateViewportHeight()
     const resizeObserver = new ResizeObserver(updateViewportHeight)
     resizeObserver.observe(element)
@@ -199,7 +200,9 @@ export const MessageList = memo(function MessageList({
   }, [])
 
   useLayoutEffect(() => {
-    setIsAtBottom(savedScrollState?.isAtBottom ?? true)
+    const nextIsAtBottom = savedScrollState?.isAtBottom ?? true
+    isAtBottomRef.current = nextIsAtBottom
+    setIsAtBottom((currentIsAtBottom) => currentIsAtBottom === nextIsAtBottom ? currentIsAtBottom : nextIsAtBottom)
   }, [savedScrollState?.isAtBottom, scrollScopeId])
 
   useLayoutEffect(() => {
@@ -235,6 +238,25 @@ export const MessageList = memo(function MessageList({
       if (restoreGenerationRef.current === restoreGeneration) restoreGenerationRef.current = 0
     }
   }, [isScrollScopeSwitchRender, savedScrollState?.isAtBottom, savedScrollState?.topMessageId])
+
+  const handleTotalListHeightChanged = useCallback((nextTotalListHeight: number) => {
+    if (totalListHeightRef.current === nextTotalListHeight) return
+    totalListHeightRef.current = nextTotalListHeight
+    if (pendingTotalListHeightRafRef.current !== null) return
+    pendingTotalListHeightRafRef.current = requestAnimationFrame(() => {
+      pendingTotalListHeightRafRef.current = null
+      setTotalListHeight((currentTotalListHeight) => {
+        const latestTotalListHeight = totalListHeightRef.current
+        return currentTotalListHeight === latestTotalListHeight ? currentTotalListHeight : latestTotalListHeight
+      })
+    })
+  }, [])
+
+  useEffect(() => () => {
+    if (pendingTotalListHeightRafRef.current === null) return
+    cancelAnimationFrame(pendingTotalListHeightRafRef.current)
+    pendingTotalListHeightRafRef.current = null
+  }, [])
 
   useEffect(() => {
     if (visibleMessages.length === 0) {
@@ -296,14 +318,13 @@ export const MessageList = memo(function MessageList({
         key={`${sceneId}:${agentInstanceId ?? "all"}`}
         ref={virtuosoRef}
         data={visibleMessages}
-        initialTopMostItemIndex={initialTopMostItemIndex}
         followOutput={followOutput}
-        computeItemKey={(_, message) => message.id}
+        computeItemKey={computeMessageItemKey}
         atBottomThreshold={BOTTOM_VISIBILITY_THRESHOLD_PX}
         increaseViewportBy={VIRTUOSO_INCREASE_VIEWPORT_BY}
         atBottomStateChange={handleAtBottomStateChange}
         rangeChanged={handleRangeChanged}
-        totalListHeightChanged={setTotalListHeight}
+        totalListHeightChanged={handleTotalListHeightChanged}
         className={virtuosoClassName}
         components={virtuosoComponents}
         itemContent={itemContent}
@@ -340,6 +361,10 @@ export const MessageList = memo(function MessageList({
     </div>
   )
 })
+
+function computeMessageItemKey(_: number, message: ChatMessage) {
+  return message.id
+}
 
 const HiddenConversationNotice = memo(function HiddenConversationNotice({
   hiddenConversationMessageCount,
