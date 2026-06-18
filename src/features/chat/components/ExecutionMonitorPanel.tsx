@@ -4,7 +4,7 @@ import { Link } from "react-router-dom"
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 
 import type { ChatMessage } from "@/features/chat/model/chatTypes"
-import { useChatStore } from "@/features/chat/model/chatStore"
+import { useAgentTimelineProjection } from "@/features/chat/hooks/useAgentUiProjection"
 import { MAX_EXECUTION_MONITOR_BLOCKS } from "@/features/chat/runtime/runtimeConfig"
 import {
   isExecutionProcessMessage,
@@ -17,14 +17,8 @@ import {
   type TaskBoundaryView,
 } from "@/features/chat/runtime/executionProcess"
 
-const EMPTY_MESSAGES: ChatMessage[] = []
 const COPY_FEEDBACK_DURATION_MS = 1200
-const DEFAULT_MONITOR_WIDTH_CH = 32
-const MIN_MONITOR_WIDTH_CH = 28
-const MAX_MONITOR_WIDTH_CH = 64
-const MIN_MONITOR_WIDTH_PX = 280
-const MAX_MONITOR_WIDTH_VW = 58
-const MONITOR_STATUS_LINE_CHROME_PX = 52
+const SIDEBAR_MONITOR_WIDTH = "clamp(28ch, 32ch, min(42ch, 36vw))"
 
 type ToolParameterTab = "request" | "response"
 
@@ -61,15 +55,8 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
   hasTerminalPanel: boolean
   presentation?: "sidebar" | "full"
 }) {
-  const allMessages = useChatStore((state) => state.scenes[sceneId]?.messages ?? EMPTY_MESSAGES)
-  const rootAgentInstanceId = useChatStore((state) => state.scenes[sceneId]?.rootAgentInstanceId ?? null)
-  const messages = useMemo(() => {
-    if (!agentInstanceId) return allMessages
-    return allMessages.filter((message) => message.agentInstanceId === agentInstanceId || (!message.agentInstanceId && agentInstanceId === rootAgentInstanceId))
-  }, [agentInstanceId, allMessages, rootAgentInstanceId])
+  const { messages } = useAgentTimelineProjection(sceneId, agentInstanceId)
   const scrollRef = useRef<HTMLDivElement | null>(null)
-  const widthSizerRef = useRef<HTMLDivElement | null>(null)
-  const [measuredMonitorWidthPx, setMeasuredMonitorWidthPx] = useState<number | null>(null)
   const allBlocks = useMemo(() => buildExecutionMonitorBlocks(messages), [messages])
   const hiddenBlockCount = Math.max(0, allBlocks.length - MAX_EXECUTION_MONITOR_BLOCKS)
   const blocks = useMemo(() => {
@@ -79,14 +66,11 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
   const totalToolCallCount = useMemo(() => countToolCalls(allBlocks), [allBlocks])
   const visibleToolCallCount = useMemo(() => countToolCalls(blocks), [blocks])
   const latestFingerprint = useMemo(() => latestTimelineFingerprint(blocks), [blocks])
-  const llmStatusLines = useMemo(() => executionMonitorLlmStatusLines(blocks), [blocks])
-  const monitorWidthCh = useMemo(() => estimateMonitorWidthCh(blocks), [blocks])
-  const fallbackPanelWidth = `clamp(${MIN_MONITOR_WIDTH_CH}ch, ${monitorWidthCh}ch, min(${MAX_MONITOR_WIDTH_CH}ch, ${MAX_MONITOR_WIDTH_VW}vw))`
   const panelStyle: CSSProperties | undefined = hasTerminalPanel || presentation === "full"
     ? undefined
     : {
-        inlineSize: measuredMonitorWidthPx !== null ? `${measuredMonitorWidthPx}px` : fallbackPanelWidth,
-        maxInlineSize: `${MAX_MONITOR_WIDTH_VW}vw`,
+        inlineSize: SIDEBAR_MONITOR_WIDTH,
+        maxInlineSize: SIDEBAR_MONITOR_WIDTH,
       }
 
   useLayoutEffect(() => {
@@ -95,22 +79,6 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
     element.scrollTop = element.scrollHeight
   }, [latestFingerprint])
 
-  useLayoutEffect(() => {
-    const element = widthSizerRef.current
-    if (!element || llmStatusLines.length === 0) {
-      setMeasuredMonitorWidthPx(null)
-      return
-    }
-    const maxLineWidth = Array.from(element.children).reduce((max, child) => {
-      return Math.max(max, (child as HTMLElement).getBoundingClientRect().width)
-    }, 0)
-    const viewportMaxWidth = Math.max(MIN_MONITOR_WIDTH_PX, Math.floor(window.innerWidth * (MAX_MONITOR_WIDTH_VW / 100)))
-    const nextWidth = Math.max(
-      MIN_MONITOR_WIDTH_PX,
-      Math.min(viewportMaxWidth, Math.ceil(maxLineWidth + MONITOR_STATUS_LINE_CHROME_PX)),
-    )
-    setMeasuredMonitorWidthPx((current) => current === nextWidth ? current : nextWidth)
-  }, [llmStatusLines])
 
   return (
     <aside
@@ -121,15 +89,6 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
       style={panelStyle}
       aria-label="工具流水"
     >
-      {!hasTerminalPanel && llmStatusLines.length > 0 ? (
-        <div ref={widthSizerRef} aria-hidden="true" className="pointer-events-none absolute -left-[9999px] top-0 h-0 overflow-hidden whitespace-nowrap text-xs font-medium">
-          {llmStatusLines.map((line, index) => (
-            <span key={`${index}:${line}`} className="block">
-              {line}
-            </span>
-          ))}
-        </div>
-      ) : null}
       <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-app-border/80 bg-app-shell/70 px-2">
         <div className="min-w-0">
           <div className="truncate text-xs font-semibold text-app-primary">LLM / Tool timeline</div>
@@ -461,49 +420,6 @@ function StatusIcon({
     return <XCircle size={size} className="mt-0.5 shrink-0 text-app-muted" />
   }
   return <Circle size={size} className="mt-0.5 shrink-0 text-app-muted" />
-}
-
-function executionMonitorLlmStatusLines(blocks: ExecutionMonitorBlock[]): string[] {
-  return blocks.flatMap((block) => {
-    if (block.kind === "task_boundary") return []
-    return block.iterations.flatMap((iteration) => iteration.llm ? [llmStatusLineText(iteration.llm)] : [])
-  })
-}
-
-function estimateMonitorWidthCh(blocks: ExecutionMonitorBlock[]): number {
-  const maxLineWidth = blocks.reduce((blockMax, block) => {
-    if (block.kind === "task_boundary") return Math.max(blockMax, estimateTextWidthCh(block.boundary.label))
-    const iterationMax = block.iterations.reduce((max, iteration) => {
-      if (!iteration.llm) return max
-      return Math.max(max, estimateTextWidthCh(llmStatusLineText(iteration.llm)))
-    }, 0)
-    return Math.max(blockMax, iterationMax)
-  }, 0)
-  if (maxLineWidth <= 0) return DEFAULT_MONITOR_WIDTH_CH
-  return Math.max(MIN_MONITOR_WIDTH_CH, Math.min(MAX_MONITOR_WIDTH_CH, Math.ceil(maxLineWidth + 5)))
-}
-
-function llmStatusLineText(llm: ExecutionProcessLlmView): string {
-  const durationLabel = llm.durationMs !== undefined ? formatDuration(llm.durationMs) : null
-  return [llm.modelAlias, llm.label, durationLabel]
-    .filter((part): part is string => Boolean(part))
-    .join(" · ")
-}
-
-function estimateTextWidthCh(value: string): number {
-  let width = 0
-  for (const char of value) {
-    if (/\s/.test(char)) {
-      width += 0.5
-    } else if (/[-.:/·]/.test(char)) {
-      width += 0.6
-    } else if (/[^\x00-\xff]/.test(char)) {
-      width += 1.85
-    } else {
-      width += 0.95
-    }
-  }
-  return width
 }
 
 function buildExecutionMonitorBlocks(messages: ChatMessage[]): ExecutionMonitorBlock[] {

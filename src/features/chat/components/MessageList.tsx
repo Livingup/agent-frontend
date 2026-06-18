@@ -3,7 +3,6 @@ import { ArrowDown, Check, CheckCircle2, Circle, Copy, FileText, Hourglass, Imag
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { Link } from "react-router-dom"
-import { useShallow } from "zustand/react/shallow"
 
 import { CopyablePreviewImage } from "@/features/chat/components/CopyablePreviewImage"
 import { HtmlDocumentContent, MessageContent } from "@/features/chat/components/MessageContent"
@@ -12,7 +11,8 @@ import { MAX_CONVERSATION_VISIBLE_MESSAGES } from "@/features/chat/runtime/runti
 import { fileResourceContentUrl, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 import { ResourceLocatorPanel, useResourceLocatorDetails } from "@/features/chat/components/ResourceLocatorPanel"
 import type { ChatMessage, InteractionSelection, PendingInteraction, QueuedUserMessage } from "@/features/chat/model/chatTypes"
-import { useChatStore } from "@/features/chat/model/chatStore"
+import { useAgentConversationProjection } from "@/features/chat/hooks/useAgentUiProjection"
+import { useChatPanelUiStore } from "@/features/chat/model/chatPanelUiStore"
 import {
   type ExecutionProcessContextCompressionView,
   isContextCompressionMessage,
@@ -23,8 +23,6 @@ import {
   parseTaskBoundary,
 } from "@/features/chat/runtime/executionProcess"
 
-const EMPTY_MESSAGES: ChatMessage[] = []
-const EMPTY_QUEUED_USER_MESSAGES: QueuedUserMessage[] = []
 const BOTTOM_VISIBILITY_THRESHOLD_PX = 96
 const COPY_FEEDBACK_DURATION_MS = 1200
 const CHAT_SURFACE_CARD_CLASS = "min-w-0 rounded-2xl border border-slate-200/80 bg-white/[0.88] text-slate-950 shadow-[0_14px_38px_rgba(15,23,42,0.07)] backdrop-blur"
@@ -100,58 +98,26 @@ export const MessageList = memo(function MessageList({
   submitDisabled: boolean
   presentation?: MessageListPresentation
 }) {
-  const { allMessages, allQueuedUserMessages, rawPendingInteraction, rootAgentInstanceId } = useChatStore(useShallow((state) => {
-    const slice = state.scenes[sceneId]
-    return {
-      allMessages: slice?.messages ?? EMPTY_MESSAGES,
-      allQueuedUserMessages: slice?.queuedUserMessages ?? EMPTY_QUEUED_USER_MESSAGES,
-      rawPendingInteraction: slice?.pendingInteraction ?? null,
-      rootAgentInstanceId: slice?.rootAgentInstanceId ?? null,
-    }
-  }))
-  const messages = useMemo(
-    () => agentInstanceId
-      ? allMessages.filter((message) => message.agentInstanceId === agentInstanceId || (!message.agentInstanceId && agentInstanceId === rootAgentInstanceId))
-      : allMessages,
-    [agentInstanceId, allMessages, rootAgentInstanceId],
-  )
-  const queuedUserMessages = useMemo(
-    () => agentInstanceId
-      ? allQueuedUserMessages.filter((message) => message.agentInstanceId === agentInstanceId)
-      : allQueuedUserMessages,
-    [agentInstanceId, allQueuedUserMessages],
-  )
-  const pendingInteraction = useMemo(
-    () => rawPendingInteraction && messages.some((message) => message.id === rawPendingInteraction.eventId)
-      ? rawPendingInteraction
-      : null,
-    [messages, rawPendingInteraction],
-  )
-  const allVisibleMessages = useMemo(() => messages.filter(isConversationVisibleMessage), [messages])
-  const hiddenConversationMessageCount = Math.max(0, allVisibleMessages.length - MAX_CONVERSATION_VISIBLE_MESSAGES)
-  const visibleMessages = useMemo(() => {
-    if (hiddenConversationMessageCount <= 0) return allVisibleMessages
-    return allVisibleMessages.slice(-MAX_CONVERSATION_VISIBLE_MESSAGES)
-  }, [allVisibleMessages, hiddenConversationMessageCount])
+  const {
+    visibleMessages,
+    hiddenConversationMessageCount,
+    queuedUserMessages,
+    pendingInteraction,
+    visibleIdentityKey,
+    scopeId: scrollScopeId,
+  } = useAgentConversationProjection(sceneId, agentInstanceId, isConversationVisibleMessage)
+  const savedScrollState = useChatPanelUiStore((state) => state.conversationScrollStates[scrollScopeId])
+  const patchConversationScrollState = useChatPanelUiStore((state) => state.patchConversationScrollState)
+  const removeConversationScrollState = useChatPanelUiStore((state) => state.removeConversationScrollState)
   const containerRef = useRef<HTMLDivElement>(null)
   const virtuosoRef = useRef<VirtuosoHandle>(null)
-  // 滚动状态按 sceneId + agentInstanceId 持有：同一 scene 内切换 root/child Agent 时，
-  // 每个 Agent 实例的阅读位置独立恢复；MessageList 实例由 ChatPage 持有，组件 unmount 时
-  // ref 随之释放，避免历史模块级全局 Map 在 HMR / 测试 / 多实例间互相污染。
-  const scrollScopeId = messageListScrollScopeId(sceneId, agentInstanceId)
-  const scrollStatesRef = useRef<Map<string, MessageListScrollState>>(new Map())
-  const patchScrollState = useCallback((targetScopeId: string, patch: Partial<MessageListScrollState>) => {
-    const existing = scrollStatesRef.current.get(targetScopeId)
-    scrollStatesRef.current.set(targetScopeId, {
-      isAtBottom: patch.isAtBottom ?? existing?.isAtBottom ?? true,
-      topMessageId: patch.topMessageId !== undefined ? patch.topMessageId : existing?.topMessageId ?? null,
-    })
-  }, [])
-  const previousRenderRef = useRef({ scrollScopeId, messageCount: visibleMessages.length })
-  const [isAtBottom, setIsAtBottom] = useState(true)
+  const restoreGenerationRef = useRef(0)
+  const visibleMessagesRef = useRef(visibleMessages)
+  visibleMessagesRef.current = visibleMessages
+  const previousRenderRef = useRef({ scrollScopeId, visibleIdentityKey })
+  const [isAtBottom, setIsAtBottom] = useState(savedScrollState?.isAtBottom ?? true)
   const [viewportHeight, setViewportHeight] = useState(0)
   const [totalListHeight, setTotalListHeight] = useState(0)
-  const savedScrollState = scrollStatesRef.current.get(scrollScopeId)
   const shouldRestorePreviousPosition = savedScrollState?.isAtBottom === false
   const savedTopMessageIndex = shouldRestorePreviousPosition && savedScrollState?.topMessageId && visibleMessages.length > 0
     ? visibleMessages.findIndex((message) => message.id === savedScrollState.topMessageId)
@@ -163,8 +129,9 @@ export const MessageList = memo(function MessageList({
       : { index: visibleMessages.length - 1, align: "end" as const, behavior: "auto" as const }
   const previousRender = previousRenderRef.current
   const isScrollScopeSwitchRender = previousRender.scrollScopeId !== scrollScopeId
-  const isInitialHydrationRender = previousRender.scrollScopeId === scrollScopeId && previousRender.messageCount === 0 && visibleMessages.length > 0
+  const isConversationVisibleIdentityChanged = previousRender.visibleIdentityKey !== visibleIdentityKey
   const hasScrollableMessages = viewportHeight > 0 && totalListHeight > viewportHeight + 1
+
   const userMessageAnchors = useMemo(() => {
     const maxIndex = Math.max(1, visibleMessages.length - 1)
     return visibleMessages.flatMap((message, index) => {
@@ -190,25 +157,28 @@ export const MessageList = memo(function MessageList({
   }
   const followOutput = useCallback((atBottom: boolean) => {
     if (isScrollScopeSwitchRender) return false
-    if (isInitialHydrationRender) return atBottom ? "auto" : false
+    if (!isConversationVisibleIdentityChanged) return false
     return atBottom ? "smooth" : false
-  }, [isInitialHydrationRender, isScrollScopeSwitchRender])
+  }, [isConversationVisibleIdentityChanged, isScrollScopeSwitchRender])
   const handleAtBottomStateChange = useCallback((atBottom: boolean) => {
     setIsAtBottom(atBottom)
-    patchScrollState(scrollScopeId, {
+    if (restoreGenerationRef.current > 0) return
+    patchConversationScrollState(scrollScopeId, {
       isAtBottom: atBottom,
     })
-  }, [patchScrollState, scrollScopeId])
+  }, [patchConversationScrollState, scrollScopeId])
   const handleRangeChanged = useCallback((range: ListRange) => {
+    if (restoreGenerationRef.current > 0) return
+    const currentVisibleMessages = visibleMessagesRef.current
     const startIdx = range.startIndex
-    const topMessageId = startIdx >= 0 && startIdx < visibleMessages.length
-      ? visibleMessages[startIdx]?.id ?? null
+    const topMessageId = startIdx >= 0 && startIdx < currentVisibleMessages.length
+      ? currentVisibleMessages[startIdx]?.id ?? null
       : null
-    patchScrollState(scrollScopeId, {
+    patchConversationScrollState(scrollScopeId, {
       isAtBottom,
       topMessageId,
     })
-  }, [isAtBottom, patchScrollState, scrollScopeId, visibleMessages])
+  }, [isAtBottom, patchConversationScrollState, scrollScopeId])
 
   useEffect(() => {
     const element = containerRef.current
@@ -221,41 +191,55 @@ export const MessageList = memo(function MessageList({
   }, [])
 
   useLayoutEffect(() => {
-    setIsAtBottom(scrollStatesRef.current.get(scrollScopeId)?.isAtBottom ?? true)
-  }, [scrollScopeId])
+    setIsAtBottom(savedScrollState?.isAtBottom ?? true)
+  }, [savedScrollState?.isAtBottom, scrollScopeId])
 
   useLayoutEffect(() => {
+    restoreGenerationRef.current += 1
+    const restoreGeneration = restoreGenerationRef.current
     const rafId = requestAnimationFrame(() => {
       const handle = virtuosoRef.current
-      if (!handle) return
-      if (visibleMessages.length === 0) return
-      const saved = scrollStatesRef.current.get(scrollScopeId)
-      const shouldBeAtBottom = saved?.isAtBottom !== false
-      if (!shouldBeAtBottom && saved?.topMessageId) {
-        const idx = visibleMessages.findIndex((message) => message.id === saved.topMessageId)
+      const currentVisibleMessages = visibleMessagesRef.current
+      if (restoreGenerationRef.current !== restoreGeneration) return
+      if (!handle || currentVisibleMessages.length === 0) {
+        restoreGenerationRef.current = 0
+        return
+      }
+      const shouldBeAtBottom = savedScrollState?.isAtBottom !== false
+      if (!shouldBeAtBottom && savedScrollState?.topMessageId) {
+        const idx = currentVisibleMessages.findIndex((message) => message.id === savedScrollState.topMessageId)
         if (idx >= 0) {
           handle.scrollToIndex({ index: idx, align: "start", behavior: "auto" })
+          requestAnimationFrame(() => {
+            if (restoreGenerationRef.current === restoreGeneration) restoreGenerationRef.current = 0
+          })
           return
         }
       }
-      handle.scrollToIndex({ index: visibleMessages.length - 1, align: "end", behavior: "auto" })
+      handle.scrollToIndex({ index: currentVisibleMessages.length - 1, align: "end", behavior: "auto" })
+      requestAnimationFrame(() => {
+        if (restoreGenerationRef.current === restoreGeneration) restoreGenerationRef.current = 0
+      })
     })
-    return () => cancelAnimationFrame(rafId)
-  }, [scrollScopeId, visibleMessages])
+    return () => {
+      cancelAnimationFrame(rafId)
+      if (restoreGenerationRef.current === restoreGeneration) restoreGenerationRef.current = 0
+    }
+  }, [savedScrollState?.isAtBottom, savedScrollState?.topMessageId, scrollScopeId, visibleIdentityKey])
 
   useEffect(() => {
     if (visibleMessages.length === 0) {
-      scrollStatesRef.current.delete(scrollScopeId)
+      removeConversationScrollState(scrollScopeId)
       return
     }
-    patchScrollState(scrollScopeId, {
+    patchConversationScrollState(scrollScopeId, {
       isAtBottom,
     })
-  }, [isAtBottom, visibleMessages.length, patchScrollState, scrollScopeId])
+  }, [isAtBottom, patchConversationScrollState, removeConversationScrollState, scrollScopeId, visibleMessages.length])
 
   useEffect(() => {
-    previousRenderRef.current = { scrollScopeId, messageCount: visibleMessages.length }
-  }, [visibleMessages.length, scrollScopeId])
+    previousRenderRef.current = { scrollScopeId, visibleIdentityKey }
+  }, [scrollScopeId, visibleIdentityKey])
 
   const isMobilePresentation = presentation === "mobile"
   const virtuosoClassName = isMobilePresentation ? "h-full min-h-0 w-full rounded-none" : "h-full min-h-0 w-full rounded-xl"
@@ -349,10 +333,6 @@ export const MessageList = memo(function MessageList({
     </div>
   )
 })
-
-function messageListScrollScopeId(sceneId: string, agentInstanceId: string | null | undefined): string {
-  return `${sceneId}:${agentInstanceId ?? "__all__"}`
-}
 
 function QueuedUserMessagePanel({ messages, onRecall }: { messages: QueuedUserMessage[]; onRecall: (message: QueuedUserMessage) => void }) {
   if (messages.length === 0) return null

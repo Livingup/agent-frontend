@@ -57,9 +57,11 @@ type XtermRuntime = {
  * - disableStdin=true，明确不提供用户直接输入命令能力，终端输入仍只能由 Agent 工具链触发。
  */
 export function TerminalPanel({
+  terminalScopeId,
   sessions,
   onCloseTerminal,
 }: {
+  terminalScopeId: string
   sessions: TerminalSession[]
   onCloseTerminal?: (terminalId: string) => Promise<void> | void
 }) {
@@ -76,11 +78,12 @@ export function TerminalPanel({
     return panes.find((pane) => pane.terminalId === activeTerminalId) ?? panes[0]
   }, [activeTerminalId, panes])
 
-  const activeRuntime = activePane ? runtimeByTerminalIdRef.current.get(activePane.terminalId) ?? null : null
+  const activeRuntimeKey = activePane ? terminalRuntimeKey(terminalScopeId, activePane.terminalId) : null
+  const activeRuntime = activeRuntimeKey ? runtimeByTerminalIdRef.current.get(activeRuntimeKey) ?? null : null
 
   useEffect(() => {
-    activeTerminalIdRef.current = activePane?.terminalId ?? null
-  }, [activePane?.terminalId])
+    activeTerminalIdRef.current = activeRuntimeKey
+  }, [activeRuntimeKey])
 
   useEffect(() => {
     if (panes.length === 0) {
@@ -92,10 +95,11 @@ export function TerminalPanel({
   }, [activeTerminalId, panes])
 
   useEffect(() => {
-    const paneIds = new Set(panes.map((pane) => pane.terminalId))
+    const paneRuntimeIds = new Set(panes.map((pane) => terminalRuntimeKey(terminalScopeId, pane.terminalId)))
 
     for (const pane of panes) {
-      const runtime = ensureXtermRuntime(pane.terminalId, runtimeByTerminalIdRef.current)
+      const runtimeKey = terminalRuntimeKey(terminalScopeId, pane.terminalId)
+      const runtime = ensureXtermRuntime(runtimeKey, runtimeByTerminalIdRef.current)
       const chunks = buildTerminalPlaybackChunks(pane)
       const currentChunkIds = new Set(chunks.map((chunk) => chunk.id))
       pruneWrittenChunkIds(runtime.writtenChunkIds, currentChunkIds)
@@ -107,17 +111,17 @@ export function TerminalPanel({
     }
 
     const runtimeMap = runtimeByTerminalIdRef.current
-    for (const terminalId of Array.from(runtimeMap.keys())) {
-      if (paneIds.has(terminalId)) continue
-      disposeXtermRuntime(runtimeMap.get(terminalId) ?? null)
-      runtimeMap.delete(terminalId)
+    for (const runtimeKey of Array.from(runtimeMap.keys())) {
+      if (paneRuntimeIds.has(runtimeKey)) continue
+      disposeXtermRuntime(runtimeMap.get(runtimeKey) ?? null)
+      runtimeMap.delete(runtimeKey)
     }
-  }, [panes])
+  }, [panes, terminalScopeId])
 
   useEffect(() => {
     const host = activeTerminalHostRef.current
-    if (!host || !activePane) return
-    const runtime = ensureXtermRuntime(activePane.terminalId, runtimeByTerminalIdRef.current)
+    if (!host || !activePane || !activeRuntimeKey) return
+    const runtime = ensureXtermRuntime(activeRuntimeKey, runtimeByTerminalIdRef.current)
     if (runtime.terminal.element) {
       host.replaceChildren(runtime.terminal.element)
     } else {
@@ -131,21 +135,20 @@ export function TerminalPanel({
     runtime.terminal.element?.querySelector<HTMLElement>(".xterm-viewport")?.style.setProperty("background", TERMINAL_BACKGROUND)
     runtime.terminal.element?.querySelector<HTMLElement>(".xterm-screen")?.style.setProperty("background", TERMINAL_BACKGROUND)
     const animationFrame = requestAnimationFrame(() => {
-      if (runtimeByTerminalIdRef.current.get(activePane.terminalId) !== runtime) return
+      if (runtimeByTerminalIdRef.current.get(activeRuntimeKey) !== runtime) return
       fitAndScrollToBottom(runtime)
     })
     return () => cancelAnimationFrame(animationFrame)
-  }, [activePane?.terminalId])
+  }, [activePane, activeRuntimeKey])
 
   useEffect(() => {
-    if (!activeRuntime) return
-    const terminalId = activePane?.terminalId
+    if (!activeRuntime || !activeRuntimeKey) return
     const animationFrame = requestAnimationFrame(() => {
-      if (!terminalId || runtimeByTerminalIdRef.current.get(terminalId) !== activeRuntime) return
+      if (runtimeByTerminalIdRef.current.get(activeRuntimeKey) !== activeRuntime) return
       fitAndScrollToBottom(activeRuntime)
     })
     return () => cancelAnimationFrame(animationFrame)
-  }, [activeRuntime, sessions])
+  }, [activeRuntime, activeRuntimeKey, sessions])
 
   useEffect(() => {
     const viewport = viewportRef.current
@@ -189,11 +192,11 @@ export function TerminalPanel({
   }, [closingTerminalIds, onCloseTerminal])
 
   const handleClearActiveTerminal = useCallback(() => {
-    if (!activePane) return
-    const runtime = runtimeByTerminalIdRef.current.get(activePane.terminalId)
+    if (!activeRuntimeKey) return
+    const runtime = runtimeByTerminalIdRef.current.get(activeRuntimeKey)
     if (!runtime) return
     clearTerminal(runtime)
-  }, [activePane])
+  }, [activeRuntimeKey])
 
   const setActiveTerminalHost = useCallback((node: HTMLDivElement | null) => {
     viewportRef.current = node
@@ -271,8 +274,12 @@ export function TerminalPanel({
   )
 }
 
-function ensureXtermRuntime(terminalId: string, runtimeByTerminalId: Map<string, XtermRuntime>): XtermRuntime {
-  const existingRuntime = runtimeByTerminalId.get(terminalId)
+function terminalRuntimeKey(terminalScopeId: string, terminalId: string): string {
+  return `${terminalScopeId}:${terminalId}`
+}
+
+function ensureXtermRuntime(terminalRuntimeId: string, runtimeByTerminalId: Map<string, XtermRuntime>): XtermRuntime {
+  const existingRuntime = runtimeByTerminalId.get(terminalRuntimeId)
   if (existingRuntime) return existingRuntime
 
   const terminal = new XtermTerminal({
@@ -292,7 +299,7 @@ function ensureXtermRuntime(terminalId: string, runtimeByTerminalId: Map<string,
   terminal.loadAddon(fitAddon)
 
   const runtime: XtermRuntime = { terminal, fitAddon, isDisposed: false, writtenChunkIds: new Set() }
-  runtimeByTerminalId.set(terminalId, runtime)
+  runtimeByTerminalId.set(terminalRuntimeId, runtime)
   return runtime
 }
 
