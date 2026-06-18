@@ -20,6 +20,9 @@ export const useChatPanelUiStore = create<ChatPanelUiStore>((set) => ({
         isAtBottom: patch.isAtBottom ?? existing?.isAtBottom ?? true,
         topMessageId: patch.topMessageId !== undefined ? patch.topMessageId : existing?.topMessageId ?? null,
       }
+      if (existing?.isAtBottom === nextState.isAtBottom && existing.topMessageId === nextState.topMessageId) {
+        return state
+      }
       return {
         conversationScrollStates: {
           ...state.conversationScrollStates,
