@@ -6,6 +6,7 @@ import { LacpPage } from "@/features/lacp/LacpPage"
 import { LlmPage } from "@/features/llm/LlmPage"
 import { LogsPage } from "@/features/logs/LogsPage"
 import { McpPage } from "@/features/mcp/McpPage"
+import { MemoryPage } from "@/features/memory/MemoryPage"
 import { PromptsPage } from "@/features/prompts/PromptsPage"
 import { PdfViewerPage } from "@/features/chat/components/PdfViewerPage"
 
@@ -31,6 +32,7 @@ export const router = createBrowserRouter([
       { path: "agents/prompts", element: <PromptsPage /> },
       { path: "mcp", element: <McpPage /> },
       { path: "skills", element: <SkillsPage /> },
+      { path: "memory", element: <MemoryPage /> },
       { path: "llm", element: <Navigate to="/llm/policies" replace /> },
       { path: "llm/providers", element: <LlmPage resource="providers" /> },
       { path: "llm/models", element: <LlmPage resource="models" /> },

@@ -42,6 +42,7 @@ import type {
 import type { InteractionSelection, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
 import { loadWorkspaceTree, type WorkspaceTreeResponse } from "@/features/chat/api/workspacesApi"
 import { listRecentWorkspaces, openOrCreateProject, type Scene } from "@/features/chat/api/sceneApi"
+import { confirmDiscardMemoryDraft } from "@/features/memory/memoryDraftGuard"
 import { AgentStatusBadge } from "@/features/chat/components/AgentStatusBadge"
 import { AgentInteractionSoundToggle } from "@/features/chat/components/AgentInteractionSoundToggle"
 import {
@@ -1526,6 +1527,7 @@ export function ChatPage() {
   const openWorkspace = (directoryPath: string) => {
     const path = directoryPath.trim()
     if (!path) return
+    if (path !== currentWorkspacePath && !confirmDiscardMemoryDraft()) return
     autoLoadedWorkspacePathRef.current = path
     workspaceMutation.mutate({ directoryPath: path, mode: "open" })
   }
@@ -1840,9 +1842,10 @@ export function ChatPage() {
     setWorkspacePathInput(currentWorkspace.path)
     if (workspace?.path === currentWorkspace.path) return
     if (autoLoadedWorkspacePathRef.current === currentWorkspace.path) return
+    if (currentWorkspace.path !== currentWorkspacePath && !confirmDiscardMemoryDraft()) return
     autoLoadedWorkspacePathRef.current = currentWorkspace.path
     workspaceMutation.mutate({ directoryPath: currentWorkspace.path, mode: "open" })
-  }, [currentWorkspace?.path])
+  }, [currentWorkspace?.path, currentWorkspacePath, workspace?.path, workspaceMutation])
 
   // 把本 Tab 已打开的所有 scene 注册到占用清单；关闭 Tab / workspace 切换时自动释放。
   // 占用状态由 sceneClaimRegistry 模块同步到其他浏览器 Tab。

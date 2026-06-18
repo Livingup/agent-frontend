@@ -17,6 +17,7 @@
 2. **AI Studio**：Agent 定义管理、Skill 查看、MCP 服务配置、系统提示词模板配置、工具目录查看。
 3. **AI 对话界面**：用户输入工作目录、选择 Agent，并通过工具事件驱动的对话窗口与 Agent 协作。
 4. **日志工作区**：`/logs` 是独立日志产品面，包含日志统计总览、手动日志清理和 LLM HTTP Trace 精确查询；不要把日志清理入口迁入系统设置，也不要把清理交互设计成 TTL、定时任务或后台自动删除。
+5. **Memory 工作区**：`/memory` 只管理当前打开项目根目录下的 `.spread-ai/memory/<agent-id>/memory.md`。Memory 的 workspace 身份必须来自 `useSceneUiStore.currentWorkspacePath`，Renderer 不得从 localStorage、路径猜测、Node/Electron 文件系统或直接本地路径读写恢复 Memory；所有读取与保存必须走 Runtime workspace 域 `/api/workspaces/memory/*` HTTP API，并保留 SHA256 乐观并发提示。
 
 ## Chat UI 设计原则
 

@@ -7,6 +7,7 @@ import {
   ChevronDown,
   Brain,
   Cpu,
+  Database,
   FileSearch,
   FileText,
   LogOut,
@@ -93,6 +94,7 @@ const mainNavItems = [
   },
   { to: "/mcp", label: "MCP", icon: Plug },
   { to: "/skills", label: "Skill", icon: BookOpen },
+  { to: "/memory", label: "Memory", icon: Database },
   {
     to: "/llm",
     label: "LLM",
