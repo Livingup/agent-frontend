@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertCircle, FileText, Loader2, Pencil, RefreshCw, Save, XCircle } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
-import ReactMarkdown from "react-markdown"
 import { useBlocker } from "react-router-dom"
 
 import { useSceneUiStore } from "@/features/chat/model/sceneStore"
@@ -37,7 +36,6 @@ export function MemoryPage() {
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null)
   const [search, setSearch] = useState("")
   const [activeGroup, setActiveGroup] = useState<string | null>(null)
-  const [activeStatus, setActiveStatus] = useState<string | null>(null)
   const [draftContent, setDraftContent] = useState("")
   const [baselineContent, setBaselineContent] = useState("")
   const [baselineSha256, setBaselineSha256] = useState<string | null>(null)
@@ -58,7 +56,6 @@ export function MemoryPage() {
     () => new Map((agentsQuery.data ?? []).map((agent) => [agent.agent_id, agent])),
     [agentsQuery.data],
   )
-  const agentsLoaded = Boolean(agentsQuery.data)
   const selectedEntry = entries.find((entry) => entry.agent_id === selectedAgentId) ?? null
   const dirty = draftContent !== baselineContent
 
@@ -73,7 +70,6 @@ export function MemoryPage() {
     setEditorMessage(null)
     setSearch("")
     setActiveGroup(null)
-    setActiveStatus(null)
     setEditing(false)
   }, [currentWorkspacePath])
 
@@ -83,13 +79,11 @@ export function MemoryPage() {
   }, [dirty, setMemoryDraftDirty])
 
   useEffect(() => {
-    if (!currentWorkspacePath) return
-    if (entries.length === 0) {
-      if (selectedAgentId) setSelectedAgentId(null)
-      return
-    }
-    if (!selectedAgentId || !entries.some((entry) => entry.agent_id === selectedAgentId)) {
-      setSelectedAgentId(entries[0].agent_id)
+    if (!currentWorkspacePath || !selectedAgentId) return
+    if (!entries.some((entry) => entry.agent_id === selectedAgentId)) {
+      setSelectedAgentId(null)
+      setEditing(false)
+      setEditorMessage(null)
     }
   }, [currentWorkspacePath, entries, selectedAgentId])
 
@@ -166,21 +160,24 @@ export function MemoryPage() {
     },
   })
 
-  const filteredEntries = useFilteredEntries(entries, search, activeGroup, activeStatus, agentDefinitionsById, agentsLoaded)
-  const hasActiveFiltering = Boolean(search.trim() || activeGroup || activeStatus)
+  const filteredEntries = useFilteredEntries(entries, search, activeGroup, agentDefinitionsById)
+  const hasActiveFiltering = Boolean(search.trim() || activeGroup)
   const listEntries = filteredEntries.length > 0 || hasActiveFiltering ? filteredEntries : entries
   const groupOptions = useMemo(
-    () => filterOptionsFromCounts(countBy(entries, (entry) => getMemoryGroup(entry, agentDefinitionsById)), entries.length),
+    () => toMemoryGroupFilterOptions(filterOptionsFromCounts(countBy(entries, (entry) => getMemoryGroup(entry, agentDefinitionsById)), entries.length)),
     [agentDefinitionsById, entries],
   )
-  const statusOptions = useMemo(
-    () => filterOptionsFromCounts(countBy(entries, (entry) => getMemoryStatus(entry, agentDefinitionsById, agentsLoaded)), entries.length),
-    [agentDefinitionsById, agentsLoaded, entries],
-  )
+
+  const discardCurrentDraft = () => {
+    setDraftContent(baselineContent)
+    setEditing(false)
+    setEditorMessage(null)
+  }
 
   const handleSelectEntry = (entry: WorkspaceMemoryEntry) => {
     if (entry.agent_id === selectedAgentId) return
     if (dirty && !window.confirm("当前记忆有未保存修改，切换 Agent 会放弃这些修改。是否继续？")) return
+    if (dirty) discardCurrentDraft()
     setSelectedAgentId(entry.agent_id)
     setEditing(false)
     setEditorMessage(null)
@@ -188,6 +185,7 @@ export function MemoryPage() {
 
   const handleBackToList = () => {
     if (dirty && !window.confirm("当前记忆有未保存修改，返回列表会放弃这些修改。是否继续？")) return
+    if (dirty) discardCurrentDraft()
     setSelectedAgentId(null)
     setEditing(false)
     setEditorMessage(null)
@@ -195,6 +193,7 @@ export function MemoryPage() {
 
   const handleRefresh = () => {
     if (dirty && !window.confirm("当前记忆有未保存修改，刷新会放弃这些修改。是否继续？")) return
+    if (dirty) discardCurrentDraft()
     void queryClient.invalidateQueries({ queryKey: ["workspace-memory", "list", currentWorkspacePath] })
     if (selectedAgentId) {
       void queryClient.invalidateQueries({ queryKey: ["workspace-memory", "content", currentWorkspacePath, selectedAgentId] })
@@ -228,7 +227,7 @@ export function MemoryPage() {
               onSelect={handleSelectEntry}
               getKey={(entry) => entry.agent_id}
               getTitle={(entry) => getMemoryTitle(entry, agentDefinitionsById)}
-              getGroup={(entry) => getMemoryGroup(entry, agentDefinitionsById)}
+              getGroup={(entry) => getMemoryGroupLabel(getMemoryGroup(entry, agentDefinitionsById))}
               onBack={handleBackToList}
             />
           }
@@ -248,7 +247,6 @@ export function MemoryPage() {
               saving={saveMutation.isPending}
               message={editorMessage}
               agentDefinition={agentDefinitionsById.get(selectedEntry.agent_id) ?? null}
-              agentsLoaded={agentsLoaded}
               onEdit={() => setEditing(true)}
               onSave={handleSave}
               onDiscard={handleDiscard}
@@ -265,13 +263,10 @@ export function MemoryPage() {
       <ResourceManagementLayout
         searchValue={search}
         onSearchChange={setSearch}
-        searchPlaceholder="搜索 Agent ID / memory 路径 / 摘要..."
+        searchPlaceholder="搜索 Agent 名称 / ID / 摘要 / Agent分组..."
         primaryFilters={groupOptions}
         activePrimary={activeGroup}
         onPrimaryChange={setActiveGroup}
-        secondaryFilters={statusOptions}
-        activeSecondary={activeStatus}
-        onSecondaryChange={setActiveStatus}
         action={
           <button type="button" onClick={handleRefresh} className={`${themeClassNames.button.secondary} gap-1.5`}>
             <RefreshCw size={14} className={memoryListQuery.isFetching ? "animate-spin" : ""} />
@@ -294,19 +289,15 @@ export function MemoryPage() {
               <ResourceCard
                 key={entry.key}
                 title={getMemoryTitle(entry, agentDefinitionsById)}
-                identifier={<span>{entry.agent_id} · {entry.relative_path}</span>}
+                identifier={entry.agent_id}
                 description={getMemorySummary(entry, agentDefinitionsById)}
                 badges={
                   <>
-                    <span className={themeClassNames.badge.neutral}>{getMemoryGroup(entry, agentDefinitionsById)}</span>
-                    <span className={getMemoryStatusBadgeClass(getMemoryStatus(entry, agentDefinitionsById, agentsLoaded))}>
-                      {getMemoryStatus(entry, agentDefinitionsById, agentsLoaded)}
-                    </span>
-                    <span className="text-[10px] text-app-muted">{formatBytes(entry.size_bytes)}</span>
-                    <span className="text-[10px] text-app-muted">{formatTimestamp(entry.modified_at)}</span>
+                    <span className={themeClassNames.badge.neutral}>{getMemoryGroupLabel(getMemoryGroup(entry, agentDefinitionsById))}</span>
+                    <span className="text-[10px] text-app-muted">更新时间：{formatTimestamp(entry.modified_at)}</span>
                   </>
                 }
-                onClick={() => setSelectedAgentId(entry.agent_id)}
+                onClick={() => handleSelectEntry(entry)}
               />
             ))}
           </ResourceGrid>
@@ -328,7 +319,6 @@ function MemoryDetailView({
   saving,
   message,
   agentDefinition,
-  agentsLoaded,
   onEdit,
   onSave,
   onDiscard,
@@ -345,24 +335,15 @@ function MemoryDetailView({
   saving: boolean
   message: EditorMessage | null
   agentDefinition: AgentDefinition | null
-  agentsLoaded: boolean
   onEdit: () => void
   onSave: () => void
   onDiscard: () => void
   onRefresh: () => void
 }) {
-  const syncedStatus = getMemoryStatusFromDefinition(agentDefinition, agentsLoaded)
-  const statusBadge = dirty ? (
-    <span className={themeClassNames.badge.warning}>未保存</span>
-  ) : (
-    <span className={getMemoryStatusBadgeClass(syncedStatus)}>{syncedStatus}</span>
-  )
-
   return (
     <DetailLayout
       title={getMemoryTitleFromDefinition(entry, agentDefinition)}
-      identifier={entry.relative_path}
-      titleMeta={statusBadge}
+      identifier={entry.agent_id}
       actions={
         <>
           <button type="button" onClick={onEdit} disabled={editing || saving || loading || Boolean(error)} className={`${themeClassNames.button.secondary} gap-1.5`}>
@@ -386,16 +367,11 @@ function MemoryDetailView({
     >
       <div className="space-y-4">
         <MemoryWarning />
-        <div className="grid grid-cols-2 gap-x-8 gap-y-3 rounded-lg border border-app-border/80 bg-app-surface/70 p-4 text-xs lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-x-8 gap-y-3 rounded-lg border border-app-border/80 bg-app-surface/70 p-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
           <MetaField label="Agent ID" value={entry.agent_id} />
           <MetaField label="显示名" value={agentDefinition?.name ?? entry.agent_id} />
-          <MetaField label="分组" value={agentDefinition?.group ?? getAgentGroup(entry.agent_id)} />
-          <MetaField label="状态" value={dirty ? "未保存" : syncedStatus} />
-          <MetaField label="大小" value={formatBytes(content?.size_bytes ?? entry.size_bytes)} />
+          <MetaField label="Agent分组" value={agentDefinition?.group ?? getAgentGroup(entry.agent_id)} />
           <MetaField label="更新时间" value={formatTimestamp(content?.modified_at ?? entry.modified_at)} />
-          <div className="col-span-2 lg:col-span-4">
-            <MetaField label="路径" value={entry.relative_path} mono />
-          </div>
         </div>
         {loading ? (
           <div className="flex items-center gap-2 text-sm text-app-secondary">
@@ -414,33 +390,17 @@ function MemoryDetailView({
             {message.text}
           </div>
         ) : null}
-        <div className="grid min-h-[28rem] grid-cols-1 gap-4 xl:grid-cols-2">
-          <section className="flex min-h-0 flex-col">
-            <div className="mb-2 text-xs font-medium text-app-muted">Markdown 原文</div>
-            <textarea
-              value={draftContent}
-              onChange={(event) => onDraftChange(event.target.value)}
-              disabled={!editing || loading || Boolean(error)}
-              spellCheck={false}
-              className={`${themeClassNames.form.textarea} min-h-[28rem] flex-1 resize-none p-3 font-mono text-xs leading-relaxed`}
-            />
-          </section>
-          <section className="flex min-h-0 flex-col">
-            <div className="mb-2 flex items-center justify-between gap-2 text-xs font-medium text-app-muted">
-              <span>预览</span>
-              {content ? <span className="font-mono text-[10px] text-app-subtle">{content.content_sha256.slice(0, 12)}</span> : null}
-            </div>
-            <div className="min-h-[28rem] flex-1 overflow-auto rounded-lg border border-app-border bg-app-surface/80 p-4">
-              {draftContent.trim() ? (
-                <div className="prose prose-invert max-w-none text-sm leading-relaxed text-app-secondary [&_a]:text-app-accent [&_a]:no-underline hover:[&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-app-border-strong [&_blockquote]:pl-4 [&_code]:rounded [&_code]:bg-app-surface-muted [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:text-xs [&_h1]:text-lg [&_h1]:font-semibold [&_h1]:text-app-primary [&_h2]:text-base [&_h2]:font-semibold [&_h2]:text-app-primary [&_h3]:text-sm [&_h3]:font-medium [&_h3]:text-app-primary [&_hr]:border-app-border/80 [&_li]:my-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_pre]:rounded-lg [&_pre]:bg-app-surface-muted [&_pre]:p-4 [&_pre]:text-xs [&_table]:text-xs [&_td]:px-3 [&_td]:py-1.5 [&_th]:border-b [&_th]:border-app-border/80 [&_th]:px-3 [&_th]:py-1.5 [&_th]:text-left [&_ul]:list-disc [&_ul]:pl-5">
-                  <ReactMarkdown>{draftContent}</ReactMarkdown>
-                </div>
-              ) : (
-                <div className="text-sm text-app-muted">当前记忆为空。</div>
-              )}
-            </div>
-          </section>
-        </div>
+        <section className="flex min-h-[28rem] min-w-0 flex-col">
+          <div className="mb-2 text-xs font-medium text-app-muted">Markdown 原文</div>
+          <textarea
+            value={draftContent}
+            onChange={(event) => onDraftChange(event.target.value)}
+            disabled={!editing || loading || Boolean(error)}
+            spellCheck={false}
+            placeholder="当前记忆为空。"
+            className={`${themeClassNames.form.textarea} min-h-[28rem] flex-1 resize-none p-3 font-mono text-xs leading-relaxed`}
+          />
+        </section>
       </div>
     </DetailLayout>
   )
@@ -489,22 +449,25 @@ function useFilteredEntries(
   entries: WorkspaceMemoryEntry[],
   search: string,
   activeGroup: string | null,
-  activeStatus: string | null,
   agentDefinitionsById: Map<string, AgentDefinition>,
-  agentsLoaded: boolean,
  ) {
   return useMemo(
     () => entries.filter((entry) => {
       const group = getMemoryGroup(entry, agentDefinitionsById)
-      const status = getMemoryStatus(entry, agentDefinitionsById, agentsLoaded)
       if (activeGroup && group !== activeGroup) return false
-      if (activeStatus && status !== activeStatus) return false
       return matchesQuery(
-        [entry.agent_id, entry.relative_path, group, status, getMemoryTitle(entry, agentDefinitionsById), getMemorySummary(entry, agentDefinitionsById)],
+        [
+          entry.agent_id,
+          group,
+          getMemoryGroupLabel(group),
+          getMemoryTitle(entry, agentDefinitionsById),
+          getMemorySummary(entry, agentDefinitionsById),
+          formatTimestamp(entry.modified_at),
+        ],
         search,
       )
     }),
-    [activeGroup, activeStatus, agentDefinitionsById, agentsLoaded, entries, search],
+    [activeGroup, agentDefinitionsById, entries, search],
   )
 }
 
@@ -537,20 +500,12 @@ function getMemoryGroup(entry: WorkspaceMemoryEntry, agentDefinitionsById: Map<s
   return agentDefinitionsById.get(entry.agent_id)?.group || getAgentGroup(entry.agent_id)
 }
 
-function getMemoryStatus(entry: WorkspaceMemoryEntry, agentDefinitionsById: Map<string, AgentDefinition>, agentsLoaded: boolean) {
-  return getMemoryStatusFromDefinition(agentDefinitionsById.get(entry.agent_id) ?? null, agentsLoaded)
+function getMemoryGroupLabel(group: string) {
+  return `Agent分组：${group}`
 }
 
-function getMemoryStatusFromDefinition(agentDefinition: AgentDefinition | null, agentsLoaded: boolean) {
-  if (agentDefinition?.disabled) return "Agent 已禁用 / 可编辑"
-  if (agentsLoaded && !agentDefinition) return "未注册 / 可编辑"
-  return "已同步 / 可编辑"
-}
-
-function getMemoryStatusBadgeClass(status: string) {
-  if (status.startsWith("Agent 已禁用")) return themeClassNames.badge.warning
-  if (status.startsWith("未注册")) return themeClassNames.badge.neutral
-  return themeClassNames.badge.success
+function toMemoryGroupFilterOptions(options: ReturnType<typeof filterOptionsFromCounts>) {
+  return options.map((option) => (option.value === "__all" ? { ...option, label: "全部Agent分组" } : { ...option, label: getMemoryGroupLabel(option.label) }))
 }
 
 function getMemorySummary(entry: WorkspaceMemoryEntry, agentDefinitionsById: Map<string, AgentDefinition>) {
@@ -559,12 +514,6 @@ function getMemorySummary(entry: WorkspaceMemoryEntry, agentDefinitionsById: Map
   const agentDefinition = agentDefinitionsById.get(entry.agent_id)
   if (agentDefinition?.description?.trim()) return agentDefinition.description
   return `${getMemoryTitle(entry, agentDefinitionsById)} 的项目记忆文件，可手动编辑并保存 Markdown 原文。`
-}
-
-function formatBytes(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
 function formatTimestamp(timestamp: number) {
