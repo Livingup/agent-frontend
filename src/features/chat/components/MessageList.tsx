@@ -24,6 +24,7 @@ import {
 } from "@/features/chat/runtime/executionProcess"
 
 const BOTTOM_VISIBILITY_THRESHOLD_PX = 96
+const VIRTUOSO_INCREASE_VIEWPORT_BY = { top: 900, bottom: 1200 }
 const COPY_FEEDBACK_DURATION_MS = 1200
 const CHAT_SURFACE_CARD_CLASS = "min-w-0 rounded-2xl border border-slate-200/80 bg-white/[0.88] text-slate-950 shadow-[0_14px_38px_rgba(15,23,42,0.07)] backdrop-blur"
 const AGENT_FLAT_BUBBLE_CLASS = "min-w-0 text-slate-950"
@@ -82,6 +83,12 @@ type MessageListScrollState = {
 }
 
 type MessageListPresentation = "desktop" | "mobile"
+
+type HiddenConversationNoticeProps = {
+  hiddenConversationMessageCount: number
+  hiddenNoticeWrapperClassName: string
+  hiddenNoticeClassName: string
+}
 
 export const MessageList = memo(function MessageList({
   sceneId,
@@ -148,17 +155,18 @@ export const MessageList = memo(function MessageList({
       }]
     })
   }, [visibleMessages])
-  const scrollToIndex = (index: number, align: "center" | "end" = "center") => {
+  const scrollToIndex = useCallback((index: number, align: "center" | "end" = "center") => {
     virtuosoRef.current?.scrollToIndex({ index, align, behavior: "smooth" })
-  }
-  const scrollToBottom = () => {
-    if (visibleMessages.length === 0) return
-    scrollToIndex(visibleMessages.length - 1, "end")
-  }
+  }, [])
+  const scrollToBottom = useCallback(() => {
+    const currentVisibleMessages = visibleMessagesRef.current
+    if (currentVisibleMessages.length === 0) return
+    scrollToIndex(currentVisibleMessages.length - 1, "end")
+  }, [scrollToIndex])
   const followOutput = useCallback((atBottom: boolean) => {
     if (isScrollScopeSwitchRender) return false
     if (!isConversationVisibleIdentityChanged) return false
-    return atBottom ? "smooth" : false
+    return atBottom ? "auto" : false
   }, [isConversationVisibleIdentityChanged, isScrollScopeSwitchRender])
   const handleAtBottomStateChange = useCallback((atBottom: boolean) => {
     setIsAtBottom(atBottom)
@@ -195,6 +203,7 @@ export const MessageList = memo(function MessageList({
   }, [savedScrollState?.isAtBottom, scrollScopeId])
 
   useLayoutEffect(() => {
+    if (!isScrollScopeSwitchRender) return
     restoreGenerationRef.current += 1
     const restoreGeneration = restoreGenerationRef.current
     const rafId = requestAnimationFrame(() => {
@@ -225,7 +234,7 @@ export const MessageList = memo(function MessageList({
       cancelAnimationFrame(rafId)
       if (restoreGenerationRef.current === restoreGeneration) restoreGenerationRef.current = 0
     }
-  }, [savedScrollState?.isAtBottom, savedScrollState?.topMessageId, scrollScopeId, visibleIdentityKey])
+  }, [isScrollScopeSwitchRender, savedScrollState?.isAtBottom, savedScrollState?.topMessageId])
 
   useEffect(() => {
     if (visibleMessages.length === 0) {
@@ -260,6 +269,26 @@ export const MessageList = memo(function MessageList({
   const scrollToBottomClassName = isMobilePresentation
     ? "absolute bottom-3 left-1/2 z-20 inline-flex size-9 -translate-x-1/2 items-center justify-center rounded-full border border-slate-200/80 bg-white/[0.94] text-slate-600 shadow-[0_8px_22px_rgba(15,23,42,0.10)] transition hover:-translate-y-0.5 hover:border-slate-300 hover:bg-white hover:text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#4f6f96]/30"
     : "absolute bottom-5 left-1/2 z-20 inline-flex size-10 -translate-x-1/2 items-center justify-center rounded-full border border-slate-200/90 bg-white/[0.92] text-slate-600 shadow-[0_12px_34px_rgba(15,23,42,0.14)] backdrop-blur transition hover:-translate-y-0.5 hover:border-slate-300 hover:bg-white hover:text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#4f6f96]/30"
+  const virtuosoComponents = useMemo(() => ({
+    Header: hiddenConversationMessageCount > 0
+      ? () => (
+        <HiddenConversationNotice
+          hiddenConversationMessageCount={hiddenConversationMessageCount}
+          hiddenNoticeWrapperClassName={hiddenNoticeWrapperClassName}
+          hiddenNoticeClassName={hiddenNoticeClassName}
+        />
+      )
+      : undefined,
+    EmptyPlaceholder: () => <MessageListEmptyPlaceholder className={emptyPlaceholderClassName} />,
+  }), [emptyPlaceholderClassName, hiddenConversationMessageCount, hiddenNoticeClassName, hiddenNoticeWrapperClassName])
+  const itemContent = useCallback((_: number, message: ChatMessage) => (
+    <MessageItemView
+      message={message}
+      pendingInteraction={pendingInteraction}
+      onSubmitUserMessage={onSubmitUserMessage}
+      submitDisabled={submitDisabled}
+    />
+  ), [onSubmitUserMessage, pendingInteraction, submitDisabled])
 
   return (
     <div ref={containerRef} className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -271,35 +300,13 @@ export const MessageList = memo(function MessageList({
         followOutput={followOutput}
         computeItemKey={(_, message) => message.id}
         atBottomThreshold={BOTTOM_VISIBILITY_THRESHOLD_PX}
+        increaseViewportBy={VIRTUOSO_INCREASE_VIEWPORT_BY}
         atBottomStateChange={handleAtBottomStateChange}
         rangeChanged={handleRangeChanged}
         totalListHeightChanged={setTotalListHeight}
         className={virtuosoClassName}
-        components={{
-          Header: () => hiddenConversationMessageCount > 0 ? (
-            <div className={hiddenNoticeWrapperClassName}>
-              <div className={hiddenNoticeClassName}>
-                已隐藏更早 {hiddenConversationMessageCount} 条消息，仅显示最近 {MAX_CONVERSATION_VISIBLE_MESSAGES} 条
-              </div>
-            </div>
-          ) : null,
-          EmptyPlaceholder: () => (
-            <div className={emptyPlaceholderClassName}>
-              <div className="max-w-md text-center">
-                <div className="text-lg font-semibold text-slate-950">Send your first message</div>
-                <div className="mt-2 text-sm text-slate-500">The Agent instance is ready. Use the left tree to select project files; terminal output appears on the right.</div>
-              </div>
-            </div>
-          ),
-        }}
-        itemContent={(_, message) => (
-          <MessageItemView
-            message={message}
-            pendingInteraction={pendingInteraction}
-            onSubmitUserMessage={onSubmitUserMessage}
-            submitDisabled={submitDisabled}
-          />
-        )}
+        components={virtuosoComponents}
+        itemContent={itemContent}
       />
       {hasScrollableMessages && userMessageAnchors.length > 0 ? (
         <div className={anchorRailClassName}>
@@ -330,6 +337,31 @@ export const MessageList = memo(function MessageList({
         </button>
       ) : null}
       <QueuedUserMessagePanel messages={queuedUserMessages} onRecall={onRecallQueuedUserMessage} />
+    </div>
+  )
+})
+
+const HiddenConversationNotice = memo(function HiddenConversationNotice({
+  hiddenConversationMessageCount,
+  hiddenNoticeWrapperClassName,
+  hiddenNoticeClassName,
+}: HiddenConversationNoticeProps) {
+  return (
+    <div className={hiddenNoticeWrapperClassName}>
+      <div className={hiddenNoticeClassName}>
+        已隐藏更早 {hiddenConversationMessageCount} 条消息，仅显示最近 {MAX_CONVERSATION_VISIBLE_MESSAGES} 条
+      </div>
+    </div>
+  )
+})
+
+const MessageListEmptyPlaceholder = memo(function MessageListEmptyPlaceholder({ className }: { className: string }) {
+  return (
+    <div className={className}>
+      <div className="max-w-md text-center">
+        <div className="text-lg font-semibold text-slate-950">Send your first message</div>
+        <div className="mt-2 text-sm text-slate-500">The Agent instance is ready. Use the left tree to select project files; terminal output appears on the right.</div>
+      </div>
     </div>
   )
 })
@@ -385,7 +417,7 @@ function QueuedUserMessagePanel({ messages, onRecall }: { messages: QueuedUserMe
   )
 }
 
-function MessageItemView({
+const MessageItemView = memo(function MessageItemView({
   message,
   pendingInteraction,
   onSubmitUserMessage,
@@ -422,7 +454,7 @@ function MessageItemView({
       submitDisabled={submitDisabled}
     />
   )
-}
+})
 
 function isConversationVisibleMessage(message: ChatMessage): boolean {
   if (isExecutionProcessMessage(message)) return hasExecutionProcessConversationContent(message)

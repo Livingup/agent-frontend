@@ -1,5 +1,5 @@
 import ReactMarkdown, { type Components } from "react-markdown"
-import { useEffect, useRef, type MouseEvent } from "react"
+import { memo, useEffect, useRef, type MouseEvent } from "react"
 import remarkGfm from "remark-gfm"
 
 import type { TextFormat } from "@/features/chat/model/agentEvents"
@@ -11,6 +11,7 @@ type MessageContentProps = {
 }
 
 const BROWSER_URL_PROTOCOLS = new Set(["http:", "https:", "mailto:"])
+const MARKDOWN_REMARK_PLUGINS = [remarkGfm]
 
 const markdownComponents: Components = {
   a({ href, children, node: _node, ...props }) {
@@ -45,7 +46,7 @@ const markdownComponents: Components = {
  * `inverted=true` 表示消息渲染在深色背景上（如品牌靖蓝用户气泡），
  * 样式翻转为浅色文字 + 白色 strong/code，避免深底深字不可读。
  */
-export function MessageContent({ text, format, inverted = false }: MessageContentProps) {
+export const MessageContent = memo(function MessageContent({ text, format, inverted = false }: MessageContentProps) {
   if (format === "html") {
     return <HtmlDocumentContent html={text} />
   }
@@ -69,12 +70,12 @@ export function MessageContent({ text, format, inverted = false }: MessageConten
     : "html-document"
   return (
     <div className={markdownClassName}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={markdownComponents}>
+      <ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} skipHtml components={markdownComponents}>
         {text}
       </ReactMarkdown>
     </div>
   )
-}
+})
 
 /**
  * HTML 文档内容渲染器。React 会把普通字符串子节点作为文本转义，
@@ -82,7 +83,7 @@ export function MessageContent({ text, format, inverted = false }: MessageConten
  *
  * HTML/Markdown 里外部 URL 统一在浏览器打开，避免当前 Chat renderer 被链接导航覆盖。
  */
-export function HtmlDocumentContent({ html, className = "html-document" }: { html: string; className?: string }) {
+export const HtmlDocumentContent = memo(function HtmlDocumentContent({ html, className = "html-document" }: { html: string; className?: string }) {
   const containerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -105,7 +106,7 @@ export function HtmlDocumentContent({ html, className = "html-document" }: { htm
       dangerouslySetInnerHTML={{ __html: html }}
     />
   )
-}
+})
 
 function handleHtmlDocumentLinkClick(event: MouseEvent<HTMLDivElement>) {
   const target = event.target
