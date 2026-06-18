@@ -16,7 +16,6 @@ import { useMemoryDraftGuardStore } from "@/features/memory/memoryDraftGuard"
 import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
 import {
   AdaptiveResourceLayout,
-  DetailLayout,
   GroupedCompactResourceList,
   ResourceCard,
   ResourceGrid,
@@ -345,11 +344,13 @@ function MemoryDetailView({
   onRefresh: () => void
 }) {
   return (
-    <DetailLayout
-      title={getMemoryTitleFromDefinition(entry, agentDefinition)}
-      identifier={entry.agent_id}
-      actions={
-        <>
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-app-bg px-4 py-4 text-app-primary sm:px-6 sm:py-5">
+      <div className="mb-6 flex shrink-0 items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="min-w-0 truncate text-xl font-semibold text-app-primary">{getMemoryTitleFromDefinition(entry, agentDefinition)}</h1>
+          <div className="mt-1 font-mono text-xs text-app-muted">{entry.agent_id}</div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
           <button type="button" onClick={onEdit} disabled={editing || saving || loading || Boolean(error)} className={`${themeClassNames.button.secondary} gap-1.5`}>
             <Pencil size={14} />
             编辑
@@ -366,47 +367,45 @@ function MemoryDetailView({
             {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
             保存
           </button>
-        </>
-      }
-    >
-      <div className="space-y-4">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-3 rounded-lg border border-app-border/80 bg-app-surface/70 p-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
+        </div>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-4">
+        <div className="grid shrink-0 grid-cols-1 gap-x-8 gap-y-3 rounded-lg border border-app-border/80 bg-app-surface/70 p-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
           <MetaField label="Agent ID" value={entry.agent_id} />
           <MetaField label="显示名" value={agentDefinition?.name ?? entry.agent_id} />
           <MetaField label="Agent分组" value={agentDefinition?.group ?? getAgentGroup(entry.agent_id)} />
           <MetaField label="更新时间" value={formatTimestamp(content?.modified_at ?? entry.modified_at)} />
         </div>
         {loading ? (
-          <div className="flex items-center gap-2 text-sm text-app-secondary">
+          <div className="flex shrink-0 items-center gap-2 text-sm text-app-secondary">
             <Loader2 size={16} className="animate-spin" />
             正在加载记忆内容…
           </div>
         ) : null}
         {error ? (
-          <div className={themeClassNames.state.dangerAlert}>
+          <div className={`${themeClassNames.state.dangerAlert} shrink-0`}>
             <AlertCircle size={14} className="mr-1 inline" />
             {getErrorMessage(error, "读取记忆失败。")}
           </div>
         ) : null}
         {message ? (
-          <div className={message.tone === "error" ? themeClassNames.state.dangerAlert : "rounded border border-app-border bg-app-selected/50 px-3 py-2 text-xs text-app-secondary"}>
+          <div className={message.tone === "error" ? `${themeClassNames.state.dangerAlert} shrink-0` : "shrink-0 rounded border border-app-border bg-app-selected/50 px-3 py-2 text-xs text-app-secondary"}>
             {message.text}
           </div>
         ) : null}
-        <section className="flex min-w-0 flex-col">
-          <div className="mb-2 text-xs font-medium text-app-muted">Markdown 原文</div>
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="mb-2 shrink-0 text-xs font-medium text-app-muted">Markdown 原文</div>
           <textarea
             value={draftContent}
             onChange={(event) => onDraftChange(event.target.value)}
             disabled={!editing || loading || Boolean(error)}
             spellCheck={false}
             placeholder="当前记忆为空。"
-            rows={getMarkdownTextareaRows(draftContent)}
-            className={`${themeClassNames.form.textarea} max-h-[60vh] min-h-64 resize-y p-3 font-mono text-xs leading-relaxed`}
+            className={`${themeClassNames.form.textarea} h-full min-h-0 flex-1 resize-none p-3 font-mono text-xs leading-relaxed`}
           />
         </section>
       </div>
-    </DetailLayout>
+    </div>
   )
 }
 
@@ -513,11 +512,6 @@ function getMemorySummary(entry: WorkspaceMemoryEntry, agentDefinitionsById: Map
   const agentDefinition = agentDefinitionsById.get(entry.agent_id)
   if (agentDefinition?.description?.trim()) return agentDefinition.description
   return `${getMemoryTitle(entry, agentDefinitionsById)} 的项目记忆文件，可手动编辑并保存 Markdown 原文。`
-}
-
-function getMarkdownTextareaRows(content: string) {
-  const lineCount = content ? content.split(/\r\n|\r|\n/).length : 1
-  return Math.min(26, Math.max(12, lineCount + 2))
 }
 
 function formatTimestamp(timestamp: number) {
