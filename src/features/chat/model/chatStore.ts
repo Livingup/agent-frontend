@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import { useShallow } from "zustand/react/shallow"
 
-import type { AgentParentChildRelationResponse, AgentRuntimeInstance, ChatBubbleMessageDto, PendingAgentUserMessage } from "@/features/chat/api/agentRuntimeApi"
+import type { AgentContextUsage, AgentParentChildRelationResponse, AgentRuntimeInstance, ChatBubbleMessageDto, PendingAgentUserMessage } from "@/features/chat/api/agentRuntimeApi"
 import type { UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 import { normalizeAttachmentList, requestAttachmentToUiAttachment } from "@/features/chat/model/attachments"
 import { createClientId } from "@/shared/utils/clientId"
@@ -10,6 +10,7 @@ import type {
   AskUserRequestedPayload,
   FrontendDebugElementSelectedPayload,
   LifecycleFrontendMessagePayload,
+  LlmResponseCompletedPayload,
   TerminalCreatedPayload,
   TerminalDeletedPayload,
   TerminalOutputDeltaPayload,
@@ -771,16 +772,26 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
   // LLM / tool 事件由 ChatPage 中的 buildExecutionProcessBubbleBody 负责聚合为 chat bubble
   // metadata（执行过程气泡的唯一权威表达）、并由持久化队列提交后端。
   // chatStore 不再在内存里单独维护 ExecutionBlock / ToolActivity 体系，避免与气泡成为双重源。
-  // 仅保留 LLM response 结束事件上的 token usage 累加（TokenMeter 需要读取 lastTokenUsage）。
+  // 保留 scene 级 token usage 累加用于历史兼容；Agent tab header 的 TokenMeter 读取实例级 context_usage。
   if (event.type === "llm.response.completed") {
-    const payload = event.payload as { token_usage?: TokenUsage; context_window_max?: number }
+    const payload = event.payload as LlmResponseCompletedPayload
     const usage = payload.token_usage ?? null
     const nextTotals = usage ? accumulateTokenUsage(baseState.tokenUsageTotals, usage) : baseState.tokenUsageTotals
     const nextContextWindow = typeof payload.context_window_max === "number" && payload.context_window_max > 0
       ? payload.context_window_max
       : baseState.contextWindowMax
+    const nextAgentInstances = updateAgentInstanceContextUsage(
+      baseState.agentInstances,
+      eventAgentInstanceId,
+      payload,
+    )
+    const nextAgentInstance = baseState.agentInstance?.instance_id && nextAgentInstances[baseState.agentInstance.instance_id]
+      ? nextAgentInstances[baseState.agentInstance.instance_id]
+      : baseState.agentInstance
     return {
       ...baseState,
+      agentInstances: nextAgentInstances,
+      agentInstance: nextAgentInstance,
       lastTokenUsage: usage,
       tokenUsageTotals: nextTotals,
       contextWindowMax: nextContextWindow,
@@ -1312,6 +1323,42 @@ function accumulateTokenUsage(totals: TokenUsageTotals, usage: TokenUsage): Toke
     reasoning_tokens: totals.reasoning_tokens + (usage.reasoning_tokens || 0),
     cache_creation_tokens: totals.cache_creation_tokens + (usage.cache_creation_tokens || 0),
     rounds: totals.rounds + 1,
+  }
+}
+
+function updateAgentInstanceContextUsage(
+  agentInstances: Record<string, AgentRuntimeInstance>,
+  agentInstanceId: string | undefined,
+  payload: LlmResponseCompletedPayload,
+): Record<string, AgentRuntimeInstance> {
+  if (!agentInstanceId) return agentInstances
+  const instance = agentInstances[agentInstanceId]
+  if (!instance) return agentInstances
+
+  const previous = instance.context_usage ?? null
+  const usage = payload.token_usage ?? previous?.token_usage ?? null
+  const contextWindowMax = typeof payload.context_window_max === "number" && payload.context_window_max > 0
+    ? payload.context_window_max
+    : previous?.context_window_max ?? null
+  const usedTokens = typeof usage?.total_tokens === "number" && Number.isFinite(usage.total_tokens)
+    ? Math.max(0, Math.round(usage.total_tokens))
+    : previous?.context_window_used_tokens ?? 0
+  const contextUsage: AgentContextUsage = {
+    token_usage: usage,
+    context_window_used_tokens: usedTokens,
+    context_window_max: contextWindowMax,
+    provider_id: payload.provider_id ?? previous?.provider_id ?? null,
+    binding_id: payload.binding_id ?? previous?.binding_id ?? null,
+    model_id: payload.model_id ?? previous?.model_id ?? null,
+    model_alias: payload.model_alias ?? previous?.model_alias ?? null,
+  }
+
+  return {
+    ...agentInstances,
+    [agentInstanceId]: {
+      ...instance,
+      context_usage: contextUsage,
+    },
   }
 }
 

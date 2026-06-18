@@ -2119,7 +2119,7 @@ export function ChatPage() {
                     ) : (
                       <>
                         <LacpInstanceRegistrationToggle instanceId={candidate.instance_id} />
-                        <TokenMeterContainer sceneId={activeSceneId} />
+                        <TokenMeterContainer sceneId={activeSceneId} agentInstanceId={candidate.instance_id} />
                         <RuntimePolicySwitcher
                       agent={availableAgents.find((agent) => agent.agent_id === candidate.agent_definition_id) ?? null}
                       instance={candidate}
