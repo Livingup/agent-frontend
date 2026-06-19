@@ -1,11 +1,12 @@
 import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso"
-import { ArrowDown, Check, CheckCircle2, Circle, Copy, FileText, Hourglass, ImageIcon, Loader2, X, XCircle } from "lucide-react"
+import { ArrowDown, ArrowRight, Check, CheckCircle2, Circle, Copy, FileText, Hourglass, ImageIcon, Loader2, X, XCircle } from "lucide-react"
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { Link } from "react-router-dom"
 
 import { CopyablePreviewImage } from "@/features/chat/components/CopyablePreviewImage"
 import { HtmlDocumentContent, MessageContent } from "@/features/chat/components/MessageContent"
+import { createMarkdownRenderCacheKey, retainMarkdownRenderCacheKeys } from "@/features/chat/components/markdownRenderCache"
 import { getContextCompressionMarkdown, getContextCompressionWorkerContents } from "@/features/chat/api/contextCompressionApi"
 import { MAX_CONVERSATION_VISIBLE_MESSAGES } from "@/features/chat/runtime/runtimeConfig"
 import { fileResourceContentUrl, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
@@ -57,6 +58,7 @@ type ContextCompressionWorkerDetailSelection = {
 }
 
 type ContextCompressionWorkerContentStatus = "idle" | "loading" | "loaded" | "failed"
+type ContextCompressionMarkdownStatus = "idle" | "loading" | "loaded" | "failed"
 
 type ToolCallDisplay = {
   toolCallId: string
@@ -133,6 +135,11 @@ export const MessageList = memo(function MessageList({
   const isScrollScopeSwitchRender = previousRender.scrollScopeId !== scrollScopeId
   const isConversationVisibleIdentityChanged = previousRender.visibleIdentityKey !== visibleIdentityKey
   const hasScrollableMessages = viewportHeight > 0 && totalListHeight > viewportHeight + 1
+
+  const visibleMarkdownRenderCacheKeys = useMemo(() => collectVisibleMarkdownRenderCacheKeys(visibleMessages), [visibleMessages])
+  useEffect(() => {
+    retainMarkdownRenderCacheKeys(visibleMarkdownRenderCacheKeys)
+  }, [visibleMarkdownRenderCacheKeys])
 
   const userMessageAnchors = useMemo(() => {
     const maxIndex = Math.max(1, visibleMessages.length - 1)
@@ -362,6 +369,49 @@ function computeMessageItemKey(_: number, message: ChatMessage) {
   return message.id
 }
 
+function collectVisibleMarkdownRenderCacheKeys(messages: ChatMessage[]): string[] {
+  return messages.flatMap((message) => {
+    if (isExecutionProcessMessage(message)) {
+      const iterations = parseExecutionProcessIterations(message.content.metadata ?? {})
+      return iterations.flatMap((iteration) => {
+        const contentText = iteration.llm?.contentText
+        if (!contentText?.trim()) return []
+        return [executionProcessMarkdownRenderCacheKey(message, iteration.id, contentText)]
+      })
+    }
+    if (isContextCompressionMessage(message) || isTaskBoundaryMessage(message) || message.content.metadata?.bubble_kind === "tool_call") {
+      return []
+    }
+    if (isLocalAgentMessage(message)) {
+      const metadata = message.content.metadata ?? {}
+      const displayText = textMetadata(metadata.display_text) ?? message.content.text
+      const cacheKey = messageContentMarkdownRenderCacheKey(message, "local-agent-content", displayText)
+      return cacheKey ? [cacheKey] : []
+    }
+    if (isRemoteAgentMessage(message)) {
+      const metadata = message.content.metadata ?? {}
+      const displayText = textMetadata(metadata.display_text) ?? message.content.text
+      const cacheKey = messageContentMarkdownRenderCacheKey(message, "remote-agent-content", displayText)
+      return cacheKey ? [cacheKey] : []
+    }
+    const cacheKey = messageContentMarkdownRenderCacheKey(message, "chat-content", message.content.text, message.role === "user")
+    return cacheKey ? [cacheKey] : []
+  })
+}
+
+function messageContentMarkdownRenderCacheKey(message: ChatMessage, slot: string, text: string, inverted = false): string | null {
+  if (message.content.text_format !== "markdown" || text.length === 0) return null
+  return createMarkdownRenderCacheKey({ ownerId: message.id, slot, text, inverted })
+}
+
+function executionProcessMarkdownRenderCacheKey(message: ChatMessage, iterationId: string, text: string): string {
+  return createMarkdownRenderCacheKey({
+    ownerId: message.id,
+    slot: `execution-process:${iterationId}:llm`,
+    text,
+  })
+}
+
 const HiddenConversationNotice = memo(function HiddenConversationNotice({
   hiddenConversationMessageCount,
   hiddenNoticeWrapperClassName,
@@ -544,7 +594,11 @@ function ExecutionProcessContentBubble({ message }: { message: ChatMessage }) {
             {iterations.map((iteration) => (
               <section key={iteration.id} className="space-y-4">
                 {iteration.llm?.contentText?.trim() ? (
-                  <MessageContent text={iteration.llm.contentText} format="markdown" />
+                  <MessageContent
+                    text={iteration.llm.contentText}
+                    format="markdown"
+                    markdownCacheKey={executionProcessMarkdownRenderCacheKey(message, iteration.id, iteration.llm.contentText)}
+                  />
                 ) : null}
                 {iteration.tools.filter(hasToolConversationContent).map((tool) => (
                   <ToolContentProjection key={tool.toolCallId} tool={tool} />
@@ -668,10 +722,11 @@ function ContextCompressionBubble({ message }: { message: ChatMessage }) {
 
 function ContextCompressionStageBubble({ compression }: { compression: ExecutionProcessContextCompressionView }) {
   const [markdown, setMarkdown] = useState<string | null>(compression.finalMarkdown ?? null)
-  const [loadStatus, setLoadStatus] = useState<"idle" | "loading" | "loaded" | "failed">(
+  const [loadStatus, setLoadStatus] = useState<ContextCompressionMarkdownStatus>(
     compression.finalMarkdown ? "loaded" : compression.finalMarkdownStatus,
   )
   const [loadError, setLoadError] = useState<string | null>(compression.finalMarkdownError ?? null)
+  const [summaryDialogOpen, setSummaryDialogOpen] = useState(false)
   const [workerDetail, setWorkerDetail] = useState<ContextCompressionWorkerDetailSelection | null>(null)
   const [workerContentsArchiveJobId, setWorkerContentsArchiveJobId] = useState<string | null>(null)
   const [workerContents, setWorkerContents] = useState<Record<string, string> | null>(null)
@@ -684,6 +739,12 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
     (compression.summaryMessageIndex !== null && compression.summaryMessageIndex !== undefined) ||
     !!compression.archiveJobId
   )
+  const canOpenSummary = !!markdown || hasMarkdownReference || loadStatus === "failed"
+  const summaryStatusText = contextCompressionSummaryStatusText({
+    status: loadStatus,
+    hasMarkdownReference,
+    hasMarkdown: !!markdown,
+  })
   useEffect(() => {
     setWorkerDetail(null)
     setWorkerContents(null)
@@ -736,13 +797,35 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
       return
     }
     setMarkdown(null)
+    setLoadStatus(compression.finalMarkdownStatus)
     setLoadError(compression.finalMarkdownError ?? null)
+  }, [
+    compression.finalMarkdown,
+    compression.finalMarkdownError,
+    compression.finalMarkdownStatus,
+    compression.jobId,
+  ])
+
+  useEffect(() => {
+    if (!summaryDialogOpen) return
+    if (compression.finalMarkdown) {
+      setMarkdown(compression.finalMarkdown)
+      setLoadStatus("loaded")
+      setLoadError(null)
+      return
+    }
+    if (markdown) {
+      setLoadStatus("loaded")
+      setLoadError(null)
+      return
+    }
     if (compression.status !== "completed" || !hasMarkdownReference || !targetConversationId) {
       setLoadStatus(compression.finalMarkdownStatus)
       return
     }
     let cancelled = false
     setLoadStatus("loading")
+    setLoadError(null)
     getContextCompressionMarkdown({
       targetConversationId,
       summaryMessageId: compression.summaryMessageId,
@@ -764,12 +847,13 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
   }, [
     compression.archiveJobId,
     compression.finalMarkdown,
-    compression.finalMarkdownError,
     compression.finalMarkdownStatus,
     hasMarkdownReference,
+    markdown,
     compression.status,
     compression.summaryMessageId,
     compression.summaryMessageIndex,
+    summaryDialogOpen,
     targetConversationId,
   ])
 
@@ -828,26 +912,33 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
           onClose={() => setWorkerDetail(null)}
         />
       ) : null}
+      {summaryDialogOpen ? (
+        <ContextCompressionSummaryDialog
+          markdown={markdown}
+          status={loadStatus}
+          errorMessage={loadError}
+          hasMarkdownReference={hasMarkdownReference}
+          onClose={() => setSummaryDialogOpen(false)}
+        />
+      ) : null}
       {compression.status === "completed" ? (
-        <div className="mt-3 overflow-hidden rounded-xl border border-summary-panel-header-border bg-summary-panel-body-bg">
-          <div className="border-b border-summary-panel-header-border bg-summary-panel-header-bg px-3 py-2 text-xs font-semibold text-summary-panel-header-text">压缩后的完整 Markdown 摘要</div>
-          {loadStatus === "loading" ? (
-            <div className="flex items-center gap-2 bg-summary-panel-body-bg px-3 py-3 text-sm text-app-secondary">
-              <Loader2 size={14} className="animate-spin text-context-compression-accent" />
-              正在读取压缩摘要...
-            </div>
-          ) : markdown ? (
-            <div className="max-h-[32rem] overflow-auto bg-summary-panel-body-bg px-3 py-3">
-              <MessageContent text={markdown} format="markdown" />
-            </div>
-          ) : loadStatus === "failed" ? (
-            <div className="bg-summary-panel-body-bg px-3 py-3 text-sm text-app-danger">{loadError ?? "读取压缩摘要失败"}</div>
-          ) : (
-            <div className="bg-summary-panel-body-bg px-3 py-3 text-sm text-app-secondary">
-              {hasMarkdownReference ? "等待压缩摘要引用可读取..." : "本次完成事件未提供压缩摘要引用。"}
-            </div>
-          )}
-        </div>
+        <button
+          type="button"
+          onClick={() => setSummaryDialogOpen(true)}
+          disabled={!canOpenSummary}
+          className={`mt-3 flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left shadow-sm transition focus:outline-none focus:ring-2 focus:ring-context-compression-accent/25 ${
+            canOpenSummary
+              ? "border-context-compression-border bg-summary-panel-body-bg text-app-primary hover:border-context-compression-accent/55 hover:bg-context-compression-bg/55"
+              : "cursor-not-allowed border-app-border/70 bg-app-surface-muted/70 text-app-muted"
+          }`}
+          title={summaryStatusText}
+        >
+          <span className="min-w-0 truncate text-sm font-medium">压缩结果已生成</span>
+          <span className={`inline-flex shrink-0 items-center gap-2 text-sm font-semibold ${canOpenSummary ? "text-context-compression-accent" : "text-app-muted"}`}>
+            查看详情
+            <ArrowRight size={16} />
+          </span>
+        </button>
       ) : null}
     </section>
   )
@@ -901,6 +992,75 @@ function ContextCompressionWorkerRow({
     <div className="min-w-0 rounded-lg border border-context-compression-border bg-summary-panel-body-bg px-2.5 py-2 text-xs">
       {content}
     </div>
+  )
+}
+
+function ContextCompressionSummaryDialog({
+  markdown,
+  status,
+  errorMessage,
+  hasMarkdownReference,
+  onClose,
+}: {
+  markdown: string | null
+  status: ContextCompressionMarkdownStatus
+  errorMessage: string | null
+  hasMarkdownReference: boolean
+  onClose: () => void
+}) {
+  const trimmedMarkdown = markdown?.trim() ?? ""
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose()
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [onClose])
+
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-sm" onClick={onClose}>
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label="压缩后的完整 Markdown 摘要"
+        className="flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-app-border/80 bg-app-surface text-app-primary shadow-2xl"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header className="flex items-center justify-between gap-3 border-b border-app-border/80 bg-app-bg px-4 py-3">
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-app-primary">压缩后的完整 Markdown 摘要</div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary focus:outline-none focus:ring-2 focus:ring-context-compression-accent/25"
+            aria-label="关闭压缩摘要"
+          >
+            <X size={16} />
+          </button>
+        </header>
+        <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+          {status === "loading" || status === "idle" ? (
+            <div className="flex items-center gap-2 text-sm text-app-secondary">
+              <Loader2 size={14} className="animate-spin text-context-compression-accent" />
+              {hasMarkdownReference ? "正在读取压缩摘要..." : "等待压缩摘要引用可读取..."}
+            </div>
+          ) : status === "failed" ? (
+            <div className="rounded-xl border border-app-danger-border bg-app-danger-surface px-3 py-2 text-sm text-app-danger">
+              {errorMessage ?? "读取压缩摘要失败"}
+            </div>
+          ) : trimmedMarkdown ? (
+            <MessageContent text={trimmedMarkdown} format="markdown" />
+          ) : (
+            <div className="rounded-xl border border-app-border/80 bg-app-surface-muted/90 px-3 py-2 text-sm text-app-secondary">
+              本次压缩暂无可展示的 Markdown 摘要。
+            </div>
+          )}
+        </div>
+      </section>
+    </div>,
+    document.body,
   )
 }
 
@@ -1028,6 +1188,21 @@ function contextCompressionWorkerReasonText(reason: string) {
   return reason
 }
 
+function contextCompressionSummaryStatusText({
+  status,
+  hasMarkdownReference,
+  hasMarkdown,
+}: {
+  status: ContextCompressionMarkdownStatus
+  hasMarkdownReference: boolean
+  hasMarkdown: boolean
+}) {
+  if (hasMarkdown || status === "loaded") return "点击查看完整摘要"
+  if (status === "loading") return "点击后正在读取完整摘要"
+  if (status === "failed") return "摘要读取失败，可点击查看错误"
+  return hasMarkdownReference ? "点击后读取完整摘要" : "本次完成事件未提供压缩摘要引用"
+}
+
 function LlmRequestIdChip({ requestId }: { requestId: string }) {
   const [copied, setCopied] = useState(false)
   const copyFeedbackTimeoutRef = useRef<number | null>(null)
@@ -1126,7 +1301,11 @@ function RemoteAgentBubble({ message }: { message: ChatMessage }) {
         </div>
         <article className={`${AGENT_FLAT_BUBBLE_CLASS} max-w-full`}>
           {workspace ? <div className="mb-2 max-w-full truncate text-xs font-medium text-slate-600" title={workspace}>工作区 {workspace}</div> : null}
-          <MessageContent text={displayText} format={message.content.text_format} />
+          <MessageContent
+            text={displayText}
+            format={message.content.text_format}
+            markdownCacheKey={messageContentMarkdownRenderCacheKey(message, "remote-agent-content", displayText)}
+          />
           {message.attachments && message.attachments.length > 0 ? (
             <AttachmentGrid attachments={message.attachments} />
           ) : null}
@@ -1193,7 +1372,11 @@ function LocalAgentBubble({ message }: { message: ChatMessage }) {
           </button>
         </div>
         <article className={`${AGENT_FLAT_BUBBLE_CLASS} max-w-full`}>
-          <MessageContent text={displayText} format={message.content.text_format} />
+          <MessageContent
+            text={displayText}
+            format={message.content.text_format}
+            markdownCacheKey={messageContentMarkdownRenderCacheKey(message, "local-agent-content", displayText)}
+          />
           {message.attachments && message.attachments.length > 0 ? (
             <AttachmentGrid attachments={message.attachments} />
           ) : null}
@@ -1277,7 +1460,12 @@ function ChatBubble({
           </button>
         </div>
         <article className={bubbleClassName}>
-          <MessageContent text={message.content.text} format={message.content.text_format} inverted={isUser} />
+          <MessageContent
+            text={message.content.text}
+            format={message.content.text_format}
+            inverted={isUser}
+            markdownCacheKey={messageContentMarkdownRenderCacheKey(message, "chat-content", message.content.text, isUser)}
+          />
           {message.attachments && message.attachments.length > 0 ? (
             <AttachmentGrid attachments={message.attachments} inverted={isUser} />
           ) : null}

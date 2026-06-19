@@ -1,13 +1,16 @@
 import ReactMarkdown, { type Components } from "react-markdown"
 import { memo, useEffect, useRef, type MouseEvent } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
 import remarkGfm from "remark-gfm"
 
+import { getOrCreateMarkdownRenderCacheHtml } from "@/features/chat/components/markdownRenderCache"
 import type { TextFormat } from "@/features/chat/model/agentEvents"
 
 type MessageContentProps = {
   text: string
   format: TextFormat
   inverted?: boolean
+  markdownCacheKey?: string | null
 }
 
 const BROWSER_URL_PROTOCOLS = new Set(["http:", "https:", "mailto:"])
@@ -46,7 +49,7 @@ const markdownComponents: Components = {
  * `inverted=true` 表示消息渲染在深色背景上（如品牌靖蓝用户气泡），
  * 样式翻转为浅色文字 + 白色 strong/code，避免深底深字不可读。
  */
-export const MessageContent = memo(function MessageContent({ text, format, inverted = false }: MessageContentProps) {
+export const MessageContent = memo(function MessageContent({ text, format, inverted = false, markdownCacheKey = null }: MessageContentProps) {
   if (format === "html") {
     return <HtmlDocumentContent html={text} />
   }
@@ -68,6 +71,10 @@ export const MessageContent = memo(function MessageContent({ text, format, inver
   const markdownClassName = inverted
     ? "prose-stream prose prose-invert max-w-none text-sm leading-6 text-white prose-p:my-2 prose-ul:my-2 prose-li:my-1 prose-strong:text-white prose-code:text-slate-100 prose-a:text-white hover:prose-a:text-white"
     : "html-document"
+  if (markdownCacheKey) {
+    const cachedHtml = getOrCreateMarkdownRenderCacheHtml(markdownCacheKey, () => renderMarkdownHtml(text))
+    return <HtmlDocumentContent html={cachedHtml} className={markdownClassName} />
+  }
   return (
     <div className={markdownClassName}>
       <ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} skipHtml components={markdownComponents}>
@@ -76,6 +83,14 @@ export const MessageContent = memo(function MessageContent({ text, format, inver
     </div>
   )
 })
+
+function renderMarkdownHtml(text: string): string {
+  return renderToStaticMarkup(
+    <ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} skipHtml components={markdownComponents}>
+      {text}
+    </ReactMarkdown>,
+  )
+}
 
 /**
  * HTML 文档内容渲染器。React 会把普通字符串子节点作为文本转义，
