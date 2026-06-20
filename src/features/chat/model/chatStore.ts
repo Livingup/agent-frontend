@@ -1293,9 +1293,9 @@ function restorePendingInteractionFromMessages(messages: ChatMessage[]): Pending
 }
 
 function finalizeUserSubmission(state: SceneSlice, interactionSelection?: InteractionSelection): SceneSlice {
-  const interactionMessageId = interactionSelection?.interactionMessageId ?? state.pendingInteraction?.eventId
+  const interactionMessageId = interactionSelection?.interactionMessageId
   if (!interactionMessageId) {
-    return { ...state, pendingInteraction: null }
+    return state
   }
 
   const markAnswered = (message: ChatMessage): ChatMessage => {
@@ -1310,7 +1310,7 @@ function finalizeUserSubmission(state: SceneSlice, interactionSelection?: Intera
   return {
     ...state,
     messages: state.messages.map(markAnswered),
-    pendingInteraction: null,
+    pendingInteraction: state.pendingInteraction?.eventId === interactionMessageId ? null : state.pendingInteraction,
   }
 }
 
