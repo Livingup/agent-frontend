@@ -1,5 +1,19 @@
 import { requestJson } from "@/shared/api/httpClient"
 
+export type {
+  LocalRemoteAccessSettings as ConnectionChannelSettings,
+  LocalRemoteAccessSettingsBody as ConnectionChannelSettingsBody,
+  LocalRemoteAccessStatus as ConnectionChannelStatus,
+} from "@/shared/api/localRemoteAccess"
+export {
+  disableLocalRemoteAccess as disableConnectionChannelRemoteAccess,
+  enableLocalRemoteAccess as enableConnectionChannelRemoteAccess,
+  getLocalRemoteAccessEffectiveEndpoint as getConnectionChannelEffectiveEndpoint,
+  getLocalRemoteAccessSettings as getConnectionChannelSettings,
+  getLocalRemoteAccessStatus as getConnectionChannelStatus,
+  updateLocalRemoteAccessSettings as updateConnectionChannelSettings,
+} from "@/shared/api/localRemoteAccess"
+
 export type LlmModelMetadata = {
   model_id: string
   group: string

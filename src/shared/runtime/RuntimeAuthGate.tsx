@@ -21,10 +21,18 @@ import {
   setRuntimeAccessToken,
   setRuntimeApiBaseUrl,
 } from "@/shared/api/runtimeAccess"
+import {
+  disableLocalRemoteAccess,
+  enableLocalRemoteAccess,
+  getLocalRemoteAccessStatus,
+  updateLocalRemoteAccessSettings,
+  type LocalRemoteAccessSettingsBody,
+  type LocalRemoteAccessStatus,
+} from "@/shared/api/localRemoteAccess"
 
 type RuntimeAuthMode = "loading" | "ready" | "login" | "auth-bootstrap" | "runtime-bootstrap" | "offline"
 
-type RuntimeBootstrapStep = "postgresql" | "oss"
+type RuntimeBootstrapStep = "postgresql" | "oss" | "local-remote-access"
 
 type RuntimeBootstrapCompletionAction = "save-oss" | "skip-oss"
 
@@ -43,6 +51,12 @@ type ObjectStorageBootstrapForm = {
   accessKeySecret: string
 }
 
+type LocalRemoteAccessBootstrapForm = {
+  host: string
+  port: string
+  enableRemoteAccess: boolean
+}
+
 const DEFAULT_CLOUD_DATABASE_FORM: CloudDatabaseBootstrapForm = {
   host: "",
   port: "",
@@ -58,6 +72,12 @@ const DEFAULT_OBJECT_STORAGE_FORM: ObjectStorageBootstrapForm = {
   accessKeySecret: "",
 }
 
+const DEFAULT_LOCAL_REMOTE_ACCESS_FORM: LocalRemoteAccessBootstrapForm = {
+  host: "",
+  port: "",
+  enableRemoteAccess: false,
+}
+
 const RUNTIME_BOOTSTRAP_PASSWORD_MIN_LENGTH = 12
 const RUNTIME_BOOTSTRAP_PASSWORD_REQUIRED_CLASSES = 3
 const RUNTIME_BOOTSTRAP_PASSWORD_HINT = "密码至少 12 位，并需包含小写字母、大写字母、数字、符号中的 3 类。"
@@ -71,6 +91,52 @@ function isRuntimeBootstrapPasswordStrong(password: string): boolean {
     /[^A-Za-z0-9]/.test(password),
   ].filter(Boolean).length
   return classCount >= RUNTIME_BOOTSTRAP_PASSWORD_REQUIRED_CLASSES
+}
+
+function localRemoteAccessFormFromStatus(status: LocalRemoteAccessStatus): LocalRemoteAccessBootstrapForm {
+  return {
+    host: status.cloud_service_host ?? "",
+    port: status.cloud_service_port === null || status.cloud_service_port === undefined ? "" : String(status.cloud_service_port),
+    enableRemoteAccess: status.remote_access_enabled,
+  }
+}
+
+function shouldPromptLocalRemoteAccessStep(status: LocalRemoteAccessStatus): boolean {
+  return !status.configured || status.tunnel_state === "restart_required"
+}
+
+function validateLocalRemoteAccessFields(host: string, port: string): string | null {
+  if (!host && !port) return null
+  if (!host) return "当前电脑远程访问 Host 未配置时，端口也必须留空。"
+  if (!port) return "当前电脑远程访问 Host 已配置时，必须填写端口。"
+  if (host.includes("://")) return "Host 只填写 IP 或域名，不要包含 http/https/ws/wss 协议。"
+  if (/[/?#]/.test(host)) return "Host 不能包含路径、查询参数或片段。"
+  if (/\s|[\u0000-\u001f\u007f]/.test(host)) return "Host 不能包含空白字符或控制字符。"
+  if (host.startsWith("[") || host.endsWith("]") || host.includes(":")) return "当前电脑远程访问 Host 暂不支持 IPv6，也不要把端口混写到 Host 中。"
+  if (!/^\d+$/.test(port)) return "当前电脑远程访问端口必须是 1 到 65535 之间的整数。"
+  const numericPort = Number.parseInt(port, 10)
+  if (numericPort < 1 || numericPort > 65535) return "当前电脑远程访问端口必须是 1 到 65535 之间的整数。"
+  return null
+}
+
+function managedRuntimeValue(status: LocalRemoteAccessStatus | null): string {
+  if (!status) return "未读取"
+  const parts = [
+    status.managed_tunnel_id ? `tunnel=${status.managed_tunnel_id}` : null,
+    status.managed_task_name ? `task=${status.managed_task_name}` : null,
+    status.managed_pid !== null && status.managed_pid !== undefined ? `pid=${status.managed_pid}` : null,
+    status.managed_config_path ? `config=${status.managed_config_path}` : null,
+  ].filter((part): part is string => Boolean(part))
+  return parts.length ? parts.join(" / ") : "无 app-owned 资源"
+}
+
+function ownerTunnelValue(status: LocalRemoteAccessStatus | null): string {
+  if (!status) return "未读取"
+  const parts = [
+    status.owner_id ? `owner=${status.owner_id}` : null,
+    status.controller_owner_marker ? `marker=${status.controller_owner_marker}` : null,
+  ].filter((part): part is string => Boolean(part))
+  return parts.length ? parts.join(" / ") : "无 owner 元数据"
 }
 
 export type RuntimeSessionContextValue = {
@@ -105,6 +171,8 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
   const [password, setPassword] = useState("")
   const [cloudDatabaseForm, setCloudDatabaseForm] = useState<CloudDatabaseBootstrapForm>(DEFAULT_CLOUD_DATABASE_FORM)
   const [objectStorageForm, setObjectStorageForm] = useState<ObjectStorageBootstrapForm>(DEFAULT_OBJECT_STORAGE_FORM)
+  const [localRemoteAccessForm, setLocalRemoteAccessForm] = useState<LocalRemoteAccessBootstrapForm>(DEFAULT_LOCAL_REMOTE_ACCESS_FORM)
+  const [localRemoteAccessStatus, setLocalRemoteAccessStatus] = useState<LocalRemoteAccessStatus | null>(null)
   const [runtimeBootstrapStep, setRuntimeBootstrapStep] = useState<RuntimeBootstrapStep>("postgresql")
   const [submitPending, setSubmitPending] = useState(false)
   const runtimeBaseManagedByDesktop = isRuntimeApiBaseUrlManagedByDesktop()
@@ -120,11 +188,32 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
     setBootstrapStatus(nextStatus)
   }, [])
 
+  const openLocalRemoteAccessBootstrap = useCallback(async () => {
+    try {
+      const nextStatus = await getLocalRemoteAccessStatus()
+      setLocalRemoteAccessStatus(nextStatus)
+      setLocalRemoteAccessForm(localRemoteAccessFormFromStatus(nextStatus))
+      if (shouldPromptLocalRemoteAccessStep(nextStatus)) {
+        setRuntimeBootstrapStep("local-remote-access")
+        setMode("runtime-bootstrap")
+        return
+      }
+      setMode("ready")
+    } catch (error) {
+      setLocalRemoteAccessStatus(null)
+      setLocalRemoteAccessForm(DEFAULT_LOCAL_REMOTE_ACCESS_FORM)
+      setRuntimeBootstrapStep("local-remote-access")
+      setMode("runtime-bootstrap")
+      setErrorMessage(`当前电脑远程访问状态读取失败：${error instanceof Error ? error.message : "请求失败"}。远程访问是可选本机能力，可跳过后进入工作区。`)
+    }
+  }, [])
+
   const refreshRuntimeBootstrap = useCallback(async (): Promise<boolean> => {
     const nextBootstrapStatus = await getRuntimeBootstrapStatus()
     applyBootstrapStatus(nextBootstrapStatus)
     if (nextBootstrapStatus.ready) {
-      return true
+      await openLocalRemoteAccessBootstrap()
+      return false
     }
     if (!nextBootstrapStatus.cloud_user_config_database.configured || nextBootstrapStatus.repair_required) {
       setRuntimeBootstrapStep("postgresql")
@@ -133,7 +222,7 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
     }
     setMode("runtime-bootstrap")
     return false
-  }, [applyBootstrapStatus])
+  }, [applyBootstrapStatus, openLocalRemoteAccessBootstrap])
 
   const completeRuntimeBootstrap = useCallback(async (
     latestStatus: RuntimeBootstrapStatusResponse,
@@ -143,7 +232,7 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
     setObjectStorageForm(DEFAULT_OBJECT_STORAGE_FORM)
     setErrorMessage(null)
     if (latestStatus.ready) {
-      setMode("ready")
+      await openLocalRemoteAccessBootstrap()
       return
     }
     if (!latestStatus.cloud_user_config_database.configured || latestStatus.repair_required) {
@@ -155,7 +244,7 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
       setRuntimeBootstrapStep("oss")
     }
     setMode("runtime-bootstrap")
-  }, [applyBootstrapStatus])
+  }, [applyBootstrapStatus, openLocalRemoteAccessBootstrap])
 
   const refreshRuntimeAuth = useCallback(async () => {
     setMode("loading")
@@ -307,6 +396,49 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
       return
     }
 
+    if (runtimeBootstrapStep === "local-remote-access") {
+      const cloudServiceHost = localRemoteAccessForm.host.trim()
+      const cloudServicePort = localRemoteAccessForm.port.trim()
+      const validationError = validateLocalRemoteAccessFields(cloudServiceHost, cloudServicePort)
+      if (validationError) {
+        setErrorMessage(validationError)
+        return
+      }
+      if (localRemoteAccessForm.enableRemoteAccess && (!cloudServiceHost || !cloudServicePort)) {
+        setErrorMessage("如需开启当前电脑远程访问，请先填写并保存有效的 Host 和端口；也可以取消勾选后仅跳过远程访问。")
+        return
+      }
+      const localRemoteAccessSettingsBody: LocalRemoteAccessSettingsBody = {
+        cloud_service_host: cloudServiceHost || null,
+        cloud_service_port: cloudServicePort || null,
+      }
+      setSubmitPending(true)
+      setErrorMessage(null)
+      try {
+        if (localRemoteAccessStatus?.remote_access_enabled && !localRemoteAccessForm.enableRemoteAccess) {
+          const disabledStatus = await disableLocalRemoteAccess()
+          setLocalRemoteAccessStatus(disabledStatus)
+        }
+        await updateLocalRemoteAccessSettings(localRemoteAccessSettingsBody)
+        if (localRemoteAccessForm.enableRemoteAccess) {
+          const enabledStatus = await enableLocalRemoteAccess()
+          setLocalRemoteAccessStatus(enabledStatus)
+          setLocalRemoteAccessForm(localRemoteAccessFormFromStatus(enabledStatus))
+        } else {
+          const nextStatus = await getLocalRemoteAccessStatus()
+          setLocalRemoteAccessStatus(nextStatus)
+          setLocalRemoteAccessForm(localRemoteAccessFormFromStatus(nextStatus))
+        }
+        setMode("ready")
+      } catch (error) {
+        setErrorMessage(error instanceof Error ? error.message : "当前电脑远程访问设置保存失败")
+        setMode("runtime-bootstrap")
+      } finally {
+        setSubmitPending(false)
+      }
+      return
+    }
+
     const accessKeyId = objectStorageForm.accessKeyId.trim()
     const accessKeySecret = objectStorageForm.accessKeySecret.trim()
     if (!accessKeyId || !accessKeySecret) {
@@ -359,6 +491,11 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
       .finally(() => setSubmitPending(false))
   }
 
+  const skipLocalRemoteAccessBootstrap = () => {
+    setErrorMessage(null)
+    setMode("ready")
+  }
+
   const logout = useCallback(async () => {
     setSubmitPending(true)
     setErrorMessage(null)
@@ -405,11 +542,15 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
         setCloudDatabaseForm={setCloudDatabaseForm}
         objectStorageForm={objectStorageForm}
         setObjectStorageForm={setObjectStorageForm}
+        localRemoteAccessForm={localRemoteAccessForm}
+        setLocalRemoteAccessForm={setLocalRemoteAccessForm}
+        localRemoteAccessStatus={localRemoteAccessStatus}
         runtimeBootstrapStep={runtimeBootstrapStep}
         submitPending={submitPending}
         errorMessage={errorMessage}
         submitRuntimeBootstrap={submitRuntimeBootstrap}
         skipObjectStorageBootstrap={skipObjectStorageBootstrap}
+        skipLocalRemoteAccessBootstrap={skipLocalRemoteAccessBootstrap}
         refreshRuntimeAuth={refreshRuntimeAuth}
       />
     )
@@ -498,11 +639,15 @@ function RuntimeBootstrapPanel(props: {
   setCloudDatabaseForm: (value: CloudDatabaseBootstrapForm | ((current: CloudDatabaseBootstrapForm) => CloudDatabaseBootstrapForm)) => void
   objectStorageForm: ObjectStorageBootstrapForm
   setObjectStorageForm: (value: ObjectStorageBootstrapForm | ((current: ObjectStorageBootstrapForm) => ObjectStorageBootstrapForm)) => void
+  localRemoteAccessForm: LocalRemoteAccessBootstrapForm
+  setLocalRemoteAccessForm: (value: LocalRemoteAccessBootstrapForm | ((current: LocalRemoteAccessBootstrapForm) => LocalRemoteAccessBootstrapForm)) => void
+  localRemoteAccessStatus: LocalRemoteAccessStatus | null
   runtimeBootstrapStep: RuntimeBootstrapStep
   submitPending: boolean
   errorMessage: string | null
   submitRuntimeBootstrap: () => Promise<void>
   skipObjectStorageBootstrap: () => void
+  skipLocalRemoteAccessBootstrap: () => void
   refreshRuntimeAuth: () => Promise<void>
 }) {
   const {
@@ -516,29 +661,69 @@ function RuntimeBootstrapPanel(props: {
     setCloudDatabaseForm,
     objectStorageForm,
     setObjectStorageForm,
+    localRemoteAccessForm,
+    setLocalRemoteAccessForm,
+    localRemoteAccessStatus,
     runtimeBootstrapStep,
     submitPending,
     errorMessage,
     submitRuntimeBootstrap,
     skipObjectStorageBootstrap,
+    skipLocalRemoteAccessBootstrap,
     refreshRuntimeAuth,
   } = props
 
   const isPostgresStep = runtimeBootstrapStep === "postgresql"
-  const primaryActionLabel = isPostgresStep ? "校验 PostgreSQL 并继续 OSS 引导" : "保存 OSS 并进入工作区"
+  const isObjectStorageStep = runtimeBootstrapStep === "oss"
+  const isLocalRemoteAccessStep = runtimeBootstrapStep === "local-remote-access"
+  const localRemoteAccessHost = localRemoteAccessForm.host.trim()
+  const localRemoteAccessPort = localRemoteAccessForm.port.trim()
+  const localRemoteAccessValidationError = isLocalRemoteAccessStep ? validateLocalRemoteAccessFields(localRemoteAccessHost, localRemoteAccessPort) : null
+  const localRemoteAccessConfigured = localRemoteAccessStatus?.configured ?? Boolean(localRemoteAccessHost && localRemoteAccessPort)
+  const localRemoteAccessAuthority = localRemoteAccessStatus?.authority ?? (localRemoteAccessHost && localRemoteAccessPort ? `${localRemoteAccessHost}:${localRemoteAccessPort}` : "未配置")
+  const localRemoteAccessRemoteEnabled = localRemoteAccessStatus?.remote_access_enabled ?? false
+  const localRemoteAccessTunnelState = localRemoteAccessStatus?.tunnel_state ?? "unknown"
+  const localRemoteAccessTunnelMessage = localRemoteAccessStatus?.tunnel_state_message ?? "尚未读取到当前电脑远程访问通道状态。"
+  const localRemoteAccessEndpointVersionChanged = Boolean(
+    localRemoteAccessStatus?.applied_config_version
+    && localRemoteAccessStatus.current_config_version
+    && localRemoteAccessStatus.applied_config_version !== localRemoteAccessStatus.current_config_version,
+  )
+  const activeStepClassName = "rounded-2xl border border-[#263a63]/25 bg-[#263a63]/5 px-3 py-2 font-medium text-[#263a63]"
+  const completedStepClassName = "rounded-2xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-700"
+  const pendingStepClassName = "rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-slate-500"
+  const title = isPostgresStep
+    ? "初始化 PostgreSQL 共享配置库"
+    : isObjectStorageStep
+      ? "配置 OSS 对象存储（可跳过）"
+      : "可选：配置当前电脑远程浏览器访问"
+  const description = isLocalRemoteAccessStep
+    ? "此步骤只写入运行 Runtime 的当前电脑本机设置，用于远程浏览器回连这台机器；Host、端口、开启状态和 FRP controller 元数据不会进入 cloud_user_config、PostgreSQL、OSS 或跨设备同步配置。可以跳过，不影响本机桌面或本机浏览器继续使用。"
+    : "初始化按顺序完成：本地账号 → PostgreSQL → OSS → 当前电脑远程访问（可选）。PostgreSQL 是进入工作区前的必填共享配置库；OSS 和当前电脑远程访问均可跳过，进入工作区后再补充。"
+  const primaryActionLabel = isPostgresStep
+    ? "校验 PostgreSQL 并继续 OSS 引导"
+    : isObjectStorageStep
+      ? "保存 OSS 并进入工作区"
+      : localRemoteAccessForm.enableRemoteAccess
+        ? "保存本机入口并开启远程访问"
+        : "保存本机入口（不开启）并进入工作区"
+  const primaryPendingLabel = isPostgresStep
+    ? "正在校验并保存..."
+    : isObjectStorageStep
+      ? "正在保存 OSS..."
+      : "正在保存本机远程访问设置..."
 
   return (
     <div className="fixed inset-0 overflow-auto bg-app-bg p-3 text-app-primary sm:p-6">
       <section className="mx-auto w-full max-w-3xl rounded-3xl border border-app-border/80 bg-app-surface/90 p-4 shadow-card backdrop-blur sm:p-6">
         <div className="text-xs font-semibold uppercase tracking-[0.18em] text-app-subtle">Runtime Onboarding</div>
-        <h1 className="mt-2 text-2xl font-semibold text-app-primary">{isPostgresStep ? "初始化 PostgreSQL 共享配置库" : "配置 OSS 对象存储（可跳过）"}</h1>
-        <p className="mt-2 text-sm leading-6 text-app-secondary">
-          初始化按顺序完成：本地账号 → PostgreSQL → OSS。PostgreSQL 是进入工作区前的必填共享配置库；OSS 用于多模态文件对话，可先跳过，进入工作区后再补充。
-        </p>
-        <div className="mt-4 grid gap-2 text-xs text-slate-600 md:grid-cols-3">
-          <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-700">1. 本地账号已完成</div>
-          <div className={isPostgresStep ? "rounded-2xl border border-[#263a63]/25 bg-[#263a63]/5 px-3 py-2 font-medium text-[#263a63]" : "rounded-2xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-700"}>2. PostgreSQL</div>
-          <div className={!isPostgresStep ? "rounded-2xl border border-[#263a63]/25 bg-[#263a63]/5 px-3 py-2 font-medium text-[#263a63]" : "rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-slate-500"}>3. OSS 可选</div>
+        <h1 className="mt-2 text-2xl font-semibold text-app-primary">{title}</h1>
+        <p className="mt-2 text-sm leading-6 text-app-secondary">{description}</p>
+        <div className="mt-4 grid gap-2 text-xs text-slate-600 md:grid-cols-4">
+          <div className={completedStepClassName}>1. 本地账号已完成</div>
+          <div className={isPostgresStep ? activeStepClassName : completedStepClassName}>2. PostgreSQL</div>
+          <div className={isObjectStorageStep ? activeStepClassName : isLocalRemoteAccessStep ? completedStepClassName : pendingStepClassName}>3. OSS 可选</div>
+          <div className={isLocalRemoteAccessStep ? activeStepClassName : pendingStepClassName}>4. 当前电脑远程访问可选</div>
         </div>
 
         <RuntimeBaseSelector
@@ -608,7 +793,7 @@ function RuntimeBootstrapPanel(props: {
           </div>
         ) : null}
 
-        {!isPostgresStep ? (
+        {isObjectStorageStep ? (
           <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-50 p-4">
             <h2 className="text-sm font-semibold text-slate-800">可选：OSS 对象存储密钥</h2>
             <p className="mt-1 text-xs leading-5 text-slate-500">
@@ -632,8 +817,92 @@ function RuntimeBootstrapPanel(props: {
           </div>
         ) : null}
 
+        {isLocalRemoteAccessStep ? (
+          <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+            <h2 className="text-sm font-semibold text-slate-800">可选：当前电脑远程浏览器访问</h2>
+            <p className="mt-1 text-xs leading-5 text-slate-500">
+              这里只配置当前这台电脑 / 本机 Runtime 的远程浏览器入口。保存 Host/端口不会自动开启远程访问；只有勾选后才会调用后端开启动作。后端仍是唯一权威，前端不会执行 OS 命令或直接管理 frpc。
+            </p>
+            <div className="mt-4 grid gap-4 md:grid-cols-2">
+              <TextField
+                label="当前电脑云服务 Host / 域名"
+                value={localRemoteAccessForm.host}
+                placeholder="例如 agent.example.com"
+                onChange={(value) => setLocalRemoteAccessForm((current) => ({ ...current, host: value }))}
+              />
+              <TextField
+                label="当前电脑云服务端口"
+                value={localRemoteAccessForm.port}
+                placeholder="例如 443"
+                onChange={(value) => setLocalRemoteAccessForm((current) => ({ ...current, port: value }))}
+              />
+            </div>
+            {localRemoteAccessValidationError ? (
+              <div className="mt-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700">{localRemoteAccessValidationError}</div>
+            ) : null}
+            <label className="mt-4 flex items-start gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm leading-6 text-slate-700">
+              <input
+                type="checkbox"
+                checked={localRemoteAccessForm.enableRemoteAccess}
+                onChange={(event) => setLocalRemoteAccessForm((current) => ({ ...current, enableRemoteAccess: event.target.checked }))}
+                className="mt-1 h-4 w-4 rounded border-slate-300 text-[#263a63] focus:ring-[#263a63]/20"
+              />
+              <span>
+                <span className="font-medium text-slate-800">保存后开启 / 重新应用当前电脑远程访问模式</span>
+                <span className="mt-1 block text-xs leading-5 text-slate-500">未勾选时只保存本机 Host/端口并进入工作区；勾选时才调用 /api/local-remote-access/actions/enable。若当前后端仍是 unsupported / safe no-op controller，只会记录本机意图和状态，不会启动或接管任何外部 FRP 资产。</span>
+              </span>
+            </label>
+            <div className="mt-4 grid gap-3 text-xs text-slate-600 md:grid-cols-2 xl:grid-cols-3">
+              <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
+                <div className="font-medium text-slate-700">当前电脑入口</div>
+                <div className="mt-1">{localRemoteAccessAuthority}</div>
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
+                <div className="font-medium text-slate-700">远程访问开关</div>
+                <div className="mt-1">{localRemoteAccessRemoteEnabled ? "后端记录为已开启" : "后端记录为关闭 / 未开启"}</div>
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
+                <div className="font-medium text-slate-700">通道状态</div>
+                <div className="mt-1">{localRemoteAccessTunnelState}</div>
+                <div className="mt-1 leading-5 text-slate-500">{localRemoteAccessTunnelMessage}</div>
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
+                <div className="font-medium text-slate-700">FRP controller</div>
+                <div className="mt-1">{localRemoteAccessStatus?.controller ?? "未读取"}</div>
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
+                <div className="font-medium text-slate-700">配置版本</div>
+                <div className="mt-1">current={localRemoteAccessStatus?.current_config_version ?? "未配置"}</div>
+                <div className="mt-1">applied={localRemoteAccessStatus?.applied_config_version ?? "尚未应用"}</div>
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
+                <div className="font-medium text-slate-700">本机 controller 元数据</div>
+                <div className="mt-1">{managedRuntimeValue(localRemoteAccessStatus)}</div>
+                <div className="mt-1">{ownerTunnelValue(localRemoteAccessStatus)}</div>
+              </div>
+            </div>
+            <div className="mt-4 space-y-3">
+              {!localRemoteAccessConfigured ? (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-800">当前电脑远程浏览器入口尚未配置；这只会禁用远程浏览器 / 分享入口，不影响本机桌面或本机浏览器使用。</div>
+              ) : null}
+              {localRemoteAccessEndpointVersionChanged || localRemoteAccessTunnelState === "restart_required" ? (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-800">当前 Host/端口与已应用配置版本不一致；不会静默重启 FRP，需要明确保存并勾选开启来重新应用，或进入工作区后在设置页处理。</div>
+              ) : null}
+              {localRemoteAccessStatus?.controller === "unsupported" ? (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-800">当前后端使用 unsupported / safe no-op FRP controller：只记录本机开启/关闭意图和状态，不会启动、停止、接管任何 frpc 进程、计划任务或外部 FRP 配置。</div>
+              ) : null}
+              {localRemoteAccessStatus?.warning_message ? (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-800">{localRemoteAccessStatus.warning_message}</div>
+              ) : null}
+              {localRemoteAccessStatus?.last_error_message ? (
+                <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700">最后错误：{localRemoteAccessStatus.last_error_message}</div>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
         {bootstrapStatus ? (
-          <div className="mt-5 grid gap-3 text-xs text-slate-600 md:grid-cols-2">
+          <div className="mt-5 grid gap-3 text-xs text-slate-600 md:grid-cols-3">
             <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
               <div className="font-medium text-slate-700">PostgreSQL 初始化</div>
               <div className="mt-1">{bootstrapStatus.cloud_user_config_database.configured ? "凭据已保存" : "待配置"}</div>
@@ -642,6 +911,11 @@ function RuntimeBootstrapPanel(props: {
             <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
               <div className="font-medium text-slate-700">OSS 对象存储</div>
               <div className="mt-1">{bootstrapStatus.object_storage.configured ? "已配置" : bootstrapStatus.object_storage.skipped ? "已明确跳过" : "可跳过，后续再配置"}</div>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3">
+              <div className="font-medium text-slate-700">当前电脑远程访问</div>
+              <div className="mt-1">{localRemoteAccessConfigured ? "入口已配置" : "未配置 / 可跳过"}</div>
+              <div className="mt-1">{localRemoteAccessForm.enableRemoteAccess ? "本次选择开启" : "默认不自动开启"}</div>
             </div>
           </div>
         ) : null}
@@ -662,23 +936,32 @@ function RuntimeBootstrapPanel(props: {
               >
                 重新检查
               </button>
-            ) : (
+            ) : isObjectStorageStep ? (
               <button
                 type="button"
                 onClick={skipObjectStorageBootstrap}
                 disabled={submitPending}
                 className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:border-[#4f6f96]/45 hover:text-slate-950 disabled:cursor-wait disabled:opacity-60"
               >
-                跳过 OSS，完成初始化并进入工作区
+                跳过 OSS，继续当前电脑远程访问（可选）
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={skipLocalRemoteAccessBootstrap}
+                disabled={submitPending}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:border-[#4f6f96]/45 hover:text-slate-950 disabled:cursor-wait disabled:opacity-60"
+              >
+                跳过当前电脑远程访问，进入工作区
               </button>
             )}
             <button
               type="button"
               onClick={() => void submitRuntimeBootstrap()}
-              disabled={submitPending}
+              disabled={submitPending || Boolean(localRemoteAccessValidationError)}
               className="rounded-xl bg-[#263a63] px-4 py-2 text-sm font-medium text-white shadow-[0_12px_28px_rgba(38,58,99,0.18)] transition hover:bg-[#304875] disabled:cursor-wait disabled:bg-slate-300 disabled:shadow-none"
             >
-              {submitPending ? "正在校验并保存..." : primaryActionLabel}
+              {submitPending ? primaryPendingLabel : primaryActionLabel}
             </button>
           </div>
         </div>
