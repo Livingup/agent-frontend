@@ -19,17 +19,9 @@ import {
 } from "lucide-react"
 
 import {
-  disableConnectionChannelRemoteAccess,
-  enableConnectionChannelRemoteAccess,
-  getConnectionChannelSettings,
-  getConnectionChannelStatus,
   getObjectStorageSettings,
   getSystemSettings,
-  updateConnectionChannelSettings,
   updateObjectStorageSettings,
-  type ConnectionChannelSettings,
-  type ConnectionChannelSettingsBody,
-  type ConnectionChannelStatus,
   type ObjectStorageSettings,
   type ObjectStorageSettingsBody,
   type PersistenceInventoryItem,
@@ -179,37 +171,7 @@ const SERVICE_DOMAINS: ServiceDomainDefinition[] = [
 export function SettingsPage() {
   const queryClient = useQueryClient()
   const systemSettingsQuery = useQuery({ queryKey: ["settings", "system-settings"], queryFn: getSystemSettings })
-  const connectionChannelQuery = useQuery({ queryKey: ["settings", "connection-channel"], queryFn: getConnectionChannelSettings })
-  const connectionChannelStatusQuery = useQuery({ queryKey: ["settings", "connection-channel", "status"], queryFn: getConnectionChannelStatus })
   const objectStorageQuery = useQuery({ queryKey: ["settings", "object-storage"], queryFn: getObjectStorageSettings })
-
-  const cacheConnectionChannelStatus = (next: ConnectionChannelStatus) => {
-    queryClient.setQueryData(["settings", "connection-channel", "status"], next)
-    queryClient.setQueryData(["settings", "connection-channel"], settingsFromConnectionChannelStatus(next))
-  }
-
-  const connectionChannelMutation = useMutation({
-    mutationFn: updateConnectionChannelSettings,
-    onSuccess: (next) => {
-      queryClient.setQueryData(["settings", "connection-channel"], next)
-      void queryClient.invalidateQueries({ queryKey: ["settings", "connection-channel", "status"] })
-      void queryClient.invalidateQueries({ queryKey: ["settings", "system-settings"] })
-    },
-  })
-  const enableConnectionChannelMutation = useMutation({
-    mutationFn: enableConnectionChannelRemoteAccess,
-    onSuccess: (next) => {
-      cacheConnectionChannelStatus(next)
-      void queryClient.invalidateQueries({ queryKey: ["settings", "system-settings"] })
-    },
-  })
-  const disableConnectionChannelMutation = useMutation({
-    mutationFn: disableConnectionChannelRemoteAccess,
-    onSuccess: (next) => {
-      cacheConnectionChannelStatus(next)
-      void queryClient.invalidateQueries({ queryKey: ["settings", "system-settings"] })
-    },
-  })
   const objectStorageMutation = useMutation({
     mutationFn: updateObjectStorageSettings,
     onSuccess: (next) => {
@@ -224,19 +186,6 @@ export function SettingsPage() {
       </header>
 
       <UserSettingsPanel
-        connectionChannelSettings={connectionChannelQuery.data}
-        connectionChannelStatus={connectionChannelStatusQuery.data}
-        connectionChannelLoading={connectionChannelQuery.isLoading}
-        connectionChannelStatusLoading={connectionChannelStatusQuery.isLoading}
-        connectionChannelError={connectionChannelQuery.error}
-        connectionChannelStatusError={connectionChannelStatusQuery.error}
-        connectionChannelSaving={connectionChannelMutation.isPending}
-        connectionChannelSaveError={connectionChannelMutation.error}
-        connectionChannelActionPending={enableConnectionChannelMutation.isPending || disableConnectionChannelMutation.isPending}
-        connectionChannelActionError={enableConnectionChannelMutation.error ?? disableConnectionChannelMutation.error}
-        onSaveConnectionChannel={(body) => connectionChannelMutation.mutate(body)}
-        onEnableConnectionChannel={() => enableConnectionChannelMutation.mutate()}
-        onDisableConnectionChannel={() => disableConnectionChannelMutation.mutate()}
         objectStorageSettings={objectStorageQuery.data}
         objectStorageLoading={objectStorageQuery.isLoading}
         objectStorageError={objectStorageQuery.error}
@@ -252,19 +201,6 @@ export function SettingsPage() {
       />
     </div>
   )
-}
-
-function settingsFromConnectionChannelStatus(status: ConnectionChannelStatus): ConnectionChannelSettings {
-  return {
-    cloud_service_host: status.cloud_service_host,
-    cloud_service_port: status.cloud_service_port,
-    configured: status.configured,
-    remote_access_enabled: status.remote_access_enabled,
-    authority: status.authority,
-    updated_at: status.updated_at,
-    db_path: status.db_path,
-    warning_message: status.warning_message,
-  }
 }
 
 function SystemSettingsPanel({
@@ -301,19 +237,6 @@ function SystemSettingsPanel({
 }
 
 function UserSettingsPanel({
-  connectionChannelSettings,
-  connectionChannelStatus,
-  connectionChannelLoading,
-  connectionChannelStatusLoading,
-  connectionChannelError,
-  connectionChannelStatusError,
-  connectionChannelSaving,
-  connectionChannelSaveError,
-  connectionChannelActionPending,
-  connectionChannelActionError,
-  onSaveConnectionChannel,
-  onEnableConnectionChannel,
-  onDisableConnectionChannel,
   objectStorageSettings,
   objectStorageLoading,
   objectStorageError,
@@ -321,19 +244,6 @@ function UserSettingsPanel({
   objectStorageSaveError,
   onSaveObjectStorage,
 }: {
-  connectionChannelSettings: ConnectionChannelSettings | undefined
-  connectionChannelStatus: ConnectionChannelStatus | undefined
-  connectionChannelLoading: boolean
-  connectionChannelStatusLoading: boolean
-  connectionChannelError: unknown
-  connectionChannelStatusError: unknown
-  connectionChannelSaving: boolean
-  connectionChannelSaveError: unknown
-  connectionChannelActionPending: boolean
-  connectionChannelActionError: unknown
-  onSaveConnectionChannel: (body: ConnectionChannelSettingsBody) => void
-  onEnableConnectionChannel: () => void
-  onDisableConnectionChannel: () => void
   objectStorageSettings: ObjectStorageSettings | undefined
   objectStorageLoading: boolean
   objectStorageError: unknown
@@ -342,22 +252,7 @@ function UserSettingsPanel({
   onSaveObjectStorage: (body: ObjectStorageSettingsBody) => void
 }) {
   return (
-    <section className="mb-7 space-y-5">
-      <ConnectionChannelSettingsCard
-        settings={connectionChannelSettings}
-        status={connectionChannelStatus}
-        isLoading={connectionChannelLoading}
-        statusLoading={connectionChannelStatusLoading}
-        error={connectionChannelError}
-        statusError={connectionChannelStatusError}
-        saving={connectionChannelSaving}
-        saveError={connectionChannelSaveError}
-        actionPending={connectionChannelActionPending}
-        actionError={connectionChannelActionError}
-        onSave={onSaveConnectionChannel}
-        onEnable={onEnableConnectionChannel}
-        onDisable={onDisableConnectionChannel}
-      />
+    <section className="mb-7">
       <ObjectStorageSettingsCard
         settings={objectStorageSettings}
         isLoading={objectStorageLoading}
@@ -365,149 +260,6 @@ function UserSettingsPanel({
         saving={objectStorageSaving}
         saveError={objectStorageSaveError}
         onSave={onSaveObjectStorage}
-      />
-    </section>
-  )
-}
-
-function ConnectionChannelSettingsCard({
-  settings,
-  status,
-  isLoading,
-  statusLoading,
-  error,
-  statusError,
-  saving,
-  saveError,
-  actionPending,
-  actionError,
-  onSave,
-  onEnable,
-  onDisable,
-}: {
-  settings: ConnectionChannelSettings | undefined
-  status: ConnectionChannelStatus | undefined
-  isLoading: boolean
-  statusLoading: boolean
-  error: unknown
-  statusError: unknown
-  saving: boolean
-  saveError: unknown
-  actionPending: boolean
-  actionError: unknown
-  onSave: (body: ConnectionChannelSettingsBody) => void
-  onEnable: () => void
-  onDisable: () => void
-}) {
-  const [host, setHost] = useState("")
-  const [port, setPort] = useState("")
-
-  useEffect(() => {
-    if (!settings) return
-    setHost(settings.cloud_service_host ?? "")
-    setPort(settings.cloud_service_port === null || settings.cloud_service_port === undefined ? "" : String(settings.cloud_service_port))
-  }, [settings])
-
-  if (isLoading) return <LoadingCard label="正在加载当前电脑远程访问设置" />
-  if (error || !settings) return <ErrorCard title="当前电脑远程访问设置加载失败" error={error} />
-
-  const trimmedHost = host.trim()
-  const trimmedPort = port.trim()
-  const dirty =
-    trimmedHost !== (settings.cloud_service_host ?? "") ||
-    trimmedPort !== (settings.cloud_service_port === null || settings.cloud_service_port === undefined ? "" : String(settings.cloud_service_port))
-  const validationError = validateConnectionChannelFields(trimmedHost, trimmedPort)
-  const configured = status?.configured ?? settings.configured
-  const remoteAccessEnabled = status?.remote_access_enabled ?? settings.remote_access_enabled
-  const effectiveAuthority = status?.authority ?? settings.authority ?? (trimmedHost && trimmedPort ? `${trimmedHost}:${trimmedPort}` : "未配置")
-  const tunnelState = status?.tunnel_state ?? (statusLoading ? "loading" : configured ? remoteAccessEnabled ? "unknown" : "disabled" : "not_configured")
-  const tunnelStateMessage = status?.tunnel_state_message ?? (statusLoading ? "正在读取当前电脑远程访问通道状态。" : "尚未读取到当前电脑远程访问通道状态。")
-  const enableDisabled = !configured || dirty || Boolean(validationError) || saving || actionPending
-  const disableDisabled = !remoteAccessEnabled || saving || actionPending
-  const endpointVersionChanged = Boolean(status?.applied_config_version && status.current_config_version && status.applied_config_version !== status.current_config_version)
-
-  return (
-    <section className="rounded-2xl border border-app-border/80 bg-app-surface/80">
-      <div className="flex items-start justify-between gap-4 border-b border-app-border/80 px-5 py-4">
-        <div>
-          <h2 className="text-lg font-semibold text-app-primary">当前电脑远程浏览器访问</h2>
-          <p className="mt-1 text-sm leading-6 text-app-secondary">
-            这里只配置当前这台电脑 / 本机 Runtime 的远程浏览器访问入口。Host、端口、开启状态和 FRP controller 元数据只保存到本机 Runtime，不写入 cloud PostgreSQL 或跨设备同步配置。
-          </p>
-        </div>
-        <div className="flex shrink-0 flex-wrap justify-end gap-2">
-          <StatusPill ok={configured} okLabel="入口已配置" failLabel="入口未配置" />
-          <StatusPill ok={remoteAccessEnabled} okLabel="远程访问已开启" failLabel="远程访问已关闭" />
-        </div>
-      </div>
-      <div className="grid gap-4 p-5 md:grid-cols-2">
-        <SettingsField label="当前电脑云服务 Host / 域名" hint="只填写 IPv4、域名或 localhost；不要包含协议、路径或端口。">
-          <input value={host} onChange={(event) => setHost(event.target.value)} placeholder="例如 agent.example.com" className={inputClassName} />
-        </SettingsField>
-        <SettingsField label="当前电脑云服务端口" hint="1 到 65535 的整数；端口不要混写到 Host 中。">
-          <input value={port} onChange={(event) => setPort(event.target.value)} placeholder="例如 443" className={inputClassName} />
-        </SettingsField>
-        <div className="md:col-span-2">
-          <ReadonlySettingsValue label="当前电脑远程入口 Authority" value={effectiveAuthority} valueHint="保存 Host/端口后由后端权威生成" />
-        </div>
-      </div>
-      <div className="space-y-3 px-5 pb-4">
-        <InlineMessage tone="info" text="安全默认值：仅保存 Host/端口不会自动开启远程访问，也不会自动启动或重启 FRP；必须点击“开启当前电脑远程访问”才会记录开启意图。" />
-        {!configured ? <InlineMessage tone="warn" text="远程浏览器入口当前不可用：请先保存有效的 Host 和端口；未配置时只禁用远程浏览器入口，不影响本机桌面或本机浏览器继续使用。" /> : null}
-        {dirty && remoteAccessEnabled ? <InlineMessage tone="warn" text="远程访问已开启时修改 Host/端口不会静默重启通道；保存后需要关闭并重新开启，或等待状态提示 restart_required 后显式处理。" /> : null}
-        {settings.warning_message ? <InlineMessage tone="warn" text={settings.warning_message} /> : null}
-        {statusError ? <InlineMessage tone="warn" text={`状态读取失败：${errorToMessage(statusError, "请求失败。")}`} /> : null}
-      </div>
-      <div className="border-t border-app-border/80 px-5 py-4">
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <StatusBadge state={tunnelState} />
-          {statusLoading ? <Loader2 size={14} className="animate-spin text-app-muted" /> : null}
-          <span className="text-sm leading-6 text-app-secondary">{tunnelStateMessage}</span>
-        </div>
-        {endpointVersionChanged ? <InlineMessage tone="warn" text="已应用配置版本与当前 Host/端口不一致；请关闭后重新开启当前电脑远程访问，使通道显式采用新入口。" /> : null}
-        {status?.controller === "unsupported" ? <InlineMessage tone="warn" text="当前后端使用 unsupported / safe no-op FRP controller：只记录本机开启/关闭意图和状态，不会启动、停止、接管任何 frpc 进程、计划任务或外部 FRP 配置。" /> : null}
-        {actionError ? <InlineMessage tone="error" text={errorToMessage(actionError, "远程访问操作失败。")} /> : null}
-        <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          <ReadonlySettingsValue label="FRP controller" value={status?.controller ?? "未读取"} valueHint="后端 south gateway 状态" />
-          <ReadonlySettingsValue label="当前配置版本" value={status?.current_config_version ?? "未配置"} valueHint="Host:Port" />
-          <ReadonlySettingsValue label="已应用配置版本" value={status?.applied_config_version ?? "尚未应用"} valueHint="上次开启时记录" />
-          <ReadonlySettingsValue label="托管任务/进程" value={managedRuntimeValue(status)} valueHint="仅 app-owned controller 可写" />
-          <ReadonlySettingsValue label="owner / tunnel" value={ownerTunnelValue(status)} valueHint="本机 controller 元数据" />
-          <ReadonlySettingsValue label="最后错误" value={status?.last_error_message ?? "无"} valueHint="后端记录" />
-        </div>
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            disabled={enableDisabled}
-            onClick={onEnable}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-medium text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
-            title={dirty ? "请先保存 Host/端口后再开启" : undefined}
-          >
-            {actionPending && !remoteAccessEnabled ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
-            开启当前电脑远程访问
-          </button>
-          <button
-            type="button"
-            disabled={disableDisabled}
-            onClick={onDisable}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-app-border/80 bg-app-surface px-3 text-xs font-medium text-app-secondary transition hover:border-amber-300 hover:text-amber-700 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {actionPending && remoteAccessEnabled ? <Loader2 size={13} className="animate-spin" /> : <AlertCircle size={13} />}
-            关闭远程访问（保留 Host/端口）
-          </button>
-          {enableDisabled && !remoteAccessEnabled && configured && dirty ? <span className="text-xs text-app-muted">请先保存当前 Host/端口修改后再开启。</span> : null}
-        </div>
-      </div>
-      <SettingsFooter
-        dbPath={settings.db_path}
-        dirty={dirty}
-        saving={saving}
-        validationError={validationError}
-        saveError={saveError}
-        onSave={() => onSave({
-          cloud_service_host: trimmedHost || null,
-          cloud_service_port: trimmedPort || null,
-        })}
       />
     </section>
   )
@@ -611,12 +363,12 @@ function SettingsField({ label, hint, children }: { label: string; hint: string;
   )
 }
 
-function ReadonlySettingsValue({ label, value, valueHint = "产品内置值" }: { label: string; value: string; valueHint?: string }) {
+function ReadonlySettingsValue({ label, value }: { label: string; value: string }) {
   return (
     <div className="block">
       <div className="mb-1.5 flex flex-wrap items-baseline gap-2">
         <span className="text-sm font-medium text-app-primary">{label}</span>
-        <span className="text-xs text-app-muted">{valueHint}</span>
+        <span className="text-xs text-app-muted">产品内置值</span>
       </div>
       <div className="min-h-10 rounded-lg border border-app-border/80 bg-app-surface/70 px-3 py-2 font-mono text-sm text-app-secondary">
         {value || "未设置"}
@@ -660,83 +412,16 @@ function SettingsFooter({
   )
 }
 
-function InlineMessage({ tone, text }: { tone: "info" | "warn" | "error"; text: string }) {
-  const className = tone === "info"
-    ? "mb-2 flex items-start gap-2 rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs text-sky-800"
-    : tone === "warn"
-      ? "mb-2 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800"
-      : "mb-2 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700"
+function InlineMessage({ tone, text }: { tone: "warn" | "error"; text: string }) {
+  const className = tone === "warn"
+    ? "mb-2 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800"
+    : "mb-2 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700"
   return (
     <div className={className}>
-      {tone === "info" ? <CheckCircle2 size={13} className="mt-0.5 shrink-0" /> : <AlertCircle size={13} className="mt-0.5 shrink-0" />}
+      <AlertCircle size={13} className="mt-0.5 shrink-0" />
       {text}
     </div>
   )
-}
-
-function StatusBadge({ state }: { state: string }) {
-  const stateLabel: Record<string, string> = {
-    not_configured: "未配置",
-    disabled: "已关闭",
-    starting: "启动中",
-    enabled: "已开启",
-    start_failed: "启动失败",
-    stopping: "关闭中",
-    stop_failed: "关闭失败",
-    unsupported: "暂不支持",
-    unmanaged: "非本应用托管",
-    restart_required: "需重启通道",
-    loading: "读取中",
-    unknown: "未知",
-  }
-  const stateClassName = state === "enabled"
-    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-    : state === "disabled" || state === "not_configured"
-      ? "border-slate-200 bg-slate-50 text-slate-600"
-      : state === "unsupported" || state === "restart_required" || state === "unmanaged"
-        ? "border-amber-200 bg-amber-50 text-amber-700"
-        : state.includes("failed")
-          ? "border-red-200 bg-red-50 text-red-700"
-          : "border-sky-200 bg-sky-50 text-sky-700"
-  return <span className={`inline-flex shrink-0 rounded-full border px-2.5 py-1 text-xs ${stateClassName}`}>{stateLabel[state] ?? state}</span>
-}
-
-function managedRuntimeValue(status: ConnectionChannelStatus | undefined): string {
-  if (!status) return "未读取"
-  const parts = [
-    status.managed_task_name ? `task=${status.managed_task_name}` : null,
-    status.managed_pid !== null && status.managed_pid !== undefined ? `pid=${status.managed_pid}` : null,
-    status.managed_config_path ? `config=${status.managed_config_path}` : null,
-  ].filter((part): part is string => Boolean(part))
-  return parts.length ? parts.join(" / ") : "无 app-owned 资源"
-}
-
-function ownerTunnelValue(status: ConnectionChannelStatus | undefined): string {
-  if (!status) return "未读取"
-  const parts = [
-    status.owner_id ? `owner=${status.owner_id}` : null,
-    status.managed_tunnel_id ? `tunnel=${status.managed_tunnel_id}` : null,
-    status.controller_owner_marker ? `marker=${status.controller_owner_marker}` : null,
-  ].filter((part): part is string => Boolean(part))
-  return parts.length ? parts.join(" / ") : "无 owner 元数据"
-}
-
-function errorToMessage(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback
-}
-
-function validateConnectionChannelFields(host: string, port: string): string | null {
-  if (!host && !port) return null
-  if (!host) return "当前电脑远程访问 Host 未配置时，端口也必须留空。"
-  if (!port) return "当前电脑远程访问 Host 已配置时，必须填写端口。"
-  if (host.includes("://")) return "Host 只填写 IP 或域名，不要包含 http/https/ws/wss 协议。"
-  if (/[/?#]/.test(host)) return "Host 不能包含路径、查询参数或片段。"
-  if (/\s|[\u0000-\u001f\u007f]/.test(host)) return "Host 不能包含空白字符或控制字符。"
-  if (host.startsWith("[") || host.endsWith("]") || host.includes(":")) return "当前电脑远程访问 Host 暂不支持 IPv6，也不要把端口混写到 Host 中。"
-  if (!/^\d+$/.test(port)) return "当前电脑远程访问端口必须是 1 到 65535 之间的整数。"
-  const numericPort = Number.parseInt(port, 10)
-  if (numericPort < 1 || numericPort > 65535) return "当前电脑远程访问端口必须是 1 到 65535 之间的整数。"
-  return null
 }
 
 function StatusPill({ ok, okLabel, failLabel }: { ok: boolean; okLabel: string; failLabel: string }) {
