@@ -681,11 +681,6 @@ export function AppShell() {
               </span>
             ))}
           </div>
-          <div className="flex shrink-0 items-center gap-4">
-            <span className="text-emerald-600">Agent: Not selected</span>
-            <span>MCP</span>
-            <span>Context</span>
-          </div>
         </footer>
       )}
     </div>
