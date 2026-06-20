@@ -5,6 +5,7 @@ import {
   Bot,
   Brain,
   CheckCircle2,
+  Clipboard,
   Database,
   FileText,
   FolderOpen,
@@ -27,6 +28,7 @@ import {
   type PersistenceInventoryItem,
   type SystemSettingsSnapshot,
 } from "@/features/settings/settingsApi"
+import { getFrontendWebEntryReference, type FrontendWebEntryReference } from "@/shared/api/runtimeAccess"
 
 type ConfigRecord = Record<string, unknown>
 type FieldKind = "text" | "number" | "path" | "url" | "provider" | "secret"
@@ -194,6 +196,8 @@ export function SettingsPage() {
         onSaveObjectStorage={(body) => objectStorageMutation.mutate(body)}
       />
 
+      <FrontendWebEntryReferenceCard />
+
       <SystemSettingsPanel
         data={systemSettingsQuery.data}
         isLoading={systemSettingsQuery.isLoading}
@@ -234,6 +238,124 @@ function SystemSettingsPanel({
   }
 
   return data ? <SystemSettingsContent data={data} /> : null
+}
+
+function FrontendWebEntryReferenceCard() {
+  const reference = getFrontendWebEntryReference()
+  const [copiedTarget, setCopiedTarget] = useState<"url" | "origin" | null>(null)
+  const originText = reference.localIP && reference.localPort !== null
+    ? `localIP=\"${reference.localIP}\"\nlocalPort=${reference.localPort}`
+    : ""
+  const sourceLabel = FRONTEND_WEB_ENTRY_SOURCE_LABELS[reference.source]
+  const canCopyUrl = Boolean(reference.url)
+  const canCopyOrigin = Boolean(originText)
+
+  const copyText = (target: "url" | "origin", text: string) => {
+    if (!text) return
+    void writeClipboardText(text)
+      .then(() => {
+        setCopiedTarget(target)
+        window.setTimeout(() => setCopiedTarget(null), 1200)
+      })
+      .catch(() => {
+        setCopiedTarget(null)
+      })
+  }
+
+  return (
+    <section className="mb-7 overflow-hidden rounded-2xl border border-app-border/80 bg-app-surface/80">
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-app-border/80 px-5 py-4">
+        <div>
+          <h2 className="text-lg font-semibold text-app-primary">当前电脑前端访问入口 / FRP 回源参考</h2>
+          <p className="mt-1 text-sm leading-6 text-app-secondary">
+            这里仅只读展示当前运行态下外部浏览器应回源到的本机 Web 入口，用于外部 frpc 配置参考；它不是程序内 FRP 配置，系统不会保存、启动、停止或修改 frpc/frps/Caddy/DNS/证书/proxy/token。
+          </p>
+        </div>
+        <StatusPill ok={reference.source !== "unavailable"} okLabel={sourceLabel} failLabel="无法自动判断" />
+      </div>
+      <div className="space-y-4 p-5">
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(18rem,0.65fr)]">
+          <ReferenceValue
+            label="完整 Web 入口 URL"
+            value={reference.url ?? "无法自动判断，请参考运行配置/部署文档"}
+            description={reference.reason}
+            actionLabel={copiedTarget === "url" ? "已复制" : "复制完整 URL"}
+            actionDisabled={!canCopyUrl}
+            onAction={() => reference.url && copyText("url", reference.url)}
+          />
+          <ReferenceValue
+            label="frpc.toml 本机回源字段"
+            value={originText || "无法自动判断 localIP/localPort"}
+            description={'外部 frpc 可参考 localIP="127.0.0.1" 和展示端口；公网域名、remotePort、proxy 名称、token 和 HTTPS 证书仍由外部运维配置。'}
+            actionLabel={copiedTarget === "origin" ? "已复制" : "复制 localIP/localPort"}
+            actionDisabled={!canCopyOrigin}
+            onAction={() => copyText("origin", originText)}
+          />
+        </div>
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-800">
+          提示：如果当前是 Vite dev 页面，这里会优先展示当前浏览器页面 origin（通常类似 <span className="font-mono">http://127.0.0.1:5173</span>）；如果当前是 Electron <span className="font-mono">app://</span> 页面，则使用桌面壳提供的本机 Runtime HTTP 地址，避免把 <span className="font-mono">app://renderer</span> 误当成可回源地址。
+        </div>
+      </div>
+    </section>
+  )
+}
+
+const FRONTEND_WEB_ENTRY_SOURCE_LABELS: Record<FrontendWebEntryReference["source"], string> = {
+  "browser-origin": "浏览器当前入口",
+  "desktop-runtime": "桌面 Runtime 入口",
+  unavailable: "无法自动判断",
+}
+
+function ReferenceValue({
+  label,
+  value,
+  description,
+  actionLabel,
+  actionDisabled,
+  onAction,
+}: {
+  label: string
+  value: string
+  description: string
+  actionLabel: string
+  actionDisabled: boolean
+  onAction: () => void
+}) {
+  return (
+    <div className="min-w-0 rounded-xl border border-app-border/80 bg-app-surface/70 p-4">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="text-sm font-medium text-app-primary">{label}</div>
+        <button
+          type="button"
+          disabled={actionDisabled}
+          onClick={onAction}
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-app-border/80 bg-app-surface/85 px-2.5 text-xs text-app-secondary transition hover:bg-app-selected hover:text-app-primary disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Clipboard size={13} />
+          {actionLabel}
+        </button>
+      </div>
+      <div className="min-h-10 whitespace-pre-wrap break-all rounded-lg border border-app-border/80 bg-app-surface/85 px-3 py-2 font-mono text-sm leading-6 text-app-primary">{value}</div>
+      <p className="mt-2 text-xs leading-5 text-app-secondary">{description}</p>
+    </div>
+  )
+}
+
+async function writeClipboardText(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text)
+    return
+  }
+  const textArea = document.createElement("textarea")
+  textArea.value = text
+  textArea.setAttribute("readonly", "true")
+  textArea.style.position = "fixed"
+  textArea.style.left = "-9999px"
+  document.body.appendChild(textArea)
+  textArea.select()
+  const copied = document.execCommand("copy")
+  document.body.removeChild(textArea)
+  if (!copied) throw new Error("复制到剪切板失败")
 }
 
 function UserSettingsPanel({

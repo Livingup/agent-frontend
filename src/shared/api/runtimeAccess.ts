@@ -4,6 +4,14 @@ export const RUNTIME_DEVICE_ID_STORAGE_KEY = "spread-ai.runtime-device-id"
 
 export type RuntimeClientKind = "electron-desktop" | "desktop-web" | "mobile-web"
 
+export type FrontendWebEntryReference = {
+  url: string | null
+  localIP: "127.0.0.1" | null
+  localPort: number | null
+  source: "browser-origin" | "desktop-runtime" | "unavailable"
+  reason: string
+}
+
 type SpreadDesktopRestartResult = {
   ok?: boolean
   error?: string
@@ -64,6 +72,20 @@ export function normalizeRuntimeApiBaseUrl(value: string | null | undefined): st
   } catch {
     return null
   }
+}
+
+export function getFrontendWebEntryReference(): FrontendWebEntryReference {
+  if (typeof window === "undefined") {
+    return unavailableFrontendWebEntryReference("当前运行环境没有浏览器窗口，无法自动判断前端 Web 入口。")
+  }
+
+  const browserOrigin = getBrowserSameOriginRuntimeApiBaseUrl()
+  if (browserOrigin) return buildFrontendWebEntryReference(browserOrigin, "browser-origin")
+
+  const desktopBaseUrl = getDesktopRuntimeApiBaseUrl()
+  if (desktopBaseUrl) return buildFrontendWebEntryReference(desktopBaseUrl, "desktop-runtime")
+
+  return unavailableFrontendWebEntryReference("当前页面不是 http(s) Web 入口，且桌面壳未提供可参考的 Runtime HTTP 地址。")
 }
 
 export function resolveRuntimeApiUrl(pathOrUrl: string): string {
@@ -155,6 +177,44 @@ function getDesktopRuntimeApiBaseUrl(): string | null {
   if (typeof bridge?.getRuntimeApiBaseUrl !== "function") return null
   try {
     return normalizeRuntimeApiBaseUrl(bridge.getRuntimeApiBaseUrl())
+  } catch {
+    return null
+  }
+}
+
+function buildFrontendWebEntryReference(urlText: string, source: FrontendWebEntryReference["source"]): FrontendWebEntryReference {
+  const parsed = parseHttpUrl(urlText)
+  if (!parsed) return unavailableFrontendWebEntryReference("自动判断出的地址不是有效的 http(s) URL。")
+  const fallbackPort = parsed.protocol === "https:" ? 443 : 80
+  return {
+    url: trimTrailingSlash(parsed.toString()),
+    localIP: "127.0.0.1",
+    localPort: Number.parseInt(parsed.port || String(fallbackPort), 10),
+    source,
+    reason: source === "browser-origin"
+      ? "当前页面通过 http(s) 加载，外部 FRP 可参考这个浏览器页面入口作为本机回源地址。"
+      : "当前处于 Electron 桌面壳，页面协议不是普通 http(s)，因此使用桌面壳提供的 Runtime HTTP 地址作为外部浏览器回源参考。",
+  }
+}
+
+function unavailableFrontendWebEntryReference(reason: string): FrontendWebEntryReference {
+  return {
+    url: null,
+    localIP: null,
+    localPort: null,
+    source: "unavailable",
+    reason,
+  }
+}
+
+function parseHttpUrl(value: string): URL | null {
+  try {
+    const url = new URL(value)
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null
+    url.hash = ""
+    url.search = ""
+    url.pathname = ""
+    return url
   } catch {
     return null
   }
