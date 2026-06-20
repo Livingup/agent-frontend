@@ -539,7 +539,7 @@ function parentAgentInstanceIdOf(
   rootAgentInstanceId: string | null,
   ): string | null {
   if (childInstanceId === rootAgentInstanceId) return null
-  const relation = relations.find((candidate) => candidate.child_instance_id === childInstanceId && !candidate.released)
+  const relation = relations.find((candidate) => candidate.child_instance_id === childInstanceId)
   return relation?.parent_instance_id ?? null
 }
 
@@ -551,13 +551,23 @@ function isReleasedAgentStatus(status: string): boolean {
   return status === "released" || status === "completed" || status === "failed" || status === "cancelled"
 }
 
+function isReleasedChildRelation(
+  relations: AgentParentChildRelationResponse[],
+  childInstanceId: string | null | undefined,
+  ): boolean {
+  if (!childInstanceId) return false
+  return relations.some((relation) => relation.child_instance_id === childInstanceId && relation.released)
+}
+
 function effectiveAgentPanelStatus(
   instance: AgentRuntimeInstance | null,
   rootAgentInstanceId: string | null,
   fallbackStatus: string,
+  relations: AgentParentChildRelationResponse[] = [],
 ): string {
   const status = selectedAgentStatus(instance, fallbackStatus)
   if (!instance || instance.instance_id === rootAgentInstanceId) return status
+  if (isReleasedChildRelation(relations, instance.instance_id)) return isReleasedAgentStatus(status) ? status : "released"
   if (isReleasedAgentStatus(status)) return status
   return isReleasedAgentStatus(fallbackStatus) ? "released" : status
 }
@@ -566,9 +576,11 @@ function isReleasedChildAgentPanel(
   instance: AgentRuntimeInstance | null,
   rootAgentInstanceId: string | null,
   fallbackStatus: string,
+  relations: AgentParentChildRelationResponse[] = [],
 ): boolean {
   if (!instance || instance.instance_id === rootAgentInstanceId) return false
-  return isReleasedAgentStatus(effectiveAgentPanelStatus(instance, rootAgentInstanceId, fallbackStatus))
+  return isReleasedChildRelation(relations, instance.instance_id)
+    || isReleasedAgentStatus(effectiveAgentPanelStatus(instance, rootAgentInstanceId, fallbackStatus, relations))
 }
 
 function localChatBubbleFromRequest(sceneId: string, body: CreateChatBubbleMessageRequest, createdAt: string): ChatBubbleMessageDto {
@@ -2035,8 +2047,8 @@ export function ChatPage() {
                 const isSelected = candidate.instance_id === agentInstance.instance_id
                 const displayName = agentDefinitionDisplayName(availableAgents, candidate.agent_definition_id)
                 const isRootAgent = candidate.instance_id === rootAgentInstanceId
-                const candidateStatus = effectiveAgentPanelStatus(candidate, rootAgentInstanceId, runStatus)
-                const isReleasedChildAgent = isReleasedChildAgentPanel(candidate, rootAgentInstanceId, runStatus)
+                const candidateStatus = effectiveAgentPanelStatus(candidate, rootAgentInstanceId, runStatus, parentChildRelations)
+                const isReleasedChildAgent = isReleasedChildAgentPanel(candidate, rootAgentInstanceId, runStatus, parentChildRelations)
                 const parentInstanceId = parentAgentInstanceIdOf(parentChildRelations, candidate.instance_id, rootAgentInstanceId)
                 const title = [
                   displayName,
@@ -2277,7 +2289,7 @@ export function ChatPage() {
                         agentInstanceId={agentInstance.instance_id}
                         onSubmitUserMessage={submitUserMessage}
                         onRecallQueuedUserMessage={recallQueuedUserMessage}
-                        submitDisabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus)}
+                        submitDisabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus, parentChildRelations)}
                         presentation="mobile"
                       />
                     </div>
@@ -2313,9 +2325,9 @@ export function ChatPage() {
                 <Composer
                   sceneId={activeSceneId}
                   agentInstanceId={agentInstance.instance_id}
-                  disabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus)}
-                  placeholder={isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus) ? "该子 Agent 已结束，不能继续输入。" : `Send to ${agentInstance.agent_definition_id}, instance ${agentInstance.instance_id}`}
-                  isRunning={runStatus === "running" && !isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus)}
+                  disabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus, parentChildRelations)}
+                  placeholder={isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus, parentChildRelations) ? "该子 Agent 已结束，不能继续输入。" : `Send to ${agentInstance.agent_definition_id}, instance ${agentInstance.instance_id}`}
+                  isRunning={runStatus === "running" && !isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus, parentChildRelations)}
                   isInterrupting={isActiveAgentInterruptPending}
                   presentation="mobile"
                   onInterrupt={() =>
@@ -2345,7 +2357,7 @@ export function ChatPage() {
                     agentInstanceId={agentInstance.instance_id}
                     onSubmitUserMessage={submitUserMessage}
                     onRecallQueuedUserMessage={recallQueuedUserMessage}
-                    submitDisabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus)}
+                    submitDisabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus, parentChildRelations)}
                   />
                 </div>
                 {executionMonitorSceneId ? (
@@ -2360,9 +2372,9 @@ export function ChatPage() {
               <Composer
                 sceneId={activeSceneId}
                 agentInstanceId={agentInstance.instance_id}
-                disabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus)}
-                placeholder={isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus) ? "该子 Agent 已结束，不能继续输入。" : `Send to ${agentInstance.agent_definition_id}, instance ${agentInstance.instance_id}`}
-                isRunning={runStatus === "running" && !isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus)}
+                disabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus, parentChildRelations)}
+                placeholder={isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus, parentChildRelations) ? "该子 Agent 已结束，不能继续输入。" : `Send to ${agentInstance.agent_definition_id}, instance ${agentInstance.instance_id}`}
+                isRunning={runStatus === "running" && !isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, runStatus, parentChildRelations)}
                 isInterrupting={isActiveAgentInterruptPending}
                 onInterrupt={() =>
                   interruptMutation.mutate({

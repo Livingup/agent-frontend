@@ -366,7 +366,7 @@ export const useChatStore = create<ChatStore>((set) => ({
         const { [agentInstanceId]: _closed, ...agentInstances } = slice.agentInstances
         const agentInstanceOrder = slice.agentInstanceOrder.filter((instanceId) => instanceId !== agentInstanceId)
         const parentChildRelations = slice.parentChildRelations.filter(
-          (relation) => relation.child_instance_id !== agentInstanceId && relation.parent_instance_id !== agentInstanceId,
+          (relation) => relation.child_instance_id !== agentInstanceId,
         )
         const selectedAgentInstanceId = slice.selectedAgentInstanceId === agentInstanceId
           ? slice.rootAgentInstanceId ?? agentInstanceOrder[0] ?? null
