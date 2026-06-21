@@ -111,17 +111,16 @@ function writeAgentInteractionSoundPreferences(preferences: AgentInteractionSoun
 function collectPendingInteractionSoundCandidates(scenes: Record<string, SceneSlice>): PendingInteractionSoundCandidate[] {
   const candidates: PendingInteractionSoundCandidate[] = []
   for (const scene of Object.values(scenes)) {
-    const pendingInteraction = scene.pendingInteraction
-    if (!pendingInteraction) continue
+    for (const runtimeState of Object.values(scene.agentRuntimeStates)) {
+      const pendingInteraction = runtimeState.pendingInteraction
+      const agentInstanceId = runtimeState.agentInstanceId
+      if (!pendingInteraction || !agentInstanceId) continue
 
-    const interactionMessage = scene.messages.find((message) => message.id === pendingInteraction.eventId)
-    const agentInstanceId = interactionMessage?.agentInstanceId ?? scene.rootAgentInstanceId
-    if (!agentInstanceId) continue
-
-    candidates.push({
-      interactionId: pendingInteraction.eventId,
-      agentInstanceId,
-    })
+      candidates.push({
+        interactionId: pendingInteraction.eventId,
+        agentInstanceId,
+      })
+    }
   }
   return candidates
 }

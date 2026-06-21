@@ -1,11 +1,7 @@
-import type { SceneSlice } from "@/features/chat/model/chatStore"
+import type { AgentRuntimeState, SceneSlice } from "@/features/chat/model/chatStore"
+import { resolveAgentRuntimeState } from "@/features/chat/model/chatStore"
 import type { ChatMessage, PendingInteraction, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
-import {
-  chatAgentScopeId,
-  isAgentOwnedMessage,
-  isAgentOwnedQueuedMessage,
-  isAgentOwnedTerminalSession,
-} from "@/features/chat/model/chatAgentScope"
+import { chatAgentRuntimeScopeId } from "@/features/chat/model/chatAgentScope"
 import { MAX_CONVERSATION_VISIBLE_MESSAGES } from "@/features/chat/runtime/runtimeConfig"
 
 export type AgentConversationProjection = {
@@ -34,24 +30,25 @@ export type AgentTerminalProjection = {
   terminalIdentityKey: string
 }
 
+export type AgentRuntimeProjectionSource = Pick<SceneSlice, "sceneId" | "rootAgentInstanceId" | "agentRuntimeStates"> | Pick<AgentRuntimeState, "scopeId" | "agentInstanceId" | "messages" | "queuedUserMessages" | "terminalSessions" | "pendingInteraction">
+
 export function buildAgentConversationProjection(
-  scene: Pick<SceneSlice, "messages" | "queuedUserMessages" | "pendingInteraction" | "rootAgentInstanceId"> | null | undefined,
+  scene: Pick<SceneSlice, "sceneId" | "rootAgentInstanceId" | "agentRuntimeStates"> | null | undefined,
   sceneId: string,
   agentInstanceId: string | null | undefined,
   isConversationVisibleMessage: (message: ChatMessage) => boolean,
  ): AgentConversationProjection {
   const rootAgentInstanceId = scene?.rootAgentInstanceId ?? null
-  const scopeId = chatAgentScopeId(sceneId, agentInstanceId)
-  const scopedMessages = (scene?.messages ?? []).filter((message) => isAgentOwnedMessage(message, agentInstanceId, rootAgentInstanceId))
+  const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+  const runtimeState = resolveAgentRuntimeState(scene, agentInstanceId)
+  const scopedMessages = runtimeState?.messages ?? []
   const allVisibleMessages = scopedMessages.filter(isConversationVisibleMessage)
   const hiddenConversationMessageCount = Math.max(0, allVisibleMessages.length - MAX_CONVERSATION_VISIBLE_MESSAGES)
   const visibleMessages = hiddenConversationMessageCount > 0
     ? allVisibleMessages.slice(-MAX_CONVERSATION_VISIBLE_MESSAGES)
     : allVisibleMessages
-  const queuedUserMessages = (scene?.queuedUserMessages ?? []).filter((message) => isAgentOwnedQueuedMessage(message, agentInstanceId))
-  const pendingInteraction = scene?.pendingInteraction && scopedMessages.some((message) => message.id === scene.pendingInteraction?.eventId)
-    ? scene.pendingInteraction
-    : null
+  const queuedUserMessages = runtimeState?.queuedUserMessages ?? []
+  const pendingInteraction = runtimeState?.pendingInteraction ?? null
 
   return {
     scopeId,
@@ -67,13 +64,13 @@ export function buildAgentConversationProjection(
 }
 
 export function buildAgentTimelineProjection(
-  scene: Pick<SceneSlice, "messages" | "rootAgentInstanceId"> | null | undefined,
+  scene: Pick<SceneSlice, "sceneId" | "rootAgentInstanceId" | "agentRuntimeStates"> | null | undefined,
   sceneId: string,
   agentInstanceId: string | null | undefined,
  ): AgentTimelineProjection {
   const rootAgentInstanceId = scene?.rootAgentInstanceId ?? null
-  const scopeId = chatAgentScopeId(sceneId, agentInstanceId)
-  const messages = (scene?.messages ?? []).filter((message) => isAgentOwnedMessage(message, agentInstanceId, rootAgentInstanceId))
+  const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+  const messages = resolveAgentRuntimeState(scene, agentInstanceId)?.messages ?? []
   return {
     scopeId,
     rootAgentInstanceId,
@@ -83,13 +80,13 @@ export function buildAgentTimelineProjection(
 }
 
 export function buildAgentTerminalProjection(
-  scene: Pick<SceneSlice, "terminalSessions" | "rootAgentInstanceId"> | null | undefined,
+  scene: Pick<SceneSlice, "sceneId" | "rootAgentInstanceId" | "agentRuntimeStates"> | null | undefined,
   sceneId: string,
   agentInstanceId: string | null | undefined,
  ): AgentTerminalProjection {
   const rootAgentInstanceId = scene?.rootAgentInstanceId ?? null
-  const scopeId = chatAgentScopeId(sceneId, agentInstanceId)
-  const terminalSessions = (scene?.terminalSessions ?? []).filter((session) => isAgentOwnedTerminalSession(session, agentInstanceId, rootAgentInstanceId))
+  const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+  const terminalSessions = resolveAgentRuntimeState(scene, agentInstanceId)?.terminalSessions ?? []
   return {
     scopeId,
     rootAgentInstanceId,

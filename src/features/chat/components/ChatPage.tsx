@@ -62,7 +62,7 @@ import { SceneTabsBar, type SceneTabViewModel } from "@/features/chat/components
 import { TerminalPanelContainer } from "@/features/chat/components/TerminalPanelContainer"
 import { TokenMeterContainer } from "@/features/chat/components/TokenMeterContainer"
 import { WorkspaceTree, type WorkspaceNode, type WorkspaceTreeStatus } from "@/features/chat/components/WorkspaceTree"
-import { useChatStore, type SceneRestoreReason, type SceneSlice } from "@/features/chat/model/chatStore"
+import { getAgentRuntimeState, useChatStore, type AgentScopedChatBubbleHydration, type SceneRestoreReason, type SceneSlice } from "@/features/chat/model/chatStore"
 import { useSceneUiStore } from "@/features/chat/model/sceneStore"
 import { useWorkspaceUiStore } from "@/features/chat/model/workspaceStore"
 import {
@@ -438,7 +438,7 @@ function findOpenExecutionProcessMessage(
   taskId: string | null,
   conversationId: string | null,
 ) {
-  const messages = useChatStore.getState().scenes[sceneId]?.messages ?? []
+  const messages = getAgentRuntimeState(sceneId, agentInstanceId)?.messages ?? []
   const llmId = executionProcessEventLlmId(event)
   const toolCallId = executionProcessEventToolCallId(event)
   const candidates: Array<{ message: (typeof messages)[number]; metadata: ExecutionProcessMetadata }> = []
@@ -494,7 +494,7 @@ function isNullableStringEqual(left: string | null, right: string | null): boole
  * - 其他类型气泡 -> 不复用
  */
 function findOpenContextCompressionMessage(sceneId: string, agentInstanceId: string | null, jobId: string) {
-  const messages = useChatStore.getState().scenes[sceneId]?.messages ?? []
+  const messages = getAgentRuntimeState(sceneId, agentInstanceId)?.messages ?? []
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
     if (!isContextCompressionMessage(message)) return null
@@ -613,7 +613,9 @@ function chatBubbleCommunicationSeq(bubble: ChatBubbleMessageDto): number {
 }
 
 function shouldHydratePersistedBubble(sceneId: string, bubble: ChatBubbleMessageDto): boolean {
-  const current = useChatStore.getState().scenes[sceneId]?.messages.find((message) => message.id === bubble.bubble_id)
+  const scene = useChatStore.getState().scenes[sceneId]
+  const agentInstanceId = textValue(bubble.agent_instance_id) ?? scene?.rootAgentInstanceId ?? null
+  const current = getAgentRuntimeState(sceneId, agentInstanceId)?.messages.find((message) => message.id === bubble.bubble_id)
   if (!current) return true
   const localSeq = numberValue(current.content.metadata?.communication_seq) ?? 0
   return chatBubbleCommunicationSeq(bubble) >= localSeq
@@ -693,7 +695,7 @@ export function ChatPage() {
   const removeQueuedUserMessage = useChatStore((state) => state.removeQueuedUserMessage)
   const appendAssistantMessage = useChatStore((state) => state.appendAssistantMessage)
   const appendEvents = useChatStore((state) => state.appendEvents)
-  const hydrateSceneFromBubbles = useChatStore((state) => state.hydrateSceneFromBubbles)
+  const hydrateSceneFromAgentBubbles = useChatStore((state) => state.hydrateSceneFromAgentBubbles)
   const hydrateTerminalSessions = useChatStore((state) => state.hydrateTerminalSessions)
   const restoreQueuedUserMessages = useChatStore((state) => state.restoreQueuedUserMessages)
   const clearAllScenes = useChatStore((state) => state.clearAllScenes)
@@ -704,11 +706,7 @@ export function ChatPage() {
     if (!slice) return EMPTY_ACTIVE_SCENE_SUMMARY
     const activeAgentInstanceId = slice.selectedAgentInstanceId ?? slice.agentInstance?.instance_id ?? slice.rootAgentInstanceId
     const activeAgentTerminalCount = activeAgentInstanceId
-      ? slice.terminalSessions.reduce((count, session) => {
-          const visibleForActiveAgent = session.agentInstanceId === activeAgentInstanceId
-            || (!session.agentInstanceId && activeAgentInstanceId === slice.rootAgentInstanceId)
-          return visibleForActiveAgent ? count + 1 : count
-        }, 0)
+      ? getAgentRuntimeState(slice.sceneId, activeAgentInstanceId)?.terminalSessions.length ?? 0
       : 0
     return {
       agentInstance: slice.agentInstance,
@@ -1036,8 +1034,12 @@ export function ChatPage() {
       // connectEventStream / startHeartbeat 永不调用 → restoreStatus 永远停在 reattaching"
       // 这种"必须重启程序才好"的状态机不收敛问题。
       // requestJson 已自带默认 60s 兜底超时，挂起的调用会被自动 reject。
-      const [bubblesResult, latestEventsResult, terminalSessionsResult] = await Promise.allSettled([
-        listSceneChatBubbles(args.sceneId, { limit: 100 }, { timeoutMs: SCENE_ATTACH_HYDRATE_REQUEST_TIMEOUT_MS }),
+      const attachedAgentInstances = response.agent_instances?.length
+        ? response.agent_instances
+        : [response.root_agent_instance]
+      const rootAgentInstanceId = response.root_agent_instance.instance_id
+      const [bubbleBatchesResult, latestEventsResult, terminalSessionsResult] = await Promise.allSettled([
+        loadAgentScopedChatBubbleBatches(args.sceneId, attachedAgentInstances, rootAgentInstanceId, SCENE_ATTACH_HYDRATE_REQUEST_TIMEOUT_MS),
         listCommunicationMessages(response.communication_stream_id, {
           limit: LATEST_COMMUNICATION_CURSOR_EVENT_LIMIT,
           latest: true,
@@ -1045,14 +1047,14 @@ export function ChatPage() {
         loadSceneTerminalSessions(
           args.sceneId,
           args.workspacePath,
-          response.root_agent_instance.instance_id,
+          rootAgentInstanceId,
           SCENE_ATTACH_HYDRATE_REQUEST_TIMEOUT_MS,
         ),
       ])
 
-      const chatBubbles = bubblesResult.status === "fulfilled" ? bubblesResult.value.messages : []
-      if (bubblesResult.status === "rejected") {
-        console.warn("[chat] hydrate chat bubbles failed:", bubblesResult.reason)
+      const chatBubbleBatches = bubbleBatchesResult.status === "fulfilled" ? bubbleBatchesResult.value : []
+      if (bubbleBatchesResult.status === "rejected") {
+        console.warn("[chat] hydrate chat bubbles failed:", bubbleBatchesResult.reason)
       }
 
       let latestSeq = 0
@@ -1075,7 +1077,7 @@ export function ChatPage() {
         console.warn("[chat] hydrate terminal output failed:", terminalSessionsResult.reason)
       }
 
-      return { sceneId: args.sceneId, response, chatBubbles, latestSeq, terminalSessions }
+      return { sceneId: args.sceneId, response, attachedAgentInstances, chatBubbleBatches, latestSeq, terminalSessions }
     },
     onMutate: (args) => {
       const isReattach = sceneCommunication.isReattaching(args.sceneId)
@@ -1101,7 +1103,7 @@ export function ChatPage() {
         errorMessage: undefined,
       }))
     },
-    onSuccess: ({ sceneId, response, chatBubbles, latestSeq, terminalSessions }) => {
+    onSuccess: ({ sceneId, response, attachedAgentInstances, chatBubbleBatches, latestSeq, terminalSessions }) => {
       sceneCommunication.clearRecoveryRetry(sceneId)
       sceneCommunication.clearHeartbeatQuickRetry(sceneId)
       // 重连成功：清空退避计数，后续如果又遇到 expired 从第 1 阶重新调度。
@@ -1121,9 +1123,6 @@ export function ChatPage() {
         consecutiveHeartbeatErrors: 0,
         errorMessage: undefined,
       }))
-      const attachedAgentInstances = response.agent_instances?.length
-        ? response.agent_instances
-        : [response.root_agent_instance]
       setSceneAgentInventory(
         sceneId,
         attachedAgentInstances,
@@ -1131,7 +1130,7 @@ export function ChatPage() {
         response.root_agent_instance.instance_id,
       )
       setStreamId(sceneId, response.communication_stream_id)
-      hydrateSceneFromBubbles(sceneId, chatBubbles)
+      hydrateSceneFromAgentBubbles(sceneId, chatBubbleBatches)
       sceneCommunication.mergeCursor(sceneId, latestSeq)
       const hydratedSeq = sceneCommunication.getCursor(sceneId)
       chatDebug("attach hydrated chat bubbles", {
@@ -1139,7 +1138,8 @@ export function ChatPage() {
         streamId: response.communication_stream_id,
         latestSeq,
         hydratedSeq,
-        chatBubbles: chatBubbles.length,
+        chatBubbles: chatBubbleBatches.reduce((total, batch) => total + batch.bubbles.length, 0),
+        chatBubbleScopes: chatBubbleBatches.length,
         scene: summarizeSceneRuntime(useChatStore.getState().scenes[sceneId]),
       })
       hydrateTerminalSessions(sceneId, terminalSessions)
@@ -1505,12 +1505,8 @@ export function ChatPage() {
       return
     }
     if (!interactionSelection) {
-      const scene = useChatStore.getState().scenes[activeSceneId]
-      const pendingInteraction = scene?.pendingInteraction
-      const pendingMessage = pendingInteraction
-        ? scene?.messages.find((candidate) => candidate.id === pendingInteraction.eventId)
-        : null
-      if (pendingInteraction && pendingMessage?.agentInstanceId === agentInstance.instance_id) {
+      const pendingInteraction = getAgentRuntimeState(activeSceneId, agentInstance.instance_id)?.pendingInteraction
+      if (pendingInteraction) {
         interactionSelection = { interactionMessageId: pendingInteraction.eventId }
       }
     }
@@ -1572,7 +1568,11 @@ export function ChatPage() {
 
   function hydratePersistedBubbleAck(sceneId: string, bubble: ChatBubbleMessageDto) {
     if (!shouldHydratePersistedBubble(sceneId, bubble)) return
-    hydrateSceneFromBubbles(sceneId, [bubble])
+    const scene = useChatStore.getState().scenes[sceneId]
+    hydrateSceneFromAgentBubbles(sceneId, [{
+      agentInstanceId: textValue(bubble.agent_instance_id) ?? scene?.rootAgentInstanceId ?? null,
+      bubbles: [bubble],
+    }])
   }
 
   // P1-6 抽取：connectEventStream 已下沉至 sceneCommunication.connectEventStream。
@@ -1726,7 +1726,10 @@ export function ChatPage() {
     if (!label || !body) return
     if (hydrateLocalBubble) {
       sceneCommunication.flushPendingEvents(sceneId)
-      hydrateSceneFromBubbles(sceneId, [localChatBubbleFromRequest(sceneId, body, event.created_at)])
+      hydrateSceneFromAgentBubbles(sceneId, [{
+        agentInstanceId,
+        bubbles: [localChatBubbleFromRequest(sceneId, body, event.created_at)],
+      }])
     }
     chatBubblePersistence.enqueue({
       id: `upsert:${body.bubble_id ?? event.message_id}:${event.seq}`,
@@ -2427,15 +2430,46 @@ export function ChatPage() {
   )
 }
 
+async function loadAgentScopedChatBubbleBatches(
+  sceneId: string,
+  agentInstances: AgentRuntimeInstance[],
+  rootAgentInstanceId: string,
+  timeoutMs?: number,
+ ): Promise<AgentScopedChatBubbleHydration[]> {
+  const uniqueAgentInstanceIds = Array.from(new Set([
+    rootAgentInstanceId,
+    ...agentInstances.map((instance) => instance.instance_id),
+  ].filter(Boolean)))
+  const scopedResponses = await Promise.all(uniqueAgentInstanceIds.map(async (agentInstanceId) => {
+    const result = await listSceneChatBubbles(
+      sceneId,
+      { limit: 100, agent_instance_id: agentInstanceId },
+      { timeoutMs },
+    )
+    return { agentInstanceId, bubbles: result.messages } satisfies AgentScopedChatBubbleHydration
+  }))
+  const unassignedFallback = await listSceneChatBubbles(
+    sceneId,
+    { limit: 500 },
+    { timeoutMs },
+  ).then((result) => result.messages.filter((bubble) => !textValue(bubble.agent_instance_id)))
+  const responses: AgentScopedChatBubbleHydration[] = [
+    ...scopedResponses,
+    ...(unassignedFallback.length > 0 ? [{ agentInstanceId: rootAgentInstanceId, bubbles: unassignedFallback }] : []),
+  ]
+  return responses.filter((batch) => batch.bubbles.length > 0)
+}
+
 async function loadSceneTerminalSessions(
   sceneId: string,
   workspacePath: string,
-  agentInstanceId: string,
+  fallbackAgentInstanceId: string,
   timeoutMs?: number,
-): Promise<TerminalSession[]> {
+ ): Promise<TerminalSession[]> {
   const terminals = await listSceneTerminals(sceneId, workspacePath, { timeoutMs })
   const sessions = await Promise.all(terminals.map(async (terminal) => {
     try {
+      const agentInstanceId = terminalAgentInstanceId(terminal) ?? fallbackAgentInstanceId
       return await loadTerminalSession(sceneId, workspacePath, terminal, agentInstanceId, timeoutMs)
     } catch (error) {
       console.warn("[chat] hydrate terminal output failed:", terminal.terminal_id, error)
@@ -2486,6 +2520,15 @@ async function loadTerminalSession(
     exitCode: command.exit_code,
     agentInstanceId,
   }
+}
+
+function terminalAgentInstanceId(terminal: SceneTerminal): string | null {
+  const terminalMetadataAgentInstanceId = textValue(terminal.metadata?.agent_instance_id)
+  if (terminalMetadataAgentInstanceId) return terminalMetadataAgentInstanceId
+
+  const latestCommand = recordValue(terminal.latest_command)
+  const commandMetadata = recordValue(latestCommand?.metadata)
+  return textValue(commandMetadata?.agent_instance_id)
 }
 
 function terminalSessionStatus(commandStatus: string, exitCode?: number | null): TerminalSession["status"] {

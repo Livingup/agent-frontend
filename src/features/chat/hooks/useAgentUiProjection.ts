@@ -9,25 +9,20 @@ import {
   buildAgentTimelineProjection,
 } from "@/features/chat/model/agentUiProjection"
 
-const EMPTY_MESSAGES: ChatMessage[] = []
-
-type ConversationSelectorSnapshot = Pick<SceneSlice, "messages" | "queuedUserMessages" | "pendingInteraction" | "rootAgentInstanceId"> | null
-type TimelineSelectorSnapshot = Pick<SceneSlice, "messages" | "rootAgentInstanceId"> | null
-type TerminalSelectorSnapshot = Pick<SceneSlice, "terminalSessions" | "rootAgentInstanceId"> | null
+type AgentRuntimeSelectorSnapshot = Pick<SceneSlice, "sceneId" | "rootAgentInstanceId" | "agentRuntimeStates"> | null
 
 export function useAgentConversationProjection(
   sceneId: string,
   agentInstanceId: string | null | undefined,
   isConversationVisibleMessage: (message: ChatMessage) => boolean,
  ) {
-  const snapshot = useChatStore(useShallow((state): ConversationSelectorSnapshot => {
+  const snapshot = useChatStore(useShallow((state): AgentRuntimeSelectorSnapshot => {
     const slice = state.scenes[sceneId]
     if (!slice) return null
     return {
-      messages: slice.messages,
-      queuedUserMessages: slice.queuedUserMessages,
-      pendingInteraction: slice.pendingInteraction,
+      sceneId: slice.sceneId,
       rootAgentInstanceId: slice.rootAgentInstanceId,
+      agentRuntimeStates: slice.agentRuntimeStates,
     }
   }))
 
@@ -41,12 +36,13 @@ export function useAgentTimelineProjection(
   sceneId: string,
   agentInstanceId: string | null | undefined,
  ) {
-  const snapshot = useChatStore(useShallow((state): TimelineSelectorSnapshot => {
+  const snapshot = useChatStore(useShallow((state): AgentRuntimeSelectorSnapshot => {
     const slice = state.scenes[sceneId]
     if (!slice) return null
     return {
-      messages: slice.messages,
+      sceneId: slice.sceneId,
       rootAgentInstanceId: slice.rootAgentInstanceId,
+      agentRuntimeStates: slice.agentRuntimeStates,
     }
   }))
 
@@ -60,12 +56,13 @@ export function useAgentTerminalProjection(
   sceneId: string,
   agentInstanceId: string | null | undefined,
  ) {
-  const snapshot = useChatStore(useShallow((state): TerminalSelectorSnapshot => {
+  const snapshot = useChatStore(useShallow((state): AgentRuntimeSelectorSnapshot => {
     const slice = state.scenes[sceneId]
     if (!slice) return null
     return {
-      terminalSessions: slice.terminalSessions,
+      sceneId: slice.sceneId,
       rootAgentInstanceId: slice.rootAgentInstanceId,
+      agentRuntimeStates: slice.agentRuntimeStates,
     }
   }))
 
@@ -80,15 +77,22 @@ export function useAgentConversationVisibleIdentity(
   agentInstanceId: string | null | undefined,
   isConversationVisibleMessage: (message: ChatMessage) => boolean,
  ): string {
-  const messages = useChatStore((state) => state.scenes[sceneId]?.messages ?? EMPTY_MESSAGES)
-  const rootAgentInstanceId = useChatStore((state) => state.scenes[sceneId]?.rootAgentInstanceId ?? null)
+  const snapshot = useChatStore(useShallow((state): AgentRuntimeSelectorSnapshot => {
+    const slice = state.scenes[sceneId]
+    if (!slice) return null
+    return {
+      sceneId: slice.sceneId,
+      rootAgentInstanceId: slice.rootAgentInstanceId,
+      agentRuntimeStates: slice.agentRuntimeStates,
+    }
+  }))
   return useMemo(() => {
     const projection = buildAgentConversationProjection(
-      { messages, queuedUserMessages: [], pendingInteraction: null, rootAgentInstanceId },
+      snapshot,
       sceneId,
       agentInstanceId,
       isConversationVisibleMessage,
     )
     return projection.visibleIdentityKey
-  }, [agentInstanceId, isConversationVisibleMessage, messages, rootAgentInstanceId, sceneId])
+  }, [agentInstanceId, isConversationVisibleMessage, sceneId, snapshot])
 }

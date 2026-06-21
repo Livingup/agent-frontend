@@ -13,6 +13,21 @@ export function chatAgentScopeId(sceneId: string, agentInstanceId: string | null
   return `${sceneId}:${agentInstanceId ?? UNASSIGNED_AGENT_SCOPE_ID}`
 }
 
+export function resolveChatAgentScopeAgentInstanceId(
+  agentInstanceId: string | null | undefined,
+  rootAgentInstanceId: string | null | undefined,
+ ): string | null {
+  return agentInstanceId ?? rootAgentInstanceId ?? null
+}
+
+export function chatAgentRuntimeScopeId(
+  sceneId: string,
+  agentInstanceId: string | null | undefined,
+  rootAgentInstanceId: string | null | undefined,
+ ): string {
+  return chatAgentScopeId(sceneId, resolveChatAgentScopeAgentInstanceId(agentInstanceId, rootAgentInstanceId))
+}
+
 export function createChatAgentScope(
   sceneId: string,
   agentInstanceId: string | null | undefined,

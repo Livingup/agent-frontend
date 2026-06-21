@@ -23,6 +23,10 @@ import type {
 } from "@/features/chat/model/agentEvents"
 import type { ChatMessage, ChatMessageRole, InteractionSelection, PendingInteraction, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
 import {
+  chatAgentRuntimeScopeId,
+  resolveChatAgentScopeAgentInstanceId,
+} from "@/features/chat/model/chatAgentScope"
+import {
   COLD_AFTER_INACTIVE_MS,
   MAX_COLD_MESSAGES,
   MAX_COLD_RAW_EVENTS,
@@ -66,6 +70,20 @@ const EMPTY_TOKEN_USAGE_TOTALS: TokenUsageTotals = {
  * 从而支持多场景并行运行：Agent 运行实例、会话时间线、工具活动、终端会话、
  * SSE seq 进度、token 用量、上下文窗口上限等都不会互相污染。
  */
+export type AgentRuntimeState = {
+  scopeId: string
+  agentInstanceId: string | null
+  messages: ChatMessage[]
+  queuedUserMessages: QueuedUserMessage[]
+  terminalSessions: TerminalSession[]
+  pendingInteraction: PendingInteraction | null
+}
+
+export type AgentScopedChatBubbleHydration = {
+  agentInstanceId: string | null
+  bubbles: ChatBubbleMessageDto[]
+}
+
 export type SceneSlice = {
   sceneId: string
   sceneName: string
@@ -90,6 +108,7 @@ export type SceneSlice = {
   queuedUserMessages: QueuedUserMessage[]
   terminalSessions: TerminalSession[]
   pendingInteraction: PendingInteraction | null
+  agentRuntimeStates: Record<string, AgentRuntimeState>
   composerDraft: string
   composerDraftsByAgentInstanceId: Record<string, string>
   rawEvents: AgentEvent[]
@@ -127,6 +146,7 @@ export type ChatStore = {
   appendEvents: (sceneId: string, events: AgentEvent[]) => void
   hydrateScene: (sceneId: string, events: AgentEvent[]) => void
   hydrateSceneFromBubbles: (sceneId: string, bubbles: ChatBubbleMessageDto[]) => void
+  hydrateSceneFromAgentBubbles: (sceneId: string, batches: AgentScopedChatBubbleHydration[]) => void
   hydrateTerminalSessions: (sceneId: string, sessions: TerminalSession[]) => void
   removeTerminalSessions: (sceneId: string, terminalId: string) => void
   restoreQueuedUserMessages: (sceneId: string, pendingMessages: PendingAgentUserMessage[], agentInstanceId?: string | null) => void
@@ -159,6 +179,7 @@ function createEmptySceneSlice(sceneId: string, sceneName: string): SceneSlice {
     queuedUserMessages: [],
     terminalSessions: [],
     pendingInteraction: null,
+    agentRuntimeStates: {},
     composerDraft: "",
     composerDraftsByAgentInstanceId: {},
     rawEvents: [],
@@ -499,27 +520,14 @@ export const useChatStore = create<ChatStore>((set) => ({
     set((state) => {
       const existing = state.scenes[sceneId]
       if (!existing) return state
-      const hydratedMessages = bubbles.map(chatBubbleToMessage)
-      const messages = mergeHydratedMessages(existing.messages, hydratedMessages)
-      const pendingInteraction = restorePendingInteractionFromMessages(messages)
-      const hydrated: SceneSlice = {
-        ...existing,
-        lastHydratedAt: Date.now(),
-        isDirty: false,
-        isRestoring: false,
-        restoreReason: null,
-        messageCount: Math.max(existing.messageCount, messages.length),
-        retainedMessageCount: messages.length,
-        taskId: existing.taskId,
-        runStatus: pendingInteraction ? "paused" : existing.runStatus,
-        agentInstance: existing.agentInstance,
-        rootAgentInstanceId: existing.rootAgentInstanceId,
-        streamId: existing.streamId,
-        messages,
-        queuedUserMessages: existing.queuedUserMessages,
-        pendingInteraction,
-      }
-      return { scenes: { ...state.scenes, [sceneId]: normalizeSceneSlice(hydrated) } }
+      const batches = groupChatBubblesByAgent(existing, bubbles)
+      return { scenes: { ...state.scenes, [sceneId]: hydrateSceneWithScopedBubbles(existing, batches) } }
+    }),
+  hydrateSceneFromAgentBubbles: (sceneId, batches) =>
+    set((state) => {
+      const existing = state.scenes[sceneId]
+      if (!existing) return state
+      return { scenes: { ...state.scenes, [sceneId]: hydrateSceneWithScopedBubbles(existing, batches) } }
     }),
   hydrateTerminalSessions: (sceneId, sessions) =>
     set((state) =>
@@ -534,8 +542,10 @@ export const useChatStore = create<ChatStore>((set) => ({
     set((state) =>
       patchSlice(state, sceneId, (slice) => {
         const targetAgentInstanceId = agentInstanceId ?? slice.rootAgentInstanceId ?? undefined
+        const targetScopeId = chatAgentRuntimeScopeId(slice.sceneId, targetAgentInstanceId, slice.rootAgentInstanceId)
+        const acceptedMessages = resolveAgentRuntimeState(slice, targetAgentInstanceId)?.messages ?? []
         const restoredQueuedUserMessages = pendingMessages
-          .filter((message) => !slice.messages.some((accepted) => accepted.clientMessageId === (message.client_message_id ?? message.message_id)))
+          .filter((message) => !acceptedMessages.some((accepted) => accepted.clientMessageId === (message.client_message_id ?? message.message_id)))
           .map<QueuedUserMessage>((message) => ({
             id: message.message_id,
             pendingMessageId: message.message_id,
@@ -547,7 +557,7 @@ export const useChatStore = create<ChatStore>((set) => ({
             agentInstanceId: targetAgentInstanceId,
           }))
         const queuedUserMessages = [
-          ...slice.queuedUserMessages.filter((message) => message.agentInstanceId !== targetAgentInstanceId),
+          ...slice.queuedUserMessages.filter((message) => chatAgentRuntimeScopeId(slice.sceneId, message.agentInstanceId, slice.rootAgentInstanceId) !== targetScopeId),
           ...restoredQueuedUserMessages,
         ]
         return { ...slice, queuedUserMessages }
@@ -563,7 +573,7 @@ function patchSlice(
 ): Partial<ChatStore> | ChatStore {
   const existing = state.scenes[sceneId]
   if (!existing) return state
-  return { scenes: { ...state.scenes, [sceneId]: updater(existing) } }
+  return { scenes: { ...state.scenes, [sceneId]: withAgentRuntimeStates(updater(existing)) } }
 }
 
 function touchSceneActivity(slice: SceneSlice): SceneSlice {
@@ -602,10 +612,10 @@ function applyCachePolicyToState(state: Pick<ChatStore, "scenes" | "activeSceneI
 }
 
 function normalizeSceneSlice(slice: SceneSlice): SceneSlice {
-  const messages = trimMessagesForTier(slice.messages, slice.cacheTier, slice.pendingInteraction)
+  const messages = trimMessagesForTier(slice.messages, slice.cacheTier)
   const terminalSessions = compactTerminalSessions(slice.terminalSessions, terminalLineLimitForTier(slice.cacheTier))
   const messageCount = Math.max(slice.messageCount, slice.messages.length, messages.length)
-  return {
+  const normalized: SceneSlice = {
     ...slice,
     messages,
     terminalSessions,
@@ -613,6 +623,159 @@ function normalizeSceneSlice(slice: SceneSlice): SceneSlice {
     messageCount,
     retainedMessageCount: messages.length,
   }
+  return withAgentRuntimeStates(normalized)
+}
+
+function groupChatBubblesByAgent(
+  slice: Pick<SceneSlice, "sceneId" | "rootAgentInstanceId">,
+  bubbles: ChatBubbleMessageDto[],
+): AgentScopedChatBubbleHydration[] {
+  const batches = new Map<string, AgentScopedChatBubbleHydration>()
+  for (const bubble of bubbles) {
+    const agentInstanceId = typeof bubble.agent_instance_id === "string" && bubble.agent_instance_id.length > 0
+      ? bubble.agent_instance_id
+      : null
+    const resolvedAgentInstanceId = resolveChatAgentScopeAgentInstanceId(agentInstanceId, slice.rootAgentInstanceId)
+    const scopeId = chatAgentRuntimeScopeId(slice.sceneId, resolvedAgentInstanceId, slice.rootAgentInstanceId)
+    const existing = batches.get(scopeId)
+    if (existing) {
+      existing.bubbles.push(bubble)
+    } else {
+      batches.set(scopeId, { agentInstanceId: resolvedAgentInstanceId, bubbles: [bubble] })
+    }
+  }
+  return Array.from(batches.values())
+}
+
+function hydrateSceneWithScopedBubbles(
+  existing: SceneSlice,
+  batches: AgentScopedChatBubbleHydration[],
+): SceneSlice {
+  const currentScopedState = withAgentRuntimeStates(existing)
+  const scopedMessages = new Map<string, ChatMessage[]>()
+  for (const runtimeState of Object.values(currentScopedState.agentRuntimeStates)) {
+    scopedMessages.set(runtimeState.scopeId, runtimeState.messages)
+  }
+
+  for (const batch of batches) {
+    if (batch.bubbles.length === 0) continue
+    const resolvedAgentInstanceId = resolveChatAgentScopeAgentInstanceId(batch.agentInstanceId, existing.rootAgentInstanceId)
+    const scopeId = chatAgentRuntimeScopeId(existing.sceneId, resolvedAgentInstanceId, existing.rootAgentInstanceId)
+    const currentMessages = scopedMessages.get(scopeId) ?? []
+    const hydratedMessages = batch.bubbles.map(chatBubbleToMessage)
+    scopedMessages.set(scopeId, mergeHydratedMessages(currentMessages, hydratedMessages))
+  }
+
+  const messages = flattenScopedMessages(scopedMessages)
+  const hydrated: SceneSlice = {
+    ...existing,
+    lastHydratedAt: Date.now(),
+    isDirty: false,
+    isRestoring: false,
+    restoreReason: null,
+    messageCount: Math.max(existing.messageCount, messages.length),
+    retainedMessageCount: messages.length,
+    messages,
+  }
+  const normalized = normalizeSceneSlice(hydrated)
+  return { ...normalized, runStatus: normalized.pendingInteraction ? "paused" : existing.runStatus }
+}
+
+function flattenScopedMessages(scopedMessages: Map<string, ChatMessage[]>): ChatMessage[] {
+  return Array.from(scopedMessages.values())
+    .flat()
+    .sort((left, right) => {
+      const orderDelta = messageOrderValue(left) - messageOrderValue(right)
+      if (orderDelta !== 0) return orderDelta
+      const timeDelta = left.createdAt.localeCompare(right.createdAt)
+      if (timeDelta !== 0) return timeDelta
+      return left.id.localeCompare(right.id)
+    })
+}
+
+function messageOrderValue(message: ChatMessage): number {
+  const metadata = message.content.metadata ?? {}
+  const sortOrder = typeof metadata.chat_bubble_sort_order === "number" ? metadata.chat_bubble_sort_order : null
+  if (sortOrder !== null && sortOrder > 0) return sortOrder
+  const communicationSeq = typeof metadata.communication_seq === "number" ? metadata.communication_seq : null
+  if (communicationSeq !== null && communicationSeq > 0) return communicationSeq
+  const timestamp = Date.parse(message.createdAt)
+  return Number.isFinite(timestamp) ? timestamp : 0
+}
+
+function withAgentRuntimeStates(slice: SceneSlice): SceneSlice {
+  const states = new Map<string, AgentRuntimeState>()
+  const ensureState = (agentInstanceId: string | null | undefined): AgentRuntimeState => {
+    const resolvedAgentInstanceId = resolveChatAgentScopeAgentInstanceId(agentInstanceId, slice.rootAgentInstanceId)
+    const scopeId = chatAgentRuntimeScopeId(slice.sceneId, resolvedAgentInstanceId, slice.rootAgentInstanceId)
+    const existing = states.get(scopeId)
+    if (existing) return existing
+    const created: AgentRuntimeState = {
+      scopeId,
+      agentInstanceId: resolvedAgentInstanceId,
+      messages: [],
+      queuedUserMessages: [],
+      terminalSessions: [],
+      pendingInteraction: null,
+    }
+    states.set(scopeId, created)
+    return created
+  }
+
+  if (slice.rootAgentInstanceId) ensureState(slice.rootAgentInstanceId)
+  for (const agentInstanceId of slice.agentInstanceOrder) ensureState(agentInstanceId)
+  for (const agentInstanceId of Object.keys(slice.agentInstances)) ensureState(agentInstanceId)
+
+  for (const message of slice.messages) {
+    ensureState(message.agentInstanceId).messages.push(message)
+  }
+  for (const message of slice.queuedUserMessages) {
+    ensureState(message.agentInstanceId).queuedUserMessages.push(message)
+  }
+  for (const session of slice.terminalSessions) {
+    ensureState(session.agentInstanceId).terminalSessions.push(session)
+  }
+
+  for (const runtimeState of states.values()) {
+    runtimeState.pendingInteraction = restorePendingInteractionFromMessages(runtimeState.messages)
+  }
+
+  const agentRuntimeStates = Object.fromEntries(states) as Record<string, AgentRuntimeState>
+  const pendingInteraction = pickScenePendingInteraction(slice, agentRuntimeStates)
+  return { ...slice, agentRuntimeStates, pendingInteraction }
+}
+
+function pickScenePendingInteraction(
+  slice: SceneSlice,
+  agentRuntimeStates: Record<string, AgentRuntimeState>,
+): PendingInteraction | null {
+  const selectedScopeId = chatAgentRuntimeScopeId(
+    slice.sceneId,
+    slice.selectedAgentInstanceId ?? slice.rootAgentInstanceId,
+    slice.rootAgentInstanceId,
+  )
+  const selectedPendingInteraction = agentRuntimeStates[selectedScopeId]?.pendingInteraction
+  if (selectedPendingInteraction) return selectedPendingInteraction
+  for (const runtimeState of Object.values(agentRuntimeStates)) {
+    if (runtimeState.pendingInteraction) return runtimeState.pendingInteraction
+  }
+  return null
+}
+
+export function resolveAgentRuntimeState(
+  scene: Pick<SceneSlice, "sceneId" | "rootAgentInstanceId" | "agentRuntimeStates"> | null | undefined,
+  agentInstanceId: string | null | undefined,
+ ): AgentRuntimeState | null {
+  if (!scene) return null
+  const scopeId = chatAgentRuntimeScopeId(scene.sceneId, agentInstanceId, scene.rootAgentInstanceId)
+  return scene.agentRuntimeStates[scopeId] ?? null
+}
+
+export function getAgentRuntimeState(
+  sceneId: string,
+  agentInstanceId: string | null | undefined,
+ ): AgentRuntimeState | null {
+  return resolveAgentRuntimeState(useChatStore.getState().scenes[sceneId], agentInstanceId)
 }
 
 function messageLimitForTier(tier: SceneCacheTier): number {
@@ -633,14 +796,15 @@ function terminalLineLimitForTier(tier: SceneCacheTier): number {
   return MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL
 }
 
-function trimMessagesForTier(messages: ChatMessage[], tier: SceneCacheTier, pendingInteraction: PendingInteraction | null): ChatMessage[] {
+function trimMessagesForTier(messages: ChatMessage[], tier: SceneCacheTier): ChatMessage[] {
   const limit = messageLimitForTier(tier)
   if (messages.length <= limit) return messages
   const retained = messages.slice(-limit)
-  if (!pendingInteraction) return retained
-  if (retained.some((message) => message.id === pendingInteraction.eventId)) return retained
-  const pendingMessage = messages.find((message) => message.id === pendingInteraction.eventId)
-  return pendingMessage ? [pendingMessage, ...retained] : retained
+  const pendingMessages = messages.filter((message) => message.interactionState === "pending")
+  if (pendingMessages.length === 0) return retained
+  const retainedIds = new Set(retained.map((message) => message.id))
+  const missingPendingMessages = pendingMessages.filter((message) => !retainedIds.has(message.id))
+  return missingPendingMessages.length > 0 ? [...missingPendingMessages, ...retained] : retained
 }
 
 function trimTailByTier<T>(items: T[], limit: number): T[] {
@@ -1247,7 +1411,7 @@ function chatBubbleToMessage(bubble: ChatBubbleMessageDto): ChatMessage {
       text: bubble.text,
       text_format: role === "user" ? "plain_text" : normalizeMessageTextFormat(bubble.text_format),
       channel: bubble.channel ?? "web",
-      metadata: bubble.metadata,
+      metadata: { ...bubble.metadata, chat_bubble_sort_order: bubble.sort_order },
     },
     attachments: normalizeAttachmentList(bubble.metadata?.attachments),
     clientMessageId: bubble.client_message_id ?? undefined,

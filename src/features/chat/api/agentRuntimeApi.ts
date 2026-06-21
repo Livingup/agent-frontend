@@ -430,6 +430,7 @@ export type SceneTerminalCommand = {
   stdout_bytes: number
   stderr_bytes: number
   error_message?: string | null
+  metadata?: Record<string, unknown> | null
 }
 
 export type ReadSceneTerminalOutputResponse = {
