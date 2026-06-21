@@ -205,6 +205,7 @@ export function AppShell() {
   const workspaceGitStatusTitle = workspaceGitStatusItems.length
     ? workspaceGitStatusItems.map((item) => item.title).join("\n")
     : undefined
+  const showTopNavigation = hasOpenedProject && !isMobileShell
   // inspectorOverlayActive：自动检测 IDE 注入的「选择元素」浮层是否处于选择模式。
   // 多数选择器浮层（Windsurf / Cascade / React DevTools 等）进入选择模式时会把 <html>
   // 或 <body> 的 cursor 切到 'crosshair'。我们用 MutationObserver 监听 style/class 变化，
@@ -424,7 +425,7 @@ export function AppShell() {
             ].join(" ")}
           />
         )}
-        {isDesktopShell && hasOpenedProject && (
+        {showTopNavigation && (
           <div className={[
             "electron-no-drag mr-2 flex shrink-0 items-center gap-1 border-r border-app-border/80 pr-2",
           ].join(" ")}>
@@ -578,38 +579,6 @@ export function AppShell() {
       </header>
 
       <div className="flex min-h-0 min-w-0 flex-1">
-        {!isDesktopShell && !isMobileShell && hasOpenedProject && <aside className="flex w-12 shrink-0 flex-col items-center border-r border-app-border/80 bg-app-rail py-2">
-          <nav className="flex flex-1 flex-col gap-1">
-            {mainNavItems.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.children?.[0]?.to ?? item.to}
-                className={[
-                  "group flex flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 transition",
-                  activeMain?.to === item.to ? "bg-app-selected text-app-primary" : "text-app-muted hover:bg-app-surface-hover hover:text-app-primary",
-                ].join(" ")}
-                title={item.label}
-              >
-                <item.icon size={18} />
-                <span className="text-[9px] leading-none">{item.label}</span>
-              </NavLink>
-            ))}
-          </nav>
-          <NavLink
-            to="/settings"
-            className={({ isActive }) =>
-              [
-                "group flex flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 transition",
-                isActive ? "bg-app-selected text-app-primary" : "text-app-muted hover:bg-app-surface-hover hover:text-app-primary",
-              ].join(" ")
-            }
-            title="Settings"
-          >
-            <Settings size={18} />
-            <span className="text-[9px] leading-none">Settings</span>
-          </NavLink>
-        </aside>}
-
         {hasOpenedProject && !isMobileShell && <aside className={[
           "flex w-8 shrink-0 flex-col items-center border-r border-app-border/80 bg-app-rail py-1.5",
         ].join(" ")}>
