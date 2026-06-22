@@ -24,10 +24,13 @@ const BACKGROUND_PENDING_INTERACTION_DOT_CLASS = [
  * Scene Tabs Bar：通过 createPortal 挂载到 AppShell `#chat-scene-tabs-header-slot`
  * DOM 节点，跨路由常驻于 header 中央。
  *
- * Electron 桌面壳交互边界：外层容器**不加** `electron-no-drag`，让 tabs 间隙、
+ * Electron 桌面壳交互边界：外层滚动容器**不加** `electron-no-drag`，让 tabs 间隙、
  * 两侧 padding、tabs 后空白作为 Electron 拖动窗口的可用像素；4 个可点击元素
  * （新对话按钮、tab 包装 div、tab 选择按钮、tab 关闭按钮）**必须**加
  * `electron-no-drag`，否则 Electron 把 hit-region 当作拖拽区会吞掉 click。
+ * 底部横向滚动条需要单独的 no-drag 覆盖层接管 scrollbar gutter 的 hit-region，
+ * 否则用户拖动 scrollbar thumb 会被 Electron 误判为拖动窗口；覆盖层只占用
+ * 底部滚动条高度，不覆盖 tabs 内容区或 tabs 后空白拖拽区。
  * 该契约与 AppShell slot 互为镜像，不能在 SceneTabsBar 里去掉、也不能在
  * AppShell slot 里加 no-drag，否则平衡被打破。
  */
@@ -45,23 +48,24 @@ export function SceneTabsBar({
   onNewScene: () => void
 }) {
   return (
-    <div className="scene-tabs-scroll-container flex h-full w-full min-w-0 max-w-full items-end justify-start gap-2 overflow-x-auto whitespace-nowrap px-1 text-[11px] sm:gap-3 sm:px-3">
-      <button
-        type="button"
-        onClick={onNewScene}
-        className="electron-no-drag mb-1 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900 sm:mr-1"
-        title="返回场景选择页面并创建新对话"
-      >
-        <Plus size={12} />
-        新对话
-      </button>
-      {openedScenes.map((slice) => {
-        const isActive = slice.sceneId === activeSceneId
-        const isBackgroundPendingInteraction = !isActive && slice.hasPendingInteraction
-        const pendingInteractionLabel = isBackgroundPendingInteraction ? "\n等待用户输入" : ""
-        return (
-          <div
-            key={slice.sceneId}
+    <div className="scene-tabs-scroll-frame relative h-full w-full min-w-0 max-w-full">
+      <div className="scene-tabs-scroll-container flex h-full w-full min-w-0 max-w-full items-end justify-start gap-2 overflow-x-auto whitespace-nowrap px-1 text-[11px] sm:gap-3 sm:px-3">
+        <button
+          type="button"
+          onClick={onNewScene}
+          className="electron-no-drag mb-1 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900 sm:mr-1"
+          title="返回场景选择页面并创建新对话"
+        >
+          <Plus size={12} />
+          新对话
+        </button>
+        {openedScenes.map((slice) => {
+          const isActive = slice.sceneId === activeSceneId
+          const isBackgroundPendingInteraction = !isActive && slice.hasPendingInteraction
+          const pendingInteractionLabel = isBackgroundPendingInteraction ? "\n等待用户输入" : ""
+          return (
+            <div
+              key={slice.sceneId}
             className={[
               "electron-no-drag group inline-flex shrink-0 items-center gap-1.5 px-2 transition",
               isActive ? ACTIVE_SCENE_TAB_CLASS : INACTIVE_SCENE_TAB_CLASS,
@@ -95,9 +99,11 @@ export function SceneTabsBar({
             >
               <X size={12} />
             </button>
-          </div>
-        )
-      })}
+            </div>
+          )
+        })}
+      </div>
+      <div className="scene-tabs-scrollbar-hit-region electron-no-drag" aria-hidden="true" />
     </div>
   )
 }

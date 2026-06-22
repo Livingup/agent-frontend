@@ -84,6 +84,12 @@ select {
   -webkit-app-region: no-drag;
 }
 
+.electron-drag-region .scene-tabs-scroll-container::-webkit-scrollbar,
+.electron-drag-region .scene-tabs-scroll-container::-webkit-scrollbar-thumb,
+.electron-drag-region .scene-tabs-scroll-container::-webkit-scrollbar-track {
+  -webkit-app-region: no-drag;
+}
+
 .prose-stream pre {
   overflow: auto;
   border-radius: 0.75rem;
@@ -408,6 +414,14 @@ select {
 *::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.46);
   background-clip: content-box;
+}
+
+.scene-tabs-scrollbar-hit-region {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 10px;
+  pointer-events: none;
 }
 
 .mobile-scene-tabs-header-slot .scene-tabs-scroll-container {
