@@ -828,34 +828,30 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
   if (event.seq <= state.lastSeq) return state
   const rawEvents = [...state.rawEvents, compactRawEvent(event)].slice(-300)
   const baseState = { ...state, rawEvents, lastSeq: event.seq, streamId: event.stream_id }
-  const metadataAgentInstanceId = (event.metadata as Record<string, unknown>).agent_instance_id
-  const eventAgentInstanceId =
-    typeof metadataAgentInstanceId === "string" && metadataAgentInstanceId.length > 0
-      ? metadataAgentInstanceId
-      : state.rootAgentInstanceId ?? undefined
+  const eventAgentInstanceId = eventAgentInstanceIdForState(event, state.rootAgentInstanceId)
 
   if (event.metadata.task_id && event.metadata.task_id !== state.taskId) {
     baseState.taskId = event.metadata.task_id
   }
 
   if (event.type === "agent.task.started") {
-    return { ...baseState, runStatus: "running" }
+    return updateAgentInstanceStatus(baseState, eventAgentInstanceId, "running")
   }
 
   if (event.type === "agent.task.paused") {
-    return { ...baseState, runStatus: "paused" }
+    return updateAgentInstanceStatus(baseState, eventAgentInstanceId, "paused")
   }
 
   if (event.type === "agent.task.completed") {
-    return { ...baseState, runStatus: "completed" }
+    return updateAgentInstanceStatus(baseState, eventAgentInstanceId, "completed")
   }
 
   if (event.type === "agent.task.failed") {
-    return { ...baseState, runStatus: "failed" }
+    return updateAgentInstanceStatus(baseState, eventAgentInstanceId, "failed")
   }
 
   if (event.type === "agent.task.cancelled") {
-    return { ...baseState, runStatus: "cancelled" }
+    return updateAgentInstanceStatus(baseState, eventAgentInstanceId, "cancelled")
   }
 
   if (event.type === "agent.subagent.created") {
@@ -886,7 +882,7 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
   }
 
   if (event.type === "agent.execution.interrupted") {
-    return { ...baseState, runStatus: "ready" }
+    return updateAgentInstanceStatus(baseState, eventAgentInstanceId, "ready")
   }
 
   if (event.type === "user.message.accepted") {
@@ -930,7 +926,8 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
       interactionState: pendingInteraction.interaction_state,
       agentInstanceId: eventAgentInstanceId,
     }
-    return { ...appendMessage(baseState, message), pendingInteraction, runStatus: "paused" }
+    const withPendingInteraction = { ...appendMessage(baseState, message), pendingInteraction }
+    return updateAgentInstanceStatus(withPendingInteraction, eventAgentInstanceId, "paused")
   }
 
   // LLM / tool 事件由 ChatPage 中的 buildExecutionProcessBubbleBody 负责聚合为 chat bubble
@@ -1005,11 +1002,12 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
 
   if (event.type === "terminal.session.completed") {
     const payload = event.payload as TerminalSessionCompletedPayload
+    const completedAgentInstanceId = eventMetadataAgentInstanceId(event)
     return {
       ...baseState,
       terminalSessions: compactTerminalSessions(
         state.terminalSessions.map((session) =>
-          session.id === payload.terminal_session_id
+          session.id === payload.terminal_session_id && isTerminalEventOwnedBySession(session.agentInstanceId, completedAgentInstanceId)
             ? { ...session, status: payload.exit_code === 0 ? "completed" : "failed", exitCode: payload.exit_code }
             : session,
         ),
@@ -1082,20 +1080,24 @@ function reduceTerminalOutputDeltaEvents(state: SceneSlice, events: AgentEvent[]
   const rawEvents = [...state.rawEvents, ...acceptedEvents.map(compactRawEvent)].slice(-300)
   const lastEvent = acceptedEvents[acceptedEvents.length - 1]
   const baseState = { ...state, rawEvents, lastSeq: lastEvent.seq, streamId: lastEvent.stream_id, taskId }
-  const outputBySessionId = new Map<string, TerminalOutputDeltaPayload[]>()
+  const outputBySessionId = new Map<string, Array<{ payload: TerminalOutputDeltaPayload; agentInstanceId?: string }>>()
 
   for (const event of acceptedEvents) {
     const payload = event.payload as TerminalOutputDeltaPayload
     const output = outputBySessionId.get(payload.terminal_session_id) ?? []
-    output.push(payload)
+    output.push({ payload, agentInstanceId: eventMetadataAgentInstanceId(event) })
     outputBySessionId.set(payload.terminal_session_id, output)
   }
 
-  const terminalSessions = state.terminalSessions.map((session) =>
-    outputBySessionId.has(session.id)
-      ? { ...session, output: [...session.output, ...(outputBySessionId.get(session.id) ?? [])] }
-      : session,
-  )
+  const terminalSessions = state.terminalSessions.map((session) => {
+    const output = outputBySessionId.get(session.id) ?? []
+    const ownedOutput = output
+      .filter((item) => isTerminalEventOwnedBySession(session.agentInstanceId, item.agentInstanceId))
+      .map((item) => item.payload)
+    return ownedOutput.length > 0
+      ? { ...session, output: [...session.output, ...ownedOutput] }
+      : session
+  })
   return {
     ...baseState,
     terminalSessions: compact ? compactTerminalSessions(terminalSessions, terminalLineLimitForTier(state.cacheTier)) : terminalSessions,
@@ -1106,6 +1108,25 @@ function removeTerminalSessionsById(state: SceneSlice, terminalId: string): Scen
   const terminalSessions = state.terminalSessions.filter((session) => (session.terminalId ?? session.id) !== terminalId)
   if (terminalSessions.length === state.terminalSessions.length) return state
   return { ...state, terminalSessions }
+}
+
+function eventMetadataAgentInstanceId(event: AgentEvent): string | undefined {
+  const metadataAgentInstanceId = (event.metadata as Record<string, unknown>).agent_instance_id
+  return typeof metadataAgentInstanceId === "string" && metadataAgentInstanceId.length > 0
+    ? metadataAgentInstanceId
+    : undefined
+}
+
+function eventAgentInstanceIdForState(event: AgentEvent, rootAgentInstanceId: string | null): string | undefined {
+  return eventMetadataAgentInstanceId(event) ?? rootAgentInstanceId ?? undefined
+}
+
+function isTerminalEventOwnedBySession(
+  sessionAgentInstanceId: string | undefined,
+  eventAgentInstanceId: string | undefined,
+ ): boolean {
+  if (!sessionAgentInstanceId || !eventAgentInstanceId) return true
+  return sessionAgentInstanceId === eventAgentInstanceId
 }
 
 function compactRawEvent(event: AgentEvent): AgentEvent {
@@ -1487,6 +1508,43 @@ function accumulateTokenUsage(totals: TokenUsageTotals, usage: TokenUsage): Toke
     reasoning_tokens: totals.reasoning_tokens + (usage.reasoning_tokens || 0),
     cache_creation_tokens: totals.cache_creation_tokens + (usage.cache_creation_tokens || 0),
     rounds: totals.rounds + 1,
+  }
+}
+
+function updateAgentInstanceStatus(
+  state: SceneSlice,
+  agentInstanceId: string | undefined,
+  status: string,
+ ): SceneSlice {
+  const selectedAgentInstanceId = state.selectedAgentInstanceId ?? state.agentInstance?.instance_id ?? state.rootAgentInstanceId ?? null
+  const syncSceneRunStatus = !agentInstanceId || agentInstanceId === selectedAgentInstanceId
+
+  if (!agentInstanceId) {
+    return { ...state, runStatus: syncSceneRunStatus ? status : state.runStatus }
+  }
+
+  const currentInstance = state.agentInstances[agentInstanceId]
+  const agentInstances = currentInstance
+    ? {
+        ...state.agentInstances,
+        [agentInstanceId]: {
+          ...currentInstance,
+          status,
+        },
+      }
+    : state.agentInstances
+  const agentInstance = state.agentInstance?.instance_id === agentInstanceId
+    ? {
+        ...state.agentInstance,
+        status,
+      }
+    : state.agentInstance
+
+  return {
+    ...state,
+    agentInstances,
+    agentInstance,
+    runStatus: syncSceneRunStatus ? status : state.runStatus,
   }
 }
 

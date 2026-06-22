@@ -27,6 +27,7 @@
 - 文件读取、文件修改、命令执行等工具通过工具活动流展示开始、参数预览、完成状态和错误信息。
 - 大 diff、大工具输出、大命令输出只展示 preview，完整内容后续通过 artifact/cursor 接口读取。
 - 生命周期消息通过 `agent_lifecycle` 派生的 `lifecycle_frontend_message` 和 `ask_user_requested` 进入主对话区。
+- 同一 Chat scene 内多个 Agent 实例共享一条 scene 级 SSE/communication stream；不要按 Agent 实例拆分 transport。实例隔离必须在业务 reducer/projection 层基于 `metadata.agent_instance_id` 完成，状态展示不得把 scene 级 `runStatus` 当作各 Agent tab 的兜底状态。
 - LLM token streaming 仅作为兼容非工具化 Agent 或 debug/fallback 能力预留，不作为第一版主链路。
 
 ## 前端运行时性能目标
