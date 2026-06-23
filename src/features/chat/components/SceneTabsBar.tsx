@@ -49,11 +49,11 @@ export function SceneTabsBar({
 }) {
   return (
     <div className="scene-tabs-scroll-frame relative h-full w-full min-w-0 max-w-full">
-      <div className="scene-tabs-scroll-container flex h-full w-full min-w-0 max-w-full items-end justify-start gap-2 overflow-x-auto whitespace-nowrap px-1 text-[11px] sm:gap-3 sm:px-3">
+      <div className="scene-tabs-scroll-container flex h-full w-full min-w-0 max-w-full items-center justify-start gap-2 overflow-x-auto whitespace-nowrap px-1 text-[11px] sm:gap-3 sm:px-3">
         <button
           type="button"
           onClick={onNewScene}
-          className="electron-no-drag mb-1 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900 sm:mr-1"
+          className="electron-no-drag inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900 sm:mr-1"
           title="返回场景选择页面并创建新对话"
         >
           <Plus size={12} />
