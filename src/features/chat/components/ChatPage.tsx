@@ -107,6 +107,10 @@ import {
   type ExecutionProcessMetadata,
   type TaskBoundaryMetadata,
 } from "@/features/chat/runtime/executionProcess"
+import {
+  buildUserVisibleToolResultMetadata,
+  userVisibleToolResultText,
+} from "@/features/chat/runtime/userVisibleToolResults"
 import { useAgentInteractionSoundNotifications } from "@/features/chat/runtime/agentInteractionSound"
 import {
   CHAT_DEBUG_STORAGE_KEY,
@@ -380,6 +384,32 @@ function buildExecutionProcessBubbleBody(
     text: executionProcessText(metadata),
     text_format: "plain_text",
     channel: "tool",
+    backend_message_id: event.message_id,
+    metadata,
+  }
+}
+
+function buildUserVisibleToolResultBubbleBody(
+  event: AgentEvent,
+  agentInstanceId: string | null,
+  taskId: string | null,
+  conversationId: string | null,
+): CreateChatBubbleMessageRequest | null {
+  const metadata = buildUserVisibleToolResultMetadata(event)
+  if (!metadata) return null
+  if (agentInstanceId) metadata.agent_instance_id = agentInstanceId
+  if (taskId) metadata.task_id = taskId
+  if (conversationId) metadata.conversation_id = conversationId
+  return {
+    bubble_id: `user-visible-tool-result-${metadata.tool_call_id}`,
+    agent_instance_id: agentInstanceId,
+    task_id: taskId,
+    conversation_id: conversationId,
+    role: "agent",
+    status: "completed",
+    text: userVisibleToolResultText(metadata),
+    text_format: "plain_text",
+    channel: "web",
     backend_message_id: event.message_id,
     metadata,
   }
@@ -1720,20 +1750,31 @@ export function ChatPage() {
     }
 
     if (!label || !body) return
-    if (hydrateLocalBubble) {
-      sceneCommunication.flushPendingEvents(sceneId)
-      hydrateSceneFromAgentBubbles(sceneId, [{
-        agentInstanceId,
-        bubbles: [localChatBubbleFromRequest(sceneId, body, event.created_at)],
-      }])
+    const bodiesToPersist = [{ label, body, hydrateLocalBubble }]
+    const userVisibleResultBody = buildUserVisibleToolResultBubbleBody(event, agentInstanceId, taskId, conversationId)
+    if (userVisibleResultBody) {
+      bodiesToPersist.push({
+        label: "user-visible tool result bubble",
+        body: userVisibleResultBody,
+        hydrateLocalBubble: true,
+      })
     }
-    chatBubblePersistence.enqueue({
-      id: `upsert:${body.bubble_id ?? event.message_id}:${event.seq}`,
-      sceneId,
-      label,
-      run: (signal) => createSceneChatBubble(sceneId, body, { signal })
-        .then((bubble) => hydratePersistedBubbleAck(sceneId, bubble)),
-    })
+    for (const item of bodiesToPersist) {
+      if (item.hydrateLocalBubble) {
+        sceneCommunication.flushPendingEvents(sceneId)
+        hydrateSceneFromAgentBubbles(sceneId, [{
+          agentInstanceId,
+          bubbles: [localChatBubbleFromRequest(sceneId, item.body, event.created_at)],
+        }])
+      }
+      chatBubblePersistence.enqueue({
+        id: `upsert:${item.body.bubble_id ?? event.message_id}:${event.seq}`,
+        sceneId,
+        label: item.label,
+        run: (signal) => createSceneChatBubble(sceneId, item.body, { signal })
+          .then((bubble) => hydratePersistedBubbleAck(sceneId, bubble)),
+      })
+    }
   }
 
   const clampTerminalPanelWidth = useCallback((value: number) => {

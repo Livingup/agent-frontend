@@ -41,6 +41,9 @@ export function buildAgentConversationProjection(
   const rootAgentInstanceId = scene?.rootAgentInstanceId ?? null
   const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
   const runtimeState = resolveAgentRuntimeState(scene, agentInstanceId)
+  // runtimeState.messages is the shared persisted bubble collection for this Agent scope.
+  // The left conversation/user-visible-result list is a filtered projection, independent
+  // from the right execution timeline projection that consumes the same underlying bubbles.
   const scopedMessages = runtimeState?.messages ?? []
   const allVisibleMessages = scopedMessages.filter(isConversationVisibleMessage)
   const hiddenConversationMessageCount = Math.max(0, allVisibleMessages.length - MAX_CONVERSATION_VISIBLE_MESSAGES)
@@ -70,6 +73,8 @@ export function buildAgentTimelineProjection(
  ): AgentTimelineProjection {
   const rootAgentInstanceId = scene?.rootAgentInstanceId ?? null
   const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+  // The timeline intentionally reads the same persisted bubble collection as the left
+  // projection, but applies its own rendering rules for LLM/tool execution process state.
   const messages = resolveAgentRuntimeState(scene, agentInstanceId)?.messages ?? []
   return {
     scopeId,

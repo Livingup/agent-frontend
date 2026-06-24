@@ -23,6 +23,13 @@ import {
   parseExecutionProcessIterations,
   parseTaskBoundary,
 } from "@/features/chat/runtime/executionProcess"
+import {
+  isUserVisibleToolResultMessage,
+  parseGeneratedImageResources,
+  parseUserVisibleToolResult,
+  userVisibleToolResultHtmlContent,
+  type GeneratedImageResourcePreview,
+} from "@/features/chat/runtime/userVisibleToolResults"
 
 const BOTTOM_VISIBILITY_THRESHOLD_PX = 96
 const VIRTUOSO_INCREASE_VIEWPORT_BY = { top: 900, bottom: 1200 }
@@ -71,12 +78,6 @@ type ToolCallDisplay = {
   resultPreview?: unknown
   uiPreview?: Record<string, unknown> | null
   source?: string | null
-}
-
-type GeneratedImageResourcePreview = {
-  resourceId: string
-  mimeType?: string | null
-  revisedPrompt?: string | null
 }
 
 type MessageListScrollState = {
@@ -371,15 +372,8 @@ function computeMessageItemKey(_: number, message: ChatMessage) {
 
 function collectVisibleMarkdownRenderCacheKeys(messages: ChatMessage[]): string[] {
   return messages.flatMap((message) => {
-    if (isExecutionProcessMessage(message)) {
-      const iterations = parseExecutionProcessIterations(message.content.metadata ?? {})
-      return iterations.flatMap((iteration) => {
-        const contentText = iteration.llm?.contentText
-        if (!contentText?.trim()) return []
-        return [executionProcessMarkdownRenderCacheKey(message, iteration.id, contentText)]
-      })
-    }
-    if (isContextCompressionMessage(message) || isTaskBoundaryMessage(message) || message.content.metadata?.bubble_kind === "tool_call") {
+    if (isExecutionProcessMessage(message)) return []
+    if (isContextCompressionMessage(message) || isTaskBoundaryMessage(message) || message.content.metadata?.bubble_kind === "tool_call" || isUserVisibleToolResultMessage(message)) {
       return []
     }
     if (isLocalAgentMessage(message)) {
@@ -402,14 +396,6 @@ function collectVisibleMarkdownRenderCacheKeys(messages: ChatMessage[]): string[
 function messageContentMarkdownRenderCacheKey(message: ChatMessage, slot: string, text: string, inverted = false): string | null {
   if (message.content.text_format !== "markdown" || text.length === 0) return null
   return createMarkdownRenderCacheKey({ ownerId: message.id, slot, text, inverted })
-}
-
-function executionProcessMarkdownRenderCacheKey(message: ChatMessage, iterationId: string, text: string): string {
-  return createMarkdownRenderCacheKey({
-    ownerId: message.id,
-    slot: `execution-process:${iterationId}:llm`,
-    text,
-  })
 }
 
 const HiddenConversationNotice = memo(function HiddenConversationNotice({
@@ -505,8 +491,13 @@ const MessageItemView = memo(function MessageItemView({
   if (isContextCompressionMessage(message)) {
     return <ContextCompressionBubble message={message} />
   }
+  // execution_process belongs to the right timeline projection only. The left
+  // conversation/result projection must not use it to carry user-visible web/image results.
   if (isExecutionProcessMessage(message)) {
-    return <ExecutionProcessContentBubble message={message} />
+    return null
+  }
+  if (isUserVisibleToolResultMessage(message)) {
+    return <UserVisibleToolResultBubble message={message} />
   }
   if (message.content.metadata?.bubble_kind === "tool_call") {
     return <ToolCallBubble message={message} />
@@ -528,9 +519,47 @@ const MessageItemView = memo(function MessageItemView({
 })
 
 function isConversationVisibleMessage(message: ChatMessage): boolean {
-  if (isExecutionProcessMessage(message)) return hasExecutionProcessConversationContent(message)
+  // runtimeState.messages is the shared persisted bubble collection; this predicate
+  // defines only the left conversation/result projection. execution_process remains
+  // available to the right timeline, while web/image user-visible results must arrive
+  // as independent user_visible_tool_result bubbles.
+  if (isExecutionProcessMessage(message)) return false
+  if (isUserVisibleToolResultMessage(message)) return parseUserVisibleToolResult(message) !== null
   if (message.content.metadata?.bubble_kind === "tool_call") return hasToolCallConversationContent(message)
   return true
+}
+
+function UserVisibleToolResultBubble({ message }: { message: ChatMessage }) {
+  const result = parseUserVisibleToolResult(message)
+  if (!result) return null
+  const hasImages = result.generatedImages.length > 0
+  const hasHtml = !!result.htmlContent
+  const hasText = !!result.generatedImageResultText
+  if (!hasImages && !hasHtml && !hasText) return null
+  const title = result.resultKind === "image_generation" ? "图片生成结果" : "网页结果"
+  const icon = result.resultKind === "image_generation" ? <ImageIcon size={14} className="shrink-0 text-slate-500" /> : <FileText size={14} className="shrink-0 text-slate-500" />
+  return (
+    <div className={AGENT_MESSAGE_ROW_CLASS}>
+      <div className={AGENT_MESSAGE_GROUP_CLASS}>
+        <div className={CHAT_META_CLASS}>
+          <span className={CHAT_META_LABEL_CLASS}>Agent</span>
+          <span>{new Date(result.createdAt).toLocaleTimeString()}</span>
+        </div>
+        <article className={AGENT_FLAT_BUBBLE_CLASS}>
+          <div className="mb-3 flex min-w-0 items-center gap-2 text-sm font-medium text-slate-800">
+            {icon}
+            <span>{title}</span>
+            <span className="min-w-0 truncate font-mono text-xs font-normal text-slate-500">{result.toolName}</span>
+          </div>
+          <div className="min-w-0 space-y-3">
+            {hasText ? <div className="whitespace-pre-wrap text-sm leading-6 text-slate-700">{result.generatedImageResultText}</div> : null}
+            {hasImages ? <GeneratedImageGrid images={result.generatedImages} /> : null}
+            {result.htmlContent ? <HtmlDocumentResult htmlContent={result.htmlContent} /> : null}
+          </div>
+        </article>
+      </div>
+    </div>
+  )
 }
 
 function TaskBoundaryBubble({ message }: { message: ChatMessage }) {
@@ -562,54 +591,8 @@ function TaskBoundaryBubble({ message }: { message: ChatMessage }) {
   )
 }
 
-function hasExecutionProcessConversationContent(message: ChatMessage): boolean {
-  const iterations = parseExecutionProcessIterations(message.content.metadata ?? {})
-  return iterations.some((iteration) => {
-    if (iteration.llm?.contentText?.trim()) return true
-    return iteration.tools.some(hasToolConversationContent)
-  })
-}
-
 function hasToolCallConversationContent(message: ChatMessage): boolean {
   return hasToolConversationContent(buildLegacyToolDisplay(message))
-}
-
-function ExecutionProcessContentBubble({ message }: { message: ChatMessage }) {
-  const iterations = parseExecutionProcessIterations(message.content.metadata ?? {})
-  const hasContent = iterations.some((iteration) => {
-    if (iteration.llm?.contentText?.trim()) return true
-    return iteration.tools.some(hasToolConversationContent)
-  })
-  if (!hasContent) return null
-
-  return (
-    <div className={AGENT_MESSAGE_ROW_CLASS}>
-      <div className={AGENT_MESSAGE_GROUP_CLASS}>
-        <div className={CHAT_META_CLASS}>
-          <span className={CHAT_META_LABEL_CLASS}>Agent</span>
-          <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
-        </div>
-        <article className={AGENT_FLAT_BUBBLE_CLASS}>
-          <div className="space-y-4">
-            {iterations.map((iteration) => (
-              <section key={iteration.id} className="space-y-4">
-                {iteration.llm?.contentText?.trim() ? (
-                  <MessageContent
-                    text={iteration.llm.contentText}
-                    format="markdown"
-                    markdownCacheKey={executionProcessMarkdownRenderCacheKey(message, iteration.id, iteration.llm.contentText)}
-                  />
-                ) : null}
-                {iteration.tools.filter(hasToolConversationContent).map((tool) => (
-                  <ToolContentProjection key={tool.toolCallId} tool={tool} />
-                ))}
-              </section>
-            ))}
-          </div>
-        </article>
-      </div>
-    </div>
-  )
 }
 
 function hasToolConversationContent(tool: ToolCallDisplay): boolean {
@@ -1952,32 +1935,11 @@ function recordMetadata(value: unknown): Record<string, unknown> | undefined {
 }
 
 function getGeneratedImageResources(uiPreview: Record<string, unknown> | null | undefined): GeneratedImageResourcePreview[] {
-  if (!uiPreview) return []
-  const output = recordMetadata(uiPreview.output) ?? uiPreview
-  const uiKind = textMetadata(uiPreview.ui_kind) ?? textMetadata(output.ui_kind)
-  if (uiKind !== "image_generation") return []
-  const resources = Array.isArray(output.resources) ? output.resources : []
-  return resources.flatMap((item) => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) return []
-    const record = item as Record<string, unknown>
-    const resourceId = textMetadata(record.resource_id) ?? textMetadata(record.resourceId)
-    if (!resourceId) return []
-    return [{
-      resourceId,
-      mimeType: textMetadata(record.mime_type) ?? textMetadata(record.mimeType),
-      revisedPrompt: textMetadata(record.revised_prompt) ?? textMetadata(record.revisedPrompt),
-    }]
-  })
+  return parseGeneratedImageResources(uiPreview)
 }
 
 function getToolHtmlContent(tool: ToolCallDisplay): string | null {
-  const uiPreview = tool.uiPreview
-  const htmlContent = textMetadata(uiPreview?.html_content)
-  if (htmlContent) return htmlContent
-  if (typeof tool.resultPreview === "string" && tool.resultPreview.trim().startsWith("<")) {
-    return tool.resultPreview.trim()
-  }
-  return null
+  return userVisibleToolResultHtmlContent(tool.uiPreview, tool.resultPreview)
 }
 
 function getGeneratedImageResultText(resultPreview: unknown): string | null {
