@@ -1098,7 +1098,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       source: "llm_generated",
       communication_message_id: event.message_id,
       communication_seq: event.seq,
-    })
+    }, llmId)
   }
   if (event.type === "llm.tool_call.arguments.delta") {
     const payload = event.payload as LlmToolCallArgumentsPayload
@@ -1132,7 +1132,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       source: "llm_generated",
       communication_message_id: event.message_id,
       communication_seq: event.seq,
-    })
+    }, llmId)
   }
   if (event.type === "llm.tool_call.completed") {
     const payload = event.payload as LlmToolCallArgumentsPayload
@@ -1166,7 +1166,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       source: "llm_generated",
       communication_message_id: event.message_id,
       communication_seq: event.seq,
-    })
+    }, llmId)
   }
   if (event.type === "llm.response.completed") {
     const payload = event.payload as LlmResponseCompletedPayload
@@ -1269,7 +1269,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       source: payload.source ?? payload.tool_source ?? null,
       communication_message_id: event.message_id,
       communication_seq: event.seq,
-    })
+    }, executionProcessEventParentLlmId(event))
   }
   if (event.type === "tool.call.progress") {
     const payload = event.payload as ToolCallProgressPayload
@@ -1280,7 +1280,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       status: "running",
       communication_message_id: event.message_id,
       communication_seq: event.seq,
-    })
+    }, executionProcessEventParentLlmId(event))
   }
   if (event.type === "tool.call.completed") {
     const payload = event.payload as ToolCallCompletedPayload
@@ -1297,7 +1297,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       source: payload.source ?? payload.tool_source ?? null,
       communication_message_id: event.message_id,
       communication_seq: event.seq,
-    })
+    }, executionProcessEventParentLlmId(event))
   }
   if (event.type === "tool.call.cancelled") {
     const payload = event.payload as ToolCallCancelledPayload
@@ -1312,7 +1312,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       source: payload.source ?? payload.tool_source ?? null,
       communication_message_id: event.message_id,
       communication_seq: event.seq,
-    })
+    }, executionProcessEventParentLlmId(event))
   }
   if (event.type === "tool.call.failed") {
     const payload = event.payload as ToolCallFailedPayload
@@ -1331,7 +1331,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       source: payload.source ?? payload.tool_source ?? null,
       communication_message_id: event.message_id,
       communication_seq: event.seq,
-    })
+    }, executionProcessEventParentLlmId(event))
   }
   return metadata
 }
@@ -1553,6 +1553,12 @@ function llmIdFromPayload(event: AgentEvent, payload: { llm_request_id?: string;
   return `llm-${payload.llm_request_id ?? payload.llm_call_id ?? event.message_id}`
 }
 
+function llmIdFromRawLinkage(linkage: { llm_request_id?: string | null; llm_call_id?: string | null }): string | null {
+  if (linkage.llm_request_id) return `llm-${linkage.llm_request_id}`
+  if (linkage.llm_call_id) return `llm-${linkage.llm_call_id}`
+  return null
+}
+
 export function executionProcessEventLlmId(event: AgentEvent): string | null {
   if (!event.type.startsWith("llm.")) return null
   const payload = recordValue(event.payload)
@@ -1560,6 +1566,15 @@ export function executionProcessEventLlmId(event: AgentEvent): string | null {
   return llmIdFromPayload(event, {
     llm_request_id: textValue(payload.llm_request_id) ?? undefined,
     llm_call_id: textValue(payload.llm_call_id) ?? undefined,
+  })
+}
+
+export function executionProcessEventParentLlmId(event: AgentEvent): string | null {
+  const payload = recordValue(event.payload)
+  if (!payload) return null
+  return llmIdFromRawLinkage({
+    llm_request_id: textValue(payload.parent_llm_request_id),
+    llm_call_id: textValue(payload.parent_llm_call_id),
   })
 }
 
@@ -1571,6 +1586,12 @@ export function executionProcessEventToolCallId(event: AgentEvent): string | nul
   if (!event.type.startsWith("llm.tool_call.") && !event.type.startsWith("tool.call.")) return null
   const payload = recordValue(event.payload)
   return textValue(payload?.tool_call_id)
+}
+
+export function executionProcessEventParentToolCallId(event: AgentEvent): string | null {
+  const payload = recordValue(event.payload)
+  if (!payload) return null
+  return textValue(payload.parent_tool_call_id)
 }
 
 export function executionProcessHasTool(metadata: ExecutionProcessMetadata, toolCallId: string): boolean {
@@ -1611,26 +1632,6 @@ function upsertExecutionProcessLlm(
     return { ...iteration, llm: mergeExecutionProcessLlm(iteration.llm, llm) }
   })
   if (updated) return { ...metadata, iterations }
-  const openIterationIndex = iterations.findIndex(
-    (iteration) => (
-      (iteration.llm?.status === "waiting" || iteration.llm?.status === "thinking") &&
-      !iteration.llm.llm_request_id &&
-      !iteration.llm.llm_call_id
-    ),
-  )
-  if (openIterationIndex >= 0) {
-    const target = iterations[openIterationIndex]
-    iterations[openIterationIndex] = {
-      ...target,
-      llm: mergeExecutionProcessLlm(target.llm, llm),
-    }
-    return { ...metadata, iterations }
-  }
-  const lastIteration = iterations[iterations.length - 1]
-  if (lastIteration && !lastIteration.llm) {
-    iterations[iterations.length - 1] = { ...lastIteration, llm }
-    return { ...metadata, iterations }
-  }
   const iteration: ExecutionProcessIterationMetadata = {
     id: `iteration-${llm.id}`,
     index: iterations.length + 1,
@@ -1681,6 +1682,7 @@ function mergeExecutionProcessLlm(
 function upsertExecutionProcessTool(
   metadata: ExecutionProcessMetadata,
   patch: ExecutionProcessToolMetadata,
+  ownerLlmId?: string | null,
 ): ExecutionProcessMetadata {
   let updated = false
   const iterations = metadata.iterations.map((iteration) => {
@@ -1704,15 +1706,28 @@ function upsertExecutionProcessTool(
     return { ...iteration, tools }
   })
   if (updated) return { ...metadata, iterations }
-  const targetIterations = iterations.length > 0
-    ? iterations
-    : [{ id: `iteration-${patch.tool_call_id}`, index: 1, tools: [] }]
-  const lastIndex = targetIterations.length - 1
-  targetIterations[lastIndex] = {
-    ...targetIterations[lastIndex],
-    tools: [...targetIterations[lastIndex].tools, patch],
+  const targetIndex = ownerLlmId
+    ? iterations.findIndex((iteration) => iteration.llm?.id === ownerLlmId)
+    : -1
+  if (targetIndex >= 0) {
+    const target = iterations[targetIndex]
+    iterations[targetIndex] = {
+      ...target,
+      tools: [...target.tools, patch],
+    }
+    return { ...metadata, iterations }
   }
-  return { ...metadata, iterations: targetIterations }
+  return {
+    ...metadata,
+    iterations: [
+      ...iterations,
+      {
+        id: `unattributed-tool-${patch.tool_call_id}`,
+        index: iterations.length + 1,
+        tools: [patch],
+      },
+    ],
+  }
 }
 
 function mergeExecutionProcessContextCompression(

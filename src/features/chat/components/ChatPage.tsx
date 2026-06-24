@@ -87,8 +87,9 @@ import {
   contextCompressionBubbleText,
   contextCompressionEventJobId,
   executionProcessEventLlmId,
+  executionProcessEventParentLlmId,
+  executionProcessEventParentToolCallId,
   executionProcessEventToolCallId,
-  executionProcessHasOpenActivity,
   executionProcessHasLlm,
   executionProcessHasTool,
   executionProcessStatus,
@@ -470,8 +471,9 @@ function findOpenExecutionProcessMessage(
 ) {
   const messages = getAgentRuntimeState(sceneId, agentInstanceId)?.messages ?? []
   const llmId = executionProcessEventLlmId(event)
+  const parentLlmId = executionProcessEventParentLlmId(event)
   const toolCallId = executionProcessEventToolCallId(event)
-  const candidates: Array<{ message: (typeof messages)[number]; metadata: ExecutionProcessMetadata }> = []
+  const parentToolCallId = executionProcessEventParentToolCallId(event)
 
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
@@ -483,12 +485,12 @@ function findOpenExecutionProcessMessage(
     const metadata = normalizeExecutionProcessMetadata(message.content.metadata)
     if (!isExecutionProcessMessageInScope(metadata, taskId, conversationId)) continue
     if (llmId && executionProcessHasLlm(metadata, llmId)) return message
+    if (parentLlmId && executionProcessHasLlm(metadata, parentLlmId)) return message
     if (toolCallId && executionProcessHasTool(metadata, toolCallId)) return message
-    candidates.push({ message, metadata })
+    if (parentToolCallId && executionProcessHasTool(metadata, parentToolCallId)) return message
   }
 
-  const openCandidate = candidates.find((candidate) => executionProcessHasOpenActivity(candidate.metadata))
-  return openCandidate?.message ?? null
+  return null
 }
 
 function isExecutionProcessMessageOwnedByAgent(

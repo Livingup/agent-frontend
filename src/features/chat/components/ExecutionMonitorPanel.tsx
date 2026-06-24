@@ -26,7 +26,8 @@ type ExecutionMonitorExecutionBlock = {
   kind: "execution"
   messageId: string
   createdAt: string
-  iterations: ExecutionProcessIterationView[]
+  iteration: ExecutionProcessIterationView
+  segmentIterationIndex: number | null
 }
 
 type ExecutionMonitorTaskBoundaryBlock = {
@@ -133,9 +134,10 @@ function ExecutionMonitorBlockView({ block }: { block: ExecutionMonitorExecution
         <span>{formatTime(block.createdAt)}</span>
       </div>
       <div className="space-y-0.5">
-        {block.iterations.map((iteration) => (
-          <ExecutionMonitorIteration key={iteration.id} iteration={iteration} />
-        ))}
+        <ExecutionMonitorIteration
+          iteration={block.iteration}
+          segmentIterationIndex={block.segmentIterationIndex}
+        />
       </div>
     </div>
   )
@@ -158,10 +160,18 @@ function ExecutionMonitorTaskBoundaryView({ block }: { block: ExecutionMonitorTa
   )
 }
 
-function ExecutionMonitorIteration({ iteration }: { iteration: ExecutionProcessIterationView }) {
+function ExecutionMonitorIteration({
+  iteration,
+  segmentIterationIndex,
+}: {
+  iteration: ExecutionProcessIterationView
+  segmentIterationIndex: number | null
+}) {
+  const unattributed = !iteration.llm && iteration.tools.length > 0
   return (
     <section className="min-w-0">
-      {iteration.llm ? <LlmTimelineRow llm={iteration.llm} iterationIndex={iteration.index} /> : null}
+      {iteration.llm ? <LlmTimelineRow llm={iteration.llm} iterationIndex={segmentIterationIndex ?? iteration.index} /> : null}
+      {unattributed ? <div className="px-1 py-0.5 text-[11px] text-app-muted">未归属工具调用</div> : null}
       {iteration.tools.length > 0 ? (
         <div className="ml-2 border-l border-dashed border-app-border/80 pl-2">
           {iteration.tools.map((tool) => (
@@ -423,35 +433,43 @@ function StatusIcon({
 }
 
 function buildExecutionMonitorBlocks(messages: ChatMessage[]): ExecutionMonitorBlock[] {
-  return messages.flatMap((message): ExecutionMonitorBlock[] => {
+  const blocks: ExecutionMonitorBlock[] = []
+  let segmentIterationIndex = 0
+
+  for (const message of messages) {
     if (isTaskBoundaryMessage(message)) {
       const boundary = parseTaskBoundary(message.content.metadata ?? {})
-      if (!boundary) return []
-      return [{
+      if (!boundary) continue
+      blocks.push({
         kind: "task_boundary" as const,
         messageId: message.id,
         createdAt: message.createdAt,
         boundary,
-      }]
+      })
+      segmentIterationIndex = 0
+      continue
     }
-    if (!isExecutionProcessMessage(message)) return []
+    if (!isExecutionProcessMessage(message)) continue
     const iterations = parseExecutionProcessIterations(message.content.metadata ?? {})
-    if (iterations.length === 0) return []
-    return [{
-      kind: "execution" as const,
-      messageId: message.id,
-      createdAt: message.createdAt,
-      iterations,
-    }]
-  })
+    for (const iteration of iterations) {
+      const currentSegmentIterationIndex = iteration.llm ? segmentIterationIndex + 1 : null
+      if (iteration.llm) segmentIterationIndex = currentSegmentIterationIndex ?? segmentIterationIndex
+      blocks.push({
+        kind: "execution" as const,
+        messageId: `${message.id}:${iteration.id}`,
+        createdAt: message.createdAt,
+        iteration,
+        segmentIterationIndex: currentSegmentIterationIndex,
+      })
+    }
+  }
+  return blocks
 }
 
 function countToolCalls(blocks: ExecutionMonitorBlock[]): number {
   return blocks.reduce((sum, block) => {
     if (block.kind === "task_boundary") return sum
-    return sum + block.iterations.reduce((iterationSum, iteration) => {
-      return iterationSum + iteration.tools.length
-    }, 0)
+    return sum + block.iteration.tools.length
   }, 0)
 }
 
@@ -461,13 +479,14 @@ function latestTimelineFingerprint(blocks: ExecutionMonitorBlock[]): string {
   if (block.kind === "task_boundary") {
     return [block.messageId, block.boundary.status, block.boundary.completedAt].join(":")
   }
-  const iteration = block.iterations[block.iterations.length - 1]
-  const lastTool = iteration?.tools[iteration.tools.length - 1]
+  const iteration = block.iteration
+  const lastTool = iteration.tools[iteration.tools.length - 1]
   return [
     block.messageId,
-    iteration?.id ?? "none",
-    iteration?.llm?.status ?? "no-llm",
-    iteration?.llm?.durationMs ?? "",
+    iteration.id,
+    block.segmentIterationIndex ?? "unattributed",
+    iteration.llm?.status ?? "no-llm",
+    iteration.llm?.durationMs ?? "",
     lastTool?.toolCallId ?? "no-tool",
     lastTool?.status ?? "",
     lastTool?.durationMs ?? "",
