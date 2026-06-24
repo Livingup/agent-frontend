@@ -106,14 +106,6 @@ export type FrontendMessage = {
   metadata?: Record<string, unknown>
 }
 
-export type ExecutionLinkagePayload = {
-  execution_scope?: "agent_loop" | "tool_internal" | string | null
-  parent_tool_call_id?: string | null
-  tool_name?: string | null
-  parent_llm_request_id?: string | null
-  parent_llm_call_id?: string | null
-}
-
 export type SubagentCreatedPayload = {
   task_id: string
   parent_agent_instance_id: string
@@ -154,7 +146,7 @@ export type UserMessageAcceptedPayload = {
   queued_received_at?: string | null
 }
 
-export type LlmRequestStartedPayload = ExecutionLinkagePayload & {
+export type LlmRequestStartedPayload = {
   llm_call_id?: string
   llm_request_id?: string
   candidate_index?: number
@@ -180,7 +172,7 @@ export type TokenUsage = {
   cache_creation_tokens?: number
 }
 
-export type LlmResponseCompletedPayload = ExecutionLinkagePayload & {
+export type LlmResponseCompletedPayload = {
   llm_call_id?: string
   llm_request_id?: string
   candidate_index?: number
@@ -202,7 +194,7 @@ export type LlmResponseCompletedPayload = ExecutionLinkagePayload & {
   context_window_max?: number
 }
 
-export type LlmRequestFailedPayload = ExecutionLinkagePayload & {
+export type LlmRequestFailedPayload = {
   llm_call_id?: string
   llm_request_id?: string
   candidate_index?: number
@@ -241,7 +233,7 @@ export type LlmRequestCancelledPayload = LlmRequestStartedPayload & {
   reason?: string
 }
 
-export type LlmCallFailedPayload = ExecutionLinkagePayload & {
+export type LlmCallFailedPayload = {
   llm_call_id?: string
   candidate_index?: number
   attempt_count?: number
@@ -337,7 +329,7 @@ export type ContextCompressionPayload = {
   error_message?: string | null
 }
 
-export type LlmSemanticStreamPayload = ExecutionLinkagePayload & {
+export type LlmSemanticStreamPayload = {
   llm_call_id?: string
   llm_request_id?: string
   candidate_index?: number
@@ -383,7 +375,7 @@ export type AgentExecutionInterruptedPayload = {
   retryable: boolean
 }
 
-export type ToolCallStartedPayload = ExecutionLinkagePayload & {
+export type ToolCallStartedPayload = {
   tool_call_id: string
   tool_name: string
   title?: string
@@ -394,7 +386,7 @@ export type ToolCallStartedPayload = ExecutionLinkagePayload & {
   terminal_session_id?: string
 }
 
-export type ToolCallProgressPayload = ExecutionLinkagePayload & {
+export type ToolCallProgressPayload = {
   tool_call_id: string
   message: string
   text_format?: TextFormat
@@ -405,7 +397,7 @@ export type ToolCallProgressPayload = ExecutionLinkagePayload & {
   }
 }
 
-export type ToolCallCompletedPayload = ExecutionLinkagePayload & {
+export type ToolCallCompletedPayload = {
   tool_call_id: string
   tool_name: string
   source?: "local" | "mcp"
@@ -420,7 +412,7 @@ export type ToolCallCompletedPayload = ExecutionLinkagePayload & {
   error_message?: string | null
 }
 
-export type ToolCallFailedPayload = ExecutionLinkagePayload & {
+export type ToolCallFailedPayload = {
   tool_call_id: string
   tool_name: string
   source?: "local" | "mcp"
@@ -431,7 +423,7 @@ export type ToolCallFailedPayload = ExecutionLinkagePayload & {
   result_preview?: unknown
 }
 
-export type ToolCallCancelledPayload = ExecutionLinkagePayload & {
+export type ToolCallCancelledPayload = {
   tool_call_id: string
   tool_name: string
   source?: "local" | "mcp"
