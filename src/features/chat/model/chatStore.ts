@@ -1333,10 +1333,20 @@ function findMessageByIdentity(
   return null
 }
 
+function messageIdentityScope(message: ChatMessage): string {
+  const bubbleKind = message.content.metadata?.bubble_kind
+  if (typeof bubbleKind === "string" && bubbleKind.length > 0) return bubbleKind
+  if (message.role === "user") return "user_message"
+  if (message.role === "local_agent") return "local_agent_message"
+  if (message.role === "remote_agent") return "remote_agent_message"
+  return message.role
+}
+
 function messageIdentityKeys(message: ChatMessage): string[] {
-  const keys = [`id:${message.id}`]
-  if (message.clientMessageId) keys.push(`client:${message.clientMessageId}`)
-  if (message.backendMessageId) keys.push(`backend:${message.backendMessageId}`)
+  const scope = messageIdentityScope(message)
+  const keys = [`id:${scope}:${message.id}`]
+  if (message.clientMessageId) keys.push(`client:${scope}:${message.clientMessageId}`)
+  if (message.backendMessageId) keys.push(`backend:${scope}:${message.backendMessageId}`)
   return keys
 }
 

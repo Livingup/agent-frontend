@@ -108,6 +108,7 @@ import {
   type TaskBoundaryMetadata,
 } from "@/features/chat/runtime/executionProcess"
 import {
+  buildImageGenerationRequestPreview,
   buildUserVisibleToolResultMetadata,
   userVisibleToolResultText,
 } from "@/features/chat/runtime/userVisibleToolResults"
@@ -390,13 +391,29 @@ function buildExecutionProcessBubbleBody(
 }
 
 function buildUserVisibleToolResultBubbleBody(
+  sceneId: string,
   event: AgentEvent,
   agentInstanceId: string | null,
+  rootAgentInstanceId: string | null,
   taskId: string | null,
   conversationId: string | null,
 ): CreateChatBubbleMessageRequest | null {
   const metadata = buildUserVisibleToolResultMetadata(event)
   if (!metadata) return null
+  if (metadata.result_kind === "image_generation") {
+    const imageRequestPreview = buildImageGenerationRequestPreview(
+      findExecutionProcessToolArgumentsPreview(
+        sceneId,
+        event,
+        agentInstanceId,
+        rootAgentInstanceId,
+        taskId,
+        conversationId,
+        metadata.tool_call_id,
+      ),
+    )
+    if (imageRequestPreview) metadata.image_request = imageRequestPreview
+  }
   if (agentInstanceId) metadata.agent_instance_id = agentInstanceId
   if (taskId) metadata.task_id = taskId
   if (conversationId) metadata.conversation_id = conversationId
@@ -410,7 +427,7 @@ function buildUserVisibleToolResultBubbleBody(
     text: userVisibleToolResultText(metadata),
     text_format: "plain_text",
     channel: "web",
-    backend_message_id: event.message_id,
+    backend_message_id: null,
     metadata,
   }
 }
@@ -489,6 +506,25 @@ function findOpenExecutionProcessMessage(
 
   const openCandidate = candidates.find((candidate) => executionProcessHasOpenActivity(candidate.metadata))
   return openCandidate?.message ?? null
+}
+
+function findExecutionProcessToolArgumentsPreview(
+  sceneId: string,
+  event: AgentEvent,
+  agentInstanceId: string | null,
+  rootAgentInstanceId: string | null,
+  taskId: string | null,
+  conversationId: string | null,
+  toolCallId: string,
+ ): Record<string, unknown> | null {
+  const current = findOpenExecutionProcessMessage(sceneId, event, agentInstanceId, rootAgentInstanceId, taskId, conversationId)
+  if (!current) return null
+  const metadata = normalizeExecutionProcessMetadata(current.content.metadata)
+  for (const iteration of metadata.iterations) {
+    const tool = iteration.tools.find((candidate) => candidate.tool_call_id === toolCallId)
+    if (tool) return tool.arguments_preview ?? null
+  }
+  return null
 }
 
 function isExecutionProcessMessageOwnedByAgent(
@@ -1751,7 +1787,14 @@ export function ChatPage() {
 
     if (!label || !body) return
     const bodiesToPersist = [{ label, body, hydrateLocalBubble }]
-    const userVisibleResultBody = buildUserVisibleToolResultBubbleBody(event, agentInstanceId, taskId, conversationId)
+    const userVisibleResultBody = buildUserVisibleToolResultBubbleBody(
+      sceneId,
+      event,
+      agentInstanceId,
+      useChatStore.getState().scenes[sceneId]?.rootAgentInstanceId ?? null,
+      taskId,
+      conversationId,
+    )
     if (userVisibleResultBody) {
       bodiesToPersist.push({
         label: "user-visible tool result bubble",

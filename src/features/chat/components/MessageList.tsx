@@ -1,6 +1,6 @@
 import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso"
 import { ArrowDown, ArrowRight, Check, CheckCircle2, Circle, Copy, FileText, Hourglass, ImageIcon, Loader2, X, XCircle } from "lucide-react"
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { Link } from "react-router-dom"
 
@@ -29,6 +29,7 @@ import {
   parseUserVisibleToolResult,
   userVisibleToolResultHtmlContent,
   type GeneratedImageResourcePreview,
+  type UserVisibleToolResultImageRequestResourcePreview,
 } from "@/features/chat/runtime/userVisibleToolResults"
 
 const BOTTOM_VISIBILITY_THRESHOLD_PX = 96
@@ -532,12 +533,17 @@ function isConversationVisibleMessage(message: ChatMessage): boolean {
 function UserVisibleToolResultBubble({ message }: { message: ChatMessage }) {
   const result = parseUserVisibleToolResult(message)
   if (!result) return null
+  const isImageGeneration = result.resultKind === "image_generation"
+  const htmlContent = typeof result.htmlContent === "string" && result.htmlContent.trim().length > 0 ? result.htmlContent : null
+  const imageRequestPrompt = typeof result.imageRequestPrompt === "string" && result.imageRequestPrompt.trim().length > 0 ? result.imageRequestPrompt : null
   const hasImages = result.generatedImages.length > 0
-  const hasHtml = !!result.htmlContent
-  const hasText = !!result.generatedImageResultText
-  if (!hasImages && !hasHtml && !hasText) return null
-  const title = result.resultKind === "image_generation" ? "图片生成结果" : "网页结果"
-  const icon = result.resultKind === "image_generation" ? <ImageIcon size={14} className="shrink-0 text-slate-500" /> : <FileText size={14} className="shrink-0 text-slate-500" />
+  const hasHtml = !!htmlContent
+  const hasImageRequestPrompt = !!imageRequestPrompt
+  const hasImageRequestResources = result.imageRequestResources.length > 0
+  const hasImageResultText = isImageGeneration && !hasImageRequestPrompt && !!result.generatedImageResultText
+  if (!hasImages && !hasHtml && !hasImageRequestPrompt && !hasImageRequestResources && !hasImageResultText) return null
+  const title = isImageGeneration ? "图片生成结果" : "网页结果"
+  const icon = isImageGeneration ? <ImageIcon size={14} className="shrink-0 text-slate-500" /> : <FileText size={14} className="shrink-0 text-slate-500" />
   return (
     <div className={AGENT_MESSAGE_ROW_CLASS}>
       <div className={AGENT_MESSAGE_GROUP_CLASS}>
@@ -551,14 +557,77 @@ function UserVisibleToolResultBubble({ message }: { message: ChatMessage }) {
             <span>{title}</span>
             <span className="min-w-0 truncate font-mono text-xs font-normal text-slate-500">{result.toolName}</span>
           </div>
-          <div className="min-w-0 space-y-3">
-            {hasText ? <div className="whitespace-pre-wrap text-sm leading-6 text-slate-700">{result.generatedImageResultText}</div> : null}
-            {hasImages ? <GeneratedImageGrid images={result.generatedImages} /> : null}
-            {result.htmlContent ? <HtmlDocumentResult htmlContent={result.htmlContent} /> : null}
+          <div className="min-w-0 space-y-4">
+            {isImageGeneration ? (
+              <>
+                {hasImageRequestPrompt ? (
+                  <UserVisibleToolResultSection title="请求提示词">
+                    <div className="whitespace-pre-wrap text-sm leading-6 text-slate-700">{imageRequestPrompt}</div>
+                  </UserVisibleToolResultSection>
+                ) : null}
+                {hasImageRequestResources ? (
+                  <UserVisibleToolResultSection title="请求资源">
+                    <UserVisibleToolResultImageRequestResources resources={result.imageRequestResources} />
+                  </UserVisibleToolResultSection>
+                ) : null}
+                {hasImages ? (
+                  <UserVisibleToolResultSection title="生成结果">
+                    <GeneratedImageGrid images={result.generatedImages} />
+                  </UserVisibleToolResultSection>
+                ) : null}
+                {hasImageResultText ? (
+                  <UserVisibleToolResultSection title="结果文本">
+                    <div className="whitespace-pre-wrap text-sm leading-6 text-slate-700">{result.generatedImageResultText}</div>
+                  </UserVisibleToolResultSection>
+                ) : null}
+              </>
+            ) : (
+              <>
+                {hasHtml ? <HtmlDocumentResult htmlContent={htmlContent} /> : null}
+              </>
+            )}
           </div>
         </article>
       </div>
     </div>
+  )
+}
+
+function UserVisibleToolResultSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="min-w-0 space-y-2">
+      <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</div>
+      <div className="min-w-0">{children}</div>
+    </section>
+  )
+}
+
+function UserVisibleToolResultImageRequestResources({ resources }: { resources: UserVisibleToolResultImageRequestResourcePreview[] }) {
+  return (
+    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      {resources.map((resource, index) => (
+        <UserVisibleToolResultImageRequestResourceCard key={`${resource.field}:${index}:${resource.value}`} resource={resource} />
+      ))}
+    </div>
+  )
+}
+
+function UserVisibleToolResultImageRequestResourceCard({ resource }: { resource: UserVisibleToolResultImageRequestResourcePreview }) {
+  const hasPreviewImage = !!resource.displayUrl
+  return (
+    <article className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+      {hasPreviewImage ? (
+        <CopyablePreviewImage src={resource.displayUrl ?? resource.value} alt={resource.label} className="h-40 w-full object-cover" />
+      ) : (
+        <div className="flex h-40 items-center justify-center bg-slate-50 text-slate-400">
+          <FileText size={18} />
+        </div>
+      )}
+      <div className="space-y-1 border-t border-slate-200 px-3 py-2">
+        <div className="truncate text-xs font-medium text-slate-800">{resource.label}</div>
+        <div className="truncate font-mono text-[11px] text-slate-500" title={resource.value}>{resource.value}</div>
+      </div>
+    </article>
   )
 }
 

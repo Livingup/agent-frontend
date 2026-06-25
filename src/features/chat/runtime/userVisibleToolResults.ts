@@ -9,6 +9,18 @@ export type GeneratedImageResourcePreview = {
   revisedPrompt?: string | null
 }
 
+export type UserVisibleToolResultImageRequestResourcePreview = {
+  field: string
+  label: string
+  value: string
+  displayUrl?: string | null
+}
+
+export type UserVisibleToolResultImageRequestPreview = {
+  prompt: string | null
+  resources: UserVisibleToolResultImageRequestResourcePreview[]
+}
+
 export type UserVisibleToolResultView = {
   resultKind: UserVisibleToolResultKind
   toolCallId: string
@@ -18,6 +30,8 @@ export type UserVisibleToolResultView = {
   htmlContent?: string | null
   generatedImages: GeneratedImageResourcePreview[]
   generatedImageResultText?: string | null
+  imageRequestPrompt?: string | null
+  imageRequestResources: UserVisibleToolResultImageRequestResourcePreview[]
 }
 
 export type UserVisibleToolResultMetadata = Record<string, unknown> & {
@@ -31,6 +45,7 @@ export type UserVisibleToolResultMetadata = Record<string, unknown> & {
   created_at: string
   ui_preview?: Record<string, unknown> | null
   result_preview?: unknown
+  image_request?: UserVisibleToolResultImageRequestPreview | null
 }
 
 function textValue(value: unknown): string | null {
@@ -60,6 +75,70 @@ function resultTextValue(value: unknown): string | null {
   const text = textValue(record.text) ?? textValue(record.message)
   if (!text || (kind && kind !== "text")) return null
   return text.trim() || null
+}
+
+const IMAGE_REQUEST_FIELD_LABELS: Record<string, string> = {
+  image_urls: "图片 URL",
+  image_paths: "图片路径",
+  mask_url: "Mask URL",
+  mask_path: "Mask 路径",
+}
+
+function stringListValue(value: unknown): string[] {
+  if (typeof value === "string") return value.trim().length > 0 ? [value.trim()] : []
+  if (!Array.isArray(value)) return []
+  return value.flatMap((item) => {
+    const text = textValue(item)
+    return text ? [text] : []
+  })
+}
+
+function displayUrlValue(value: string): string | null {
+  return /^(https?:\/\/|data:image\/)/i.test(value) ? value : null
+}
+
+function parseImageRequestResourceItems(value: Record<string, unknown>): UserVisibleToolResultImageRequestResourcePreview[] {
+  const storedResources = Array.isArray(value.resources) ? value.resources : []
+  if (storedResources.length > 0) {
+    return storedResources.flatMap((item) => {
+      const record = recordValue(item)
+      if (!record) return []
+      const resourceValue = textValue(record.value)
+      if (!resourceValue) return []
+      return [{
+        field: textValue(record.field) ?? "resource",
+        label: textValue(record.label) ?? textValue(record.field) ?? "请求资源",
+        value: resourceValue,
+        displayUrl: textValue(record.displayUrl) ?? displayUrlValue(resourceValue),
+      }]
+    })
+  }
+  const resources: UserVisibleToolResultImageRequestResourcePreview[] = []
+  for (const field of ["image_urls", "image_paths", "mask_url", "mask_path"] as const) {
+    const values = stringListValue(value[field])
+    const fieldLabel = IMAGE_REQUEST_FIELD_LABELS[field] ?? field
+    values.forEach((resourceValue, index) => {
+      resources.push({
+        field,
+        label: values.length > 1 ? `${fieldLabel} ${index + 1}` : fieldLabel,
+        value: resourceValue,
+        displayUrl: displayUrlValue(resourceValue),
+      })
+    })
+  }
+  return resources
+}
+
+export function buildImageGenerationRequestPreview(value: unknown): UserVisibleToolResultImageRequestPreview | null {
+  const record = recordValue(value)
+  if (!record) return null
+  const prompt = textValue(record.prompt)
+  const resources = parseImageRequestResourceItems(record)
+  if (!prompt && resources.length === 0) return null
+  return {
+    prompt,
+    resources,
+  }
 }
 
 export function parseGeneratedImageResources(uiPreview: Record<string, unknown> | null | undefined): GeneratedImageResourcePreview[] {
@@ -140,6 +219,7 @@ export function parseUserVisibleToolResult(message: ChatMessage): UserVisibleToo
   if (!resultKind) return null
   const uiPreview = recordValue(metadata.ui_preview) ?? null
   const resultPreview = metadata.result_preview
+  const imageRequest = buildImageGenerationRequestPreview(metadata.image_request)
   return {
     resultKind,
     toolCallId,
@@ -149,5 +229,7 @@ export function parseUserVisibleToolResult(message: ChatMessage): UserVisibleToo
     htmlContent: userVisibleToolResultHtmlContent(uiPreview, resultPreview),
     generatedImages: parseGeneratedImageResources(uiPreview),
     generatedImageResultText: resultTextValue(resultPreview),
+    imageRequestPrompt: imageRequest?.prompt ?? null,
+    imageRequestResources: imageRequest?.resources ?? [],
   }
 }
