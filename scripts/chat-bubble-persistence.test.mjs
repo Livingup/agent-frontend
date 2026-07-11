@@ -151,6 +151,105 @@ test("force flush replaces a delayed content snapshot with the terminal snapshot
   assert.deepEqual(calls, ["terminal"])
 })
 
+test("content delta snapshots defer durable outbox writes to one cadence flush", async (t) => {
+  const storage = installLocalStorage(t)
+  const queue = queueModule.createChatBubblePersistenceQueue({
+    timeoutMs: 1_000,
+    retryLimit: 0,
+    retryDelayMs: 1,
+  })
+  t.after(() => queue.clearAll())
+
+  let sequence = 0
+  const enqueueContentDelta = (text) => {
+    sequence += 1
+    const snapshotSequence = sequence
+    queue.enqueueLatest({
+      id: `content-delta-${snapshotSequence}`,
+      key: "bubble-cadence",
+      sceneId: "scene-cadence",
+      label: "content delta",
+      delayMs: 40,
+      run: async () => {
+        outboxModule.saveChatBubblePersistenceSnapshot(
+          "scene-cadence",
+          "content delta",
+          executionBubble("bubble-cadence", snapshotSequence, text),
+          "2026-01-01T00:00:00.000Z",
+        )
+      },
+    })
+  }
+
+  enqueueContentDelta("A")
+  enqueueContentDelta("AB")
+  enqueueContentDelta("ABC")
+  assert.equal(storage.setItemCalls, 0)
+  await waitFor(() => storage.setItemCalls === 1)
+  await sleep(60)
+
+  assert.equal(storage.setItemCalls, 1)
+  assert.deepEqual(
+    outboxModule.listChatBubblePersistenceSnapshots("scene-cadence").map((entry) => entry.body.text),
+    ["ABC"],
+  )
+})
+
+test("terminal snapshot is durable immediately and recoverable before forced dispatch ACK", async (t) => {
+  const storage = installLocalStorage(t)
+  const queue = queueModule.createChatBubblePersistenceQueue({
+    timeoutMs: 1_000,
+    retryLimit: 0,
+    retryDelayMs: 1,
+  })
+  t.after(() => queue.clearAll())
+
+  const calls = []
+  queue.enqueueLatest({
+    id: "delayed-content-delta",
+    key: "bubble-terminal",
+    sceneId: "scene-terminal",
+    label: "content delta",
+    delayMs: 1_000,
+    run: async () => {
+      calls.push("delta")
+      outboxModule.saveChatBubblePersistenceSnapshot(
+        "scene-terminal",
+        "content delta",
+        executionBubble("bubble-terminal", 40, "partial"),
+        "2026-01-01T00:00:00.000Z",
+      )
+    },
+  })
+
+  const terminal = outboxModule.saveChatBubblePersistenceSnapshot(
+    "scene-terminal",
+    "terminal state",
+    executionBubble("bubble-terminal", 41, "complete"),
+    "2026-01-01T00:00:01.000Z",
+  )
+  assert.equal(storage.setItemCalls, 1)
+
+  queue.enqueueLatest({
+    id: `outbox:${terminal.snapshotId}`,
+    key: terminal.bubbleId,
+    sceneId: terminal.sceneId,
+    label: terminal.label,
+    delayMs: 0,
+    force: true,
+    run: async () => { calls.push("terminal") },
+  })
+  await waitFor(() => calls.includes("terminal"))
+  await sleep(30)
+
+  assert.deepEqual(calls, ["terminal"])
+  assert.equal(storage.setItemCalls, 1)
+  const restored = []
+  outboxModule.replayChatBubblePersistenceSnapshots("scene-terminal", (entry) => restored.push(entry))
+  assert.deepEqual(restored.map((entry) => entry.snapshotId), [terminal.snapshotId])
+  assert.deepEqual(restored.map((entry) => entry.body.text), ["complete"])
+})
+
 test("outbox keeps only the latest bubble snapshot and an old ACK cannot remove it", (t) => {
   const storage = installLocalStorage(t)
   const first = outboxModule.saveChatBubblePersistenceSnapshot(
@@ -166,7 +265,7 @@ test("outbox keeps only the latest bubble snapshot and an old ACK cannot remove 
     "2026-01-01T00:00:01.000Z",
   )
 
-  assert.equal(storage.size, 1)
+  assert.equal(storage.values.size, 1)
   assert.deepEqual(outboxModule.listChatBubblePersistenceSnapshots("scene-3").map((entry) => entry.snapshotId), [latest.snapshotId])
 
   outboxModule.acknowledgeChatBubblePersistenceSnapshot(first.snapshotId)
@@ -235,20 +334,27 @@ function executionBubble(bubbleId, communicationSeq, text) {
 
 function installLocalStorage(t) {
   const values = new Map()
+  let setItemCalls = 0
   const localStorage = {
     get length() { return values.size },
     clear() { values.clear() },
     getItem(key) { return values.has(key) ? values.get(key) : null },
     key(index) { return Array.from(values.keys())[index] ?? null },
     removeItem(key) { values.delete(key) },
-    setItem(key, value) { values.set(key, String(value)) },
+    setItem(key, value) {
+      setItemCalls += 1
+      values.set(key, String(value))
+    },
   }
   Object.defineProperty(globalThis, "window", {
     configurable: true,
     value: { localStorage },
   })
   t.after(() => { delete globalThis.window })
-  return values
+  return {
+    values,
+    get setItemCalls() { return setItemCalls },
+  }
 }
 
 async function waitFor(predicate, timeoutMs = 1_000) {

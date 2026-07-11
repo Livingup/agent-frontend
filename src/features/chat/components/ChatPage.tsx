@@ -1662,15 +1662,22 @@ export function ChatPage() {
     }])
   }
 
-  function enqueueChatBubblePersistenceSnapshot(
+  function persistChatBubblePersistenceSnapshot(
     entry: ChatBubblePersistenceOutboxEntry,
-    options: { force?: boolean } = {},
+    signal: AbortSignal,
   ) {
-    const run = (signal: AbortSignal) => createSceneChatBubble(entry.sceneId, entry.body, { signal })
+    return createSceneChatBubble(entry.sceneId, entry.body, { signal })
       .then((bubble) => {
         hydratePersistedBubbleAck(entry.sceneId, bubble)
         acknowledgeChatBubblePersistenceSnapshot(entry.snapshotId)
       })
+  }
+
+  function enqueueChatBubblePersistenceSnapshot(
+    entry: ChatBubblePersistenceOutboxEntry,
+    options: { force?: boolean } = {},
+  ) {
+    const run = (signal: AbortSignal) => persistChatBubblePersistenceSnapshot(entry, signal)
     if (isExecutionProcessBubbleSnapshot(entry.body)) {
       chatBubblePersistence.enqueueLatest({
         id: `outbox:${entry.snapshotId}`,
@@ -1688,6 +1695,32 @@ export function ChatPage() {
       sceneId: entry.sceneId,
       label: entry.label,
       run,
+    })
+  }
+
+  function enqueueContentDeltaChatBubblePersistenceSnapshot(
+    sceneId: string,
+    label: string,
+    body: CreateChatBubbleMessageRequest,
+    createdAt: string,
+    eventMessageId: string,
+  ) {
+    const bubbleId = body.bubble_id
+    if (!bubbleId) {
+      throw new Error("Chat Bubble persistence outbox requires bubble_id")
+    }
+    // Keep the latest complete projection only in the queue until its 120ms cadence fires.
+    // This avoids parsing/stringifying the complete accumulated content on every token delta.
+    chatBubblePersistence.enqueueLatest({
+      id: `content-delta:${eventMessageId}`,
+      key: bubbleId,
+      sceneId,
+      label,
+      delayMs: CHAT_BUBBLE_CONTENT_DELTA_PERSIST_DELAY_MS,
+      run: (signal) => {
+        const entry = saveChatBubblePersistenceSnapshot(sceneId, label, body, createdAt)
+        return persistChatBubblePersistenceSnapshot(entry, signal)
+      },
     })
   }
 
@@ -1868,17 +1901,28 @@ export function ChatPage() {
         // 不再为 Bubble projection 强制 flush SSE pending events；chatStore 保持 16ms/250ms 批处理。
         hydrateLocalChatBubbleSnapshot(sceneId, item.body, event.created_at)
       }
+      const isContentDeltaSnapshot = (
+        isExecutionProcessBubbleSnapshot(item.body) &&
+        event.type === "llm.content.delta"
+      )
+      if (isContentDeltaSnapshot) {
+        enqueueContentDeltaChatBubblePersistenceSnapshot(
+          sceneId,
+          item.label,
+          item.body,
+          event.created_at,
+          event.message_id,
+        )
+        continue
+      }
+      // One-shot and terminal projections must survive a restart before their HTTP request runs.
       const snapshot = saveChatBubblePersistenceSnapshot(
         sceneId,
         item.label,
         item.body,
         event.created_at,
       )
-      const force = !(
-        isExecutionProcessBubbleSnapshot(item.body) &&
-        event.type === "llm.content.delta"
-      )
-      enqueueChatBubblePersistenceSnapshot(snapshot, { force })
+      enqueueChatBubblePersistenceSnapshot(snapshot, { force: true })
     }
   }
 
