@@ -71,6 +71,12 @@ import {
   subscribeOccupiedKeys,
 } from "@/features/chat/sceneClaimRegistry"
 import { useChatBubblePersistence } from "@/features/chat/hooks/useChatBubblePersistence"
+import {
+  acknowledgeChatBubblePersistenceSnapshot,
+  replayChatBubblePersistenceSnapshots,
+  saveChatBubblePersistenceSnapshot,
+  type ChatBubblePersistenceOutboxEntry,
+} from "@/features/chat/runtime/chatBubblePersistenceOutbox"
 import { useSceneCommunication } from "@/features/chat/hooks/useSceneCommunication"
 import {
   getCommunicationView,
@@ -114,6 +120,7 @@ import {
 } from "@/features/chat/runtime/userVisibleToolResults"
 import { useAgentInteractionSoundNotifications } from "@/features/chat/runtime/agentInteractionSound"
 import {
+  CHAT_BUBBLE_CONTENT_DELTA_PERSIST_DELAY_MS,
   CHAT_DEBUG_STORAGE_KEY,
   DEFAULT_TERMINAL_PANEL_WIDTH_PX,
   DEFAULT_WORKSPACE_PANEL_WIDTH_PX,
@@ -675,6 +682,10 @@ function chatBubbleCommunicationSeq(bubble: ChatBubbleMessageDto): number {
   return numberValue(bubble.metadata?.communication_seq) ?? 0
 }
 
+function isExecutionProcessBubbleSnapshot(body: CreateChatBubbleMessageRequest): boolean {
+  return body.metadata?.bubble_kind === "execution_process"
+}
+
 function shouldHydratePersistedBubble(sceneId: string, bubble: ChatBubbleMessageDto): boolean {
   const scene = useChatStore.getState().scenes[sceneId]
   const agentInstanceId = textValue(bubble.agent_instance_id) ?? scene?.rootAgentInstanceId ?? null
@@ -1193,6 +1204,7 @@ export function ChatPage() {
       )
       setStreamId(sceneId, response.communication_stream_id)
       hydrateSceneFromAgentBubbles(sceneId, chatBubbleBatches)
+      restoreChatBubblePersistenceOutbox(sceneId)
       sceneCommunication.mergeCursor(sceneId, latestSeq)
       const hydratedSeq = sceneCommunication.getCursor(sceneId)
       chatDebug("attach hydrated chat bubbles", {
@@ -1637,6 +1649,55 @@ export function ChatPage() {
     }])
   }
 
+  function hydrateLocalChatBubbleSnapshot(
+    sceneId: string,
+    body: CreateChatBubbleMessageRequest,
+    createdAt: string,
+  ) {
+    const localBubble = localChatBubbleFromRequest(sceneId, body, createdAt)
+    if (!shouldHydratePersistedBubble(sceneId, localBubble)) return
+    hydrateSceneFromAgentBubbles(sceneId, [{
+      agentInstanceId: body.agent_instance_id ?? useChatStore.getState().scenes[sceneId]?.rootAgentInstanceId ?? null,
+      bubbles: [localBubble],
+    }])
+  }
+
+  function enqueueChatBubblePersistenceSnapshot(
+    entry: ChatBubblePersistenceOutboxEntry,
+    options: { force?: boolean } = {},
+  ) {
+    const run = (signal: AbortSignal) => createSceneChatBubble(entry.sceneId, entry.body, { signal })
+      .then((bubble) => {
+        hydratePersistedBubbleAck(entry.sceneId, bubble)
+        acknowledgeChatBubblePersistenceSnapshot(entry.snapshotId)
+      })
+    if (isExecutionProcessBubbleSnapshot(entry.body)) {
+      chatBubblePersistence.enqueueLatest({
+        id: `outbox:${entry.snapshotId}`,
+        key: entry.bubbleId,
+        sceneId: entry.sceneId,
+        label: entry.label,
+        run,
+        delayMs: options.force ? 0 : CHAT_BUBBLE_CONTENT_DELTA_PERSIST_DELAY_MS,
+        force: options.force,
+      })
+      return
+    }
+    chatBubblePersistence.enqueue({
+      id: `outbox:${entry.snapshotId}`,
+      sceneId: entry.sceneId,
+      label: entry.label,
+      run,
+    })
+  }
+
+  function restoreChatBubblePersistenceOutbox(sceneId: string) {
+    replayChatBubblePersistenceSnapshots(sceneId, (entry) => {
+      hydrateLocalChatBubbleSnapshot(sceneId, entry.body, entry.createdAt)
+      enqueueChatBubblePersistenceSnapshot(entry, { force: true })
+    })
+  }
+
   // P1-6 抽取：connectEventStream 已下沉至 sceneCommunication.connectEventStream。
   // SSE 事件 sequence cursor / gap detection / pending events / heartbeat force 跟踪均由 manager 统一维护。
 
@@ -1804,19 +1865,20 @@ export function ChatPage() {
     }
     for (const item of bodiesToPersist) {
       if (item.hydrateLocalBubble) {
-        sceneCommunication.flushPendingEvents(sceneId)
-        hydrateSceneFromAgentBubbles(sceneId, [{
-          agentInstanceId,
-          bubbles: [localChatBubbleFromRequest(sceneId, item.body, event.created_at)],
-        }])
+        // 不再为 Bubble projection 强制 flush SSE pending events；chatStore 保持 16ms/250ms 批处理。
+        hydrateLocalChatBubbleSnapshot(sceneId, item.body, event.created_at)
       }
-      chatBubblePersistence.enqueue({
-        id: `upsert:${item.body.bubble_id ?? event.message_id}:${event.seq}`,
+      const snapshot = saveChatBubblePersistenceSnapshot(
         sceneId,
-        label: item.label,
-        run: (signal) => createSceneChatBubble(sceneId, item.body, { signal })
-          .then((bubble) => hydratePersistedBubbleAck(sceneId, bubble)),
-      })
+        item.label,
+        item.body,
+        event.created_at,
+      )
+      const force = !(
+        isExecutionProcessBubbleSnapshot(item.body) &&
+        event.type === "llm.content.delta"
+      )
+      enqueueChatBubblePersistenceSnapshot(snapshot, { force })
     }
   }
 

@@ -22,6 +22,29 @@ export type ChatBubblePersistenceTask = {
   sceneId: string
   label: string
   run: (signal: AbortSignal) => Promise<void>
+  /** 任务从串行队列移除后调用；供 latest-wins 调度下一份快照。 */
+  onSettled?: () => void
+}
+
+/** 同一逻辑 Bubble 的高频完整快照；key 不包含 event seq，后来的快照覆盖旧 pending snapshot。 */
+export type ChatBubbleLatestPersistenceTask = {
+  /** 同一 durable outbox snapshot 的稳定 ID；重复 attach/replay 不重复入队。 */
+  id: string
+  key: string
+  sceneId: string
+  label: string
+  run: (signal: AbortSignal) => Promise<void>
+  /** coalesced flush 延迟；终态可使用 force 立即入队。 */
+  delayMs: number
+  force?: boolean
+}
+
+type LatestTaskState = {
+  latest: ChatBubbleLatestPersistenceTask | null
+  active: ChatBubbleLatestPersistenceTask | null
+  timer: ReturnType<typeof setTimeout> | null
+  queuedOrRunning: boolean
+  generation: number
 }
 
 export type ChatBubblePersistenceQueueOptions = {
@@ -40,6 +63,8 @@ export type ChatBubblePersistenceQueue = {
    * - 入队后立即触发 drain（如果该 scene 当前没有运行中的 drain）。
    */
   enqueue: (task: ChatBubblePersistenceTask) => void
+  /** 同一 scene/key 至多保留一个 in-flight 与一个最新 pending snapshot。 */
+  enqueueLatest: (task: ChatBubbleLatestPersistenceTask) => void
   /**
    * 清空指定 scene 的所有队列与活跃请求：
    * - 调用当前活跃 AbortController.abort()；
@@ -57,6 +82,7 @@ export function createChatBubblePersistenceQueue(options: ChatBubblePersistenceQ
   const controllersByScene = new Map<string, AbortController>()
   const runningScenes = new Set<string>()
   const generationsByScene = new Map<string, number>()
+  const latestStatesByScene = new Map<string, Map<string, LatestTaskState>>()
 
   function currentGeneration(sceneId: string): number {
     return generationsByScene.get(sceneId) ?? 0
@@ -68,6 +94,13 @@ export function createChatBubblePersistenceQueue(options: ChatBubblePersistenceQ
     controllersByScene.get(sceneId)?.abort()
     controllersByScene.delete(sceneId)
     runningScenes.delete(sceneId)
+    const latestStates = latestStatesByScene.get(sceneId)
+    if (latestStates) {
+      for (const state of latestStates.values()) {
+        if (state.timer) clearTimeout(state.timer)
+      }
+    }
+    latestStatesByScene.delete(sceneId)
     generationsByScene.set(sceneId, currentGeneration(sceneId) + 1)
   }
 
@@ -76,6 +109,7 @@ export function createChatBubblePersistenceQueue(options: ChatBubblePersistenceQ
       ...queuesByScene.keys(),
       ...controllersByScene.keys(),
       ...runningScenes,
+      ...latestStatesByScene.keys(),
     ])
     for (const sceneId of sceneIds) clearScene(sceneId)
     queuesByScene.clear()
@@ -85,6 +119,10 @@ export function createChatBubblePersistenceQueue(options: ChatBubblePersistenceQ
   }
 
   function enqueue(task: ChatBubblePersistenceTask): void {
+    enqueueInternal(task)
+  }
+
+  function enqueueInternal(task: ChatBubblePersistenceTask): void {
     const queue = queuesByScene.get(task.sceneId) ?? []
     const taskIds = taskIdsByScene.get(task.sceneId) ?? new Set<string>()
     if (taskIds.has(task.id)) return
@@ -93,6 +131,66 @@ export function createChatBubblePersistenceQueue(options: ChatBubblePersistenceQ
     queue.push(task)
     queuesByScene.set(task.sceneId, queue)
     void drainScene(task.sceneId)
+  }
+
+  function enqueueLatest(task: ChatBubbleLatestPersistenceTask): void {
+    const states = latestStatesByScene.get(task.sceneId) ?? new Map<string, LatestTaskState>()
+    const state = states.get(task.key) ?? {
+      latest: null,
+      active: null,
+      timer: null,
+      queuedOrRunning: false,
+      generation: currentGeneration(task.sceneId),
+    }
+    if (state.latest?.id === task.id || state.active?.id === task.id) return
+    state.latest = task
+    states.set(task.key, state)
+    latestStatesByScene.set(task.sceneId, states)
+    if (state.queuedOrRunning) return
+    if (state.timer) {
+      if (!task.force) return
+      clearTimeout(state.timer)
+      state.timer = null
+    }
+    scheduleLatestTask(task.sceneId, task.key, state, task.force ? 0 : task.delayMs)
+  }
+
+  function scheduleLatestTask(
+    sceneId: string,
+    key: string,
+    state: LatestTaskState,
+    delayMs: number,
+  ): void {
+    if (state.timer || state.queuedOrRunning || state.generation !== currentGeneration(sceneId)) return
+    state.timer = setTimeout(() => {
+      state.timer = null
+      if (state.generation !== currentGeneration(sceneId) || state.queuedOrRunning) return
+      state.queuedOrRunning = true
+      enqueueInternal({
+        id: `latest:${key}`,
+        sceneId,
+        label: state.latest?.label ?? "latest chat bubble snapshot",
+        run: async (signal) => {
+          if (!state.active) {
+            state.active = state.latest
+            state.latest = null
+          }
+          if (state.active) await state.active.run(signal)
+        },
+        onSettled: () => {
+          if (state.generation !== currentGeneration(sceneId)) return
+          state.active = null
+          state.queuedOrRunning = false
+          const next = state.latest
+          if (next) {
+            scheduleLatestTask(sceneId, key, state, next.force ? 0 : next.delayMs)
+            return
+          }
+          latestStatesByScene.get(sceneId)?.delete(key)
+          if (latestStatesByScene.get(sceneId)?.size === 0) latestStatesByScene.delete(sceneId)
+        },
+      })
+    }, Math.max(0, delayMs))
   }
 
   async function drainScene(sceneId: string): Promise<void> {
@@ -111,6 +209,7 @@ export function createChatBubblePersistenceQueue(options: ChatBubblePersistenceQ
         await runTask(task, generation)
         if (generation === currentGeneration(sceneId)) {
           taskIdsByScene.get(sceneId)?.delete(task.id)
+          task.onSettled?.()
         }
       }
     } finally {
@@ -149,7 +248,7 @@ export function createChatBubblePersistenceQueue(options: ChatBubblePersistenceQ
     }
   }
 
-  return { enqueue, clearScene, clearAll }
+  return { enqueue, enqueueLatest, clearScene, clearAll }
 }
 
 function sleep(ms: number): Promise<void> {

@@ -11,6 +11,7 @@
     "electron:start": "npm run build && electron .",
     "package:win": "node scripts/package-win.mjs",
     "preview": "vite preview",
+    "test:chat-persistence": "node --test scripts/chat-bubble-persistence.test.mjs",
     "typecheck": "tsc -b"
   },
   "dependencies": {
