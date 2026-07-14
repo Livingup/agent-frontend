@@ -39,6 +39,7 @@ export type QueuedUserMessage = {
   status: "queued" | "failed"
   errorMessage?: string
   agentInstanceId?: string
+  interactionSelection?: InteractionSelection
 }
 
 export type TerminalSession = {

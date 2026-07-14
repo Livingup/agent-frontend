@@ -9,7 +9,6 @@ import type {
   AgentEvent,
   AskUserRequestedPayload,
   FrontendDebugElementSelectedPayload,
-  LifecycleFrontendMessagePayload,
   LlmResponseCompletedPayload,
   TerminalCreatedPayload,
   TerminalDeletedPayload,
@@ -22,6 +21,7 @@ import type {
   UserMessageAcceptedPayload,
 } from "@/features/chat/model/agentEvents"
 import type { ChatMessage, ChatMessageRole, InteractionSelection, PendingInteraction, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
+import { buildConversationVisibleMessages } from "@/features/chat/model/conversationProjection"
 import {
   chatAgentRuntimeScopeId,
   resolveChatAgentScopeAgentInstanceId,
@@ -77,11 +77,17 @@ export type AgentRuntimeState = {
   queuedUserMessages: QueuedUserMessage[]
   terminalSessions: TerminalSession[]
   pendingInteraction: PendingInteraction | null
+  latestTimelineMessage: ChatMessage | null
 }
 
 export type AgentScopedChatBubbleHydration = {
   agentInstanceId: string | null
   bubbles: ChatBubbleMessageDto[]
+}
+
+export type ChatBubbleHydrationMode = "baseline" | "incremental"
+export type ChatBubbleHydrationOptions = {
+  mode?: ChatBubbleHydrationMode
 }
 
 export type SceneSlice = {
@@ -145,8 +151,8 @@ export type ChatStore = {
   appendEvent: (sceneId: string, event: AgentEvent) => void
   appendEvents: (sceneId: string, events: AgentEvent[]) => void
   hydrateScene: (sceneId: string, events: AgentEvent[]) => void
-  hydrateSceneFromBubbles: (sceneId: string, bubbles: ChatBubbleMessageDto[]) => void
-  hydrateSceneFromAgentBubbles: (sceneId: string, batches: AgentScopedChatBubbleHydration[]) => void
+  hydrateSceneFromBubbles: (sceneId: string, bubbles: ChatBubbleMessageDto[], options?: ChatBubbleHydrationOptions) => void
+  hydrateSceneFromAgentBubbles: (sceneId: string, batches: AgentScopedChatBubbleHydration[], options?: ChatBubbleHydrationOptions) => void
   hydrateTerminalSessions: (sceneId: string, sessions: TerminalSession[]) => void
   removeTerminalSessions: (sceneId: string, terminalId: string) => void
   restoreQueuedUserMessages: (sceneId: string, pendingMessages: PendingAgentUserMessage[], agentInstanceId?: string | null) => void
@@ -432,19 +438,24 @@ export const useChatStore = create<ChatStore>((set) => ({
   enqueueUserMessage: (sceneId, message, interactionSelection) =>
     set((state) =>
       patchSlice(state, sceneId, (slice) => {
+        const queuedMessage = interactionSelection ? { ...message, interactionSelection } : message
         const alreadyAccepted = slice.messages.some((existing) => existing.clientMessageId === message.clientMessageId)
         if (alreadyAccepted) {
           return touchSceneActivity(finalizeUserSubmission(slice, interactionSelection))
         }
-        const duplicated = slice.queuedUserMessages.some(
-          (queued) =>
-            queued.pendingMessageId === message.pendingMessageId ||
-            queued.clientMessageId === message.clientMessageId,
+        const matchesQueuedMessage = (queued: QueuedUserMessage) => (
+          queued.pendingMessageId === message.pendingMessageId ||
+          queued.clientMessageId === message.clientMessageId
         )
+        const duplicated = slice.queuedUserMessages.some(matchesQueuedMessage)
         const queuedUserMessages = duplicated
-          ? slice.queuedUserMessages
-          : [...slice.queuedUserMessages, message]
-        return touchSceneActivity(finalizeUserSubmission({ ...slice, queuedUserMessages }, interactionSelection))
+          ? slice.queuedUserMessages.map((queued) => (
+              matchesQueuedMessage(queued)
+                ? { ...queued, interactionSelection: queuedMessage.interactionSelection ?? queued.interactionSelection }
+                : queued
+            ))
+          : [...slice.queuedUserMessages, queuedMessage]
+        return touchSceneActivity({ ...slice, queuedUserMessages })
       }),
     ),
   markQueuedUserMessageFailed: (sceneId, clientMessageId, errorMessage) =>
@@ -516,18 +527,28 @@ export const useChatStore = create<ChatStore>((set) => ({
       )
       return { scenes: { ...state.scenes, [sceneId]: normalizeSceneSlice(replayed) } }
     }),
-  hydrateSceneFromBubbles: (sceneId, bubbles) =>
+  hydrateSceneFromBubbles: (sceneId, bubbles, options) =>
     set((state) => {
       const existing = state.scenes[sceneId]
       if (!existing) return state
       const batches = groupChatBubblesByAgent(existing, bubbles)
-      return { scenes: { ...state.scenes, [sceneId]: hydrateSceneWithScopedBubbles(existing, batches) } }
+      return {
+        scenes: {
+          ...state.scenes,
+          [sceneId]: hydrateSceneWithScopedBubbles(existing, batches, options?.mode ?? "baseline"),
+        },
+      }
     }),
-  hydrateSceneFromAgentBubbles: (sceneId, batches) =>
+  hydrateSceneFromAgentBubbles: (sceneId, batches, options) =>
     set((state) => {
       const existing = state.scenes[sceneId]
       if (!existing) return state
-      return { scenes: { ...state.scenes, [sceneId]: hydrateSceneWithScopedBubbles(existing, batches) } }
+      return {
+        scenes: {
+          ...state.scenes,
+          [sceneId]: hydrateSceneWithScopedBubbles(existing, batches, options?.mode ?? "incremental"),
+        },
+      }
     }),
   hydrateTerminalSessions: (sceneId, sessions) =>
     set((state) =>
@@ -650,6 +671,7 @@ function groupChatBubblesByAgent(
 function hydrateSceneWithScopedBubbles(
   existing: SceneSlice,
   batches: AgentScopedChatBubbleHydration[],
+  mode: ChatBubbleHydrationMode,
 ): SceneSlice {
   const currentScopedState = withAgentRuntimeStates(existing)
   const scopedMessages = new Map<string, ChatMessage[]>()
@@ -663,7 +685,7 @@ function hydrateSceneWithScopedBubbles(
     const scopeId = chatAgentRuntimeScopeId(existing.sceneId, resolvedAgentInstanceId, existing.rootAgentInstanceId)
     const currentMessages = scopedMessages.get(scopeId) ?? []
     const hydratedMessages = batch.bubbles.map(chatBubbleToMessage)
-    scopedMessages.set(scopeId, mergeHydratedMessages(currentMessages, hydratedMessages))
+    scopedMessages.set(scopeId, mergeHydratedMessages(currentMessages, hydratedMessages, mode))
   }
 
   const messages = flattenScopedMessages(scopedMessages)
@@ -678,29 +700,11 @@ function hydrateSceneWithScopedBubbles(
     messages,
   }
   const normalized = normalizeSceneSlice(hydrated)
-  return { ...normalized, runStatus: normalized.pendingInteraction ? "paused" : existing.runStatus }
+  return { ...normalized, runStatus: normalized.pendingInteraction ? "paused" : normalized.runStatus }
 }
 
 function flattenScopedMessages(scopedMessages: Map<string, ChatMessage[]>): ChatMessage[] {
-  return Array.from(scopedMessages.values())
-    .flat()
-    .sort((left, right) => {
-      const orderDelta = messageOrderValue(left) - messageOrderValue(right)
-      if (orderDelta !== 0) return orderDelta
-      const timeDelta = left.createdAt.localeCompare(right.createdAt)
-      if (timeDelta !== 0) return timeDelta
-      return left.id.localeCompare(right.id)
-    })
-}
-
-function messageOrderValue(message: ChatMessage): number {
-  const metadata = message.content.metadata ?? {}
-  const sortOrder = typeof metadata.chat_bubble_sort_order === "number" ? metadata.chat_bubble_sort_order : null
-  if (sortOrder !== null && sortOrder > 0) return sortOrder
-  const communicationSeq = typeof metadata.communication_seq === "number" ? metadata.communication_seq : null
-  if (communicationSeq !== null && communicationSeq > 0) return communicationSeq
-  const timestamp = Date.parse(message.createdAt)
-  return Number.isFinite(timestamp) ? timestamp : 0
+  return Array.from(scopedMessages.values()).flat()
 }
 
 function withAgentRuntimeStates(slice: SceneSlice): SceneSlice {
@@ -717,6 +721,7 @@ function withAgentRuntimeStates(slice: SceneSlice): SceneSlice {
       queuedUserMessages: [],
       terminalSessions: [],
       pendingInteraction: null,
+      latestTimelineMessage: null,
     }
     states.set(scopeId, created)
     return created
@@ -727,7 +732,9 @@ function withAgentRuntimeStates(slice: SceneSlice): SceneSlice {
   for (const agentInstanceId of Object.keys(slice.agentInstances)) ensureState(agentInstanceId)
 
   for (const message of slice.messages) {
-    ensureState(message.agentInstanceId).messages.push(message)
+    const runtimeState = ensureState(message.agentInstanceId)
+    runtimeState.messages.push(message)
+    if (isExecutionTimelineMessage(message)) runtimeState.latestTimelineMessage = message
   }
   for (const message of slice.queuedUserMessages) {
     ensureState(message.agentInstanceId).queuedUserMessages.push(message)
@@ -742,7 +749,39 @@ function withAgentRuntimeStates(slice: SceneSlice): SceneSlice {
 
   const agentRuntimeStates = Object.fromEntries(states) as Record<string, AgentRuntimeState>
   const pendingInteraction = pickScenePendingInteraction(slice, agentRuntimeStates)
-  return { ...slice, agentRuntimeStates, pendingInteraction }
+  const selectedScopeHadScenePending = selectedScopeContainsInteraction(
+    slice,
+    agentRuntimeStates,
+    slice.pendingInteraction?.eventId,
+  )
+  const runStatus = pendingInteraction
+    ? "paused"
+    : selectedScopeHadScenePending && slice.runStatus === "paused"
+      ? resumedRunStatus(slice)
+      : slice.runStatus
+  return { ...slice, agentRuntimeStates, pendingInteraction, runStatus }
+}
+
+function selectedScopeContainsInteraction(
+  slice: SceneSlice,
+  agentRuntimeStates: Record<string, AgentRuntimeState>,
+  interactionMessageId: string | undefined,
+ ): boolean {
+  if (!interactionMessageId) return false
+  const selectedScopeId = chatAgentRuntimeScopeId(
+    slice.sceneId,
+    slice.selectedAgentInstanceId ?? slice.rootAgentInstanceId,
+    slice.rootAgentInstanceId,
+  )
+  return agentRuntimeStates[selectedScopeId]?.messages.some((message) => message.id === interactionMessageId) ?? false
+}
+
+function resumedRunStatus(slice: SceneSlice): string {
+  const selectedAgentInstanceId = slice.selectedAgentInstanceId ?? slice.rootAgentInstanceId
+  const selectedAgentStatus = selectedAgentInstanceId
+    ? slice.agentInstances[selectedAgentInstanceId]?.status
+    : slice.agentInstance?.status
+  return selectedAgentStatus && selectedAgentStatus !== "paused" ? selectedAgentStatus : "running"
 }
 
 function pickScenePendingInteraction(
@@ -754,12 +793,7 @@ function pickScenePendingInteraction(
     slice.selectedAgentInstanceId ?? slice.rootAgentInstanceId,
     slice.rootAgentInstanceId,
   )
-  const selectedPendingInteraction = agentRuntimeStates[selectedScopeId]?.pendingInteraction
-  if (selectedPendingInteraction) return selectedPendingInteraction
-  for (const runtimeState of Object.values(agentRuntimeStates)) {
-    if (runtimeState.pendingInteraction) return runtimeState.pendingInteraction
-  }
-  return null
+  return agentRuntimeStates[selectedScopeId]?.pendingInteraction ?? null
 }
 
 export function resolveAgentRuntimeState(
@@ -891,17 +925,10 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
   }
 
   if (event.type === "agent.lifecycle.message") {
-    const payload = event.payload as LifecycleFrontendMessagePayload
-    const message: ChatMessage = {
-      id: event.message_id,
-      role: "agent",
-      createdAt: event.created_at,
-      status: payload.loop_control.decision === "fail" ? "failed" : "completed",
-      content: payload.frontend_message,
-      interactionState: payload.interaction_state ?? (payload.requires_user_response ? "pending" : "none"),
-      agentInstanceId: eventAgentInstanceId,
-    }
-    return appendMessage(baseState, message)
+    // ChatPage.persistChatBubbleFromEvent synchronously hydrates the user-visible lifecycle bubble.
+    // The reducer only advances rawEvents/seq/control state; appending here would write the same
+    // event.message_id twice before Virtuoso renders the Agent conversation projection.
+    return baseState
   }
 
   if (event.type === "agent.interaction.requested") {
@@ -912,21 +939,9 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
       interaction_state: payload.interaction_state ?? "pending",
       eventId: event.message_id,
     }
-    const message: ChatMessage = {
-      id: event.message_id,
-      role: "agent",
-      createdAt: event.created_at,
-      status: "completed",
-      content: {
-        text: payload.question.text,
-        text_format: payload.question.text_format,
-        channel: "web",
-      },
-      interactionOptions: payload.options,
-      interactionState: pendingInteraction.interaction_state,
-      agentInstanceId: eventAgentInstanceId,
-    }
-    const withPendingInteraction = { ...appendMessage(baseState, message), pendingInteraction }
+    // The interaction question/options bubble is already hydrated by the ChatBubble projection.
+    // Keep only the pending interaction and paused control state in the event reducer.
+    const withPendingInteraction = { ...baseState, pendingInteraction }
     return updateAgentInstanceStatus(withPendingInteraction, eventAgentInstanceId, "paused")
   }
 
@@ -1287,50 +1302,159 @@ function appendMessage(state: SceneSlice, message: ChatMessage): SceneSlice {
   }
 }
 
-function mergeHydratedMessages(existingMessages: ChatMessage[], hydratedMessages: ChatMessage[]): ChatMessage[] {
-  const hydratedByIdentity = indexMessagesByIdentity(hydratedMessages)
-  const consumedHydratedIds = new Set<string>()
-  const messages: ChatMessage[] = []
-
-  for (const existingMessage of existingMessages) {
-    const hydratedMessage = findMessageByIdentity(existingMessage, hydratedByIdentity, consumedHydratedIds)
-    if (hydratedMessage) {
-      messages.push(hydratedMessage)
-      consumedHydratedIds.add(hydratedMessage.id)
-    } else {
-      messages.push(existingMessage)
-    }
+function mergeHydratedMessages(
+  existingMessages: ChatMessage[],
+  hydratedMessages: ChatMessage[],
+  mode: ChatBubbleHydrationMode,
+): ChatMessage[] {
+  let messages = collapseMessageAliases(existingMessages)
+  for (const hydratedMessage of collapseMessageAliases(hydratedMessages)) {
+    messages = mergeHydratedMessageAtStableOccurrence(messages, hydratedMessage)
   }
-
-  for (const hydratedMessage of hydratedMessages) {
-    if (consumedHydratedIds.has(hydratedMessage.id)) continue
-    messages.push(hydratedMessage)
-    consumedHydratedIds.add(hydratedMessage.id)
-  }
-
-  return messages
+  if (mode !== "baseline") return messages
+  return restoreExecutionRounds([...messages].sort(compareDurableBubbleBaselineOrder))
 }
 
-function indexMessagesByIdentity(messages: ChatMessage[]): Map<string, ChatMessage> {
-  const index = new Map<string, ChatMessage>()
+function restoreExecutionRounds(messages: ChatMessage[]): ChatMessage[] {
+  let previousExecutionRound = 0
+  return messages.map((message) => {
+    const bubbleKind = message.content.metadata?.bubble_kind
+    if (bubbleKind === "task_boundary") {
+      previousExecutionRound = 0
+      return message
+    }
+    if (bubbleKind !== "execution_process") return message
+    const metadata = message.content.metadata ?? {}
+    const rawIterations = Array.isArray(metadata.iterations) ? metadata.iterations : []
+    if (rawIterations.length === 0) return message
+    const storedRound = positiveRound(metadata.execution_round)
+    const executionRound = storedRound ?? previousExecutionRound + 1
+    const executionRoundEnd = executionRound + rawIterations.length - 1
+    previousExecutionRound = executionRoundEnd
+    if (metadata.execution_round === executionRound && metadata.execution_round_end === executionRoundEnd) return message
+    return {
+      ...message,
+      content: {
+        ...message.content,
+        metadata: {
+          ...metadata,
+          execution_round: executionRound,
+          execution_round_end: executionRoundEnd,
+        },
+      },
+    }
+  })
+}
+
+function positiveRound(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : undefined
+}
+
+function isExecutionTimelineMessage(message: ChatMessage): boolean {
+  const bubbleKind = message.content.metadata?.bubble_kind
+  return bubbleKind === "execution_process" || bubbleKind === "task_boundary"
+}
+
+function collapseMessageAliases(messages: ChatMessage[]): ChatMessage[] {
+  let collapsed: ChatMessage[] = []
   for (const message of messages) {
-    for (const key of messageIdentityKeys(message)) {
-      if (!index.has(key)) index.set(key, message)
-    }
+    collapsed = mergeHydratedMessageAtStableOccurrence(collapsed, message)
   }
-  return index
+  return collapsed
 }
 
-function findMessageByIdentity(
-  message: ChatMessage,
-  index: Map<string, ChatMessage>,
-  consumedIds: Set<string>,
-): ChatMessage | null {
-  for (const key of messageIdentityKeys(message)) {
-    const candidate = index.get(key)
-    if (candidate && !consumedIds.has(candidate.id)) return candidate
+function mergeHydratedMessageAtStableOccurrence(
+  messages: ChatMessage[],
+  hydratedMessage: ChatMessage,
+): ChatMessage[] {
+  const hydratedIdentityKeys = new Set(messageIdentityKeys(hydratedMessage))
+  const matchingIndices: number[] = []
+  for (let index = 0; index < messages.length; index += 1) {
+    if (messageIdentityKeys(messages[index]).some((key) => hydratedIdentityKeys.has(key))) {
+      matchingIndices.push(index)
+    }
   }
-  return null
+  if (matchingIndices.length === 0) return [...messages, hydratedMessage]
+
+  const firstIndex = matchingIndices[0]
+  let mergedMessage = messages[firstIndex]
+  for (let index = 1; index < matchingIndices.length; index += 1) {
+    mergedMessage = mergeHydratedMessageSnapshot(mergedMessage, messages[matchingIndices[index]])
+  }
+  mergedMessage = mergeHydratedMessageSnapshot(mergedMessage, hydratedMessage)
+
+  const matchingIndexSet = new Set(matchingIndices)
+  const nextMessages = messages.filter((_, index) => !matchingIndexSet.has(index))
+  nextMessages.splice(firstIndex, 0, mergedMessage)
+  return nextMessages
+}
+
+function mergeHydratedMessageSnapshot(current: ChatMessage, incoming: ChatMessage): ChatMessage {
+  const currentSeq = messageCommunicationSeq(current)
+  const incomingSeq = messageCommunicationSeq(incoming)
+  const currentSortOrder = durableBubbleSortOrder(current)
+  const incomingSortOrder = durableBubbleSortOrder(incoming)
+  const durableSortOrder = incomingSortOrder > 0 ? incomingSortOrder : currentSortOrder
+  const incomingIsStale = currentSeq > 0 && incomingSeq < currentSeq
+  const currentMetadata = current.content.metadata ?? {}
+  const incomingMetadata = incoming.content.metadata ?? {}
+
+  if (incomingIsStale) {
+    return {
+      ...current,
+      clientMessageId: current.clientMessageId ?? incoming.clientMessageId,
+      backendMessageId: current.backendMessageId ?? incoming.backendMessageId,
+      content: {
+        ...current.content,
+        metadata: {
+          ...incomingMetadata,
+          ...currentMetadata,
+          ...(durableSortOrder > 0 ? { chat_bubble_sort_order: durableSortOrder } : {}),
+          communication_seq: currentSeq,
+        },
+      },
+    }
+  }
+
+  const communicationSeq = Math.max(currentSeq, incomingSeq)
+  return {
+    ...current,
+    ...incoming,
+    createdAt: current.createdAt,
+    clientMessageId: incoming.clientMessageId ?? current.clientMessageId,
+    backendMessageId: incoming.backendMessageId ?? current.backendMessageId,
+    content: {
+      ...current.content,
+      ...incoming.content,
+      metadata: {
+        ...currentMetadata,
+        ...incomingMetadata,
+        ...(durableSortOrder > 0 ? { chat_bubble_sort_order: durableSortOrder } : {}),
+        ...(communicationSeq > 0 ? { communication_seq: communicationSeq } : {}),
+      },
+    },
+  }
+}
+
+function compareDurableBubbleBaselineOrder(left: ChatMessage, right: ChatMessage): number {
+  const leftSortOrder = durableBubbleSortOrder(left)
+  const rightSortOrder = durableBubbleSortOrder(right)
+  if (leftSortOrder > 0 && rightSortOrder > 0) return leftSortOrder - rightSortOrder
+  if (leftSortOrder > 0) return -1
+  if (rightSortOrder > 0) return 1
+  return 0
+}
+
+function durableBubbleSortOrder(message: ChatMessage): number {
+  const sortOrder = message.content.metadata?.chat_bubble_sort_order
+  return typeof sortOrder === "number" && Number.isFinite(sortOrder) && sortOrder > 0 ? sortOrder : 0
+}
+
+function messageCommunicationSeq(message: ChatMessage): number {
+  const communicationSeq = message.content.metadata?.communication_seq
+  return typeof communicationSeq === "number" && Number.isFinite(communicationSeq) && communicationSeq > 0
+    ? communicationSeq
+    : 0
 }
 
 function messageIdentityScope(message: ChatMessage): string {
@@ -1347,6 +1471,10 @@ function messageIdentityKeys(message: ChatMessage): string[] {
   const keys = [`id:${scope}:${message.id}`]
   if (message.clientMessageId) keys.push(`client:${scope}:${message.clientMessageId}`)
   if (message.backendMessageId) keys.push(`backend:${scope}:${message.backendMessageId}`)
+  const pendingMessageId = message.content.metadata?.chat_bubble_pending_message_id
+  if (typeof pendingMessageId === "string" && pendingMessageId.length > 0) {
+    keys.push(`pending:${scope}:${pendingMessageId}`)
+  }
   return keys
 }
 
@@ -1442,7 +1570,11 @@ function chatBubbleToMessage(bubble: ChatBubbleMessageDto): ChatMessage {
       text: bubble.text,
       text_format: role === "user" ? "plain_text" : normalizeMessageTextFormat(bubble.text_format),
       channel: bubble.channel ?? "web",
-      metadata: { ...bubble.metadata, chat_bubble_sort_order: bubble.sort_order },
+      metadata: {
+        ...bubble.metadata,
+        chat_bubble_sort_order: bubble.sort_order,
+        ...(bubble.pending_message_id ? { chat_bubble_pending_message_id: bubble.pending_message_id } : {}),
+      },
     },
     attachments: normalizeAttachmentList(bubble.metadata?.attachments),
     clientMessageId: bubble.client_message_id ?? undefined,
@@ -1461,30 +1593,29 @@ function chatBubbleToMessage(bubble: ChatBubbleMessageDto): ChatMessage {
 }
 
 function restorePendingInteractionFromMessages(messages: ChatMessage[]): PendingInteraction | null {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index]
-    if (!isAgentResponseRole(message.role)) return null
-    if (message.interactionState !== "pending") continue
+  const visibleMessages = buildConversationVisibleMessages(messages)
+  const message = visibleMessages[visibleMessages.length - 1]
+  if (!message || !isAgentResponseRole(message.role)) return null
+  const hasInteraction = message.interactionState === "pending" || (message.interactionOptions?.length ?? 0) > 0
+  if (!hasInteraction || message.selectedOptionId) return null
 
-    const metadata = message.content.metadata ?? {}
-    const interactionId = typeof metadata.interaction_id === "string" && metadata.interaction_id
-      ? metadata.interaction_id
-      : message.id
-    return {
-      eventId: message.id,
-      interaction_id: interactionId,
-      question: {
-        text: message.content.text,
-        text_format: message.content.text_format,
-      },
-      options: message.interactionOptions ?? [],
-      allow_free_text: metadata.allow_free_text === true,
-      requires_user_response: true,
-      interaction_state: "pending",
-      loop_control: { decision: "pause" },
-    }
+  const metadata = message.content.metadata ?? {}
+  const interactionId = typeof metadata.interaction_id === "string" && metadata.interaction_id
+    ? metadata.interaction_id
+    : message.id
+  return {
+    eventId: message.id,
+    interaction_id: interactionId,
+    question: {
+      text: message.content.text,
+      text_format: message.content.text_format,
+    },
+    options: message.interactionOptions ?? [],
+    allow_free_text: metadata.allow_free_text === true,
+    requires_user_response: true,
+    interaction_state: "pending",
+    loop_control: { decision: "pause" },
   }
-  return null
 }
 
 function finalizeUserSubmission(state: SceneSlice, interactionSelection?: InteractionSelection): SceneSlice {
@@ -1623,7 +1754,7 @@ function isAgentResponseRole(role: ChatMessageRole): boolean {
 
 function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPayload, event: AgentEvent): SceneSlice {
   const pendingMessageId = payload.pending_message_id ?? undefined
-  const clientMessageId = payload.client_message_id ?? undefined
+  const payloadClientMessageId = payload.client_message_id ?? undefined
   const messageMetadata = payload.metadata ?? {}
   const messageChannel = payload.channel ?? "web"
   const acceptedRole = normalizeMessageRole("user", messageMetadata, messageChannel)
@@ -1633,64 +1764,53 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
     : payload.text
   const queuedMessage = state.queuedUserMessages.find((message) =>
     (pendingMessageId && message.pendingMessageId === pendingMessageId) ||
-    (clientMessageId && message.clientMessageId === clientMessageId),
+    (payloadClientMessageId && message.clientMessageId === payloadClientMessageId),
   )
-  if (queuedMessage) {
-    const acceptedAttachments = payload.attachments?.map(requestAttachmentToUiAttachment) ?? queuedMessage.attachments ?? []
-    const withoutQueuedMessages = {
-      ...state,
-      queuedUserMessages: state.queuedUserMessages.filter((message) => message.id !== queuedMessage.id),
-    }
-    return appendMessage(withoutQueuedMessages, {
-      id: event.message_id,
-      role: acceptedRole,
-      createdAt: event.created_at,
-      status: "accepted",
-      content: { text: acceptedText || queuedMessage.text, text_format: acceptedTextFormat, channel: messageChannel, metadata: messageMetadata },
-      attachments: acceptedAttachments,
-      clientMessageId: queuedMessage.clientMessageId,
-      backendMessageId: payload.user_message_id ?? null,
-      agentInstanceId: queuedMessage.agentInstanceId,
-    })
+  const clientMessageId = payloadClientMessageId ?? queuedMessage?.clientMessageId
+  const acceptedInteractionSelection = queuedMessage?.interactionSelection
+  const acceptedMessage: ChatMessage = {
+    id: event.message_id,
+    role: acceptedRole,
+    createdAt: event.created_at,
+    status: "accepted",
+    content: {
+      text: acceptedText || queuedMessage?.text || "",
+      text_format: acceptedTextFormat,
+      channel: messageChannel,
+      metadata: {
+        ...messageMetadata,
+        communication_message_id: event.message_id,
+        communication_seq: event.seq,
+        ...(pendingMessageId ? { chat_bubble_pending_message_id: pendingMessageId } : {}),
+        ...(acceptedInteractionSelection
+          ? {
+              interaction_message_id: acceptedInteractionSelection.interactionMessageId,
+              ...(acceptedInteractionSelection.optionId
+                ? { interaction_option_id: acceptedInteractionSelection.optionId }
+                : {}),
+            }
+          : {}),
+      },
+    },
+    attachments: payload.attachments?.map(requestAttachmentToUiAttachment) ?? queuedMessage?.attachments ?? [],
+    clientMessageId,
+    backendMessageId: payload.user_message_id ?? null,
+    agentInstanceId: queuedMessage?.agentInstanceId
+      ?? event.metadata.agent_instance_id
+      ?? state.selectedAgentInstanceId
+      ?? state.rootAgentInstanceId
+      ?? undefined,
   }
-  let matched = false
-  const messages = state.messages.map((message) => {
-    if (clientMessageId && message.clientMessageId === clientMessageId) {
-      matched = true
-      const acceptedAttachments = payload.attachments?.map(requestAttachmentToUiAttachment)
-      return {
-        ...message,
-        role: acceptedRole,
-        status: "accepted" as const,
-        backendMessageId: payload.user_message_id ?? null,
-        attachments: acceptedAttachments ?? message.attachments,
-        content: {
-          ...message.content,
-          text_format: acceptedTextFormat,
-          channel: messageChannel,
-          metadata: { ...(message.content.metadata ?? {}), ...messageMetadata },
-        },
-      }
-    }
-    return message
-  })
-  let nextState: SceneSlice = {
+  const messages = mergeHydratedMessages(state.messages, [acceptedMessage], "incremental")
+  const acceptedState: SceneSlice = {
     ...state,
     messages,
+    messageCount: Math.max(state.messageCount, messages.length),
+    retainedMessageCount: messages.length,
+    queuedUserMessages: queuedMessage
+      ? state.queuedUserMessages.filter((message) => message.id !== queuedMessage.id)
+      : state.queuedUserMessages,
   }
-  if (!matched) {
-    nextState = appendMessage(nextState, {
-      id: event.message_id,
-      role: acceptedRole,
-      createdAt: event.created_at,
-      status: "accepted",
-      content: { text: acceptedText, text_format: acceptedTextFormat, channel: messageChannel, metadata: messageMetadata },
-      attachments: payload.attachments?.map(requestAttachmentToUiAttachment) ?? [],
-      clientMessageId,
-      backendMessageId: payload.user_message_id ?? null,
-      agentInstanceId: event.metadata.agent_instance_id ?? state.selectedAgentInstanceId ?? state.rootAgentInstanceId ?? undefined,
-    })
-  }
-  return nextState
+  return finalizeUserSubmission(acceptedState, queuedMessage?.interactionSelection)
 }
 

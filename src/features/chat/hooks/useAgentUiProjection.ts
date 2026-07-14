@@ -2,7 +2,6 @@ import { useMemo } from "react"
 import { useShallow } from "zustand/react/shallow"
 
 import { useChatStore, type SceneSlice } from "@/features/chat/model/chatStore"
-import type { ChatMessage } from "@/features/chat/model/chatTypes"
 import {
   buildAgentConversationProjection,
   buildAgentTerminalProjection,
@@ -14,7 +13,6 @@ type AgentRuntimeSelectorSnapshot = Pick<SceneSlice, "sceneId" | "rootAgentInsta
 export function useAgentConversationProjection(
   sceneId: string,
   agentInstanceId: string | null | undefined,
-  isConversationVisibleMessage: (message: ChatMessage) => boolean,
  ) {
   const snapshot = useChatStore(useShallow((state): AgentRuntimeSelectorSnapshot => {
     const slice = state.scenes[sceneId]
@@ -27,8 +25,8 @@ export function useAgentConversationProjection(
   }))
 
   return useMemo(
-    () => buildAgentConversationProjection(snapshot, sceneId, agentInstanceId, isConversationVisibleMessage),
-    [agentInstanceId, isConversationVisibleMessage, sceneId, snapshot],
+    () => buildAgentConversationProjection(snapshot, sceneId, agentInstanceId),
+    [agentInstanceId, sceneId, snapshot],
   )
 }
 
@@ -75,7 +73,6 @@ export function useAgentTerminalProjection(
 export function useAgentConversationVisibleIdentity(
   sceneId: string,
   agentInstanceId: string | null | undefined,
-  isConversationVisibleMessage: (message: ChatMessage) => boolean,
  ): string {
   const snapshot = useChatStore(useShallow((state): AgentRuntimeSelectorSnapshot => {
     const slice = state.scenes[sceneId]
@@ -87,12 +84,7 @@ export function useAgentConversationVisibleIdentity(
     }
   }))
   return useMemo(() => {
-    const projection = buildAgentConversationProjection(
-      snapshot,
-      sceneId,
-      agentInstanceId,
-      isConversationVisibleMessage,
-    )
+    const projection = buildAgentConversationProjection(snapshot, sceneId, agentInstanceId)
     return projection.visibleIdentityKey
-  }, [agentInstanceId, isConversationVisibleMessage, sceneId, snapshot])
+  }, [agentInstanceId, sceneId, snapshot])
 }

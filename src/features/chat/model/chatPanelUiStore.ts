@@ -2,7 +2,7 @@ import { create } from "zustand"
 
 export type ConversationScrollState = {
   isAtBottom: boolean
-  topMessageId: string | null
+  topMessageIdentity: string | null
 }
 
 type ChatPanelUiStore = {
@@ -18,9 +18,14 @@ export const useChatPanelUiStore = create<ChatPanelUiStore>((set) => ({
       const existing = state.conversationScrollStates[scopeId]
       const nextState: ConversationScrollState = {
         isAtBottom: patch.isAtBottom ?? existing?.isAtBottom ?? true,
-        topMessageId: patch.topMessageId !== undefined ? patch.topMessageId : existing?.topMessageId ?? null,
+        topMessageIdentity: patch.topMessageIdentity !== undefined
+          ? patch.topMessageIdentity
+          : existing?.topMessageIdentity ?? null,
       }
-      if (existing?.isAtBottom === nextState.isAtBottom && existing.topMessageId === nextState.topMessageId) {
+      if (
+        existing?.isAtBottom === nextState.isAtBottom &&
+        existing.topMessageIdentity === nextState.topMessageIdentity
+      ) {
         return state
       }
       return {

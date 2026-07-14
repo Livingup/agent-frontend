@@ -92,20 +92,18 @@ import {
   contextCompressionBubbleStatus,
   contextCompressionBubbleText,
   contextCompressionEventJobId,
-  executionProcessEventLlmId,
   executionProcessEventToolCallId,
-  executionProcessHasOpenActivity,
-  executionProcessHasLlm,
-  executionProcessHasTool,
   executionProcessStatus,
   executionProcessText,
+  findContextCompressionMessageByJob,
+  findExecutionProcessMessageForEvent,
   isContextCompressionEvent,
-  isContextCompressionMessage,
   isExecutionProcessEvent,
   isExecutionProcessMessage,
   isTaskBoundaryEvent,
   isTaskBoundaryMessage,
   normalizeContextCompressionBubbleMetadata,
+  nextExecutionRound,
   normalizeExecutionProcessMetadata,
   reduceContextCompressionBubbleMetadata,
   reduceExecutionProcessMetadata,
@@ -336,6 +334,28 @@ function chatBubbleRoleFromAcceptedMessage(metadata: Record<string, unknown>, ch
   return "user"
 }
 
+function findAcceptedInteractionSelection(
+  sceneId: string,
+  payload: UserMessageAcceptedPayload,
+): InteractionSelection | undefined {
+  const scene = useChatStore.getState().scenes[sceneId]
+  if (!scene) return undefined
+  const queuedMessage = scene.queuedUserMessages.find((message) => (
+    (payload.pending_message_id && message.pendingMessageId === payload.pending_message_id) ||
+    (payload.client_message_id && message.clientMessageId === payload.client_message_id)
+  ))
+  if (queuedMessage?.interactionSelection) return queuedMessage.interactionSelection
+  const acceptedMessage = scene.messages.find((message) => (
+    (payload.client_message_id && message.clientMessageId === payload.client_message_id) ||
+    (payload.user_message_id && message.backendMessageId === payload.user_message_id) ||
+    (payload.pending_message_id && message.content.metadata?.chat_bubble_pending_message_id === payload.pending_message_id)
+  ))
+  const interactionMessageId = textValue(acceptedMessage?.content.metadata?.interaction_message_id)
+  if (!interactionMessageId) return undefined
+  const optionId = textValue(acceptedMessage?.content.metadata?.interaction_option_id)
+  return optionId ? { interactionMessageId, optionId } : { interactionMessageId }
+}
+
 function buildTaskBoundaryBubbleBody(
   event: AgentEvent,
   agentInstanceId: string | null,
@@ -368,12 +388,17 @@ function buildExecutionProcessBubbleBody(
   conversationId: string | null,
 ): CreateChatBubbleMessageRequest | null {
   if (!isExecutionProcessEvent(event)) return null
+  const runtimeState = getAgentRuntimeState(sceneId, agentInstanceId)
   const current = findOpenExecutionProcessMessage(sceneId, event, agentInstanceId, rootAgentInstanceId, taskId, conversationId)
+  if (!current && event.type.startsWith("tool.call.")) return null
   const bubbleId = current?.id ?? `execution-process-${event.message_id}`
-  const metadata = reduceExecutionProcessMetadata(
-    normalizeExecutionProcessMetadata(current?.content.metadata),
-    event,
-  )
+  const seed = normalizeExecutionProcessMetadata(current?.content.metadata)
+  if (!current) {
+    const executionRound = nextExecutionRound(runtimeState?.latestTimelineMessage)
+    seed.execution_round = executionRound
+    seed.execution_round_end = executionRound
+  }
+  const metadata = reduceExecutionProcessMetadata(seed, event)
   const status = executionProcessStatus(metadata)
   metadata.process_status = status
   metadata.communication_message_id = event.message_id
@@ -456,10 +481,10 @@ function buildContextCompressionBubbleBody(
   if (!isContextCompressionEvent(event)) return null
   const jobId = contextCompressionEventJobId(event)
   const current = findOpenContextCompressionMessage(sceneId, agentInstanceId, jobId)
+  const currentMetadata = current ? normalizeContextCompressionBubbleMetadata(current.content.metadata) : null
+  if (currentMetadata && event.seq < currentMetadata.compression.communication_seq) return null
   const bubbleId = current?.id ?? `context-compression-${jobId}`
-  const seed = current
-    ? normalizeContextCompressionBubbleMetadata(current.content.metadata) ?? buildInitialContextCompressionBubbleMetadata(event)
-    : buildInitialContextCompressionBubbleMetadata(event)
+  const seed = currentMetadata ?? buildInitialContextCompressionBubbleMetadata(event)
   const metadata = reduceContextCompressionBubbleMetadata(seed, event)
   const status = contextCompressionBubbleStatus(metadata)
   metadata.process_status = status
@@ -493,9 +518,7 @@ function findOpenExecutionProcessMessage(
   conversationId: string | null,
 ) {
   const messages = getAgentRuntimeState(sceneId, agentInstanceId)?.messages ?? []
-  const llmId = executionProcessEventLlmId(event)
-  const toolCallId = executionProcessEventToolCallId(event)
-  const candidates: Array<{ message: (typeof messages)[number]; metadata: ExecutionProcessMetadata }> = []
+  const candidates = [] as typeof messages
 
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
@@ -506,13 +529,10 @@ function findOpenExecutionProcessMessage(
     if (!isExecutionProcessMessageOwnedByAgent(message, agentInstanceId, rootAgentInstanceId)) continue
     const metadata = normalizeExecutionProcessMetadata(message.content.metadata)
     if (!isExecutionProcessMessageInScope(metadata, taskId, conversationId)) continue
-    if (llmId && executionProcessHasLlm(metadata, llmId)) return message
-    if (toolCallId && executionProcessHasTool(metadata, toolCallId)) return message
-    candidates.push({ message, metadata })
+    candidates.push(message)
   }
 
-  const openCandidate = candidates.find((candidate) => executionProcessHasOpenActivity(candidate.metadata))
-  return openCandidate?.message ?? null
+  return findExecutionProcessMessageForEvent(candidates, event)
 }
 
 function findExecutionProcessToolArgumentsPreview(
@@ -558,26 +578,10 @@ function isNullableStringEqual(left: string | null, right: string | null): boole
   return left === right
 }
 
-/**
- * 查找当前可复用的上下文压缩气泡，仅在完全匹配 jobId 时返回。
- *
- * 压缩气泡作为天然分隔符，不会跨越其他类型气泡去继续合并；所以只检查最后一条气泡：
- * - 是同 jobId 的压缩气泡 -> 复用
- * - 不同 jobId 的压缩气泡 -> 不复用（新压缩独立成 bubble）
- * - 其他类型气泡 -> 不复用
- */
+/** 查找同一 Agent scope 内完全匹配 jobId 的压缩气泡，不依赖它是否位于消息数组尾部。 */
 function findOpenContextCompressionMessage(sceneId: string, agentInstanceId: string | null, jobId: string) {
   const messages = getAgentRuntimeState(sceneId, agentInstanceId)?.messages ?? []
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index]
-    if (!isContextCompressionMessage(message)) return null
-    if (agentInstanceId && message.agentInstanceId && message.agentInstanceId !== agentInstanceId) continue
-    const metadata = recordValue(message.content.metadata)
-    const compression = recordValue(metadata?.compression)
-    if (typeof compression?.job_id === "string" && compression.job_id === jobId) return message
-    return null
-  }
-  return null
+  return findContextCompressionMessageByJob(messages, jobId, agentInstanceId)
 }
 
 type PendingOperationCounts = Record<string, number>
@@ -1203,7 +1207,7 @@ export function ChatPage() {
         response.root_agent_instance.instance_id,
       )
       setStreamId(sceneId, response.communication_stream_id)
-      hydrateSceneFromAgentBubbles(sceneId, chatBubbleBatches)
+      hydrateSceneFromAgentBubbles(sceneId, chatBubbleBatches, { mode: "baseline" })
       restoreChatBubblePersistenceOutbox(sceneId)
       sceneCommunication.mergeCursor(sceneId, latestSeq)
       const hydratedSeq = sceneCommunication.getCursor(sceneId)
@@ -1266,6 +1270,23 @@ export function ChatPage() {
     },
   })
 
+  function enqueueInteractionAnsweredPatch(sceneId: string, interactionSelection: InteractionSelection) {
+    chatBubblePersistence.enqueue({
+      id: `patch-selection:${interactionSelection.interactionMessageId}:${interactionSelection.optionId ?? "free-text"}`,
+      sceneId,
+      label: "interaction selection",
+      run: (signal) => patchSceneChatBubble(
+        sceneId,
+        interactionSelection.interactionMessageId,
+        {
+          interaction_state: "answered",
+          ...(interactionSelection.optionId ? { selected_option_id: interactionSelection.optionId } : {}),
+        },
+        { signal },
+      ).then(() => undefined),
+    })
+  }
+
   const sendMessageMutation = useMutation({
     mutationFn: (args: { sceneId: string; instanceId: string; streamId: string | null; message: string; attachments: UserMessageAttachment[]; clientMessageId: string; interactionSelection?: InteractionSelection }) => {
       recordMobileChatDebugLog("send.api.start", {
@@ -1314,24 +1335,6 @@ export function ChatPage() {
         pendingMessageId: data.pending_message_id ?? null,
       })
       showMobileSendDiagnostic(data.queued_for_later ? "消息已进入待发送队列。" : "消息已提交。")
-      if (variables.interactionSelection) {
-        chatBubblePersistence.enqueue({
-          id: `patch-selection:${variables.interactionSelection.interactionMessageId}:${variables.interactionSelection.optionId ?? "free-text"}`,
-          sceneId: variables.sceneId,
-          label: "interaction selection",
-          run: (signal) => patchSceneChatBubble(
-            variables.sceneId,
-            variables.interactionSelection!.interactionMessageId,
-            {
-              interaction_state: "answered",
-              ...(variables.interactionSelection!.optionId
-                ? { selected_option_id: variables.interactionSelection!.optionId }
-                : {}),
-            },
-            { signal },
-          ).then(() => undefined),
-        })
-      }
       if (data.root_agent_instance) {
         setAgentInstance(variables.sceneId, data.root_agent_instance, { syncRunStatus: false })
       }
@@ -1349,6 +1352,9 @@ export function ChatPage() {
         }
         enqueueUserMessage(variables.sceneId, queuedMessage, variables.interactionSelection)
         return
+      }
+      if (variables.interactionSelection) {
+        enqueueInteractionAnsweredPatch(variables.sceneId, variables.interactionSelection)
       }
       appendUserMessage(
         variables.sceneId,
@@ -1371,10 +1377,6 @@ export function ChatPage() {
       })
       showMobileSendDiagnostic(`发送失败：${errorMessage}`)
       markQueuedUserMessageFailed(variables.sceneId, variables.clientMessageId, errorMessage)
-      appendAssistantMessage(
-        variables.sceneId,
-        errorMessage,
-      )
     },
   })
 
@@ -1753,6 +1755,8 @@ export function ChatPage() {
         : payload.text
       const persistedChannel = payload.channel ?? "web"
       const persistedRole = chatBubbleRoleFromAcceptedMessage(messageMetadata, persistedChannel)
+      const interactionSelection = findAcceptedInteractionSelection(sceneId, payload)
+      if (interactionSelection) enqueueInteractionAnsweredPatch(sceneId, interactionSelection)
       label = "accepted user bubble"
       hydrateLocalBubble = true
       body = {
@@ -1773,6 +1777,12 @@ export function ChatPage() {
           communication_message_id: event.message_id,
           communication_seq: event.seq,
           attachments: payload.attachments ?? [],
+          ...(interactionSelection
+            ? {
+                interaction_message_id: interactionSelection.interactionMessageId,
+                ...(interactionSelection.optionId ? { interaction_option_id: interactionSelection.optionId } : {}),
+              }
+            : {}),
         },
       }
     }

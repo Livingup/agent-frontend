@@ -1,4 +1,4 @@
-import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso"
+import { Virtuoso, type ListRange, type SizeRange, type VirtuosoHandle } from "react-virtuoso"
 import { ArrowDown, ArrowRight, Check, CheckCircle2, Circle, Copy, FileText, Hourglass, ImageIcon, Loader2, X, XCircle } from "lucide-react"
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
@@ -11,8 +11,10 @@ import { getContextCompressionMarkdown, getContextCompressionWorkerContents } fr
 import { MAX_CONVERSATION_VISIBLE_MESSAGES } from "@/features/chat/runtime/runtimeConfig"
 import { fileResourceContentUrl, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 import { ResourceLocatorPanel, useResourceLocatorDetails } from "@/features/chat/components/ResourceLocatorPanel"
-import type { ChatMessage, InteractionSelection, PendingInteraction, QueuedUserMessage } from "@/features/chat/model/chatTypes"
+import type { ChatMessage, InteractionSelection, QueuedUserMessage } from "@/features/chat/model/chatTypes"
 import { useAgentConversationProjection } from "@/features/chat/hooks/useAgentUiProjection"
+import type { InteractionResolution } from "@/features/chat/model/agentUiProjection"
+import { conversationProjectionMessageIdentity } from "@/features/chat/model/conversationProjection"
 import { useChatPanelUiStore } from "@/features/chat/model/chatPanelUiStore"
 import {
   type ExecutionProcessContextCompressionView,
@@ -81,11 +83,6 @@ type ToolCallDisplay = {
   source?: string | null
 }
 
-type MessageListScrollState = {
-  isAtBottom: boolean
-  topMessageId: string | null
-}
-
 type MessageListPresentation = "desktop" | "mobile"
 
 type HiddenConversationNoticeProps = {
@@ -113,10 +110,11 @@ export const MessageList = memo(function MessageList({
     visibleMessages,
     hiddenConversationMessageCount,
     queuedUserMessages,
-    pendingInteraction,
+    interactionResolutionByIdentity,
+    interactionSelectedOptionIdByIdentity,
     visibleIdentityKey,
     scopeId: scrollScopeId,
-  } = useAgentConversationProjection(sceneId, agentInstanceId, isConversationVisibleMessage)
+  } = useAgentConversationProjection(sceneId, agentInstanceId)
   const savedScrollState = useChatPanelUiStore((state) => state.conversationScrollStates[scrollScopeId])
   const patchConversationScrollState = useChatPanelUiStore((state) => state.patchConversationScrollState)
   const removeConversationScrollState = useChatPanelUiStore((state) => state.removeConversationScrollState)
@@ -129,8 +127,10 @@ export const MessageList = memo(function MessageList({
   const [isAtBottom, setIsAtBottom] = useState(savedScrollState?.isAtBottom ?? true)
   const [viewportHeight, setViewportHeight] = useState(0)
   const [totalListHeight, setTotalListHeight] = useState(0)
+  const [itemSizeRanges, setItemSizeRanges] = useState<SizeRange[]>([])
   const totalListHeightRef = useRef(0)
   const pendingTotalListHeightRafRef = useRef<number | null>(null)
+  const pendingVirtuosoStateRafRef = useRef<number | null>(null)
   const isAtBottomRef = useRef(isAtBottom)
   isAtBottomRef.current = isAtBottom
   const previousRender = previousRenderRef.current
@@ -143,22 +143,39 @@ export const MessageList = memo(function MessageList({
     retainMarkdownRenderCacheKeys(visibleMarkdownRenderCacheKeys)
   }, [visibleMarkdownRenderCacheKeys])
 
+  const conversationItemScrollMapPositions = useMemo(
+    () => buildConversationItemScrollMapPositions(
+      visibleMessages.length,
+      itemSizeRanges,
+      totalListHeight,
+      viewportHeight,
+    ),
+    [itemSizeRanges, totalListHeight, viewportHeight, visibleMessages.length],
+  )
   const userMessageAnchors = useMemo(() => {
-    const maxIndex = Math.max(1, visibleMessages.length - 1)
+    const userMessageCount = visibleMessages.reduce(
+      (count, message) => count + (message.role === "user" ? 1 : 0),
+      0,
+    )
+    let userMessageOrdinal = 0
     return visibleMessages.flatMap((message, index) => {
       if (message.role !== "user") return []
+      const fallbackPositionPercent = userMessageCount <= 1
+        ? 50
+        : (userMessageOrdinal / (userMessageCount - 1)) * 100
+      userMessageOrdinal += 1
+      const positionPercent = conversationItemScrollMapPositions[index] ?? fallbackPositionPercent
       const sentAt = new Date(message.createdAt).toLocaleTimeString()
       const textPreview = message.content.text.trim().replace(/\s+/g, " ").slice(0, 80)
       const navigationLabel = `跳转到 ${sentAt} 发送的消息`
       return [{
-        id: message.id,
-        index,
-        positionPercent: (index / maxIndex) * 100,
+        identity: conversationProjectionMessageIdentity(message),
+        positionPercent,
         tooltipTitle: textPreview || `${sentAt} 发送的消息`,
         ariaLabel: textPreview ? `${navigationLabel}：${textPreview}` : navigationLabel,
       }]
     })
-  }, [visibleMessages])
+  }, [conversationItemScrollMapPositions, visibleMessages])
   const scrollToIndex = useCallback((index: number, align: "center" | "end" = "center") => {
     virtuosoRef.current?.scrollToIndex({ index, align, behavior: "smooth" })
   }, [])
@@ -166,6 +183,13 @@ export const MessageList = memo(function MessageList({
     const currentVisibleMessages = visibleMessagesRef.current
     if (currentVisibleMessages.length === 0) return
     scrollToIndex(currentVisibleMessages.length - 1, "end")
+  }, [scrollToIndex])
+  const scrollToMessageIdentity = useCallback((identity: string) => {
+    const currentVisibleMessages = visibleMessagesRef.current
+    const index = currentVisibleMessages.findIndex(
+      (message) => conversationProjectionMessageIdentity(message) === identity,
+    )
+    if (index >= 0) scrollToIndex(index)
   }, [scrollToIndex])
   const followOutput = useCallback((atBottom: boolean) => {
     if (isScrollScopeSwitchRender) return false
@@ -185,13 +209,13 @@ export const MessageList = memo(function MessageList({
   const handleRangeChanged = useCallback((range: ListRange) => {
     const currentVisibleMessages = visibleMessagesRef.current
     const startIdx = range.startIndex
-    const topMessageId = startIdx >= 0 && startIdx < currentVisibleMessages.length
-      ? currentVisibleMessages[startIdx]?.id ?? null
+    const topMessageIdentity = startIdx >= 0 && startIdx < currentVisibleMessages.length
+      ? conversationProjectionMessageIdentity(currentVisibleMessages[startIdx])
       : null
     if (restoreGenerationRef.current > 0) return
     patchConversationScrollState(scrollScopeId, {
       isAtBottom: isAtBottomRef.current,
-      topMessageId,
+      topMessageIdentity,
     })
   }, [patchConversationScrollState, scrollScopeId])
 
@@ -227,8 +251,10 @@ export const MessageList = memo(function MessageList({
         return
       }
       const shouldBeAtBottom = savedScrollState?.isAtBottom !== false
-      if (!shouldBeAtBottom && savedScrollState?.topMessageId) {
-        const idx = currentVisibleMessages.findIndex((message) => message.id === savedScrollState.topMessageId)
+      if (!shouldBeAtBottom && savedScrollState?.topMessageIdentity) {
+        const idx = currentVisibleMessages.findIndex(
+          (message) => conversationProjectionMessageIdentity(message) === savedScrollState.topMessageIdentity,
+        )
         if (idx >= 0) {
           handle.scrollToIndex({ index: idx, align: "start", behavior: "auto" })
           requestAnimationFrame(() => {
@@ -246,25 +272,56 @@ export const MessageList = memo(function MessageList({
       cancelAnimationFrame(rafId)
       if (restoreGenerationRef.current === restoreGeneration) restoreGenerationRef.current = 0
     }
-  }, [isScrollScopeSwitchRender, savedScrollState?.isAtBottom, savedScrollState?.topMessageId, scrollScopeId])
+  }, [isScrollScopeSwitchRender, savedScrollState?.isAtBottom, savedScrollState?.topMessageIdentity, scrollScopeId])
 
-  const handleTotalListHeightChanged = useCallback((nextTotalListHeight: number) => {
-    if (totalListHeightRef.current === nextTotalListHeight) return
-    totalListHeightRef.current = nextTotalListHeight
-    if (pendingTotalListHeightRafRef.current !== null) return
-    pendingTotalListHeightRafRef.current = requestAnimationFrame(() => {
-      pendingTotalListHeightRafRef.current = null
-      setTotalListHeight((currentTotalListHeight) => {
-        const latestTotalListHeight = totalListHeightRef.current
-        return currentTotalListHeight === latestTotalListHeight ? currentTotalListHeight : latestTotalListHeight
+  const captureVirtuosoState = useCallback(() => {
+    virtuosoRef.current?.getState((snapshot) => {
+      setItemSizeRanges((currentRanges) => {
+        if (sizeRangesEqual(currentRanges, snapshot.ranges)) return currentRanges
+        return snapshot.ranges.map((range) => ({ ...range }))
       })
     })
   }, [])
+  const scheduleVirtuosoStateCapture = useCallback(() => {
+    if (pendingVirtuosoStateRafRef.current !== null) return
+    pendingVirtuosoStateRafRef.current = requestAnimationFrame(() => {
+      pendingVirtuosoStateRafRef.current = null
+      captureVirtuosoState()
+    })
+  }, [captureVirtuosoState])
+  const handleItemsRendered = useCallback(() => {
+    scheduleVirtuosoStateCapture()
+  }, [scheduleVirtuosoStateCapture])
+  const handleTotalListHeightChanged = useCallback((nextTotalListHeight: number) => {
+    if (totalListHeightRef.current !== nextTotalListHeight) {
+      totalListHeightRef.current = nextTotalListHeight
+      if (pendingTotalListHeightRafRef.current === null) {
+        pendingTotalListHeightRafRef.current = requestAnimationFrame(() => {
+          pendingTotalListHeightRafRef.current = null
+          setTotalListHeight((currentTotalListHeight) => {
+            const latestTotalListHeight = totalListHeightRef.current
+            return currentTotalListHeight === latestTotalListHeight ? currentTotalListHeight : latestTotalListHeight
+          })
+        })
+      }
+    }
+    scheduleVirtuosoStateCapture()
+  }, [scheduleVirtuosoStateCapture])
+
+  useEffect(() => {
+    setItemSizeRanges([])
+    scheduleVirtuosoStateCapture()
+  }, [scheduleVirtuosoStateCapture, scrollScopeId, visibleIdentityKey])
 
   useEffect(() => () => {
-    if (pendingTotalListHeightRafRef.current === null) return
-    cancelAnimationFrame(pendingTotalListHeightRafRef.current)
-    pendingTotalListHeightRafRef.current = null
+    if (pendingTotalListHeightRafRef.current !== null) {
+      cancelAnimationFrame(pendingTotalListHeightRafRef.current)
+      pendingTotalListHeightRafRef.current = null
+    }
+    if (pendingVirtuosoStateRafRef.current !== null) {
+      cancelAnimationFrame(pendingVirtuosoStateRafRef.current)
+      pendingVirtuosoStateRafRef.current = null
+    }
   }, [])
 
   useEffect(() => {
@@ -311,11 +368,12 @@ export const MessageList = memo(function MessageList({
   const itemContent = useCallback((_: number, message: ChatMessage) => (
     <MessageItemView
       message={message}
-      pendingInteraction={pendingInteraction}
+      interactionResolution={interactionResolutionByIdentity[conversationProjectionMessageIdentity(message)]}
+      interactionSelectedOptionId={interactionSelectedOptionIdByIdentity[conversationProjectionMessageIdentity(message)]}
       onSubmitUserMessage={onSubmitUserMessage}
       submitDisabled={submitDisabled}
     />
-  ), [onSubmitUserMessage, pendingInteraction, submitDisabled])
+  ), [interactionResolutionByIdentity, interactionSelectedOptionIdByIdentity, onSubmitUserMessage, submitDisabled])
 
   return (
     <div ref={containerRef} className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -329,6 +387,7 @@ export const MessageList = memo(function MessageList({
         increaseViewportBy={VIRTUOSO_INCREASE_VIEWPORT_BY}
         atBottomStateChange={handleAtBottomStateChange}
         rangeChanged={handleRangeChanged}
+        itemsRendered={handleItemsRendered}
         totalListHeightChanged={handleTotalListHeightChanged}
         className={virtuosoClassName}
         components={virtuosoComponents}
@@ -338,9 +397,9 @@ export const MessageList = memo(function MessageList({
         <div className={anchorRailClassName}>
           {userMessageAnchors.map((anchor) => (
             <button
-              key={anchor.id}
+              key={anchor.identity}
               type="button"
-              onClick={() => scrollToIndex(anchor.index)}
+              onClick={() => scrollToMessageIdentity(anchor.identity)}
               title={anchor.tooltipTitle}
               aria-label={anchor.ariaLabel}
               className={anchorButtonClassName}
@@ -368,7 +427,54 @@ export const MessageList = memo(function MessageList({
 })
 
 function computeMessageItemKey(_: number, message: ChatMessage) {
-  return message.id
+  return conversationProjectionMessageIdentity(message)
+}
+
+function buildConversationItemScrollMapPositions(
+  itemCount: number,
+  sizeRanges: SizeRange[],
+  totalListHeight: number,
+  viewportHeight: number,
+): number[] {
+  if (itemCount === 0 || sizeRanges.length === 0 || totalListHeight <= 0 || viewportHeight <= 0) return []
+  const itemSizes: number[] = []
+  let rangeIndex = 0
+  for (let itemIndex = 0; itemIndex < itemCount; itemIndex += 1) {
+    while (rangeIndex < sizeRanges.length - 1 && sizeRanges[rangeIndex].endIndex < itemIndex) {
+      rangeIndex += 1
+    }
+    const range = sizeRanges[rangeIndex]
+    if (!range || range.startIndex > itemIndex || range.endIndex < itemIndex || range.size <= 0) return []
+    itemSizes.push(range.size)
+  }
+
+  const itemContentHeight = itemSizes.reduce((sum, size) => sum + size, 0)
+  const nonItemHeight = Math.max(0, totalListHeight - itemContentHeight)
+  const maxScrollTop = Math.max(0, totalListHeight - viewportHeight)
+  let itemTop = nonItemHeight
+  return itemSizes.map((itemSize) => {
+    const itemCenter = itemTop + itemSize / 2
+    itemTop += itemSize
+    if (maxScrollTop === 0) return 0
+    const centeredScrollTop = Math.min(
+      maxScrollTop,
+      Math.max(0, itemCenter - viewportHeight / 2),
+    )
+    return (centeredScrollTop / maxScrollTop) * 100
+  })
+}
+
+function sizeRangesEqual(left: SizeRange[], right: SizeRange[]): boolean {
+  if (left.length !== right.length) return false
+  return left.every((range, index) => {
+    const candidate = right[index]
+    return (
+      candidate !== undefined &&
+      range.startIndex === candidate.startIndex &&
+      range.endIndex === candidate.endIndex &&
+      range.size === candidate.size
+    )
+  })
 }
 
 function collectVisibleMarkdownRenderCacheKeys(messages: ChatMessage[]): string[] {
@@ -477,12 +583,14 @@ function QueuedUserMessagePanel({ messages, onRecall }: { messages: QueuedUserMe
 
 const MessageItemView = memo(function MessageItemView({
   message,
-  pendingInteraction,
+  interactionResolution,
+  interactionSelectedOptionId,
   onSubmitUserMessage,
   submitDisabled,
 }: {
   message: ChatMessage
-  pendingInteraction: PendingInteraction | null
+  interactionResolution?: InteractionResolution
+  interactionSelectedOptionId?: string
   onSubmitUserMessage: (text: string, interactionSelection?: InteractionSelection) => void
   submitDisabled: boolean
 }) {
@@ -512,23 +620,13 @@ const MessageItemView = memo(function MessageItemView({
   return (
     <ChatBubble
       message={message}
-      pendingInteraction={pendingInteraction}
+      interactionResolution={interactionResolution}
+      interactionSelectedOptionId={interactionSelectedOptionId}
       onSubmitUserMessage={onSubmitUserMessage}
       submitDisabled={submitDisabled}
     />
   )
 })
-
-function isConversationVisibleMessage(message: ChatMessage): boolean {
-  // runtimeState.messages is the shared persisted bubble collection; this predicate
-  // defines only the left conversation/result projection. execution_process remains
-  // available to the right timeline, while web/image user-visible results must arrive
-  // as independent user_visible_tool_result bubbles.
-  if (isExecutionProcessMessage(message)) return false
-  if (isUserVisibleToolResultMessage(message)) return parseUserVisibleToolResult(message) !== null
-  if (message.content.metadata?.bubble_kind === "tool_call") return hasToolCallConversationContent(message)
-  return true
-}
 
 function UserVisibleToolResultBubble({ message }: { message: ChatMessage }) {
   const result = parseUserVisibleToolResult(message)
@@ -658,10 +756,6 @@ function TaskBoundaryBubble({ message }: { message: ChatMessage }) {
       ) : null}
     </div>
   )
-}
-
-function hasToolCallConversationContent(message: ChatMessage): boolean {
-  return hasToolConversationContent(buildLegacyToolDisplay(message))
 }
 
 function hasToolConversationContent(tool: ToolCallDisplay): boolean {
@@ -1440,23 +1534,26 @@ function LocalAgentBubble({ message }: { message: ChatMessage }) {
 
 function ChatBubble({
   message,
-  pendingInteraction,
+  interactionResolution,
+  interactionSelectedOptionId,
   onSubmitUserMessage,
   submitDisabled,
 }: {
   message: ChatMessage
-  pendingInteraction: PendingInteraction | null
+  interactionResolution?: InteractionResolution
+  interactionSelectedOptionId?: string
   onSubmitUserMessage: (text: string, interactionSelection?: InteractionSelection) => void
   submitDisabled: boolean
 }) {
   const isUser = message.role === "user"
   const options = !isUser ? message.interactionOptions ?? [] : []
-  const isInteractionActive = !!pendingInteraction && pendingInteraction.eventId === message.id
+  const selectedOptionId = interactionSelectedOptionId ?? message.selectedOptionId
+  const resolvedInteraction = interactionResolution ?? (selectedOptionId ? "selected" : "active")
+  const isInteractionActive = resolvedInteraction === "active"
   const buttonsDisabled = !isInteractionActive || submitDisabled
-  const selectedOptionId = message.selectedOptionId
-  const processedLabel = !isInteractionActive && message.interactionState === "answered"
-    ? (selectedOptionId ? "已选择" : "已自定义回复")
-    : null
+  const processedLabel = resolvedInteraction === "selected"
+    ? "已选择"
+    : resolvedInteraction === "custom_reply" ? "已自定义回复" : null
   const [copySucceeded, setCopySucceeded] = useState(false)
   const copyFeedbackTimeoutRef = useRef<number | null>(null)
   useEffect(() => {
@@ -1539,7 +1636,7 @@ function ChatBubble({
                     className={className}
                   >
                     <span className="flex items-center gap-1.5 font-medium">
-                      {isSelected && !isInteractionActive ? <CheckCircle2 size={14} className="text-emerald-600" /> : null}
+                      {isSelected && resolvedInteraction === "selected" ? <CheckCircle2 size={14} className="text-emerald-600" /> : null}
                       <span>{option.label}</span>
                     </span>
                     {option.description ? (

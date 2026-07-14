@@ -397,6 +397,8 @@ export type ExecutionProcessIterationMetadata = {
 export type ExecutionProcessMetadata = Record<string, unknown> & {
   bubble_kind: "execution_process"
   process_status: "streaming" | "completed" | "failed"
+  execution_round?: number
+  execution_round_end?: number
   iterations: ExecutionProcessIterationMetadata[]
 }
 
@@ -576,6 +578,22 @@ export function isContextCompressionEvent(event: AgentEvent): boolean {
 /** 判断 ChatMessage 的 metadata.bubble_kind 是否为独立的上下文压缩气泡。 */
 export function isContextCompressionMessage(message: ChatMessage): boolean {
   return message.content.metadata?.bubble_kind === "context_compression"
+}
+
+export function findContextCompressionMessageByJob(
+  messages: ChatMessage[],
+  jobId: string,
+  agentInstanceId: string | null,
+): ChatMessage | null {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (!isContextCompressionMessage(message)) continue
+    if (agentInstanceId && message.agentInstanceId && message.agentInstanceId !== agentInstanceId) continue
+    const metadata = recordValue(message.content.metadata)
+    const compression = recordValue(metadata?.compression)
+    if (textValue(compression?.job_id) === jobId) return message
+  }
+  return null
 }
 
 /** 判断 AgentEvent 是否为任务终态事件，属于则进入独立 task_boundary bubble。 */
@@ -1098,7 +1116,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       source: "llm_generated",
       communication_message_id: event.message_id,
       communication_seq: event.seq,
-    })
+    }, llmId)
   }
   if (event.type === "llm.tool_call.arguments.delta") {
     const payload = event.payload as LlmToolCallArgumentsPayload
@@ -1132,7 +1150,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       source: "llm_generated",
       communication_message_id: event.message_id,
       communication_seq: event.seq,
-    })
+    }, llmId)
   }
   if (event.type === "llm.tool_call.completed") {
     const payload = event.payload as LlmToolCallArgumentsPayload
@@ -1166,7 +1184,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       source: "llm_generated",
       communication_message_id: event.message_id,
       communication_seq: event.seq,
-    })
+    }, llmId)
   }
   if (event.type === "llm.response.completed") {
     const payload = event.payload as LlmResponseCompletedPayload
@@ -1202,7 +1220,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
     const llmId = llmIdFromPayload(event, payload)
     return upsertExecutionProcessLlm(metadata, {
       id: llmId,
-      status: "failed",
+      status: payload.will_retry ? "waiting" : "failed",
       label: payload.will_retry ? "LLM 请求失败，准备重试..." : "LLM 请求失败",
       model_alias: payload.model_alias,
       completed_at: event.created_at,
@@ -1242,8 +1260,9 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
   }
   if (event.type === "llm.call.failed") {
     const payload = event.payload as LlmCallFailedPayload
+    const llmId = llmIdFromPayload(event, payload)
     return upsertExecutionProcessLlm(metadata, {
-      id: `llm-call-${payload.llm_call_id ?? event.message_id}`,
+      id: llmId,
       status: "failed",
       label: "LLM 调用失败",
       completed_at: event.created_at,
@@ -1550,7 +1569,7 @@ function argumentsPreviewFromPayload(payload: LlmToolCallArgumentsPayload): Reco
 }
 
 function llmIdFromPayload(event: AgentEvent, payload: { llm_request_id?: string; llm_call_id?: string }): string {
-  return `llm-${payload.llm_request_id ?? payload.llm_call_id ?? event.message_id}`
+  return `llm-${payload.llm_call_id ?? payload.llm_request_id ?? event.message_id}`
 }
 
 export function executionProcessEventLlmId(event: AgentEvent): string | null {
@@ -1585,6 +1604,35 @@ export function executionProcessHasOpenActivity(metadata: ExecutionProcessMetada
     if (llm && (llm.status === "waiting" || llm.status === "thinking")) return true
     return iteration.tools.some((tool) => tool.status === "running")
   })
+}
+
+export function findExecutionProcessMessageForEvent(
+  messages: ChatMessage[],
+  event: AgentEvent,
+): ChatMessage | null {
+  const llmId = executionProcessEventLlmId(event)
+  const toolCallId = executionProcessEventToolCallId(event)
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (!isExecutionProcessMessage(message)) continue
+    const metadata = normalizeExecutionProcessMetadata(message.content.metadata)
+    if (llmId && executionProcessHasLlm(metadata, llmId)) return message
+    if (toolCallId && executionProcessHasTool(metadata, toolCallId)) return message
+  }
+  return null
+}
+
+export function nextExecutionRound(previousTimelineMessage: ChatMessage | null | undefined): number {
+  if (!previousTimelineMessage || isTaskBoundaryMessage(previousTimelineMessage)) return 1
+  if (!isExecutionProcessMessage(previousTimelineMessage)) return 1
+  const metadata = normalizeExecutionProcessMetadata(previousTimelineMessage.content.metadata)
+  const storedEndRound = numberValue(metadata.execution_round_end)
+  if (storedEndRound !== undefined && storedEndRound > 0) return storedEndRound + 1
+  const storedRound = numberValue(metadata.execution_round)
+  if (storedRound !== undefined && storedRound > 0) {
+    return storedRound + Math.max(1, metadata.iterations.length)
+  }
+  return 1
 }
 
 function findExecutionProcessLlm(
@@ -1646,14 +1694,17 @@ function mergeExecutionProcessLlm(
   patch: ExecutionProcessLlmMetadata,
 ): ExecutionProcessLlmMetadata {
   if (!current) return patch
+  const startsNewAttempt = patch.status === "waiting"
+    && !!patch.llm_request_id
+    && patch.llm_request_id !== current.llm_request_id
   return {
     ...current,
     ...patch,
     id: current.id,
     model_alias: patch.model_alias ?? current.model_alias,
     started_at: current.started_at ?? patch.started_at,
-    completed_at: patch.completed_at ?? current.completed_at,
-    duration_ms: patch.duration_ms ?? current.duration_ms,
+    completed_at: startsNewAttempt ? patch.completed_at : patch.completed_at ?? current.completed_at,
+    duration_ms: startsNewAttempt ? patch.duration_ms : patch.duration_ms ?? current.duration_ms,
     tool_use_count: patch.tool_use_count ?? current.tool_use_count,
     token_usage: patch.token_usage ?? current.token_usage,
     context_window_max: patch.context_window_max ?? current.context_window_max,
@@ -1665,22 +1716,32 @@ function mergeExecutionProcessLlm(
     latest_output_kind: patch.latest_output_kind ?? current.latest_output_kind,
     content_text: patch.content_text ?? current.content_text,
     generated_tool_call_count: patch.generated_tool_call_count ?? current.generated_tool_call_count,
-    error_message: patch.error_message ?? current.error_message,
+    error_message: startsNewAttempt ? patch.error_message : patch.error_message ?? current.error_message,
     llm_call_id: patch.llm_call_id ?? current.llm_call_id,
     llm_request_id: patch.llm_request_id ?? current.llm_request_id,
     candidate_index: patch.candidate_index ?? current.candidate_index,
     api_key_index: patch.api_key_index ?? current.api_key_index,
     api_key_label: patch.api_key_label ?? current.api_key_label,
-    retry_index: patch.retry_index ?? current.retry_index,
-    attempt_count: patch.attempt_count ?? current.attempt_count,
+    retry_index: mergeMonotonicAttemptNumber(current.retry_index, patch.retry_index),
+    attempt_count: mergeMonotonicAttemptNumber(current.attempt_count, patch.attempt_count) ?? undefined,
     communication_message_id: patch.communication_message_id,
     communication_seq: patch.communication_seq,
   }
 }
 
+function mergeMonotonicAttemptNumber(
+  current: number | null | undefined,
+  patch: number | null | undefined,
+): number | null | undefined {
+  if (typeof current === "number" && typeof patch === "number") return Math.max(current, patch)
+  if (typeof patch === "number") return patch
+  return current ?? patch
+}
+
 function upsertExecutionProcessTool(
   metadata: ExecutionProcessMetadata,
   patch: ExecutionProcessToolMetadata,
+  ownerLlmId?: string,
 ): ExecutionProcessMetadata {
   let updated = false
   const iterations = metadata.iterations.map((iteration) => {
@@ -1704,21 +1765,22 @@ function upsertExecutionProcessTool(
     return { ...iteration, tools }
   })
   if (updated) return { ...metadata, iterations }
-  const targetIterations = iterations.length > 0
-    ? iterations
-    : [{ id: `iteration-${patch.tool_call_id}`, index: 1, tools: [] }]
-  const lastIndex = targetIterations.length - 1
-  targetIterations[lastIndex] = {
-    ...targetIterations[lastIndex],
-    tools: [...targetIterations[lastIndex].tools, patch],
-  }
-  return { ...metadata, iterations: targetIterations }
+  if (!ownerLlmId) return metadata
+  const ownerIndex = iterations.findIndex((iteration) => iteration.llm?.id === ownerLlmId)
+  if (ownerIndex < 0) return metadata
+  const owner = iterations[ownerIndex]
+  iterations[ownerIndex] = { ...owner, tools: [...owner.tools, patch] }
+  return { ...metadata, iterations }
 }
 
 function mergeExecutionProcessContextCompression(
   current: ExecutionProcessContextCompressionMetadata,
   patch: ExecutionProcessContextCompressionMetadata,
 ): ExecutionProcessContextCompressionMetadata {
+  const workers = mergeContextCompressionWorkerCollections(current.workers, patch.workers)
+  if (patch.communication_seq < current.communication_seq) {
+    return { ...current, workers }
+  }
   return {
     ...current,
     ...patch,
@@ -1741,7 +1803,7 @@ function mergeExecutionProcessContextCompression(
     assembly_status: patch.assembly_status ?? current.assembly_status,
     verification_status: patch.verification_status ?? current.verification_status,
     rebind_completed: current.rebind_completed || patch.rebind_completed,
-    workers: patch.workers,
+    workers,
     summary_message_id: patch.summary_message_id ?? current.summary_message_id,
     summary_message_index: patch.summary_message_index ?? current.summary_message_index,
     archive_job_id: patch.archive_job_id ?? current.archive_job_id,
@@ -1753,6 +1815,13 @@ function mergeExecutionProcessContextCompression(
     communication_message_id: patch.communication_message_id,
     communication_seq: patch.communication_seq,
   }
+}
+
+function mergeContextCompressionWorkerCollections(
+  currentWorkers: ExecutionProcessContextCompressionWorkerMetadata[],
+  patchWorkers: ExecutionProcessContextCompressionWorkerMetadata[],
+): ExecutionProcessContextCompressionWorkerMetadata[] {
+  return normalizeContextCompressionWorkers([...currentWorkers, ...patchWorkers])
 }
 
 function upsertContextCompressionWorker(
@@ -1811,6 +1880,7 @@ function mergeContextCompressionWorker(
   worker: ExecutionProcessContextCompressionWorkerMetadata,
   patch: ExecutionProcessContextCompressionWorkerMetadata,
 ): ExecutionProcessContextCompressionWorkerMetadata {
+  if (patch.communication_seq < worker.communication_seq) return worker
   const mergedStatus = mergeContextCompressionWorkerStatus(worker.status, patch.status)
   const staleRunningPatch = worker.status !== "running" && patch.status === "running"
   const terminalPatch = patch.status === "completed" || patch.status === "cancelled" || patch.status === "failed"
@@ -1854,7 +1924,8 @@ export function executionProcessStatus(metadata: ExecutionProcessMetadata): "str
   if (tools.some((tool) => tool.status === "running")) return "streaming"
   const llms = metadata.iterations.flatMap((iteration) => (iteration.llm ? [iteration.llm] : []))
   if (llms.some((llm) => llm.status === "waiting" || llm.status === "thinking")) return "streaming"
-  if (llms.length > 0 && llms.every((llm) => llm.status === "failed")) return "failed"
+  if (tools.some((tool) => tool.status === "failed" || tool.status === "cancelled")) return "failed"
+  if (llms.some((llm) => llm.status === "failed" || llm.status === "cancelled")) return "failed"
   return "completed"
 }
 

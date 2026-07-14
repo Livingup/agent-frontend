@@ -25,8 +25,10 @@ type ToolParameterTab = "request" | "response"
 type ExecutionMonitorExecutionBlock = {
   kind: "execution"
   messageId: string
+  sourceMessageId: string
   createdAt: string
-  iterations: ExecutionProcessIterationView[]
+  round: number
+  iteration: ExecutionProcessIterationView
 }
 
 type ExecutionMonitorTaskBoundaryBlock = {
@@ -129,14 +131,10 @@ function ExecutionMonitorBlockView({ block }: { block: ExecutionMonitorExecution
   return (
     <div className="border-b border-app-border/70 py-2 last:border-b-0">
       <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-[10px] uppercase tracking-[0.14em] text-app-subtle">
-        <span>Execution</span>
+        <span>Execution · 第 {block.round} 轮</span>
         <span>{formatTime(block.createdAt)}</span>
       </div>
-      <div className="space-y-0.5">
-        {block.iterations.map((iteration) => (
-          <ExecutionMonitorIteration key={iteration.id} iteration={iteration} />
-        ))}
-      </div>
+      <ExecutionMonitorIteration iteration={block.iteration} />
     </div>
   )
 }
@@ -161,7 +159,7 @@ function ExecutionMonitorTaskBoundaryView({ block }: { block: ExecutionMonitorTa
 function ExecutionMonitorIteration({ iteration }: { iteration: ExecutionProcessIterationView }) {
   return (
     <section className="min-w-0">
-      {iteration.llm ? <LlmTimelineRow llm={iteration.llm} iterationIndex={iteration.index} /> : null}
+      {iteration.llm ? <LlmTimelineRow llm={iteration.llm} /> : null}
       {iteration.tools.length > 0 ? (
         <div className="ml-2 border-l border-dashed border-app-border/80 pl-2">
           {iteration.tools.map((tool) => (
@@ -173,7 +171,7 @@ function ExecutionMonitorIteration({ iteration }: { iteration: ExecutionProcessI
   )
 }
 
-function LlmTimelineRow({ llm, iterationIndex }: { llm: ExecutionProcessLlmView; iterationIndex: number }) {
+function LlmTimelineRow({ llm }: { llm: ExecutionProcessLlmView }) {
   const durationLabel = llm.durationMs !== undefined ? formatDuration(llm.durationMs) : null
   return (
     <div className="flex min-w-0 items-start gap-1.5 rounded px-1 py-1 text-xs text-app-secondary">
@@ -190,8 +188,7 @@ function LlmTimelineRow({ llm, iterationIndex }: { llm: ExecutionProcessLlmView;
           {durationLabel ? <span className="shrink-0 font-medium text-app-primary">· {durationLabel}</span> : null}
         </div>
         <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-app-muted">
-          <span>第 {iterationIndex} 轮</span>
-          {llm.attemptLabel ? <span>· {llm.attemptLabel}</span> : null}
+          {llm.attemptLabel ? <span>{llm.attemptLabel}</span> : null}
           {llm.llmRequestId ? <LlmRequestIdChip requestId={llm.llmRequestId} /> : null}
           {llm.contentStarted ? <span>· 正文在左侧</span> : null}
         </div>
@@ -422,36 +419,53 @@ function StatusIcon({
   return <Circle size={size} className="mt-0.5 shrink-0 text-app-muted" />
 }
 
-function buildExecutionMonitorBlocks(messages: ChatMessage[]): ExecutionMonitorBlock[] {
-  return messages.flatMap((message): ExecutionMonitorBlock[] => {
+export function buildExecutionMonitorBlocks(messages: ChatMessage[]): ExecutionMonitorBlock[] {
+  const blocks: ExecutionMonitorBlock[] = []
+  let previousExecutionRound = 0
+  for (const message of messages) {
     if (isTaskBoundaryMessage(message)) {
       const boundary = parseTaskBoundary(message.content.metadata ?? {})
-      if (!boundary) return []
-      return [{
-        kind: "task_boundary" as const,
+      if (!boundary) continue
+      blocks.push({
+        kind: "task_boundary",
         messageId: message.id,
         createdAt: message.createdAt,
         boundary,
-      }]
+      })
+      previousExecutionRound = 0
+      continue
     }
-    if (!isExecutionProcessMessage(message)) return []
+    if (!isExecutionProcessMessage(message)) continue
     const iterations = parseExecutionProcessIterations(message.content.metadata ?? {})
-    if (iterations.length === 0) return []
-    return [{
-      kind: "execution" as const,
-      messageId: message.id,
-      createdAt: message.createdAt,
-      iterations,
-    }]
-  })
+    if (iterations.length === 0) continue
+    const persistedRound = executionRoundFromMetadata(message.content.metadata)
+    iterations.forEach((iteration, iterationIndex) => {
+      const round = iterationIndex === 0 && persistedRound !== undefined
+        ? persistedRound
+        : previousExecutionRound + 1
+      blocks.push({
+        kind: "execution",
+        messageId: `${message.id}:${iteration.id}`,
+        sourceMessageId: message.id,
+        createdAt: message.createdAt,
+        round,
+        iteration,
+      })
+      previousExecutionRound = round
+    })
+  }
+  return blocks
+}
+
+function executionRoundFromMetadata(metadata: Record<string, unknown> | undefined): number | undefined {
+  const value = metadata?.execution_round
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : undefined
 }
 
 function countToolCalls(blocks: ExecutionMonitorBlock[]): number {
   return blocks.reduce((sum, block) => {
     if (block.kind === "task_boundary") return sum
-    return sum + block.iterations.reduce((iterationSum, iteration) => {
-      return iterationSum + iteration.tools.length
-    }, 0)
+    return sum + block.iteration.tools.length
   }, 0)
 }
 
@@ -461,13 +475,14 @@ function latestTimelineFingerprint(blocks: ExecutionMonitorBlock[]): string {
   if (block.kind === "task_boundary") {
     return [block.messageId, block.boundary.status, block.boundary.completedAt].join(":")
   }
-  const iteration = block.iterations[block.iterations.length - 1]
-  const lastTool = iteration?.tools[iteration.tools.length - 1]
+  const iteration = block.iteration
+  const lastTool = iteration.tools[iteration.tools.length - 1]
   return [
     block.messageId,
-    iteration?.id ?? "none",
-    iteration?.llm?.status ?? "no-llm",
-    iteration?.llm?.durationMs ?? "",
+    block.round,
+    iteration.id,
+    iteration.llm?.status ?? "no-llm",
+    iteration.llm?.durationMs ?? "",
     lastTool?.toolCallId ?? "no-tool",
     lastTool?.status ?? "",
     lastTool?.durationMs ?? "",

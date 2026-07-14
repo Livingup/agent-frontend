@@ -2,7 +2,13 @@ import type { AgentRuntimeState, SceneSlice } from "@/features/chat/model/chatSt
 import { resolveAgentRuntimeState } from "@/features/chat/model/chatStore"
 import type { ChatMessage, PendingInteraction, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
 import { chatAgentRuntimeScopeId } from "@/features/chat/model/chatAgentScope"
+import {
+  buildConversationVisibleMessages,
+  conversationProjectionMessageIdentity,
+} from "@/features/chat/model/conversationProjection"
 import { MAX_CONVERSATION_VISIBLE_MESSAGES } from "@/features/chat/runtime/runtimeConfig"
+
+export type InteractionResolution = "active" | "selected" | "custom_reply" | "superseded"
 
 export type AgentConversationProjection = {
   scopeId: string
@@ -13,6 +19,8 @@ export type AgentConversationProjection = {
   hiddenConversationMessageCount: number
   queuedUserMessages: QueuedUserMessage[]
   pendingInteraction: PendingInteraction | null
+  interactionResolutionByIdentity: Record<string, InteractionResolution>
+  interactionSelectedOptionIdByIdentity: Record<string, string>
   visibleIdentityKey: string
 }
 
@@ -36,7 +44,6 @@ export function buildAgentConversationProjection(
   scene: Pick<SceneSlice, "sceneId" | "rootAgentInstanceId" | "agentRuntimeStates"> | null | undefined,
   sceneId: string,
   agentInstanceId: string | null | undefined,
-  isConversationVisibleMessage: (message: ChatMessage) => boolean,
  ): AgentConversationProjection {
   const rootAgentInstanceId = scene?.rootAgentInstanceId ?? null
   const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
@@ -45,13 +52,14 @@ export function buildAgentConversationProjection(
   // The left conversation/user-visible-result list is a filtered projection, independent
   // from the right execution timeline projection that consumes the same underlying bubbles.
   const scopedMessages = runtimeState?.messages ?? []
-  const allVisibleMessages = scopedMessages.filter(isConversationVisibleMessage)
+  const allVisibleMessages = buildConversationVisibleMessages(scopedMessages)
   const hiddenConversationMessageCount = Math.max(0, allVisibleMessages.length - MAX_CONVERSATION_VISIBLE_MESSAGES)
   const visibleMessages = hiddenConversationMessageCount > 0
     ? allVisibleMessages.slice(-MAX_CONVERSATION_VISIBLE_MESSAGES)
     : allVisibleMessages
   const queuedUserMessages = runtimeState?.queuedUserMessages ?? []
   const pendingInteraction = runtimeState?.pendingInteraction ?? null
+  const interactionProjection = buildInteractionProjection(allVisibleMessages)
 
   return {
     scopeId,
@@ -62,6 +70,8 @@ export function buildAgentConversationProjection(
     hiddenConversationMessageCount,
     queuedUserMessages,
     pendingInteraction,
+    interactionResolutionByIdentity: interactionProjection.resolutions,
+    interactionSelectedOptionIdByIdentity: interactionProjection.selectedOptionIds,
     visibleIdentityKey: conversationVisibleIdentityKey(visibleMessages),
   }
 }
@@ -100,9 +110,44 @@ export function buildAgentTerminalProjection(
   }
 }
 
+export { conversationProjectionMessageIdentity } from "@/features/chat/model/conversationProjection"
+
+function buildInteractionProjection(
+  allVisibleMessages: ChatMessage[],
+): { resolutions: Record<string, InteractionResolution>; selectedOptionIds: Record<string, string> } {
+  const resolutions: Record<string, InteractionResolution> = {}
+  const selectedOptionIds: Record<string, string> = {}
+  allVisibleMessages.forEach((message, index) => {
+    if ((message.interactionOptions?.length ?? 0) === 0) return
+    const identity = conversationProjectionMessageIdentity(message)
+    const successor = allVisibleMessages[index + 1]
+    const successorMetadata = successor?.content.metadata
+    const successorInteractionMessageId = typeof successorMetadata?.interaction_message_id === "string"
+      ? successorMetadata.interaction_message_id
+      : null
+    const successorOptionId = successorInteractionMessageId === message.id && typeof successorMetadata?.interaction_option_id === "string"
+      ? successorMetadata.interaction_option_id
+      : null
+    const selectedOptionId = message.selectedOptionId ?? successorOptionId
+    if (selectedOptionId) {
+      resolutions[identity] = "selected"
+      selectedOptionIds[identity] = selectedOptionId
+      return
+    }
+    if (!successor) {
+      resolutions[identity] = "active"
+    } else if (successor.role === "user") {
+      resolutions[identity] = "custom_reply"
+    } else {
+      resolutions[identity] = "superseded"
+    }
+  })
+  return { resolutions, selectedOptionIds }
+}
+
 function conversationVisibleIdentityKey(messages: ChatMessage[]): string {
   if (messages.length === 0) return "empty"
-  return messages.map((message) => message.id).join("|")
+  return messages.map(conversationProjectionMessageIdentity).join("|")
 }
 
 function terminalSessionIdentityPart(session: TerminalSession): string {
