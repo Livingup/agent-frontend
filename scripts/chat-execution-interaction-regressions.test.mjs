@@ -221,10 +221,55 @@ test("interaction stays active without a visible successor and ignores timeline,
 
   const scene = store.getState().scenes[sceneId]
   const runtimeState = storeModule.resolveAgentRuntimeState(scene, null)
+  const conversation = projectionModule.buildAgentConversationProjection(scene, sceneId, null)
+  assert.deepEqual(conversation.visibleMessages.map((message) => message.id), ["interaction-1", "timeline-boundary"])
+  assert.equal(conversation.visibleMessages.some((message) => message.id === "execution-hidden"), false)
   assert.equal(interactionResolution(sceneId, "interaction-1"), "active")
   assert.equal(runtimeState.pendingInteraction?.eventId, "interaction-1")
   assert.equal(scene.pendingInteraction?.eventId, "interaction-1")
   assert.equal(scene.runStatus, "paused")
+})
+
+test("left conversation keeps completed and failed task boundaries while excluding execution blocks", () => {
+  const sceneId = "left-task-boundaries"
+  const store = storeModule.useChatStore
+  store.getState().openScene(sceneId, sceneId)
+  store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
+    agentInstanceId: null,
+    bubbles: [
+      ordinaryBubble("before-boundaries", 1, "agent"),
+      executionBubbleDto("timeline-only", 2),
+      taskBoundaryBubbleDto("completed-boundary", 3),
+      taskBoundaryBubbleDto("failed-boundary", 4, "failed", "release validation failed"),
+    ],
+  }], { mode: "baseline" })
+
+  const initialProjection = projectionModule.buildAgentConversationProjection(
+    store.getState().scenes[sceneId], sceneId, null,
+  )
+  assert.deepEqual(initialProjection.visibleMessages.map((message) => message.id), [
+    "before-boundaries",
+    "completed-boundary",
+    "failed-boundary",
+  ])
+  assert.equal(initialProjection.visibleMessages.some((message) => message.id === "timeline-only"), false)
+  assert.equal(
+    initialProjection.visibleMessages.find((message) => message.id === "failed-boundary")?.content.metadata?.failure_message,
+    "release validation failed",
+  )
+  const initialIdentities = initialProjection.visibleMessages.map(projectionModule.conversationProjectionMessageIdentity)
+
+  // A durable hydration after the local snapshot must merge the same terminal boundary
+  // into its original visual slot rather than duplicate it.
+  store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
+    agentInstanceId: null,
+    bubbles: [taskBoundaryBubbleDto("completed-boundary", 3)],
+  }], { mode: "incremental" })
+  const recoveredProjection = projectionModule.buildAgentConversationProjection(
+    store.getState().scenes[sceneId], sceneId, null,
+  )
+  assert.deepEqual(recoveredProjection.visibleMessages.map(projectionModule.conversationProjectionMessageIdentity), initialIdentities)
+  assert.equal(recoveredProjection.visibleMessages.filter((message) => message.id === "completed-boundary").length, 1)
 })
 
 test("queued explicit selection stays active until acceptance then finalizes as selected", () => {
@@ -314,12 +359,14 @@ test("selected Agent projections isolate interaction successors and Execution ro
     { agentInstanceId: "agent-a", bubbles: [
       forAgent(interactionBubble("interaction-a", 1), "agent-a"),
       forAgent(executionBubbleDto("execution-a", 2), "agent-a"),
+      forAgent(taskBoundaryBubbleDto("boundary-a", 3), "agent-a"),
     ] },
     { agentInstanceId: "agent-b", bubbles: [
       forAgent(interactionBubble("interaction-b", 1), "agent-b"),
       forAgent(ordinaryBubble("user-b", 2, "user"), "agent-b"),
       forAgent(executionBubbleDto("execution-b-1", 3), "agent-b"),
       forAgent(executionBubbleDto("execution-b-2", 4), "agent-b"),
+      forAgent(taskBoundaryBubbleDto("boundary-b", 5), "agent-b"),
     ] },
   ], { mode: "baseline" })
   const scene = store.getState().scenes[sceneId]
@@ -329,6 +376,8 @@ test("selected Agent projections isolate interaction successors and Execution ro
   const projectionB = projectionModule.buildAgentConversationProjection(
     scene, sceneId, "agent-b",
   )
+  assert.deepEqual(projectionA.visibleMessages.map((message) => message.id), ["interaction-a", "boundary-a"])
+  assert.deepEqual(projectionB.visibleMessages.map((message) => message.id), ["interaction-b", "user-b", "boundary-b"])
   assert.equal(projectionA.interactionResolutionByIdentity[
     projectionModule.conversationProjectionMessageIdentity(projectionA.allVisibleMessages[0])
   ], "active")
@@ -339,9 +388,13 @@ test("selected Agent projections isolate interaction successors and Execution ro
   const timelineB = projectionModule.buildAgentTimelineProjection(scene, sceneId, "agent-b")
   assert.deepEqual(monitorModule.buildExecutionMonitorBlocks(timelineA.messages).filter((block) => block.kind === "execution").map((block) => block.round), [1])
   assert.deepEqual(monitorModule.buildExecutionMonitorBlocks(timelineB.messages).filter((block) => block.kind === "execution").map((block) => block.round), [1, 2])
-  assert.equal(storeModule.resolveAgentRuntimeState(scene, "agent-a").latestTimelineMessage.content.metadata.execution_round_end, 1)
-  assert.equal(storeModule.resolveAgentRuntimeState(scene, "agent-b").latestTimelineMessage.content.metadata.execution_round_end, 2)
-  assert.equal(storeModule.resolveAgentRuntimeState(scene, "agent-a").pendingInteraction?.eventId, "interaction-a")
+  const agentARuntimeState = storeModule.resolveAgentRuntimeState(scene, "agent-a")
+  const agentBRuntimeState = storeModule.resolveAgentRuntimeState(scene, "agent-b")
+  assert.equal(agentARuntimeState.latestTimelineMessage.id, "boundary-a")
+  assert.equal(agentBRuntimeState.latestTimelineMessage.id, "boundary-b")
+  assert.equal(executionModule.nextExecutionRound(agentARuntimeState.latestTimelineMessage), 1)
+  assert.equal(executionModule.nextExecutionRound(agentBRuntimeState.latestTimelineMessage), 1)
+  assert.equal(agentARuntimeState.pendingInteraction?.eventId, "interaction-a")
   assert.equal(storeModule.resolveAgentRuntimeState(scene, "agent-b").pendingInteraction, null)
   assert.equal(scene.pendingInteraction?.eventId, "interaction-a")
   assert.equal(scene.runStatus, "paused")
@@ -393,7 +446,8 @@ test("interaction successor semantics distinguish custom user reply, non-user su
   const customScene = "interaction-custom"
   hydrateConversation(customScene, [
     interactionBubble("interaction-custom", 1),
-    ordinaryBubble("user-reply", 2, "user"),
+    taskBoundaryBubbleDto("custom-boundary", 2),
+    ordinaryBubble("user-reply", 3, "user"),
   ])
   assert.equal(interactionResolution(customScene, "interaction-custom"), "custom_reply")
   assert.equal(storeModule.resolveAgentRuntimeState(
@@ -403,7 +457,8 @@ test("interaction successor semantics distinguish custom user reply, non-user su
   const supersededScene = "interaction-superseded"
   hydrateConversation(supersededScene, [
     interactionBubble("interaction-superseded", 1),
-    ordinaryBubble("agent-next", 2, "agent"),
+    taskBoundaryBubbleDto("superseded-boundary", 2),
+    ordinaryBubble("agent-next", 3, "agent"),
   ])
   assert.equal(interactionResolution(supersededScene, "interaction-superseded"), "superseded")
   const supersededState = storeModule.useChatStore.getState().scenes[supersededScene]
@@ -588,13 +643,14 @@ function ordinaryBubble(id, seq, role) {
   return baseBubble(id, seq, role, {})
 }
 
-function taskBoundaryBubbleDto(id, seq) {
+function taskBoundaryBubbleDto(id, seq, status = "completed", failureMessage = null) {
   return baseBubble(id, seq, "agent", {
     bubble_kind: "task_boundary",
     boundary_kind: "task_terminal",
-    task_status: "completed",
-    label: "任务完成",
+    task_status: status,
+    label: status === "failed" ? "任务失败" : "任务完成",
     completed_at: `2026-01-01T00:00:${String(seq).padStart(2, "0")}.000Z`,
+    ...(failureMessage ? { failure_message: failureMessage } : {}),
   })
 }
 

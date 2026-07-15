@@ -3,7 +3,8 @@ import { resolveAgentRuntimeState } from "@/features/chat/model/chatStore"
 import type { ChatMessage, PendingInteraction, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
 import { chatAgentRuntimeScopeId } from "@/features/chat/model/chatAgentScope"
 import {
-  buildConversationVisibleMessages,
+  buildConversationRenderableMessages,
+  buildInteractionSuccessorMessages,
   conversationProjectionMessageIdentity,
 } from "@/features/chat/model/conversationProjection"
 import { MAX_CONVERSATION_VISIBLE_MESSAGES } from "@/features/chat/runtime/runtimeConfig"
@@ -52,14 +53,16 @@ export function buildAgentConversationProjection(
   // The left conversation/user-visible-result list is a filtered projection, independent
   // from the right execution timeline projection that consumes the same underlying bubbles.
   const scopedMessages = runtimeState?.messages ?? []
-  const allVisibleMessages = buildConversationVisibleMessages(scopedMessages)
+  const allVisibleMessages = buildConversationRenderableMessages(scopedMessages)
   const hiddenConversationMessageCount = Math.max(0, allVisibleMessages.length - MAX_CONVERSATION_VISIBLE_MESSAGES)
   const visibleMessages = hiddenConversationMessageCount > 0
     ? allVisibleMessages.slice(-MAX_CONVERSATION_VISIBLE_MESSAGES)
     : allVisibleMessages
   const queuedUserMessages = runtimeState?.queuedUserMessages ?? []
   const pendingInteraction = runtimeState?.pendingInteraction ?? null
-  const interactionProjection = buildInteractionProjection(allVisibleMessages)
+  // Task boundaries remain visible in the left list, but timeline facts must not
+  // resolve an interaction until an actual conversation successor arrives.
+  const interactionProjection = buildInteractionProjection(buildInteractionSuccessorMessages(scopedMessages))
 
   return {
     scopeId,

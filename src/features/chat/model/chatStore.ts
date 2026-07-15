@@ -21,7 +21,7 @@ import type {
   UserMessageAcceptedPayload,
 } from "@/features/chat/model/agentEvents"
 import type { ChatMessage, ChatMessageRole, InteractionSelection, PendingInteraction, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
-import { buildConversationVisibleMessages } from "@/features/chat/model/conversationProjection"
+import { buildInteractionSuccessorMessages } from "@/features/chat/model/conversationProjection"
 import {
   chatAgentRuntimeScopeId,
   resolveChatAgentScopeAgentInstanceId,
@@ -1593,8 +1593,8 @@ function chatBubbleToMessage(bubble: ChatBubbleMessageDto): ChatMessage {
 }
 
 function restorePendingInteractionFromMessages(messages: ChatMessage[]): PendingInteraction | null {
-  const visibleMessages = buildConversationVisibleMessages(messages)
-  const message = visibleMessages[visibleMessages.length - 1]
+  const interactionSuccessorMessages = buildInteractionSuccessorMessages(messages)
+  const message = interactionSuccessorMessages[interactionSuccessorMessages.length - 1]
   if (!message || !isAgentResponseRole(message.role)) return null
   const hasInteraction = message.interactionState === "pending" || (message.interactionOptions?.length ?? 0) > 0
   if (!hasInteraction || message.selectedOptionId) return null

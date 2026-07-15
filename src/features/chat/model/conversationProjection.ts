@@ -6,8 +6,14 @@ import {
   userVisibleToolResultKindFromPreview,
 } from "@/features/chat/runtime/userVisibleToolResults"
 
-export function isConversationVisibleMessage(message: ChatMessage): boolean {
-  if (isExecutionProcessMessage(message) || isTaskBoundaryMessage(message)) return false
+/**
+ * Whether a message belongs to the left-side user-facing conversation rendering.
+ *
+ * Execution-process blocks are timeline-only, while task boundaries are intentionally
+ * renderable in the conversation as task-end separators.
+ */
+export function isConversationRenderableMessage(message: ChatMessage): boolean {
+  if (isExecutionProcessMessage(message)) return false
   if (isUserVisibleToolResultMessage(message)) return parseUserVisibleToolResult(message) !== null
   if (message.content.metadata?.bubble_kind === "tool_call") {
     const metadata = message.content.metadata
@@ -17,8 +23,29 @@ export function isConversationVisibleMessage(message: ChatMessage): boolean {
   return true
 }
 
-export function buildConversationVisibleMessages(messages: ChatMessage[]): ChatMessage[] {
-  return uniqueConversationProjectionMessages(messages.filter(isConversationVisibleMessage))
+export function buildConversationRenderableMessages(messages: ChatMessage[]): ChatMessage[] {
+  return buildConversationProjectionMessages(messages, isConversationRenderableMessage)
+}
+
+/**
+ * Whether a renderable message may resolve or supersede a pending interaction.
+ *
+ * A task boundary is visible to users but is a timeline fact rather than a reply, so
+ * it must never become the interaction's successor.
+ */
+export function isInteractionSuccessorMessage(message: ChatMessage): boolean {
+  return isConversationRenderableMessage(message) && !isTaskBoundaryMessage(message)
+}
+
+export function buildInteractionSuccessorMessages(messages: ChatMessage[]): ChatMessage[] {
+  return buildConversationProjectionMessages(messages, isInteractionSuccessorMessage)
+}
+
+function buildConversationProjectionMessages(
+  messages: ChatMessage[],
+  predicate: (message: ChatMessage) => boolean,
+ ): ChatMessage[] {
+  return uniqueConversationProjectionMessages(messages.filter(predicate))
 }
 
 export function conversationProjectionMessageIdentity(message: ChatMessage): string {
