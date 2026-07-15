@@ -95,28 +95,34 @@ export function TerminalPanel({
   }, [activeTerminalId, panes])
 
   useEffect(() => {
-    const paneRuntimeIds = new Set(panes.map((pane) => terminalRuntimeKey(terminalScopeId, pane.terminalId)))
-
-    for (const pane of panes) {
-      const runtimeKey = terminalRuntimeKey(terminalScopeId, pane.terminalId)
-      const runtime = ensureXtermRuntime(runtimeKey, runtimeByTerminalIdRef.current)
-      const chunks = buildTerminalPlaybackChunks(pane)
-      const currentChunkIds = new Set(chunks.map((chunk) => chunk.id))
-      pruneWrittenChunkIds(runtime.writtenChunkIds, currentChunkIds)
-      for (const chunk of chunks) {
-        if (runtime.writtenChunkIds.has(chunk.id)) continue
-        runtime.terminal.write(chunk.text)
-        runtime.writtenChunkIds.add(chunk.id)
+    // Phase-1 capacity protection: only keep a heavy xterm runtime for the focused tab.
+    // Background terminal metadata/output still live in chatStore; switching hydrates from store.
+    const runtimeMap = runtimeByTerminalIdRef.current
+    if (!activePane) {
+      for (const runtimeKey of Array.from(runtimeMap.keys())) {
+        disposeXtermRuntime(runtimeMap.get(runtimeKey) ?? null)
+        runtimeMap.delete(runtimeKey)
       }
+      return
     }
 
-    const runtimeMap = runtimeByTerminalIdRef.current
+    const activeKey = terminalRuntimeKey(terminalScopeId, activePane.terminalId)
     for (const runtimeKey of Array.from(runtimeMap.keys())) {
-      if (paneRuntimeIds.has(runtimeKey)) continue
+      if (runtimeKey === activeKey) continue
       disposeXtermRuntime(runtimeMap.get(runtimeKey) ?? null)
       runtimeMap.delete(runtimeKey)
     }
-  }, [panes, terminalScopeId])
+
+    const runtime = ensureXtermRuntime(activeKey, runtimeMap)
+    const chunks = buildTerminalPlaybackChunks(activePane)
+    const currentChunkIds = new Set(chunks.map((chunk) => chunk.id))
+    pruneWrittenChunkIds(runtime.writtenChunkIds, currentChunkIds)
+    for (const chunk of chunks) {
+      if (runtime.writtenChunkIds.has(chunk.id)) continue
+      runtime.terminal.write(chunk.text)
+      runtime.writtenChunkIds.add(chunk.id)
+    }
+  }, [activePane, panes, terminalScopeId])
 
   useEffect(() => {
     const host = activeTerminalHostRef.current
