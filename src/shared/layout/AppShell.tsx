@@ -26,6 +26,7 @@ import { loadWorkspaceGitStatus, type WorkspaceGitRepositoryStatus, type Workspa
 import { ChatPage } from "@/features/chat/components/ChatPage"
 import { useSceneUiStore } from "@/features/chat/model/sceneStore"
 import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
+import { useDocumentTitleFromWorkspace } from "@/shared/hooks/useDocumentTitleFromWorkspace"
 import { useIsMobileRuntimeLayout } from "@/shared/hooks/useRuntimeLayoutMode"
 import { useRuntimeSession } from "@/shared/runtime/RuntimeAuthGate"
 
@@ -170,6 +171,8 @@ function getWorkspaceGitRepositories(response: WorkspaceGitStatusResponse): Work
 export function AppShell() {
   const location = useLocation()
   const navigate = useNavigate()
+  // 多窗口/多 Tab 各自根据本窗口 workspace 同步 OS 窗口标题（任务栏/Alt-Tab）。
+  useDocumentTitleFromWorkspace()
   const isChatRoute = location.pathname === "/chat" || location.pathname.startsWith("/chat/")
   const isDesktopShell = typeof window !== "undefined" && "spreadDesktop" in window
   const desktopBridge = isDesktopShell

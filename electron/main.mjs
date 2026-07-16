@@ -1607,7 +1607,8 @@ function createMainWindow(loadPath = "/", options = {}) {
     minWidth: 1180,
     minHeight: 720,
     show: false,
-    title: "Spread AI Agent Workspace",
+    // 初始标题与未打开项目时的 document.title 保持一致；打开 workspace 后由 renderer 按根目录名覆盖。
+    title: "Spread AI",
     titleBarStyle: "hidden",
     titleBarOverlay: {
       color: "#f8fafc",
