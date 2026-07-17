@@ -191,10 +191,13 @@ export const MessageList = memo(function MessageList({
     )
     if (index >= 0) scrollToIndex(index)
   }, [scrollToIndex])
-  const followOutput = useCallback((atBottom: boolean) => {
+  const followOutput = useCallback((_atBottom: boolean) => {
+    // 切 scope 时不 stick；仅当前 scope 自己的可见消息集合变化，且用户确实在底部时才 stick。
+    // 必须以 isAtBottomRef 为准，不能只信 Virtuoso 传入的 atBottom（重测布局时可能瞬时失真）。
     if (isScrollScopeSwitchRender) return false
     if (!isConversationVisibleIdentityChanged) return false
-    return atBottom ? "auto" : false
+    if (!isAtBottomRef.current) return false
+    return "auto"
   }, [isConversationVisibleIdentityChanged, isScrollScopeSwitchRender])
   const handleAtBottomStateChange = useCallback((atBottom: boolean) => {
     if (isAtBottomRef.current !== atBottom) {
@@ -309,9 +312,21 @@ export const MessageList = memo(function MessageList({
   }, [scheduleVirtuosoStateCapture])
 
   useEffect(() => {
+    // scope 切换：清空 size ranges 并恢复该 scope 的滚动状态。
     setItemSizeRanges([])
     scheduleVirtuosoStateCapture()
-  }, [scheduleVirtuosoStateCapture, scrollScopeId, visibleIdentityKey])
+  }, [scheduleVirtuosoStateCapture, scrollScopeId])
+
+  useEffect(() => {
+    if (isScrollScopeSwitchRender) return
+    if (!isConversationVisibleIdentityChanged) return
+    // 用户在看历史时：禁止因数据更新清空 size ranges，避免 Virtuoso 重算跳底。
+    if (!isAtBottomRef.current) {
+      scheduleVirtuosoStateCapture()
+      return
+    }
+    scheduleVirtuosoStateCapture()
+  }, [isConversationVisibleIdentityChanged, isScrollScopeSwitchRender, scheduleVirtuosoStateCapture, visibleIdentityKey])
 
   useEffect(() => () => {
     if (pendingTotalListHeightRafRef.current !== null) {

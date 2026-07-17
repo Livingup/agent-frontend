@@ -724,6 +724,60 @@ function flattenScopedMessages(scopedMessages: Map<string, ChatMessage[]>): Chat
   return Array.from(scopedMessages.values()).flat()
 }
 
+function sameObjectList<T>(left: T[], right: T[]): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false
+  }
+  return true
+}
+
+function samePendingInteraction(
+  left: PendingInteraction | null,
+  right: PendingInteraction | null,
+): boolean {
+  if (left === right) return true
+  if (!left || !right) return false
+  return left.eventId === right.eventId
+    && left.interaction_state === right.interaction_state
+    && left.requires_user_response === right.requires_user_response
+}
+
+function stabilizeAgentRuntimeState(
+  previous: AgentRuntimeState | undefined,
+  next: AgentRuntimeState,
+): AgentRuntimeState {
+  if (!previous) return next
+  if (
+    previous.scopeId === next.scopeId
+    && previous.agentInstanceId === next.agentInstanceId
+    && sameObjectList(previous.messages, next.messages)
+    && sameObjectList(previous.queuedUserMessages, next.queuedUserMessages)
+    && sameObjectList(previous.terminalSessions, next.terminalSessions)
+    && previous.latestTimelineMessage === next.latestTimelineMessage
+    && samePendingInteraction(previous.pendingInteraction, next.pendingInteraction)
+  ) {
+    return previous
+  }
+  return {
+    ...next,
+    messages: sameObjectList(previous.messages, next.messages) ? previous.messages : next.messages,
+    queuedUserMessages: sameObjectList(previous.queuedUserMessages, next.queuedUserMessages)
+      ? previous.queuedUserMessages
+      : next.queuedUserMessages,
+    terminalSessions: sameObjectList(previous.terminalSessions, next.terminalSessions)
+      ? previous.terminalSessions
+      : next.terminalSessions,
+    pendingInteraction: samePendingInteraction(previous.pendingInteraction, next.pendingInteraction)
+      ? previous.pendingInteraction
+      : next.pendingInteraction,
+    latestTimelineMessage: previous.latestTimelineMessage === next.latestTimelineMessage
+      ? previous.latestTimelineMessage
+      : next.latestTimelineMessage,
+  }
+}
+
 function withAgentRuntimeStates(slice: SceneSlice): SceneSlice {
   const states = new Map<string, AgentRuntimeState>()
   const ensureState = (agentInstanceId: string | null | undefined): AgentRuntimeState => {
@@ -764,7 +818,15 @@ function withAgentRuntimeStates(slice: SceneSlice): SceneSlice {
     runtimeState.pendingInteraction = restorePendingInteractionFromMessages(runtimeState.messages)
   }
 
-  const agentRuntimeStates = Object.fromEntries(states) as Record<string, AgentRuntimeState>
+  // 关键：任意 Agent 更新都会重建全部 scope。若某 scope 内容未变，复用旧引用，
+  // 避免其他 Agent 更新导致当前 MessageList 误重渲染/滚底。
+  const previousStates = slice.agentRuntimeStates
+  const agentRuntimeStates = Object.fromEntries(
+    Array.from(states.entries()).map(([scopeId, nextState]) => [
+      scopeId,
+      stabilizeAgentRuntimeState(previousStates[scopeId], nextState),
+    ]),
+  ) as Record<string, AgentRuntimeState>
   const pendingInteraction = pickScenePendingInteraction(slice, agentRuntimeStates)
   const selectedScopeHadScenePending = selectedScopeContainsInteraction(
     slice,

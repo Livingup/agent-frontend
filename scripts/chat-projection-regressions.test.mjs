@@ -323,12 +323,13 @@ function chatBubble({
   clientMessageId = null,
   backendMessageId = null,
   bubbleKind = "agent_result",
+  agentInstanceId = null,
   metadata = {},
 }) {
   return {
     bubble_id: id,
     scene_id: "fixture-scene",
-    agent_instance_id: null,
+    agent_instance_id: agentInstanceId,
     task_id: null,
     conversation_id: null,
     role,
@@ -389,3 +390,4 @@ function compressionEvent(type, seq, jobId, worker) {
     },
   }
 }
+
