@@ -29,6 +29,10 @@ import {
   SCENE_HEARTBEAT_INTERVAL_MS,
   type HeartbeatResult,
 } from "@/features/chat/api/agentRuntimeApi"
+import {
+  CommunicationGapUnrecoverableError,
+  listCommunicationMessagesWithMeta,
+} from "@/features/chat/api/communicationApi"
 import type { AgentEvent } from "@/features/chat/model/agentEvents"
 import type { SceneRestoreReason } from "@/features/chat/model/chatStore"
 import {
@@ -208,8 +212,10 @@ export function createSceneCommunicationManager(
 
   // === Buffer / replay 资源 ===
   const communicationSeqCursor = new Map<string, number>()
+  const communicationBootId = new Map<string, string>()
   const bufferedCommunicationEvents = new Map<string, Map<number, AgentEvent>>()
   const replayingScenes = new Set<string>()
+  const generationResetInFlight = new Set<string>()
 
   // === Recovery 资源 ===
   const isReattachingScenes = new Set<string>()
@@ -243,6 +249,17 @@ export function createSceneCommunicationManager(
   }
 
   function recordSseActivity(sceneId: string, activity: SseActivity): void {
+    if (activity.kind === "ping") {
+      const bootId = runtimeBootIdFromActivityData(activity.data)
+      if (bootId) {
+        const previousBootId = communicationBootId.get(sceneId)
+        if (previousBootId && previousBootId !== bootId) {
+          void handleBackendGenerationReset(sceneId, "boot_id_mismatch", { bootId })
+        } else if (!previousBootId) {
+          communicationBootId.set(sceneId, bootId)
+        }
+      }
+    }
     callbacks.updateCommunicationHealth(sceneId, (current) => {
       const isError = activity.kind === "error"
       const nextState: CommunicationHealthState = {
@@ -262,6 +279,87 @@ export function createSceneCommunicationManager(
       }
       return nextState
     })
+  }
+
+  function runtimeBootIdFromActivityData(data: unknown): string | null {
+    if (!data || typeof data !== "object" || Array.isArray(data)) return null
+    const bootId = (data as Record<string, unknown>).runtime_boot_id
+    return typeof bootId === "string" && bootId.trim() ? bootId.trim() : null
+  }
+
+  async function handleBackendGenerationReset(
+    sceneId: string,
+    reason: "boot_id_mismatch" | "cursor_ahead_of_ring" | "communication_gap_unrecoverable",
+    options: { bootId?: string | null; lastSeq?: number } = {},
+  ): Promise<void> {
+    if (generationResetInFlight.has(sceneId)) return
+    generationResetInFlight.add(sceneId)
+    try {
+      const streamId = callbacks.getSceneStreamId(sceneId)
+      let lastSeq = options.lastSeq
+      let bootId = options.bootId ?? communicationBootId.get(sceneId) ?? null
+      if (streamId && (lastSeq === undefined || !bootId)) {
+        try {
+          const latest = await listCommunicationMessagesWithMeta(streamId, { latest: true, limit: 1 })
+          lastSeq = latest.messages[0]?.seq ?? 0
+          bootId = latest.runtimeBootId ?? bootId
+        } catch (error) {
+          callbacks.chatDebug("generation reset latest fetch failed", { sceneId, reason, error })
+          lastSeq = lastSeq ?? 0
+        }
+      }
+      const nextSeq = typeof lastSeq === "number" && Number.isFinite(lastSeq) ? Math.max(0, lastSeq) : 0
+      communicationSeqCursor.set(sceneId, nextSeq)
+      if (bootId) communicationBootId.set(sceneId, bootId)
+      bufferedCommunicationEvents.delete(sceneId)
+      replayingScenes.delete(sceneId)
+      callbacks.markSceneDirty(sceneId, true)
+      callbacks.updateCommunicationHealth(sceneId, (current) => ({
+        ...current,
+        sseStatus: keepUsableSseStatus(current, "stale"),
+        restoreStatus: current.restoreStatus === "reattaching" ? current.restoreStatus : "idle",
+        lastErrorAt: new Date().toISOString(),
+        errorMessage:
+          reason === "boot_id_mismatch"
+            ? "后端通信进程已重启，正在从业务快照恢复并接入实时流。"
+            : reason === "cursor_ahead_of_ring"
+              ? "通信游标已失效，正在从业务快照恢复并接入实时流。"
+              : "SSE 实时事件缺口不可恢复，正在从业务快照恢复。",
+      }))
+      callbacks.chatDebug("communication generation reset", { sceneId, reason, nextSeq, bootId })
+      // 禁止对旧 cursor 做 gap replay：直接走 reattach / ChatBubble hydrate 路径。
+      callbacks.requestReattach(sceneId, "sse_gap")
+    } finally {
+      generationResetInFlight.delete(sceneId)
+    }
+  }
+
+  async function validateCommunicationCursorOnOpen(sceneId: string): Promise<void> {
+    const streamId = callbacks.getSceneStreamId(sceneId)
+    if (!streamId || !callbacks.isSceneAlive(sceneId)) return
+    try {
+      const latest = await listCommunicationMessagesWithMeta(streamId, { latest: true, limit: 1 })
+      const lastSeq = latest.messages[0]?.seq ?? 0
+      const bootId = latest.runtimeBootId
+      const previousBootId = communicationBootId.get(sceneId)
+      if (previousBootId && bootId && previousBootId !== bootId) {
+        await handleBackendGenerationReset(sceneId, "boot_id_mismatch", { bootId, lastSeq })
+        return
+      }
+      if (bootId) communicationBootId.set(sceneId, bootId)
+      const cursor = communicationSeqCursor.get(sceneId) ?? 0
+      if (cursor > lastSeq) {
+        await handleBackendGenerationReset(sceneId, "cursor_ahead_of_ring", { bootId, lastSeq })
+      }
+    } catch (error) {
+      if (error instanceof CommunicationGapUnrecoverableError) {
+        await handleBackendGenerationReset(sceneId, "communication_gap_unrecoverable", {
+          lastSeq: error.ringLastSeq,
+        })
+        return
+      }
+      callbacks.chatDebug("validate communication cursor failed", { sceneId, error })
+    }
   }
 
   // -------------------------------------------------------------------
@@ -321,6 +419,8 @@ export function createSceneCommunicationManager(
             sseErrorCount: 0,
             errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
           }))
+          // 连接成功后校验 runtime_boot_id / cursor，避免后端重启后旧 cursor 假 gap 死等。
+          void validateCommunicationCursorOnOpen(sceneId)
           // SSE 重连成功后立即发一次 force heartbeat 验证后端 session 是否有效。
           // 场景：SSE 重接连成功不等于 session 仍在（后端可能重启、连接是新进程上的，session 在新进程
           // 里从未创建）。不等 SCENE_HEARTBEAT_INTERVAL_MS 节拍，立刻跟一次 heartbeat 探测。
@@ -370,6 +470,7 @@ export function createSceneCommunicationManager(
     pendingEventsByScene.delete(sceneId)
     bufferedCommunicationEvents.delete(sceneId)
     replayingScenes.delete(sceneId)
+    generationResetInFlight.delete(sceneId)
     clearLlmStreamEventCounts(sceneId)
   }
 
@@ -379,6 +480,7 @@ export function createSceneCommunicationManager(
     pendingEventsByScene.clear()
     bufferedCommunicationEvents.clear()
     replayingScenes.clear()
+    generationResetInFlight.clear()
     llmStreamEventCounts.clear()
   }
 
@@ -601,6 +703,12 @@ export function createSceneCommunicationManager(
       }))
     } catch (error) {
       console.warn("[chat] communication gap replay failed:", error)
+      if (error instanceof CommunicationGapUnrecoverableError) {
+        await handleBackendGenerationReset(sceneId, "communication_gap_unrecoverable", {
+          lastSeq: error.ringLastSeq,
+        })
+        return
+      }
       callbacks.markSceneDirty(sceneId, true)
       callbacks.updateCommunicationHealth(sceneId, (current) => ({
         ...current,
@@ -944,10 +1052,12 @@ export function createSceneCommunicationManager(
 
   function clearCursor(sceneId: string): void {
     communicationSeqCursor.delete(sceneId)
+    communicationBootId.delete(sceneId)
   }
 
   function clearAllCursors(): void {
     communicationSeqCursor.clear()
+    communicationBootId.clear()
   }
 
   return {

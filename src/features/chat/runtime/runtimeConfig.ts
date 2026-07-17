@@ -47,7 +47,8 @@ export const CHAT_BUBBLE_CONTENT_DELTA_PERSIST_DELAY_MS = 120
 // ── SSE 通信 cursor / gap replay ───────────────────────────────────
 
 export const LATEST_COMMUNICATION_CURSOR_EVENT_LIMIT = 1
-export const COMMUNICATION_GAP_REPLAY_LIMIT = 5_000
+/** 与后端 memory_ring_max_events=4000 对齐，避免一次 replay 超过 ring 窗口。 */
+export const COMMUNICATION_GAP_REPLAY_LIMIT = 4_000
 export const SCENE_ATTACH_HYDRATE_REQUEST_TIMEOUT_MS = 10_000
 
 // ── Scene 终端历史回放（attach 后初始化用） ─────────────────────────

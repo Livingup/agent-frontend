@@ -31,16 +31,32 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
  */
 const DEFAULT_REQUEST_TIMEOUT_MS = 60_000
 
+export type JsonRequestOptions = {
+  method?: HttpMethod
+  body?: unknown
+  signal?: AbortSignal
+  /** 可选覆盖默认超时；显式传 0 表示不设超时（罕见，仅在确知是长流式请求时使用）。 */
+  timeoutMs?: number
+}
+
+export type JsonResponseWithMeta<TResponse> = {
+  data: TResponse
+  headers: Headers
+  status: number
+}
+
 export async function requestJson<TResponse>(
   path: string,
-  options: {
-    method?: HttpMethod
-    body?: unknown
-    signal?: AbortSignal
-    /** 可选覆盖默认超时；显式传 0 表示不设超时（罕见，仅在确知是长流式请求时使用）。 */
-    timeoutMs?: number
-  } = {},
+  options: JsonRequestOptions = {},
 ): Promise<TResponse> {
+  const result = await requestJsonWithMeta<TResponse>(path, options)
+  return result.data
+}
+
+export async function requestJsonWithMeta<TResponse>(
+  path: string,
+  options: JsonRequestOptions = {},
+): Promise<JsonResponseWithMeta<TResponse>> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
   const traceId = createNetworkTraceId("rest")
   const operation = networkOperationFromPath(path)
@@ -101,7 +117,11 @@ export async function requestJson<TResponse>(
       duration_ms: Math.round(performance.now() - startedAt),
       timeout_ms: timeoutMs,
     })
-    return body as TResponse
+    return {
+      data: body as TResponse,
+      headers: response.headers,
+      status: response.status,
+    }
   } catch (error) {
     if (!(error instanceof HttpError)) {
       const timeout = didTimeout()

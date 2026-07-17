@@ -391,6 +391,8 @@ function buildExecutionProcessBubbleBody(
   const runtimeState = getAgentRuntimeState(sceneId, agentInstanceId)
   const current = findOpenExecutionProcessMessage(sceneId, event, agentInstanceId, rootAgentInstanceId, taskId, conversationId)
   if (!current && event.type.startsWith("tool.call.")) return null
+  // usage/收尾补充事件：无 open bubble 时只走 control/token，不新建 execution 行。
+  if (!current && event.type === "llm.response.completed") return null
   const bubbleId = current?.id ?? `execution-process-${event.message_id}`
   const seed = normalizeExecutionProcessMetadata(current?.content.metadata)
   if (!current) {

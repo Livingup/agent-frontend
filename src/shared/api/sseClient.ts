@@ -23,6 +23,8 @@ export type SseActivity = {
   /** 当前物理连接已收到的业务 message 数量；ping 不计入。 */
   messageCount: number
   readyState?: number
+  /** activity-only 事件解析后的 JSON payload（如 communication.ping 的 runtime_boot_id）。 */
+  data?: unknown
 }
 
 export type SseClientOptions<TEvent> = {
@@ -165,10 +167,20 @@ export class SseClient<TEvent> {
     if (this.options.activityEventTypes?.length) {
       for (const eventType of this.options.activityEventTypes) {
         source.addEventListener(eventType, (message) => {
+          const event = message as MessageEvent<string>
+          let data: unknown
+          if (typeof event.data === "string" && event.data.length > 0) {
+            try {
+              data = JSON.parse(event.data)
+            } catch {
+              data = event.data
+            }
+          }
           this.recordActivity("ping", {
             eventType,
-            lastEventId: (message as MessageEvent<string>).lastEventId || undefined,
+            lastEventId: event.lastEventId || undefined,
             readyState: source.readyState,
+            data,
           })
         })
       }
@@ -241,7 +253,7 @@ export class SseClient<TEvent> {
     this.options.onEvent(JSON.parse(message.data) as TEvent)
   }
 
-  private recordActivity(kind: SseActivityKind, details: { eventType?: string; lastEventId?: string; readyState?: number } = {}) {
+  private recordActivity(kind: SseActivityKind, details: { eventType?: string; lastEventId?: string; readyState?: number; data?: unknown } = {}) {
     this.options.onActivity?.({
       kind,
       at: new Date().toISOString(),
@@ -249,6 +261,7 @@ export class SseClient<TEvent> {
       lastEventId: details.lastEventId,
       readyState: details.readyState,
       messageCount: this.currentMessageCount,
+      data: details.data,
     })
   }
 

@@ -1,4 +1,4 @@
-import { requestJson } from "@/shared/api/httpClient"
+import { HttpError, requestJsonWithMeta } from "@/shared/api/httpClient"
 import type { AgentEvent } from "@/features/chat/model/agentEvents"
 
 /**
@@ -22,6 +22,33 @@ export type ListCommunicationMessagesOptions = {
   timeoutMs?: number
 }
 
+export type CommunicationGapErrorBody = {
+  error_code?: string
+  after_seq?: number
+  ring_first_seq?: number
+  ring_last_seq?: number
+  stream_id?: string
+}
+
+export class CommunicationGapUnrecoverableError extends Error {
+  readonly afterSeq: number
+  readonly ringFirstSeq: number
+  readonly ringLastSeq: number
+
+  constructor(body: CommunicationGapErrorBody) {
+    super("communication_gap_unrecoverable")
+    this.name = "CommunicationGapUnrecoverableError"
+    this.afterSeq = typeof body.after_seq === "number" ? body.after_seq : 0
+    this.ringFirstSeq = typeof body.ring_first_seq === "number" ? body.ring_first_seq : 0
+    this.ringLastSeq = typeof body.ring_last_seq === "number" ? body.ring_last_seq : 0
+  }
+}
+
+export type ListCommunicationMessagesResult = {
+  messages: CommunicationMessage[]
+  runtimeBootId: string | null
+}
+
 /**
  * 拉取指定通信流的历史消息（按 seq 升序）。
  *
@@ -32,6 +59,14 @@ export function listCommunicationMessages(
   query: ListCommunicationMessagesQuery = {},
   options: ListCommunicationMessagesOptions = {},
 ) {
+  return listCommunicationMessagesWithMeta(streamId, query, options).then((result) => result.messages)
+}
+
+export async function listCommunicationMessagesWithMeta(
+  streamId: string,
+  query: ListCommunicationMessagesQuery = {},
+  options: ListCommunicationMessagesOptions = {},
+): Promise<ListCommunicationMessagesResult> {
   const search = new URLSearchParams()
   if (typeof query.after_seq === "number") {
     search.set("after_seq", String(query.after_seq))
@@ -46,5 +81,22 @@ export function listCommunicationMessages(
   const url = `/api/communication/streams/${encodeURIComponent(streamId)}/messages${
     queryString ? `?${queryString}` : ""
   }`
-  return requestJson<CommunicationMessage[]>(url, { timeoutMs: options.timeoutMs })
+  try {
+    const result = await requestJsonWithMeta<CommunicationMessage[]>(url, { timeoutMs: options.timeoutMs })
+    return {
+      messages: result.data,
+      runtimeBootId: result.headers.get("X-Runtime-Boot-Id") ?? result.headers.get("x-runtime-boot-id"),
+    }
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 409) {
+      const body = (error.body && typeof error.body === "object" ? error.body : {}) as Record<string, unknown>
+      const detail = body.detail
+      const gapBody = (detail && typeof detail === "object" ? detail : body) as CommunicationGapErrorBody
+      if (gapBody.error_code === "communication_gap_unrecoverable" || error.status === 409) {
+        throw new CommunicationGapUnrecoverableError(gapBody)
+      }
+    }
+    throw error
+  }
 }
+
