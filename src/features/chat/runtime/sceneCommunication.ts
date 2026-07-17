@@ -600,12 +600,20 @@ export function createSceneCommunicationManager(
   // SSE / replay event 融合
   // -------------------------------------------------------------------
 
+  function isTerminalEvent(event: AgentEvent): boolean {
+    return event.type.startsWith("terminal.")
+  }
+
   function applyCommunicationEvent(sceneId: string, event: AgentEvent): void {
     const lastAppliedSeq = communicationSeqCursor.get(sceneId) ?? 0
     if (event.seq <= lastAppliedSeq) return
     logLlmStreamEvent(sceneId, event)
+    // 同 SSE：terminal 走 terminal applicator（只入 store terminalSessions），
+    // main 事件才触发 ChatBubble 投影/持久化。
     enqueueAgentEvent(sceneId, event)
-    callbacks.persistEvent(sceneId, event)
+    if (!isTerminalEvent(event)) {
+      callbacks.persistEvent(sceneId, event)
+    }
     communicationSeqCursor.set(sceneId, event.seq)
   }
 

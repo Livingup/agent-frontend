@@ -54,7 +54,8 @@ export const SCENE_ATTACH_HYDRATE_REQUEST_TIMEOUT_MS = 10_000
 // ── Scene 终端历史回放（attach 后初始化用） ─────────────────────────
 
 export const LATEST_TERMINAL_OUTPUT_LINE_LIMIT = 1000
-export const LATEST_TERMINAL_OUTPUT_CHAR_LIMIT = 50_000
+/** 与后端 terminal.max_output_chars_per_read / output_ring_max_chars 对齐。 */
+export const LATEST_TERMINAL_OUTPUT_CHAR_LIMIT = 100_000
 
 // ── 心跳调度 ───────────────────────────────────────────────────────
 

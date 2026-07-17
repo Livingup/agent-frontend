@@ -1739,6 +1739,8 @@ export function ChatPage() {
   // SSE 事件 sequence cursor / gap detection / pending events / heartbeat force 跟踪均由 manager 统一维护。
 
   const persistChatBubbleFromEvent = (sceneId: string, event: AgentEvent) => {
+    // Terminal 事件只服务右侧终端面板，永不进入 ChatBubble / 左栏消息。
+    if (event.type.startsWith("terminal.")) return
     const metadata = event.metadata ?? {}
     const agentInstanceId = typeof metadata.agent_instance_id === "string"
       ? metadata.agent_instance_id

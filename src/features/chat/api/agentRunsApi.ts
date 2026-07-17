@@ -30,6 +30,7 @@ export function startAgentRun(body: StartAgentRunRequest) {
   })
 }
 
+/** @deprecated 主路径使用 scene communication SSE，勿在 Chat 主流程调用。 */
 export function createAgentEventClient(taskId: string, onEvent: (event: AgentEvent) => void) {
   return new SseClient<AgentEvent>({
     url: `/api/agent-runs/${taskId}/events`,
@@ -37,6 +38,7 @@ export function createAgentEventClient(taskId: string, onEvent: (event: AgentEve
   })
 }
 
+/** @deprecated 主路径使用 scene communication SSE + terminalSessions 投影，勿在 Chat 主流程调用。 */
 export function createTerminalEventClient(terminalSessionId: string, onEvent: (event: AgentEvent) => void) {
   return new SseClient<AgentEvent>({
     url: `/api/terminal-sessions/${terminalSessionId}/stream`,
