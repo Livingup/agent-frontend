@@ -93,16 +93,21 @@ export const COLD_AFTER_INACTIVE_MS = 2 * 60 * 60 * 1000
 // ── Scene 内存裁剪上限（按 cache tier） ─────────────────────────────
 
 export const MAX_HOT_MESSAGES = 200
-export const MAX_WARM_MESSAGES = 200
-export const MAX_COLD_MESSAGES = 30
-export const MAX_HOT_RAW_EVENTS = 300
-export const MAX_WARM_RAW_EVENTS = 120
-export const MAX_COLD_RAW_EVENTS = 30
+export const MAX_WARM_MESSAGES = 100
+/** cold 默认不保留消息正文；pending interaction 由裁剪保护逻辑单独保留。 */
+export const MAX_COLD_MESSAGES = 0
+/** 生产路径 rawEvents=0；仅 chat.debug=1 时 hot 允许调试窗口。 */
+export const MAX_HOT_RAW_EVENTS = 0
+export const MAX_WARM_RAW_EVENTS = 0
+export const MAX_COLD_RAW_EVENTS = 0
+/** chat.debug 开启时 hot scene rawEvents 调试上限。 */
+export const MAX_HOT_RAW_EVENTS_DEBUG = 50
 
 /** 每个 Agent 终端最多保留的输出行数（hot tier 上限），随 cache tier 进一步收紧。 */
 export const MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL = 1000
 export const MAX_WARM_TERMINAL_LINES = 300
-export const MAX_COLD_TERMINAL_LINES = 50
+/** cold 只保留 terminal session 元数据，不保留输出行。 */
+export const MAX_COLD_TERMINAL_LINES = 0
 
 // ── Chat UI 投影展示上限 ─────────────────────────────────────────────
 

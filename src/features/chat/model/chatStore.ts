@@ -28,11 +28,13 @@ import {
 } from "@/features/chat/model/chatAgentScope"
 import {
   COLD_AFTER_INACTIVE_MS,
+  CHAT_DEBUG_STORAGE_KEY,
   MAX_COLD_MESSAGES,
   MAX_COLD_RAW_EVENTS,
   MAX_COLD_TERMINAL_LINES,
   MAX_HOT_MESSAGES,
   MAX_HOT_RAW_EVENTS,
+  MAX_HOT_RAW_EVENTS_DEBUG,
   MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL,
   MAX_WARM_MESSAGES,
   MAX_WARM_RAW_EVENTS,
@@ -601,12 +603,18 @@ function touchSceneActivity(slice: SceneSlice): SceneSlice {
   return { ...slice, lastActivatedAt: Date.now() }
 }
 
+function sceneHasPendingInteraction(slice: SceneSlice): boolean {
+  if (slice.pendingInteraction) return true
+  return slice.messages.some((message) => message.interactionState === "pending")
+}
+
 function applyCachePolicyToState(state: Pick<ChatStore, "scenes" | "activeSceneId">): Pick<ChatStore, "scenes" | "activeSceneId"> {
   const now = Date.now()
   const entries = Object.entries(state.scenes)
+  // warm 名额不计入 pinned_by_interaction scene。
   const warmSceneIds = new Set(
     entries
-      .filter(([sceneId]) => sceneId !== state.activeSceneId)
+      .filter(([sceneId, slice]) => sceneId !== state.activeSceneId && !sceneHasPendingInteraction(slice))
       .sort(([, left], [, right]) => right.lastActivatedAt - left.lastActivatedAt)
       .filter(([, slice]) => now - slice.lastActivatedAt < COLD_AFTER_INACTIVE_MS)
       .slice(0, WARM_SCENE_COUNT)
@@ -614,6 +622,7 @@ function applyCachePolicyToState(state: Pick<ChatStore, "scenes" | "activeSceneI
   )
   const scenes = Object.fromEntries(
     entries.map(([sceneId, slice]) => {
+      const pinnedByInteraction = sceneHasPendingInteraction(slice)
       const cacheTier: SceneCacheTier = sceneId === state.activeSceneId
         ? "hot"
         : warmSceneIds.has(sceneId)
@@ -625,15 +634,23 @@ function applyCachePolicyToState(state: Pick<ChatStore, "scenes" | "activeSceneI
           ...slice,
           cacheTier,
           lastBackgroundAt: cacheTier === "hot" ? null : slice.lastBackgroundAt ?? slice.lastActivatedAt,
-        }),
+        }, { pinnedByInteraction }),
       ]
     }),
   )
   return { scenes, activeSceneId: state.activeSceneId }
 }
 
-function normalizeSceneSlice(slice: SceneSlice): SceneSlice {
-  const messages = trimMessagesForTier(slice.messages, slice.cacheTier)
+function normalizeSceneSlice(
+  slice: SceneSlice,
+  options: { pinnedByInteraction?: boolean } = {},
+): SceneSlice {
+  const pinnedByInteraction = options.pinnedByInteraction ?? sceneHasPendingInteraction(slice)
+  // pending pin：messages 裁剪不低于 warm，即使 cacheTier 显示 cold。
+  const messageTier: SceneCacheTier = pinnedByInteraction && slice.cacheTier === "cold"
+    ? "warm"
+    : slice.cacheTier
+  const messages = trimMessagesForTier(slice.messages, messageTier)
   const terminalSessions = compactTerminalSessions(slice.terminalSessions, terminalLineLimitForTier(slice.cacheTier))
   const messageCount = Math.max(slice.messageCount, slice.messages.length, messages.length)
   const normalized: SceneSlice = {
@@ -818,9 +835,19 @@ function messageLimitForTier(tier: SceneCacheTier): number {
   return MAX_HOT_MESSAGES
 }
 
+function isChatDebugEnabled(): boolean {
+  if (typeof window === "undefined") return false
+  try {
+    return window.localStorage.getItem(CHAT_DEBUG_STORAGE_KEY) === "1"
+  } catch {
+    return false
+  }
+}
+
 function rawEventLimitForTier(tier: SceneCacheTier): number {
   if (tier === "cold") return MAX_COLD_RAW_EVENTS
   if (tier === "warm") return MAX_WARM_RAW_EVENTS
+  if (tier === "hot" && isChatDebugEnabled()) return MAX_HOT_RAW_EVENTS_DEBUG
   return MAX_HOT_RAW_EVENTS
 }
 
@@ -860,7 +887,10 @@ export const useOpenedScenes = (): SceneSlice[] =>
 
 function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
   if (event.seq <= state.lastSeq) return state
-  const rawEvents = [...state.rawEvents, compactRawEvent(event)].slice(-300)
+  const rawLimit = rawEventLimitForTier(state.cacheTier)
+  const rawEvents = rawLimit > 0
+    ? [...state.rawEvents, compactRawEvent(event)].slice(-rawLimit)
+    : []
   const baseState = { ...state, rawEvents, lastSeq: event.seq, streamId: event.stream_id }
   const eventAgentInstanceId = eventAgentInstanceIdForState(event, state.rootAgentInstanceId)
 
@@ -1092,7 +1122,10 @@ function reduceTerminalOutputDeltaEvents(state: SceneSlice, events: AgentEvent[]
     }
   }
 
-  const rawEvents = [...state.rawEvents, ...acceptedEvents.map(compactRawEvent)].slice(-300)
+  const rawLimit = rawEventLimitForTier(state.cacheTier)
+  const rawEvents = rawLimit > 0
+    ? [...state.rawEvents, ...acceptedEvents.map(compactRawEvent)].slice(-rawLimit)
+    : []
   const lastEvent = acceptedEvents[acceptedEvents.length - 1]
   const baseState = { ...state, rawEvents, lastSeq: lastEvent.seq, streamId: lastEvent.stream_id, taskId }
   const outputBySessionId = new Map<string, Array<{ payload: TerminalOutputDeltaPayload; agentInstanceId?: string }>>()
@@ -1202,6 +1235,15 @@ function formatFrontendDebugElementDraft(payload: FrontendDebugElementSelectedPa
 }
 
 function compactTerminalSessions(sessions: TerminalSession[], maxVisibleLines: number = MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL): TerminalSession[] {
+  // cold tier: 只保留 session 元数据，清空输出行。
+  if (maxVisibleLines <= 0) {
+    return sessions.map((session) => ({
+      ...session,
+      commandVisible: false,
+      output: [],
+    }))
+  }
+
   const sessionsByTerminal = new Map<string, TerminalSession[]>()
 
   for (const session of sessions) {
