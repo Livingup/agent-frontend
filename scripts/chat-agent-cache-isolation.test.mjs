@@ -214,7 +214,7 @@ test("hot/warm limits apply per agent, not as a shared scene-wide quota", () => 
   assert.ok(childHot.visibleMessages.length <= hotLimit)
 })
 
-test("cold eviction marks agent needs_hydration without affecting other agents", () => {
+test("cold eviction marks completed idle agent needs_hydration; running agent stays warm", () => {
   const sceneId = "scene-cold-evict"
   const rootAgentId = "agent-root-cold"
   const childAgentId = "agent-child-cold"
@@ -223,16 +223,34 @@ test("cold eviction marks agent needs_hydration without affecting other agents",
   hydrateAgentBubbles(store, sceneId, rootAgentId, 5, 1)
   hydrateAgentBubbles(store, sceneId, childAgentId, 5, 100)
 
-  // Manually force cold tier + normalization to exercise limit<=0 path.
+  // completed + 久未查看 → 可 cold；running 仍应 warm pin。
   store.setState((state) => {
     const existing = state.scenes[sceneId]
+    const now = Date.now()
+    const agentRuntimeStates = { ...existing.agentRuntimeStates }
+    const rootScope = `${sceneId}:${rootAgentId}`
+    const childScope = `${sceneId}:${childAgentId}`
+    agentRuntimeStates[rootScope] = {
+      ...agentRuntimeStates[rootScope],
+      lastViewedAt: now - runtimeConfigModule.COLD_AFTER_INACTIVE_MS - 1,
+    }
+    agentRuntimeStates[childScope] = {
+      ...agentRuntimeStates[childScope],
+      lastViewedAt: now - runtimeConfigModule.COLD_AFTER_INACTIVE_MS - 1,
+    }
     return {
       scenes: {
         ...state.scenes,
         [sceneId]: {
           ...existing,
           cacheTier: "cold",
-          lastActivatedAt: Date.now() - runtimeConfigModule.COLD_AFTER_INACTIVE_MS - 1,
+          lastActivatedAt: now - runtimeConfigModule.COLD_AFTER_INACTIVE_MS - 1,
+          agentInstances: {
+            ...existing.agentInstances,
+            [rootAgentId]: { ...existing.agentInstances[rootAgentId], status: "completed" },
+            // child remains running → should stay warm
+          },
+          agentRuntimeStates,
         },
       },
       activeSceneId: null,
@@ -244,12 +262,52 @@ test("cold eviction marks agent needs_hydration without affecting other agents",
   const rootState = scene.agentRuntimeStates[`${sceneId}:${rootAgentId}`]
   const childState = scene.agentRuntimeStates[`${sceneId}:${childAgentId}`]
   assert.equal(rootState.retainedMessageCount, 0)
-  assert.equal(childState.retainedMessageCount, 0)
   assert.equal(rootState.hydrationState, "needs_hydration")
-  assert.equal(childState.hydrationState, "needs_hydration")
   assert.ok(rootState.messageCount >= 5)
-  assert.ok(childState.messageCount >= 5)
+  assert.equal(childState.retainedMessageCount, 5, "running agent must not be cold-evicted")
+  assert.notEqual(childState.hydrationState, "needs_hydration")
 
-  const needing = storeModule.listAgentScopesNeedingHydration(scene)
-  assert.equal(needing.length, 2)
+  // Scene flat 正文权威字段必须为空。
+  assert.equal(scene.messages.length, 0)
+  assert.equal(scene.queuedUserMessages.length, 0)
+  assert.equal(scene.terminalSessions.length, 0)
+  assert.equal(scene.pendingInteraction, null)
+})
+
+test("append and accept live events write agent ledger only; missing owner is dropped", () => {
+  const sceneId = "scene-owner-routing"
+  const rootAgentId = "agent-root-owner"
+  const childAgentId = "agent-child-owner"
+  const store = openMultiAgentScene(sceneId, rootAgentId, [childAgentId])
+
+  store.getState().appendUserMessage(sceneId, "hello root", "client-root-1")
+  store.getState().selectAgentInstance(sceneId, childAgentId)
+  store.getState().appendUserMessage(sceneId, "hello child", "client-child-1")
+
+  const scene = store.getState().scenes[sceneId]
+  assert.equal(scene.messages.length, 0, "scene flat messages must stay empty")
+  const rootMsgs = scene.agentRuntimeStates[`${sceneId}:${rootAgentId}`].messages
+  const childMsgs = scene.agentRuntimeStates[`${sceneId}:${childAgentId}`].messages
+  assert.ok(rootMsgs.some((m) => m.clientMessageId === "client-root-1"))
+  assert.ok(childMsgs.some((m) => m.clientMessageId === "client-child-1"))
+  assert.ok(!rootMsgs.some((m) => m.clientMessageId === "client-child-1"))
+
+  // live event without owner must not pollute root.
+  store.getState().appendEvents(sceneId, [{
+    message_id: "evt-no-owner",
+    stream_id: "stream-1",
+    seq: 1,
+    type: "terminal.created",
+    correlation_id: null,
+    causation_id: null,
+    parent_message_id: null,
+    payload: { terminal_id: "term-x", cwd: "/", shell: "pwsh" },
+    metadata: {},
+    created_at: new Date().toISOString(),
+    schema_version: "1",
+  }])
+  const after = store.getState().scenes[sceneId]
+  assert.equal(after.terminalSessions.length, 0)
+  assert.equal(after.agentRuntimeStates[`${sceneId}:${rootAgentId}`].terminalSessions.length, 0)
+  assert.equal(after.agentRuntimeStates[`${sceneId}:${childAgentId}`].terminalSessions.length, 0)
 })

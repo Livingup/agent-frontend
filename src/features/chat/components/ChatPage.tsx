@@ -287,7 +287,9 @@ function summarizeAgentEvents(events: AgentEvent[]) {
 
 function summarizeSceneRuntime(scene: SceneSlice | undefined) {
   if (!scene) return null
-  const executionProcessMessages = scene.messages.filter(isExecutionProcessMessage)
+  const agentStates = Object.values(scene.agentRuntimeStates ?? {})
+  const allMessages = agentStates.flatMap((state) => state.messages)
+  const executionProcessMessages = allMessages.filter(isExecutionProcessMessage)
   let toolCount = 0
   for (const message of executionProcessMessages) {
     const iterations = (message.content.metadata as { iterations?: Array<{ tools?: unknown[] }> } | undefined)?.iterations
@@ -301,7 +303,8 @@ function summarizeSceneRuntime(scene: SceneSlice | undefined) {
     isDirty: scene.isDirty,
     isRestoring: scene.isRestoring,
     lastSeq: scene.lastSeq,
-    messages: scene.messages.length,
+    agentScopes: agentStates.length,
+    retainedMessages: agentStates.reduce((total, state) => total + state.retainedMessageCount, 0),
     executionProcessBubbles: executionProcessMessages.length,
     tools: toolCount,
     runStatus: scene.runStatus,
@@ -349,20 +352,26 @@ function findAcceptedInteractionSelection(
 ): InteractionSelection | undefined {
   const scene = useChatStore.getState().scenes[sceneId]
   if (!scene) return undefined
-  const queuedMessage = scene.queuedUserMessages.find((message) => (
-    (payload.pending_message_id && message.pendingMessageId === payload.pending_message_id) ||
-    (payload.client_message_id && message.clientMessageId === payload.client_message_id)
-  ))
-  if (queuedMessage?.interactionSelection) return queuedMessage.interactionSelection
-  const acceptedMessage = scene.messages.find((message) => (
-    (payload.client_message_id && message.clientMessageId === payload.client_message_id) ||
-    (payload.user_message_id && message.backendMessageId === payload.user_message_id) ||
-    (payload.pending_message_id && message.content.metadata?.chat_bubble_pending_message_id === payload.pending_message_id)
-  ))
-  const interactionMessageId = textValue(acceptedMessage?.content.metadata?.interaction_message_id)
-  if (!interactionMessageId) return undefined
-  const optionId = textValue(acceptedMessage?.content.metadata?.interaction_option_id)
-  return optionId ? { interactionMessageId, optionId } : { interactionMessageId }
+  for (const agentState of Object.values(scene.agentRuntimeStates ?? {})) {
+    const queuedMessage = agentState.queuedUserMessages.find((message) => (
+      (payload.pending_message_id && message.pendingMessageId === payload.pending_message_id)
+      || (payload.client_message_id && message.clientMessageId === payload.client_message_id)
+    ))
+    if (queuedMessage?.interactionSelection) return queuedMessage.interactionSelection
+  }
+  for (const agentState of Object.values(scene.agentRuntimeStates ?? {})) {
+    const acceptedMessage = agentState.messages.find((message) => (
+      (payload.client_message_id && message.clientMessageId === payload.client_message_id)
+      || (payload.user_message_id && message.backendMessageId === payload.user_message_id)
+      || (payload.pending_message_id && message.content.metadata?.chat_bubble_pending_message_id === payload.pending_message_id)
+    ))
+    if (!acceptedMessage) continue
+    const interactionMessageId = textValue(acceptedMessage.content.metadata?.interaction_message_id)
+    if (!interactionMessageId) continue
+    const optionId = textValue(acceptedMessage.content.metadata?.interaction_option_id)
+    return optionId ? { interactionMessageId, optionId } : { interactionMessageId }
+  }
+  return undefined
 }
 
 function buildTaskBoundaryBubbleBody(
@@ -814,9 +823,9 @@ export function ChatPage() {
     Object.values(state.scenes).map((slice) => JSON.stringify([
       slice.sceneId,
       slice.sceneName,
-      slice.messageCount || slice.messages.length,
+      Object.values(slice.agentRuntimeStates ?? {}).reduce((total, state) => total + state.retainedMessageCount, 0),
       slice.runStatus,
-      Boolean(slice.pendingInteraction),
+      Object.values(slice.agentRuntimeStates ?? {}).some((state) => Boolean(state.pendingInteraction)),
       slice.selectedAgentInstanceId,
       slice.agentInstanceOrder.join(","),
     ])),
@@ -1770,9 +1779,10 @@ export function ChatPage() {
   ) {
     const run = (signal: AbortSignal) => persistChatBubblePersistenceSnapshot(entry, signal)
     if (isExecutionProcessBubbleSnapshot(entry.body)) {
+      const agentScopeKey = entry.body.agent_instance_id ?? "root"
       chatBubblePersistence.enqueueLatest({
         id: `outbox:${entry.snapshotId}`,
-        key: entry.bubbleId,
+        key: `${entry.sceneId}:${agentScopeKey}:${entry.bubbleId}`,
         sceneId: entry.sceneId,
         label: entry.label,
         run,
@@ -1802,9 +1812,10 @@ export function ChatPage() {
     }
     // Keep the latest complete projection only in the queue until its 120ms cadence fires.
     // This avoids parsing/stringifying the complete accumulated content on every token delta.
+    const agentScopeKey = body.agent_instance_id ?? "root"
     chatBubblePersistence.enqueueLatest({
-      id: `content-delta:${eventMessageId}`,
-      key: bubbleId,
+      id: `content-delta:${agentScopeKey}:${eventMessageId}`,
+      key: `${sceneId}:${agentScopeKey}:${bubbleId}`,
       sceneId,
       label,
       delayMs: CHAT_BUBBLE_CONTENT_DELTA_PERSIST_DELAY_MS,

@@ -89,6 +89,12 @@ export type AgentRuntimeState = {
   /** Agent 级补水状态：UI cache eviction 后即使 Scene SSE 健康也要定向补水。 */
   hydrationState: AgentHydrationState
   lastHydratedAt: number | null
+  /** Agent 级 UI working-set 冷热，与 Scene transport tier 解耦。 */
+  uiCacheTier: SceneCacheTier
+  /** 用户最近查看该 Agent 面板的时间。 */
+  lastViewedAt: number
+  /** Agent 最近收到 runtime 事件的时间，不得污染用户 LRU。 */
+  lastRuntimeActivityAt: number
 }
 
 export type AgentScopedChatBubbleHydration = {
@@ -388,8 +394,14 @@ export const useChatStore = create<ChatStore>((set) => ({
       patchSlice(state, sceneId, (slice) => {
         const selected = slice.agentInstances[agentInstanceId]
         if (!selected) return slice
+        const now = Date.now()
+        const withViewed = updateAgentLedger(slice, agentInstanceId, (agentState) => ({
+          ...agentState,
+          lastViewedAt: now,
+          uiCacheTier: "hot",
+        }))
         return {
-          ...slice,
+          ...withViewed,
           agentInstance: selected,
           selectedAgentInstanceId: agentInstanceId,
           runStatus: selected.status ?? slice.runStatus,
@@ -430,8 +442,13 @@ export const useChatStore = create<ChatStore>((set) => ({
   appendUserMessage: (sceneId, text, clientMessageId, interactionSelection, attachments = []) =>
     set((state) =>
       patchSlice(state, sceneId, (slice) => {
-        if (slice.messages.some((message) => message.clientMessageId === clientMessageId)) {
+        if (agentHasClientMessage(slice, clientMessageId)) {
           return touchSceneActivity(finalizeUserSubmission(slice, interactionSelection))
+        }
+        const ownerId = slice.selectedAgentInstanceId ?? slice.rootAgentInstanceId
+        if (!ownerId) {
+          console.warn("[chatStore] drop appendUserMessage: missing agent owner")
+          return slice
         }
         const appended = appendMessage(slice, {
           id: `user-${clientMessageId}`,
@@ -441,7 +458,7 @@ export const useChatStore = create<ChatStore>((set) => ({
           content: { text, text_format: "plain_text", channel: "web" },
           attachments,
           clientMessageId,
-          agentInstanceId: slice.selectedAgentInstanceId ?? slice.rootAgentInstanceId ?? undefined,
+          agentInstanceId: ownerId,
         })
         return touchSceneActivity(finalizeUserSubmission(appended, interactionSelection))
       }),
@@ -449,65 +466,96 @@ export const useChatStore = create<ChatStore>((set) => ({
   enqueueUserMessage: (sceneId, message, interactionSelection) =>
     set((state) =>
       patchSlice(state, sceneId, (slice) => {
-        const queuedMessage = interactionSelection ? { ...message, interactionSelection } : message
-        const alreadyAccepted = slice.messages.some((existing) => existing.clientMessageId === message.clientMessageId)
-        if (alreadyAccepted) {
+        const ownerId = message.agentInstanceId ?? slice.selectedAgentInstanceId ?? slice.rootAgentInstanceId
+        if (!ownerId) {
+          console.warn("[chatStore] drop enqueueUserMessage: missing agent owner")
+          return slice
+        }
+        const queuedMessage = {
+          ...(interactionSelection ? { ...message, interactionSelection } : message),
+          agentInstanceId: ownerId,
+        }
+        if (agentHasClientMessage(slice, message.clientMessageId)) {
           return touchSceneActivity(finalizeUserSubmission(slice, interactionSelection))
         }
-        const matchesQueuedMessage = (queued: QueuedUserMessage) => (
-          queued.pendingMessageId === message.pendingMessageId ||
-          queued.clientMessageId === message.clientMessageId
-        )
-        const duplicated = slice.queuedUserMessages.some(matchesQueuedMessage)
-        const queuedUserMessages = duplicated
-          ? slice.queuedUserMessages.map((queued) => (
-              matchesQueuedMessage(queued)
-                ? { ...queued, interactionSelection: queuedMessage.interactionSelection ?? queued.interactionSelection }
-                : queued
-            ))
-          : [...slice.queuedUserMessages, queuedMessage]
-        return touchSceneActivity({ ...slice, queuedUserMessages })
+        return touchSceneActivity(updateAgentLedger(slice, ownerId, (agentState) => {
+          const matchesQueuedMessage = (queued: QueuedUserMessage) => (
+            queued.pendingMessageId === message.pendingMessageId
+            || queued.clientMessageId === message.clientMessageId
+          )
+          const duplicated = agentState.queuedUserMessages.some(matchesQueuedMessage)
+          const queuedUserMessages = duplicated
+            ? agentState.queuedUserMessages.map((queued) => (
+                matchesQueuedMessage(queued)
+                  ? { ...queued, interactionSelection: queuedMessage.interactionSelection ?? queued.interactionSelection }
+                  : queued
+              ))
+            : [...agentState.queuedUserMessages, queuedMessage]
+          return { ...agentState, queuedUserMessages }
+        }))
       }),
     ),
   markQueuedUserMessageFailed: (sceneId, clientMessageId, errorMessage) =>
     set((state) =>
-      patchSlice(state, sceneId, (slice) => ({
-        ...slice,
-        queuedUserMessages: slice.queuedUserMessages.map((message) =>
-          message.clientMessageId === clientMessageId
-            ? { ...message, status: "failed", errorMessage }
-            : message,
-        ),
-      })),
+      patchSlice(state, sceneId, (slice) => {
+        let next = slice
+        for (const agentState of Object.values(slice.agentRuntimeStates ?? {})) {
+          if (!agentState.queuedUserMessages.some((message) => message.clientMessageId === clientMessageId)) continue
+          next = updateAgentLedger(next, agentState.agentInstanceId, (current) => ({
+            ...current,
+            queuedUserMessages: current.queuedUserMessages.map((message) =>
+              message.clientMessageId === clientMessageId
+                ? { ...message, status: "failed", errorMessage }
+                : message,
+            ),
+          }))
+        }
+        return next
+      }),
     ),
   removeQueuedUserMessage: (sceneId, pendingMessageId) =>
     set((state) =>
-      patchSlice(state, sceneId, (slice) => ({
-        ...slice,
-        queuedUserMessages: slice.queuedUserMessages.filter((message) => message.pendingMessageId !== pendingMessageId),
-        agentInstance: slice.agentInstance
-          ? (() => {
-              const pendingMessages = slice.agentInstance.pending_user_messages.filter((message) => message.message_id !== pendingMessageId)
-              return {
-                ...slice.agentInstance,
-                pending_user_message_count: pendingMessages.length,
-                pending_user_messages: pendingMessages,
-              }
-            })()
-          : slice.agentInstance,
-      })),
+      patchSlice(state, sceneId, (slice) => {
+        let next = slice
+        for (const agentState of Object.values(slice.agentRuntimeStates ?? {})) {
+          if (!agentState.queuedUserMessages.some((message) => message.pendingMessageId === pendingMessageId)) continue
+          next = updateAgentLedger(next, agentState.agentInstanceId, (current) => ({
+            ...current,
+            queuedUserMessages: current.queuedUserMessages.filter((message) => message.pendingMessageId !== pendingMessageId),
+          }))
+        }
+        return {
+          ...next,
+          agentInstance: next.agentInstance
+            ? (() => {
+                const pendingMessages = next.agentInstance.pending_user_messages.filter((message) => message.message_id !== pendingMessageId)
+                return {
+                  ...next.agentInstance,
+                  pending_user_message_count: pendingMessages.length,
+                  pending_user_messages: pendingMessages,
+                }
+              })()
+            : next.agentInstance,
+        }
+      }),
     ),
   appendAssistantMessage: (sceneId, text) =>
     set((state) =>
-      patchSlice(state, sceneId, (slice) =>
-        touchSceneActivity(appendMessage(slice, {
+      patchSlice(state, sceneId, (slice) => {
+        const ownerId = slice.selectedAgentInstanceId ?? slice.rootAgentInstanceId
+        if (!ownerId) {
+          console.warn("[chatStore] drop appendAssistantMessage: missing agent owner")
+          return slice
+        }
+        return touchSceneActivity(appendMessage(slice, {
           id: createClientId("assistant"),
           role: "agent",
           createdAt: new Date().toISOString(),
           status: "completed",
           content: { text, text_format: "markdown", channel: "web" },
-        })),
-      ),
+          agentInstanceId: ownerId,
+        }))
+      }),
     ),
   appendEvent: (sceneId, event) =>
     set((state) => patchSlice(state, sceneId, (slice) => touchSceneActivity(normalizeSceneSlice(reduceAgentEvent(slice, event))))),
@@ -563,10 +611,27 @@ export const useChatStore = create<ChatStore>((set) => ({
     }),
   hydrateTerminalSessions: (sceneId, sessions) =>
     set((state) =>
-      patchSlice(state, sceneId, (slice) => ({
-        ...slice,
-        terminalSessions: compactTerminalSessions(sessions, terminalLineLimitForTier(slice.cacheTier)),
-      })),
+      patchSlice(state, sceneId, (slice) => {
+        let next = ensureAllAgentStates(slice)
+        // 先清空各 Agent terminal，再按 owner 重灌。
+        const cleared: Record<string, AgentRuntimeState> = {}
+        for (const [scopeId, agentState] of Object.entries(next.agentRuntimeStates)) {
+          cleared[scopeId] = { ...agentState, terminalSessions: [] }
+        }
+        next = { ...next, agentRuntimeStates: cleared }
+        for (const session of sessions) {
+          const ownerId = session.agentInstanceId ?? next.rootAgentInstanceId
+          if (!ownerId) continue
+          next = updateAgentLedger(next, ownerId, (agentState) => ({
+            ...agentState,
+            terminalSessions: compactTerminalSessions(
+              [...agentState.terminalSessions, session],
+              terminalLineLimitForTier(agentState.uiCacheTier),
+            ),
+          }))
+        }
+        return next
+      }),
     ),
   removeTerminalSessions: (sceneId, terminalId) =>
     set((state) => patchSlice(state, sceneId, (slice) => removeTerminalSessionsById(slice, terminalId))),
@@ -574,7 +639,7 @@ export const useChatStore = create<ChatStore>((set) => ({
     set((state) =>
       patchSlice(state, sceneId, (slice) => {
         const targetAgentInstanceId = agentInstanceId ?? slice.rootAgentInstanceId ?? undefined
-        const targetScopeId = chatAgentRuntimeScopeId(slice.sceneId, targetAgentInstanceId, slice.rootAgentInstanceId)
+        if (!targetAgentInstanceId) return slice
         const acceptedMessages = resolveAgentRuntimeState(slice, targetAgentInstanceId)?.messages ?? []
         const restoredQueuedUserMessages = pendingMessages
           .filter((message) => !acceptedMessages.some((accepted) => accepted.clientMessageId === (message.client_message_id ?? message.message_id)))
@@ -588,11 +653,10 @@ export const useChatStore = create<ChatStore>((set) => ({
             status: "queued",
             agentInstanceId: targetAgentInstanceId,
           }))
-        const queuedUserMessages = [
-          ...slice.queuedUserMessages.filter((message) => chatAgentRuntimeScopeId(slice.sceneId, message.agentInstanceId, slice.rootAgentInstanceId) !== targetScopeId),
-          ...restoredQueuedUserMessages,
-        ]
-        return { ...slice, queuedUserMessages }
+        return updateAgentLedger(slice, targetAgentInstanceId, (agentState) => ({
+          ...agentState,
+          queuedUserMessages: restoredQueuedUserMessages,
+        }))
       }),
     ),
   clearAllScenes: () => set(() => ({ scenes: {}, activeSceneId: null })),
@@ -605,7 +669,10 @@ function patchSlice(
 ): Partial<ChatStore> | ChatStore {
   const existing = state.scenes[sceneId]
   if (!existing) return state
-  return { scenes: { ...state.scenes, [sceneId]: withAgentRuntimeStates(updater(existing)) } }
+  // 旧 flat 字段仅允许一次性 partition migration；之后 Agent ledger 是唯一可写权威源。
+  const migrated = migrateLegacyFlatFieldsOnce(existing)
+  const next = updater(migrated)
+  return { scenes: { ...state.scenes, [sceneId]: normalizeAgentLedgers(next) } }
 }
 
 function touchSceneActivity(slice: SceneSlice): SceneSlice {
@@ -613,14 +680,12 @@ function touchSceneActivity(slice: SceneSlice): SceneSlice {
 }
 
 function sceneHasPendingInteraction(slice: SceneSlice): boolean {
-  if (slice.pendingInteraction) return true
-  // pending pin 以 Agent scope 为准，不再扫描跨 Agent 扁平消息队列。
   for (const runtimeState of Object.values(slice.agentRuntimeStates ?? {})) {
     if (runtimeState.pendingInteraction) return true
     if (runtimeState.messages.some((message) => message.interactionState === "pending")) return true
   }
-  // 兼容迁移：旧状态可能尚未物化 agentRuntimeStates。
-  return slice.messages.some((message) => message.interactionState === "pending")
+  // 仅迁移前的 legacy flat 快照兜底。
+  return (slice.messages ?? []).some((message) => message.interactionState === "pending")
 }
 
 function applyCachePolicyToState(state: Pick<ChatStore, "scenes" | "activeSceneId">): Pick<ChatStore, "scenes" | "activeSceneId"> {
@@ -658,32 +723,60 @@ function applyCachePolicyToState(state: Pick<ChatStore, "scenes" | "activeSceneI
 
 function normalizeSceneSlice(
   slice: SceneSlice,
-  options: { pinnedByInteraction?: boolean } = {},
+  _options: { pinnedByInteraction?: boolean } = {},
 ): SceneSlice {
-  // 1) 先把当前事实物化为 Agent scopes（权威消息容器）。
-  const scoped = withAgentRuntimeStates(slice)
-  const pinnedByInteraction = options.pinnedByInteraction ?? sceneHasPendingInteraction(scoped)
-  // pending pin：Agent UI cache 不低于 warm，即使 Scene transport tier 显示 cold。
-  const messageTier: SceneCacheTier = pinnedByInteraction && scoped.cacheTier === "cold"
-    ? "warm"
-    : scoped.cacheTier
-  const terminalLineLimit = terminalLineLimitForTier(scoped.cacheTier)
+  return normalizeAgentLedgers(migrateLegacyFlatFieldsOnce(slice))
+}
 
-  // 2) 每个 Agent 独立裁剪自己的消息 / 终端 working-set，禁止跨 Agent 全局尾裁剪。
+/** 仅一次性把 legacy Scene flat 字段 partition 到 Agent ledger，之后禁止回写 flat。 */
+function migrateLegacyFlatFieldsOnce(slice: SceneSlice): SceneSlice {
+  const hasLegacyFlat = (slice.messages?.length ?? 0) > 0
+    || (slice.queuedUserMessages?.length ?? 0) > 0
+    || (slice.terminalSessions?.length ?? 0) > 0
+    || slice.pendingInteraction != null
+  if (!hasLegacyFlat) {
+    return {
+      ...slice,
+      messages: [],
+      queuedUserMessages: [],
+      terminalSessions: [],
+      pendingInteraction: null,
+    }
+  }
+  // 用旧 withAgentRuntimeStates 逻辑做一次性 partition（仅迁移边界）。
+  const partitioned = partitionLegacyFlatIntoAgentStates(slice)
+  return {
+    ...partitioned,
+    messages: [],
+    queuedUserMessages: [],
+    terminalSessions: [],
+    pendingInteraction: null,
+  }
+}
+
+function normalizeAgentLedgers(slice: SceneSlice): SceneSlice {
+  const now = Date.now()
+  const isActiveScene = true // caller 已设置 cacheTier；selected agent 用 selectedAgentInstanceId
+  const selectedId = slice.selectedAgentInstanceId ?? slice.rootAgentInstanceId
   const nextAgentRuntimeStates: Record<string, AgentRuntimeState> = {}
-  for (const [scopeId, runtimeState] of Object.entries(scoped.agentRuntimeStates)) {
+  const ensured = ensureAllAgentStates(slice)
+
+  for (const [scopeId, runtimeState] of Object.entries(ensured.agentRuntimeStates)) {
+    const isSelected = runtimeState.agentInstanceId != null && runtimeState.agentInstanceId === selectedId
+    const uiCacheTier = resolveAgentUiCacheTier(slice, runtimeState, isSelected, now)
     const previousMessages = runtimeState.messages
-    const trimmedMessages = trimMessagesForTier(previousMessages, messageTier)
-    const trimmedTerminals = compactTerminalSessions(runtimeState.terminalSessions, terminalLineLimit)
+    const trimmedMessages = trimMessagesForTier(previousMessages, uiCacheTier)
+    const trimmedTerminals = compactTerminalSessions(
+      runtimeState.terminalSessions,
+      terminalLineLimitForTier(uiCacheTier),
+    )
     const messageCount = Math.max(runtimeState.messageCount, previousMessages.length, trimmedMessages.length)
     const retainedMessageCount = trimmedMessages.length
-    const droppedContent = previousMessages.length > trimmedMessages.length
     const emptiedByCache = previousMessages.length > 0 && trimmedMessages.length === 0
     let hydrationState = runtimeState.hydrationState
-    if (emptiedByCache || (droppedContent && retainedMessageCount === 0 && messageCount > 0)) {
+    if (emptiedByCache && messageCount > 0) {
       hydrationState = "needs_hydration"
     } else if (retainedMessageCount > 0 && hydrationState === "needs_hydration") {
-      // 仍有正文时保持可展示；真正补水成功后会显式置 ready。
       hydrationState = "ready"
     }
     const nextState: AgentRuntimeState = {
@@ -693,46 +786,65 @@ function normalizeSceneSlice(
       messageCount,
       retainedMessageCount,
       hydrationState,
+      uiCacheTier,
       pendingInteraction: restorePendingInteractionFromMessages(trimmedMessages),
       latestTimelineMessage: latestTimelineMessageFrom(trimmedMessages),
     }
     nextAgentRuntimeStates[scopeId] = stabilizeAgentRuntimeState(runtimeState, nextState)
   }
 
-  // 3) 兼容旧写入路径：把各 Agent 消息/终端重新序列化回 Scene 字段，但不再把该扁平数组当作 GC 输入。
-  // 业务投影只读 agentRuntimeStates；这里仅维持 append/confirm 等尚未完全下沉的写路径可用。
-  const messages = flattenAgentRuntimeMessages(nextAgentRuntimeStates)
-  const terminalSessions = flattenAgentRuntimeTerminals(nextAgentRuntimeStates)
-  const queuedUserMessages = flattenAgentRuntimeQueuedMessages(nextAgentRuntimeStates, scoped.queuedUserMessages)
-  const messageCount = Object.values(nextAgentRuntimeStates).reduce(
-    (total, state) => total + state.messageCount,
-    0,
-  )
-  const retainedMessageCount = messages.length
-  const pendingInteraction = pickScenePendingInteraction(scoped, nextAgentRuntimeStates)
-  const selectedScopeHadScenePending = selectedScopeContainsInteraction(
-    scoped,
+  const selectedPending = selectedId
+    ? nextAgentRuntimeStates[chatAgentRuntimeScopeId(slice.sceneId, selectedId, slice.rootAgentInstanceId)]?.pendingInteraction ?? null
+    : null
+  const anyPending = Object.values(nextAgentRuntimeStates).some((state) => state.pendingInteraction)
+  const selectedScopeHadPending = selectedScopeContainsInteraction(
+    slice,
     nextAgentRuntimeStates,
-    scoped.pendingInteraction?.eventId,
+    slice.pendingInteraction?.eventId ?? selectedPending?.eventId,
   )
-  const runStatus = pendingInteraction
+  const runStatus = anyPending && selectedPending
     ? "paused"
-    : selectedScopeHadScenePending && scoped.runStatus === "paused"
-      ? resumedRunStatus(scoped)
-      : scoped.runStatus
+    : selectedScopeHadPending && slice.runStatus === "paused"
+      ? resumedRunStatus(slice)
+      : slice.runStatus
 
+  // Scene 级消息正文权威字段永久清空；仅保留 transport/control-plane 与 Agent inventory。
   return {
-    ...scoped,
-    messages,
-    queuedUserMessages,
-    terminalSessions,
+    ...slice,
+    messages: [],
+    queuedUserMessages: [],
+    terminalSessions: [],
+    pendingInteraction: null,
     agentRuntimeStates: nextAgentRuntimeStates,
-    rawEvents: trimTailByTier(scoped.rawEvents, rawEventLimitForTier(scoped.cacheTier)),
-    messageCount: Math.max(scoped.messageCount, messageCount),
-    retainedMessageCount,
-    pendingInteraction,
+    rawEvents: trimTailByTier(slice.rawEvents, rawEventLimitForTier(slice.cacheTier)),
+    messageCount: Object.values(nextAgentRuntimeStates).reduce((total, state) => total + state.messageCount, 0),
+    retainedMessageCount: Object.values(nextAgentRuntimeStates).reduce((total, state) => total + state.retainedMessageCount, 0),
     runStatus,
   }
+}
+
+function resolveAgentUiCacheTier(
+  slice: SceneSlice,
+  runtimeState: AgentRuntimeState,
+  isSelected: boolean,
+  now: number,
+): SceneCacheTier {
+  if (runtimeState.pendingInteraction) {
+    return slice.cacheTier === "hot" && isSelected ? "hot" : "warm"
+  }
+  const status = runtimeState.agentInstanceId
+    ? slice.agentInstances[runtimeState.agentInstanceId]?.status
+    : undefined
+  const isActiveWork = status === "running" || status === "paused"
+  if (slice.cacheTier === "hot") {
+    if (isSelected) return "hot"
+    return isActiveWork ? "warm" : "warm"
+  }
+  if (isActiveWork || runtimeState.pendingInteraction) return "warm"
+  if (now - (runtimeState.lastViewedAt || 0) >= COLD_AFTER_INACTIVE_MS) return "cold"
+  // Scene transport 已 cold 且用户久未查看：cold
+  if (slice.cacheTier === "cold") return "cold"
+  return "warm"
 }
 
 function groupChatBubblesByAgent(
@@ -761,17 +873,32 @@ function hydrateSceneWithScopedBubbles(
   batches: AgentScopedChatBubbleHydration[],
   mode: ChatBubbleHydrationMode,
 ): SceneSlice {
-  const currentScopedState = withAgentRuntimeStates(existing)
   const now = Date.now()
-  const nextAgentRuntimeStates: Record<string, AgentRuntimeState> = { ...currentScopedState.agentRuntimeStates }
+  let next = migrateLegacyFlatFieldsOnce(existing)
+  next = ensureAllAgentStates(next)
+  const nextAgentRuntimeStates: Record<string, AgentRuntimeState> = { ...next.agentRuntimeStates }
   const hydratedScopeIds = new Set<string>()
 
   for (const batch of batches) {
-    if (batch.bubbles.length === 0) continue
     const resolvedAgentInstanceId = resolveChatAgentScopeAgentInstanceId(batch.agentInstanceId, existing.rootAgentInstanceId)
     const scopeId = chatAgentRuntimeScopeId(existing.sceneId, resolvedAgentInstanceId, existing.rootAgentInstanceId)
-    const currentState = nextAgentRuntimeStates[scopeId] ?? createEmptyAgentRuntimeState(scopeId, resolvedAgentInstanceId)
-    const hydratedMessages = batch.bubbles.map(chatBubbleToMessage)
+    const currentState = nextAgentRuntimeStates[scopeId] ?? createEmptyAgentRuntimeState(scopeId, resolvedAgentInstanceId, now)
+    const hydratedMessages = batch.bubbles.map((bubble) => {
+      const message = chatBubbleToMessage(bubble)
+      if (message.agentInstanceId) return message
+      // legacy bubble 无 owner：仅 hydrate 边界允许 fallback root 并打标。
+      return {
+        ...message,
+        agentInstanceId: resolvedAgentInstanceId ?? undefined,
+        content: {
+          ...message.content,
+          metadata: {
+            ...(message.content.metadata ?? {}),
+            legacy_owner_fallback: true,
+          },
+        },
+      }
+    })
     const mergedMessages = mergeHydratedMessages(currentState.messages, hydratedMessages, mode)
     nextAgentRuntimeStates[scopeId] = {
       ...currentState,
@@ -786,55 +913,26 @@ function hydrateSceneWithScopedBubbles(
     hydratedScopeIds.add(scopeId)
   }
 
-  // 兼容旧写路径：把 Agent 权威消息序列化回 Scene 字段，再走 normalize 做 Agent 级裁剪。
-  const messages = flattenAgentRuntimeMessages(nextAgentRuntimeStates)
-  const terminalSessions = flattenAgentRuntimeTerminals(nextAgentRuntimeStates)
-  const queuedUserMessages = flattenAgentRuntimeQueuedMessages(nextAgentRuntimeStates, currentScopedState.queuedUserMessages)
   const hydrated: SceneSlice = {
-    ...currentScopedState,
+    ...next,
     lastHydratedAt: now,
     isDirty: false,
     isRestoring: false,
     restoreReason: null,
-    messages,
-    terminalSessions,
-    queuedUserMessages,
+    messages: [],
+    terminalSessions: [],
+    queuedUserMessages: [],
+    pendingInteraction: null,
     agentRuntimeStates: nextAgentRuntimeStates,
-    messageCount: Math.max(
-      currentScopedState.messageCount,
-      Object.values(nextAgentRuntimeStates).reduce((total, state) => total + state.messageCount, 0),
-    ),
-    retainedMessageCount: messages.length,
   }
-  const normalized = normalizeSceneSlice(hydrated)
-  // hydrate 成功的 scope 强制 ready，避免 cold 裁剪后误保持 needs_hydration。
-  if (hydratedScopeIds.size > 0) {
-    const agentRuntimeStates = { ...normalized.agentRuntimeStates }
-    for (const scopeId of hydratedScopeIds) {
-      const state = agentRuntimeStates[scopeId]
-      if (!state) continue
-      agentRuntimeStates[scopeId] = {
-        ...state,
-        hydrationState: state.retainedMessageCount > 0 || state.messageCount === 0 ? "ready" : state.hydrationState,
-        lastHydratedAt: now,
-      }
-    }
-    return {
-      ...normalized,
-      agentRuntimeStates,
-      runStatus: normalized.pendingInteraction ? "paused" : normalized.runStatus,
-    }
-  }
-  return { ...normalized, runStatus: normalized.pendingInteraction ? "paused" : normalized.runStatus }
+  return normalizeAgentLedgers(hydrated)
 }
 
-function flattenScopedMessages(scopedMessages: Map<string, ChatMessage[]>): ChatMessage[] {
-  return Array.from(scopedMessages.values()).flat()
-}
 
 function createEmptyAgentRuntimeState(
   scopeId: string,
   agentInstanceId: string | null,
+  now: number = Date.now(),
 ): AgentRuntimeState {
   return {
     scopeId,
@@ -848,6 +946,9 @@ function createEmptyAgentRuntimeState(
     retainedMessageCount: 0,
     hydrationState: "ready",
     lastHydratedAt: null,
+    uiCacheTier: "hot",
+    lastViewedAt: now,
+    lastRuntimeActivityAt: now,
   }
 }
 
@@ -858,21 +959,6 @@ function latestTimelineMessageFrom(messages: ChatMessage[]): ChatMessage | null 
   return null
 }
 
-function flattenAgentRuntimeMessages(agentRuntimeStates: Record<string, AgentRuntimeState>): ChatMessage[] {
-  return Object.values(agentRuntimeStates).flatMap((state) => state.messages)
-}
-
-function flattenAgentRuntimeTerminals(agentRuntimeStates: Record<string, AgentRuntimeState>): TerminalSession[] {
-  return Object.values(agentRuntimeStates).flatMap((state) => state.terminalSessions)
-}
-
-function flattenAgentRuntimeQueuedMessages(
-  agentRuntimeStates: Record<string, AgentRuntimeState>,
-  fallback: QueuedUserMessage[],
-): QueuedUserMessage[] {
-  const queued = Object.values(agentRuntimeStates).flatMap((state) => state.queuedUserMessages)
-  return queued.length > 0 ? queued : fallback
-}
 
 function sameObjectList<T>(left: T[], right: T[]): boolean {
   if (left === right) return true
@@ -911,6 +997,9 @@ function stabilizeAgentRuntimeState(
     && previous.retainedMessageCount === next.retainedMessageCount
     && previous.hydrationState === next.hydrationState
     && previous.lastHydratedAt === next.lastHydratedAt
+    && previous.uiCacheTier === next.uiCacheTier
+    && previous.lastViewedAt === next.lastViewedAt
+    && previous.lastRuntimeActivityAt === next.lastRuntimeActivityAt
   ) {
     return previous
   }
@@ -932,28 +1021,25 @@ function stabilizeAgentRuntimeState(
   }
 }
 
-function withAgentRuntimeStates(slice: SceneSlice): SceneSlice {
+/** 仅用于 legacy Scene flat → Agent ledger 的一次性 partition，生产主路径禁止再调用回写 flat。 */
+function partitionLegacyFlatIntoAgentStates(slice: SceneSlice): SceneSlice {
+  const now = Date.now()
   const states = new Map<string, AgentRuntimeState>()
-  const previousStates = slice.agentRuntimeStates
+  const previousStates = slice.agentRuntimeStates ?? {}
   const ensureState = (agentInstanceId: string | null | undefined): AgentRuntimeState => {
     const resolvedAgentInstanceId = resolveChatAgentScopeAgentInstanceId(agentInstanceId, slice.rootAgentInstanceId)
     const scopeId = chatAgentRuntimeScopeId(slice.sceneId, resolvedAgentInstanceId, slice.rootAgentInstanceId)
     const existing = states.get(scopeId)
     if (existing) return existing
     const previous = previousStates[scopeId]
-    const created: AgentRuntimeState = {
-      scopeId,
-      agentInstanceId: resolvedAgentInstanceId,
-      messages: [],
-      queuedUserMessages: [],
-      terminalSessions: [],
-      pendingInteraction: null,
-      latestTimelineMessage: null,
-      messageCount: previous?.messageCount ?? 0,
-      retainedMessageCount: 0,
-      hydrationState: previous?.hydrationState ?? "ready",
-      lastHydratedAt: previous?.lastHydratedAt ?? null,
-    }
+    const created = createEmptyAgentRuntimeState(scopeId, resolvedAgentInstanceId, now)
+    created.messageCount = previous?.messageCount ?? 0
+    created.hydrationState = previous?.hydrationState ?? "ready"
+    created.lastHydratedAt = previous?.lastHydratedAt ?? null
+    created.uiCacheTier = previous?.uiCacheTier ?? slice.cacheTier
+    created.lastViewedAt = previous?.lastViewedAt ?? now
+    created.lastRuntimeActivityAt = previous?.lastRuntimeActivityAt ?? now
+    // legacy flat partition：缺 owner 的消息仅在此迁移边界回退 root，并打标。
     states.set(scopeId, created)
     return created
   }
@@ -961,49 +1047,102 @@ function withAgentRuntimeStates(slice: SceneSlice): SceneSlice {
   if (slice.rootAgentInstanceId) ensureState(slice.rootAgentInstanceId)
   for (const agentInstanceId of slice.agentInstanceOrder) ensureState(agentInstanceId)
   for (const agentInstanceId of Object.keys(slice.agentInstances)) ensureState(agentInstanceId)
-
-  for (const message of slice.messages) {
-    const runtimeState = ensureState(message.agentInstanceId)
-    runtimeState.messages.push(message)
-    if (isExecutionTimelineMessage(message)) runtimeState.latestTimelineMessage = message
-  }
-  for (const message of slice.queuedUserMessages) {
-    ensureState(message.agentInstanceId).queuedUserMessages.push(message)
-  }
-  for (const session of slice.terminalSessions) {
-    ensureState(session.agentInstanceId).terminalSessions.push(session)
-  }
-
-  for (const runtimeState of states.values()) {
-    runtimeState.pendingInteraction = restorePendingInteractionFromMessages(runtimeState.messages)
-    runtimeState.retainedMessageCount = runtimeState.messages.length
-    runtimeState.messageCount = Math.max(runtimeState.messageCount, runtimeState.messages.length)
-    if (runtimeState.retainedMessageCount > 0 && runtimeState.hydrationState === "needs_hydration") {
-      // 有正文可展示时，不把 UI 卡在 needs_hydration；真正 eviction 清空后才需要定向补水。
-      runtimeState.hydrationState = "ready"
+  for (const previous of Object.values(previousStates)) {
+    if (previous.messages.length || previous.queuedUserMessages.length || previous.terminalSessions.length) {
+      const state = ensureState(previous.agentInstanceId)
+      if (state.messages.length === 0) state.messages.push(...previous.messages)
+      if (state.queuedUserMessages.length === 0) state.queuedUserMessages.push(...previous.queuedUserMessages)
+      if (state.terminalSessions.length === 0) state.terminalSessions.push(...previous.terminalSessions)
     }
   }
 
-  // 关键：任意 Agent 更新都会重建全部 scope。若某 scope 内容未变，复用旧引用，
-  // 避免其他 Agent 更新导致当前 MessageList 误重渲染/滚底。
+  for (const message of slice.messages ?? []) {
+    const ownerId = message.agentInstanceId ?? slice.rootAgentInstanceId
+    const runtimeState = ensureState(ownerId)
+    const tagged = message.agentInstanceId
+      ? message
+      : {
+          ...message,
+          agentInstanceId: ownerId ?? undefined,
+          content: {
+            ...message.content,
+            metadata: {
+              ...(message.content.metadata ?? {}),
+              legacy_owner_fallback: true,
+            },
+          },
+        }
+    runtimeState.messages.push(tagged)
+    if (isExecutionTimelineMessage(tagged)) runtimeState.latestTimelineMessage = tagged
+  }
+  for (const message of slice.queuedUserMessages ?? []) {
+    ensureState(message.agentInstanceId ?? slice.rootAgentInstanceId).queuedUserMessages.push(message)
+  }
+  for (const session of slice.terminalSessions ?? []) {
+    ensureState(session.agentInstanceId ?? slice.rootAgentInstanceId).terminalSessions.push(session)
+  }
+  if (slice.pendingInteraction) {
+    const selected = slice.selectedAgentInstanceId ?? slice.rootAgentInstanceId
+    ensureState(selected).pendingInteraction = slice.pendingInteraction
+  }
+
+  for (const runtimeState of states.values()) {
+    if (!runtimeState.pendingInteraction) {
+      runtimeState.pendingInteraction = restorePendingInteractionFromMessages(runtimeState.messages)
+    }
+    runtimeState.retainedMessageCount = runtimeState.messages.length
+    runtimeState.messageCount = Math.max(runtimeState.messageCount, runtimeState.messages.length)
+  }
+
   const agentRuntimeStates = Object.fromEntries(
     Array.from(states.entries()).map(([scopeId, nextState]) => [
       scopeId,
       stabilizeAgentRuntimeState(previousStates[scopeId], nextState),
     ]),
   ) as Record<string, AgentRuntimeState>
-  const pendingInteraction = pickScenePendingInteraction(slice, agentRuntimeStates)
-  const selectedScopeHadScenePending = selectedScopeContainsInteraction(
-    slice,
-    agentRuntimeStates,
-    slice.pendingInteraction?.eventId,
-  )
-  const runStatus = pendingInteraction
-    ? "paused"
-    : selectedScopeHadScenePending && slice.runStatus === "paused"
-      ? resumedRunStatus(slice)
-      : slice.runStatus
-  return { ...slice, agentRuntimeStates, pendingInteraction, runStatus }
+  return { ...slice, agentRuntimeStates }
+}
+
+function ensureAllAgentStates(slice: SceneSlice): SceneSlice {
+  const now = Date.now()
+  const agentRuntimeStates = { ...(slice.agentRuntimeStates ?? {}) }
+  const ensure = (agentInstanceId: string | null | undefined) => {
+    const resolved = resolveChatAgentScopeAgentInstanceId(agentInstanceId, slice.rootAgentInstanceId)
+    const scopeId = chatAgentRuntimeScopeId(slice.sceneId, resolved, slice.rootAgentInstanceId)
+    if (agentRuntimeStates[scopeId]) return
+    agentRuntimeStates[scopeId] = createEmptyAgentRuntimeState(scopeId, resolved, now)
+  }
+  if (slice.rootAgentInstanceId) ensure(slice.rootAgentInstanceId)
+  for (const agentInstanceId of slice.agentInstanceOrder) ensure(agentInstanceId)
+  for (const agentInstanceId of Object.keys(slice.agentInstances)) ensure(agentInstanceId)
+  return { ...slice, agentRuntimeStates }
+}
+
+function updateAgentLedger(
+  slice: SceneSlice,
+  agentInstanceId: string | null | undefined,
+  updater: (state: AgentRuntimeState) => AgentRuntimeState,
+): SceneSlice {
+  const now = Date.now()
+  const ensured = ensureAllAgentStates(slice)
+  const resolved = resolveChatAgentScopeAgentInstanceId(agentInstanceId, ensured.rootAgentInstanceId)
+  if (resolved == null && agentInstanceId == null && !ensured.rootAgentInstanceId) {
+    console.warn("[chatStore] drop agent ledger update: missing agent owner")
+    return ensured
+  }
+  const scopeId = chatAgentRuntimeScopeId(ensured.sceneId, resolved, ensured.rootAgentInstanceId)
+  const current = ensured.agentRuntimeStates[scopeId] ?? createEmptyAgentRuntimeState(scopeId, resolved, now)
+  const next = updater({
+    ...current,
+    lastRuntimeActivityAt: now,
+  })
+  return {
+    ...ensured,
+    agentRuntimeStates: {
+      ...ensured.agentRuntimeStates,
+      [scopeId]: stabilizeAgentRuntimeState(current, next),
+    },
+  }
 }
 
 function selectedScopeContainsInteraction(
@@ -1271,16 +1410,22 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
 
   if (event.type === "agent.interaction.requested") {
     const payload = event.payload as AskUserRequestedPayload
+    if (!eventAgentInstanceId) {
+      console.warn("[chatStore] drop agent.interaction.requested: missing agent owner", event.message_id)
+      return baseState
+    }
     const pendingInteraction = {
       ...payload,
       requires_user_response: payload.requires_user_response ?? true,
       interaction_state: payload.interaction_state ?? "pending",
       eventId: event.message_id,
     }
-    // The interaction question/options bubble is already hydrated by the ChatBubble projection.
-    // Keep only the pending interaction and paused control state in the event reducer.
-    const withPendingInteraction = { ...baseState, pendingInteraction }
-    return updateAgentInstanceStatus(withPendingInteraction, eventAgentInstanceId, "paused")
+    // interaction bubble 由 ChatBubble 投影 hydrate；这里只更新目标 Agent 的 pending 控制态。
+    const withPending = updateAgentLedger(baseState, eventAgentInstanceId, (agentState) => ({
+      ...agentState,
+      pendingInteraction,
+    }))
+    return updateAgentInstanceStatus(withPending, eventAgentInstanceId, "paused")
   }
 
   // LLM / tool 事件由 ChatPage 中的 buildExecutionProcessBubbleBody 负责聚合为 chat bubble
@@ -1314,8 +1459,11 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
 
   if (event.type === "terminal.created") {
     const payload = event.payload as TerminalCreatedPayload
+    if (!eventAgentInstanceId) {
+      console.warn("[chatStore] drop terminal.created: missing agent owner", event.message_id)
+      return baseState
+    }
     const terminalId = payload.terminal_id
-    if (state.terminalSessions.some((session) => (session.terminalId ?? session.id) === terminalId)) return baseState
     const session: TerminalSession = {
       id: terminalId,
       terminalId,
@@ -1328,11 +1476,24 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
       output: [],
       agentInstanceId: eventAgentInstanceId,
     }
-    return { ...baseState, terminalSessions: compactTerminalSessions([session, ...state.terminalSessions], terminalLineLimitForTier(state.cacheTier)) }
+    return updateAgentLedger(baseState, eventAgentInstanceId, (agentState) => {
+      if (agentState.terminalSessions.some((item) => (item.terminalId ?? item.id) === terminalId)) return agentState
+      return {
+        ...agentState,
+        terminalSessions: compactTerminalSessions(
+          [session, ...agentState.terminalSessions],
+          terminalLineLimitForTier(agentState.uiCacheTier),
+        ),
+      }
+    })
   }
 
   if (event.type === "terminal.session.started") {
     const payload = event.payload as TerminalSessionStartedPayload
+    if (!eventAgentInstanceId) {
+      console.warn("[chatStore] drop terminal.session.started: missing agent owner", event.message_id)
+      return baseState
+    }
     const session: TerminalSession = {
       id: payload.terminal_session_id,
       terminalId: payload.terminal_id,
@@ -1345,8 +1506,18 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
       output: [],
       agentInstanceId: eventAgentInstanceId,
     }
-    const terminalSessions = state.terminalSessions.filter((existingSession) => existingSession.id !== (payload.terminal_id ?? payload.terminal_session_id))
-    return { ...baseState, terminalSessions: compactTerminalSessions([session, ...terminalSessions], terminalLineLimitForTier(state.cacheTier)) }
+    return updateAgentLedger(baseState, eventAgentInstanceId, (agentState) => {
+      const terminalSessions = agentState.terminalSessions.filter(
+        (existingSession) => existingSession.id !== (payload.terminal_id ?? payload.terminal_session_id),
+      )
+      return {
+        ...agentState,
+        terminalSessions: compactTerminalSessions(
+          [session, ...terminalSessions],
+          terminalLineLimitForTier(agentState.uiCacheTier),
+        ),
+      }
+    })
   }
 
   if (event.type === "terminal.output.delta") {
@@ -1356,17 +1527,21 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
   if (event.type === "terminal.session.completed") {
     const payload = event.payload as TerminalSessionCompletedPayload
     const completedAgentInstanceId = eventMetadataAgentInstanceId(event)
-    return {
-      ...baseState,
+    if (!completedAgentInstanceId) {
+      console.warn("[chatStore] drop terminal.session.completed: missing agent owner", event.message_id)
+      return baseState
+    }
+    return updateAgentLedger(baseState, completedAgentInstanceId, (agentState) => ({
+      ...agentState,
       terminalSessions: compactTerminalSessions(
-        state.terminalSessions.map((session) =>
-          session.id === payload.terminal_session_id && isTerminalEventOwnedBySession(session.agentInstanceId, completedAgentInstanceId)
+        agentState.terminalSessions.map((session) =>
+          session.id === payload.terminal_session_id
             ? { ...session, status: payload.exit_code === 0 ? "completed" : "failed", exitCode: payload.exit_code }
             : session,
         ),
-        terminalLineLimitForTier(state.cacheTier),
+        terminalLineLimitForTier(agentState.uiCacheTier),
       ),
-    }
+    }))
   }
 
   if (event.type === "terminal.deleted") {
@@ -1414,7 +1589,14 @@ function reduceAgentEvents(state: SceneSlice, events: AgentEvent[]): SceneSlice 
 
   flushPendingTerminalOutputEvents()
   if (hasUncompactedTerminalOutput) {
-    return { ...current, terminalSessions: compactTerminalSessions(current.terminalSessions, terminalLineLimitForTier(current.cacheTier)) }
+    let compacted = current
+    for (const agentState of Object.values(current.agentRuntimeStates ?? {})) {
+      compacted = updateAgentLedger(compacted, agentState.agentInstanceId, (state) => ({
+        ...state,
+        terminalSessions: compactTerminalSessions(state.terminalSessions, terminalLineLimitForTier(state.uiCacheTier)),
+      }))
+    }
+    return compacted
   }
   return current
 }
@@ -1435,35 +1617,62 @@ function reduceTerminalOutputDeltaEvents(state: SceneSlice, events: AgentEvent[]
     ? [...state.rawEvents, ...acceptedEvents.map(compactRawEvent)].slice(-rawLimit)
     : []
   const lastEvent = acceptedEvents[acceptedEvents.length - 1]
-  const baseState = { ...state, rawEvents, lastSeq: lastEvent.seq, streamId: lastEvent.stream_id, taskId }
-  const outputBySessionId = new Map<string, Array<{ payload: TerminalOutputDeltaPayload; agentInstanceId?: string }>>()
-
+  let next: SceneSlice = {
+    ...state,
+    rawEvents,
+    lastSeq: lastEvent.seq,
+    streamId: lastEvent.stream_id,
+    taskId,
+    messages: [],
+    queuedUserMessages: [],
+    terminalSessions: [],
+    pendingInteraction: null,
+  }
+  const outputByOwnerAndSession = new Map<string, Map<string, TerminalOutputDeltaPayload[]>>()
   for (const event of acceptedEvents) {
+    const ownerId = eventMetadataAgentInstanceId(event)
+    if (!ownerId) {
+      console.warn("[chatStore] drop terminal.output.delta: missing agent owner", event.message_id)
+      continue
+    }
     const payload = event.payload as TerminalOutputDeltaPayload
-    const output = outputBySessionId.get(payload.terminal_session_id) ?? []
-    output.push({ payload, agentInstanceId: eventMetadataAgentInstanceId(event) })
-    outputBySessionId.set(payload.terminal_session_id, output)
+    const bySession = outputByOwnerAndSession.get(ownerId) ?? new Map<string, TerminalOutputDeltaPayload[]>()
+    const chunks = bySession.get(payload.terminal_session_id) ?? []
+    chunks.push(payload)
+    bySession.set(payload.terminal_session_id, chunks)
+    outputByOwnerAndSession.set(ownerId, bySession)
   }
-
-  const terminalSessions = state.terminalSessions.map((session) => {
-    const output = outputBySessionId.get(session.id) ?? []
-    const ownedOutput = output
-      .filter((item) => isTerminalEventOwnedBySession(session.agentInstanceId, item.agentInstanceId))
-      .map((item) => item.payload)
-    return ownedOutput.length > 0
-      ? { ...session, output: [...session.output, ...ownedOutput] }
-      : session
-  })
-  return {
-    ...baseState,
-    terminalSessions: compact ? compactTerminalSessions(terminalSessions, terminalLineLimitForTier(state.cacheTier)) : terminalSessions,
+  for (const [ownerId, bySession] of outputByOwnerAndSession.entries()) {
+    next = updateAgentLedger(next, ownerId, (agentState) => {
+      const terminalSessions = agentState.terminalSessions.map((session) => {
+        const chunks = bySession.get(session.id)
+        if (!chunks || chunks.length === 0) return session
+        return { ...session, output: [...session.output, ...chunks] }
+      })
+      return {
+        ...agentState,
+        terminalSessions: compact
+          ? compactTerminalSessions(terminalSessions, terminalLineLimitForTier(agentState.uiCacheTier))
+          : terminalSessions,
+      }
+    })
   }
+  return next
 }
 
 function removeTerminalSessionsById(state: SceneSlice, terminalId: string): SceneSlice {
-  const terminalSessions = state.terminalSessions.filter((session) => (session.terminalId ?? session.id) !== terminalId)
-  if (terminalSessions.length === state.terminalSessions.length) return state
-  return { ...state, terminalSessions }
+  let next = state
+  let changed = false
+  for (const agentState of Object.values(state.agentRuntimeStates ?? {})) {
+    const filtered = agentState.terminalSessions.filter((session) => (session.terminalId ?? session.id) !== terminalId)
+    if (filtered.length === agentState.terminalSessions.length) continue
+    changed = true
+    next = updateAgentLedger(next, agentState.agentInstanceId, (current) => ({
+      ...current,
+      terminalSessions: filtered,
+    }))
+  }
+  return changed ? next : state
 }
 
 function eventMetadataAgentInstanceId(event: AgentEvent): string | undefined {
@@ -1473,8 +1682,9 @@ function eventMetadataAgentInstanceId(event: AgentEvent): string | undefined {
     : undefined
 }
 
-function eventAgentInstanceIdForState(event: AgentEvent, rootAgentInstanceId: string | null): string | undefined {
-  return eventMetadataAgentInstanceId(event) ?? rootAgentInstanceId ?? undefined
+function eventAgentInstanceIdForState(event: AgentEvent, _rootAgentInstanceId: string | null): string | undefined {
+  // live 事件缺 owner 不得静默 fallback root；legacy 仅在 flat migration / bubble hydrate 边界处理。
+  return eventMetadataAgentInstanceId(event)
 }
 
 function isTerminalEventOwnedBySession(
@@ -1643,13 +1853,28 @@ function trimOutputToLineLimit(output: TerminalOutputDeltaPayload[], maxLines: n
 }
 
 function appendMessage(state: SceneSlice, message: ChatMessage): SceneSlice {
-  const messages = [...state.messages, message]
-  return {
-    ...state,
-    messages,
-    messageCount: Math.max(state.messageCount, messages.length),
-    retainedMessageCount: messages.length,
+  const ownerId = message.agentInstanceId ?? state.selectedAgentInstanceId ?? state.rootAgentInstanceId
+  if (!ownerId && !message.agentInstanceId) {
+    console.warn("[chatStore] drop appendMessage: missing agent owner")
+    return state
   }
+  return updateAgentLedger(state, ownerId, (agentState) => {
+    const ownedMessage: ChatMessage = {
+      ...message,
+      agentInstanceId: ownerId ?? message.agentInstanceId,
+    }
+    const messages = mergeHydratedMessages(agentState.messages, [ownedMessage], "incremental")
+    return {
+      ...agentState,
+      messages,
+      messageCount: Math.max(agentState.messageCount, messages.length),
+      retainedMessageCount: messages.length,
+      latestTimelineMessage: isExecutionTimelineMessage(ownedMessage)
+        ? ownedMessage
+        : agentState.latestTimelineMessage,
+      pendingInteraction: restorePendingInteractionFromMessages(messages),
+    }
+  })
 }
 
 function mergeHydratedMessages(
@@ -1970,24 +2195,37 @@ function restorePendingInteractionFromMessages(messages: ChatMessage[]): Pending
 
 function finalizeUserSubmission(state: SceneSlice, interactionSelection?: InteractionSelection): SceneSlice {
   const interactionMessageId = interactionSelection?.interactionMessageId
-  if (!interactionMessageId) {
-    return state
-  }
-
-  const markAnswered = (message: ChatMessage): ChatMessage => {
-    if (message.id !== interactionMessageId) return message
-    return {
-      ...message,
-      interactionState: "answered",
-      selectedOptionId: interactionSelection?.optionId ?? message.selectedOptionId,
+  if (!interactionMessageId) return state
+  const ensured = ensureAllAgentStates(state)
+  let next = ensured
+  for (const [scopeId, agentState] of Object.entries(ensured.agentRuntimeStates)) {
+    if (!agentState.messages.some((message) => message.id === interactionMessageId)
+      && agentState.pendingInteraction?.eventId !== interactionMessageId) {
+      continue
+    }
+    const messages = agentState.messages.map((message) => {
+      if (message.id !== interactionMessageId) return message
+      return {
+        ...message,
+        interactionState: "answered" as const,
+        selectedOptionId: interactionSelection?.optionId ?? message.selectedOptionId,
+      }
+    })
+    next = {
+      ...next,
+      agentRuntimeStates: {
+        ...next.agentRuntimeStates,
+        [scopeId]: {
+          ...agentState,
+          messages,
+          pendingInteraction: agentState.pendingInteraction?.eventId === interactionMessageId
+            ? null
+            : agentState.pendingInteraction,
+        },
+      },
     }
   }
-
-  return {
-    ...state,
-    messages: state.messages.map(markAnswered),
-    pendingInteraction: state.pendingInteraction?.eventId === interactionMessageId ? null : state.pendingInteraction,
-  }
+  return next
 }
 
 function accumulateTokenUsage(totals: TokenUsageTotals, usage: TokenUsage): TokenUsageTotals {
@@ -2102,6 +2340,27 @@ function isAgentResponseRole(role: ChatMessageRole): boolean {
   return role === "agent" || role === "assistant"
 }
 
+function findQueuedMessageInAgents(
+  state: SceneSlice,
+  pendingMessageId?: string,
+  clientMessageId?: string,
+): QueuedUserMessage | undefined {
+  for (const agentState of Object.values(state.agentRuntimeStates ?? {})) {
+    const found = agentState.queuedUserMessages.find((message) =>
+      (pendingMessageId && message.pendingMessageId === pendingMessageId)
+      || (clientMessageId && message.clientMessageId === clientMessageId),
+    )
+    if (found) return found
+  }
+  return undefined
+}
+
+function agentHasClientMessage(state: SceneSlice, clientMessageId: string): boolean {
+  return Object.values(state.agentRuntimeStates ?? {}).some((agentState) =>
+    agentState.messages.some((message) => message.clientMessageId === clientMessageId),
+  )
+}
+
 function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPayload, event: AgentEvent): SceneSlice {
   const pendingMessageId = payload.pending_message_id ?? undefined
   const payloadClientMessageId = payload.client_message_id ?? undefined
@@ -2112,10 +2371,16 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
   const acceptedText = typeof messageMetadata.display_text === "string" && messageMetadata.display_text.length > 0
     ? messageMetadata.display_text
     : payload.text
-  const queuedMessage = state.queuedUserMessages.find((message) =>
-    (pendingMessageId && message.pendingMessageId === pendingMessageId) ||
-    (payloadClientMessageId && message.clientMessageId === payloadClientMessageId),
-  )
+  const ensured = ensureAllAgentStates(state)
+  const queuedMessage = findQueuedMessageInAgents(ensured, pendingMessageId, payloadClientMessageId)
+  const eventOwner = typeof event.metadata.agent_instance_id === "string" && event.metadata.agent_instance_id
+    ? event.metadata.agent_instance_id
+    : null
+  const ownerId = queuedMessage?.agentInstanceId ?? eventOwner
+  if (!ownerId) {
+    console.warn("[chatStore] drop user.message.accepted: missing agent owner", event.message_id)
+    return ensured
+  }
   const clientMessageId = payloadClientMessageId ?? queuedMessage?.clientMessageId
   const acceptedInteractionSelection = queuedMessage?.interactionSelection
   const acceptedMessage: ChatMessage = {
@@ -2145,22 +2410,29 @@ function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPaylo
     attachments: payload.attachments?.map(requestAttachmentToUiAttachment) ?? queuedMessage?.attachments ?? [],
     clientMessageId,
     backendMessageId: payload.user_message_id ?? null,
-    agentInstanceId: queuedMessage?.agentInstanceId
-      ?? event.metadata.agent_instance_id
-      ?? state.selectedAgentInstanceId
-      ?? state.rootAgentInstanceId
-      ?? undefined,
+    agentInstanceId: ownerId,
   }
-  const messages = mergeHydratedMessages(state.messages, [acceptedMessage], "incremental")
-  const acceptedState: SceneSlice = {
-    ...state,
-    messages,
-    messageCount: Math.max(state.messageCount, messages.length),
-    retainedMessageCount: messages.length,
-    queuedUserMessages: queuedMessage
-      ? state.queuedUserMessages.filter((message) => message.id !== queuedMessage.id)
-      : state.queuedUserMessages,
+  let next = updateAgentLedger(ensured, ownerId, (agentState) => {
+    const messages = mergeHydratedMessages(agentState.messages, [acceptedMessage], "incremental")
+    const queuedUserMessages = queuedMessage
+      ? agentState.queuedUserMessages.filter((message) => message.id !== queuedMessage.id)
+      : agentState.queuedUserMessages
+    return {
+      ...agentState,
+      messages,
+      queuedUserMessages,
+      messageCount: Math.max(agentState.messageCount, messages.length),
+      retainedMessageCount: messages.length,
+      pendingInteraction: restorePendingInteractionFromMessages(messages),
+    }
+  })
+  // 若 queued 挂在其他 scope，也要移除。
+  if (queuedMessage?.agentInstanceId && queuedMessage.agentInstanceId !== ownerId) {
+    next = updateAgentLedger(next, queuedMessage.agentInstanceId, (agentState) => ({
+      ...agentState,
+      queuedUserMessages: agentState.queuedUserMessages.filter((message) => message.id !== queuedMessage.id),
+    }))
   }
-  return finalizeUserSubmission(acceptedState, queuedMessage?.interactionSelection)
+  return finalizeUserSubmission(next, queuedMessage?.interactionSelection)
 }
 
