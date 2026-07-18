@@ -1,6 +1,10 @@
 import { requestJson } from "@/shared/api/httpClient"
 
-export type ContextCompressionInputMode = "native_multimodal_history" | "transcript_snapshot"
+/** 上下文压缩仅保留 native_multimodal_history；不再有模式切换。 */
+export type ContextCompressionInputMode = "native_multimodal_history"
+
+export const CONTEXT_COMPRESSION_INPUT_MODE: ContextCompressionInputMode =
+  "native_multimodal_history"
 
 export type ContextCompressionPromptStatus = {
   use_default: boolean
@@ -28,6 +32,7 @@ export type ContextCompressionPolicyStatus =
 
 export type ContextCompressionSettings = {
   enabled: boolean
+  /** 兼容字段：后端固定返回 native_multimodal_history */
   input_mode: ContextCompressionInputMode
   llm_policy_group_id: string | null
   llm_policy_group_status: ContextCompressionPolicyStatus
@@ -36,7 +41,6 @@ export type ContextCompressionSettings = {
 
 export type ContextCompressionSettingsUpdateBody = {
   llm_policy_group_id: string | null
-  input_mode?: ContextCompressionInputMode | null
 }
 
 export type ContextCompressionWorkerPromptDetail = {
@@ -68,19 +72,18 @@ export function listContextCompressionWorkers() {
   return requestJson<ContextCompressionWorker[]>("/api/context-compression/workers")
 }
 
-export function getContextCompressionWorkerPrompt(workerName: string, inputMode: ContextCompressionInputMode) {
+export function getContextCompressionWorkerPrompt(workerName: string) {
   return requestJson<ContextCompressionWorkerPromptDetail>(
-    `/api/context-compression/workers/${encodeURIComponent(workerName)}/prompts/${encodeURIComponent(inputMode)}`,
+    `/api/context-compression/workers/${encodeURIComponent(workerName)}/prompts/${encodeURIComponent(CONTEXT_COMPRESSION_INPUT_MODE)}`,
   )
 }
 
 export function updateContextCompressionWorkerPrompt(
   workerName: string,
-  inputMode: ContextCompressionInputMode,
   body: ContextCompressionWorkerPromptUpdateBody,
 ) {
   return requestJson<ContextCompressionWorkerPromptDetail>(
-    `/api/context-compression/workers/${encodeURIComponent(workerName)}/prompts/${encodeURIComponent(inputMode)}`,
+    `/api/context-compression/workers/${encodeURIComponent(workerName)}/prompts/${encodeURIComponent(CONTEXT_COMPRESSION_INPUT_MODE)}`,
     {
       method: "PUT",
       body,
@@ -88,12 +91,9 @@ export function updateContextCompressionWorkerPrompt(
   )
 }
 
-export function resetContextCompressionWorkerPrompt(
-  workerName: string,
-  inputMode: ContextCompressionInputMode,
-) {
+export function resetContextCompressionWorkerPrompt(workerName: string) {
   return requestJson<ContextCompressionWorkerPromptDetail>(
-    `/api/context-compression/workers/${encodeURIComponent(workerName)}/prompts/${encodeURIComponent(inputMode)}/reset`,
+    `/api/context-compression/workers/${encodeURIComponent(workerName)}/prompts/${encodeURIComponent(CONTEXT_COMPRESSION_INPUT_MODE)}/reset`,
     {
       method: "POST",
     },
