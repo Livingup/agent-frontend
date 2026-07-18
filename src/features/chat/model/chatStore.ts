@@ -72,6 +72,8 @@ const EMPTY_TOKEN_USAGE_TOTALS: TokenUsageTotals = {
  * 从而支持多场景并行运行：Agent 运行实例、会话时间线、工具活动、终端会话、
  * SSE seq 进度、token 用量、上下文窗口上限等都不会互相污染。
  */
+export type AgentHydrationState = "ready" | "hydrating" | "needs_hydration" | "failed"
+
 export type AgentRuntimeState = {
   scopeId: string
   agentInstanceId: string | null
@@ -80,6 +82,13 @@ export type AgentRuntimeState = {
   terminalSessions: TerminalSession[]
   pendingInteraction: PendingInteraction | null
   latestTimelineMessage: ChatMessage | null
+  /** Agent 级历史消息计数（含被 UI cache 淘汰的正文），用于 needs_hydration 判断。 */
+  messageCount: number
+  /** 当前仍保留在内存中的消息正文数量。 */
+  retainedMessageCount: number
+  /** Agent 级补水状态：UI cache eviction 后即使 Scene SSE 健康也要定向补水。 */
+  hydrationState: AgentHydrationState
+  lastHydratedAt: number | null
 }
 
 export type AgentScopedChatBubbleHydration = {
@@ -605,6 +614,12 @@ function touchSceneActivity(slice: SceneSlice): SceneSlice {
 
 function sceneHasPendingInteraction(slice: SceneSlice): boolean {
   if (slice.pendingInteraction) return true
+  // pending pin 以 Agent scope 为准，不再扫描跨 Agent 扁平消息队列。
+  for (const runtimeState of Object.values(slice.agentRuntimeStates ?? {})) {
+    if (runtimeState.pendingInteraction) return true
+    if (runtimeState.messages.some((message) => message.interactionState === "pending")) return true
+  }
+  // 兼容迁移：旧状态可能尚未物化 agentRuntimeStates。
   return slice.messages.some((message) => message.interactionState === "pending")
 }
 
@@ -645,23 +660,79 @@ function normalizeSceneSlice(
   slice: SceneSlice,
   options: { pinnedByInteraction?: boolean } = {},
 ): SceneSlice {
-  const pinnedByInteraction = options.pinnedByInteraction ?? sceneHasPendingInteraction(slice)
-  // pending pin：messages 裁剪不低于 warm，即使 cacheTier 显示 cold。
-  const messageTier: SceneCacheTier = pinnedByInteraction && slice.cacheTier === "cold"
+  // 1) 先把当前事实物化为 Agent scopes（权威消息容器）。
+  const scoped = withAgentRuntimeStates(slice)
+  const pinnedByInteraction = options.pinnedByInteraction ?? sceneHasPendingInteraction(scoped)
+  // pending pin：Agent UI cache 不低于 warm，即使 Scene transport tier 显示 cold。
+  const messageTier: SceneCacheTier = pinnedByInteraction && scoped.cacheTier === "cold"
     ? "warm"
-    : slice.cacheTier
-  const messages = trimMessagesForTier(slice.messages, messageTier)
-  const terminalSessions = compactTerminalSessions(slice.terminalSessions, terminalLineLimitForTier(slice.cacheTier))
-  const messageCount = Math.max(slice.messageCount, slice.messages.length, messages.length)
-  const normalized: SceneSlice = {
-    ...slice,
-    messages,
-    terminalSessions,
-    rawEvents: trimTailByTier(slice.rawEvents, rawEventLimitForTier(slice.cacheTier)),
-    messageCount,
-    retainedMessageCount: messages.length,
+    : scoped.cacheTier
+  const terminalLineLimit = terminalLineLimitForTier(scoped.cacheTier)
+
+  // 2) 每个 Agent 独立裁剪自己的消息 / 终端 working-set，禁止跨 Agent 全局尾裁剪。
+  const nextAgentRuntimeStates: Record<string, AgentRuntimeState> = {}
+  for (const [scopeId, runtimeState] of Object.entries(scoped.agentRuntimeStates)) {
+    const previousMessages = runtimeState.messages
+    const trimmedMessages = trimMessagesForTier(previousMessages, messageTier)
+    const trimmedTerminals = compactTerminalSessions(runtimeState.terminalSessions, terminalLineLimit)
+    const messageCount = Math.max(runtimeState.messageCount, previousMessages.length, trimmedMessages.length)
+    const retainedMessageCount = trimmedMessages.length
+    const droppedContent = previousMessages.length > trimmedMessages.length
+    const emptiedByCache = previousMessages.length > 0 && trimmedMessages.length === 0
+    let hydrationState = runtimeState.hydrationState
+    if (emptiedByCache || (droppedContent && retainedMessageCount === 0 && messageCount > 0)) {
+      hydrationState = "needs_hydration"
+    } else if (retainedMessageCount > 0 && hydrationState === "needs_hydration") {
+      // 仍有正文时保持可展示；真正补水成功后会显式置 ready。
+      hydrationState = "ready"
+    }
+    const nextState: AgentRuntimeState = {
+      ...runtimeState,
+      messages: trimmedMessages,
+      terminalSessions: trimmedTerminals,
+      messageCount,
+      retainedMessageCount,
+      hydrationState,
+      pendingInteraction: restorePendingInteractionFromMessages(trimmedMessages),
+      latestTimelineMessage: latestTimelineMessageFrom(trimmedMessages),
+    }
+    nextAgentRuntimeStates[scopeId] = stabilizeAgentRuntimeState(runtimeState, nextState)
   }
-  return withAgentRuntimeStates(normalized)
+
+  // 3) 兼容旧写入路径：把各 Agent 消息/终端重新序列化回 Scene 字段，但不再把该扁平数组当作 GC 输入。
+  // 业务投影只读 agentRuntimeStates；这里仅维持 append/confirm 等尚未完全下沉的写路径可用。
+  const messages = flattenAgentRuntimeMessages(nextAgentRuntimeStates)
+  const terminalSessions = flattenAgentRuntimeTerminals(nextAgentRuntimeStates)
+  const queuedUserMessages = flattenAgentRuntimeQueuedMessages(nextAgentRuntimeStates, scoped.queuedUserMessages)
+  const messageCount = Object.values(nextAgentRuntimeStates).reduce(
+    (total, state) => total + state.messageCount,
+    0,
+  )
+  const retainedMessageCount = messages.length
+  const pendingInteraction = pickScenePendingInteraction(scoped, nextAgentRuntimeStates)
+  const selectedScopeHadScenePending = selectedScopeContainsInteraction(
+    scoped,
+    nextAgentRuntimeStates,
+    scoped.pendingInteraction?.eventId,
+  )
+  const runStatus = pendingInteraction
+    ? "paused"
+    : selectedScopeHadScenePending && scoped.runStatus === "paused"
+      ? resumedRunStatus(scoped)
+      : scoped.runStatus
+
+  return {
+    ...scoped,
+    messages,
+    queuedUserMessages,
+    terminalSessions,
+    agentRuntimeStates: nextAgentRuntimeStates,
+    rawEvents: trimTailByTier(scoped.rawEvents, rawEventLimitForTier(scoped.cacheTier)),
+    messageCount: Math.max(scoped.messageCount, messageCount),
+    retainedMessageCount,
+    pendingInteraction,
+    runStatus,
+  }
 }
 
 function groupChatBubblesByAgent(
@@ -691,37 +762,116 @@ function hydrateSceneWithScopedBubbles(
   mode: ChatBubbleHydrationMode,
 ): SceneSlice {
   const currentScopedState = withAgentRuntimeStates(existing)
-  const scopedMessages = new Map<string, ChatMessage[]>()
-  for (const runtimeState of Object.values(currentScopedState.agentRuntimeStates)) {
-    scopedMessages.set(runtimeState.scopeId, runtimeState.messages)
-  }
+  const now = Date.now()
+  const nextAgentRuntimeStates: Record<string, AgentRuntimeState> = { ...currentScopedState.agentRuntimeStates }
+  const hydratedScopeIds = new Set<string>()
 
   for (const batch of batches) {
     if (batch.bubbles.length === 0) continue
     const resolvedAgentInstanceId = resolveChatAgentScopeAgentInstanceId(batch.agentInstanceId, existing.rootAgentInstanceId)
     const scopeId = chatAgentRuntimeScopeId(existing.sceneId, resolvedAgentInstanceId, existing.rootAgentInstanceId)
-    const currentMessages = scopedMessages.get(scopeId) ?? []
+    const currentState = nextAgentRuntimeStates[scopeId] ?? createEmptyAgentRuntimeState(scopeId, resolvedAgentInstanceId)
     const hydratedMessages = batch.bubbles.map(chatBubbleToMessage)
-    scopedMessages.set(scopeId, mergeHydratedMessages(currentMessages, hydratedMessages, mode))
+    const mergedMessages = mergeHydratedMessages(currentState.messages, hydratedMessages, mode)
+    nextAgentRuntimeStates[scopeId] = {
+      ...currentState,
+      messages: mergedMessages,
+      messageCount: Math.max(currentState.messageCount, mergedMessages.length),
+      retainedMessageCount: mergedMessages.length,
+      hydrationState: "ready",
+      lastHydratedAt: now,
+      pendingInteraction: restorePendingInteractionFromMessages(mergedMessages),
+      latestTimelineMessage: latestTimelineMessageFrom(mergedMessages),
+    }
+    hydratedScopeIds.add(scopeId)
   }
 
-  const messages = flattenScopedMessages(scopedMessages)
+  // 兼容旧写路径：把 Agent 权威消息序列化回 Scene 字段，再走 normalize 做 Agent 级裁剪。
+  const messages = flattenAgentRuntimeMessages(nextAgentRuntimeStates)
+  const terminalSessions = flattenAgentRuntimeTerminals(nextAgentRuntimeStates)
+  const queuedUserMessages = flattenAgentRuntimeQueuedMessages(nextAgentRuntimeStates, currentScopedState.queuedUserMessages)
   const hydrated: SceneSlice = {
-    ...existing,
-    lastHydratedAt: Date.now(),
+    ...currentScopedState,
+    lastHydratedAt: now,
     isDirty: false,
     isRestoring: false,
     restoreReason: null,
-    messageCount: Math.max(existing.messageCount, messages.length),
-    retainedMessageCount: messages.length,
     messages,
+    terminalSessions,
+    queuedUserMessages,
+    agentRuntimeStates: nextAgentRuntimeStates,
+    messageCount: Math.max(
+      currentScopedState.messageCount,
+      Object.values(nextAgentRuntimeStates).reduce((total, state) => total + state.messageCount, 0),
+    ),
+    retainedMessageCount: messages.length,
   }
   const normalized = normalizeSceneSlice(hydrated)
+  // hydrate 成功的 scope 强制 ready，避免 cold 裁剪后误保持 needs_hydration。
+  if (hydratedScopeIds.size > 0) {
+    const agentRuntimeStates = { ...normalized.agentRuntimeStates }
+    for (const scopeId of hydratedScopeIds) {
+      const state = agentRuntimeStates[scopeId]
+      if (!state) continue
+      agentRuntimeStates[scopeId] = {
+        ...state,
+        hydrationState: state.retainedMessageCount > 0 || state.messageCount === 0 ? "ready" : state.hydrationState,
+        lastHydratedAt: now,
+      }
+    }
+    return {
+      ...normalized,
+      agentRuntimeStates,
+      runStatus: normalized.pendingInteraction ? "paused" : normalized.runStatus,
+    }
+  }
   return { ...normalized, runStatus: normalized.pendingInteraction ? "paused" : normalized.runStatus }
 }
 
 function flattenScopedMessages(scopedMessages: Map<string, ChatMessage[]>): ChatMessage[] {
   return Array.from(scopedMessages.values()).flat()
+}
+
+function createEmptyAgentRuntimeState(
+  scopeId: string,
+  agentInstanceId: string | null,
+): AgentRuntimeState {
+  return {
+    scopeId,
+    agentInstanceId,
+    messages: [],
+    queuedUserMessages: [],
+    terminalSessions: [],
+    pendingInteraction: null,
+    latestTimelineMessage: null,
+    messageCount: 0,
+    retainedMessageCount: 0,
+    hydrationState: "ready",
+    lastHydratedAt: null,
+  }
+}
+
+function latestTimelineMessageFrom(messages: ChatMessage[]): ChatMessage | null {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (isExecutionTimelineMessage(messages[index])) return messages[index]
+  }
+  return null
+}
+
+function flattenAgentRuntimeMessages(agentRuntimeStates: Record<string, AgentRuntimeState>): ChatMessage[] {
+  return Object.values(agentRuntimeStates).flatMap((state) => state.messages)
+}
+
+function flattenAgentRuntimeTerminals(agentRuntimeStates: Record<string, AgentRuntimeState>): TerminalSession[] {
+  return Object.values(agentRuntimeStates).flatMap((state) => state.terminalSessions)
+}
+
+function flattenAgentRuntimeQueuedMessages(
+  agentRuntimeStates: Record<string, AgentRuntimeState>,
+  fallback: QueuedUserMessage[],
+): QueuedUserMessage[] {
+  const queued = Object.values(agentRuntimeStates).flatMap((state) => state.queuedUserMessages)
+  return queued.length > 0 ? queued : fallback
 }
 
 function sameObjectList<T>(left: T[], right: T[]): boolean {
@@ -757,6 +907,10 @@ function stabilizeAgentRuntimeState(
     && sameObjectList(previous.terminalSessions, next.terminalSessions)
     && previous.latestTimelineMessage === next.latestTimelineMessage
     && samePendingInteraction(previous.pendingInteraction, next.pendingInteraction)
+    && previous.messageCount === next.messageCount
+    && previous.retainedMessageCount === next.retainedMessageCount
+    && previous.hydrationState === next.hydrationState
+    && previous.lastHydratedAt === next.lastHydratedAt
   ) {
     return previous
   }
@@ -780,11 +934,13 @@ function stabilizeAgentRuntimeState(
 
 function withAgentRuntimeStates(slice: SceneSlice): SceneSlice {
   const states = new Map<string, AgentRuntimeState>()
+  const previousStates = slice.agentRuntimeStates
   const ensureState = (agentInstanceId: string | null | undefined): AgentRuntimeState => {
     const resolvedAgentInstanceId = resolveChatAgentScopeAgentInstanceId(agentInstanceId, slice.rootAgentInstanceId)
     const scopeId = chatAgentRuntimeScopeId(slice.sceneId, resolvedAgentInstanceId, slice.rootAgentInstanceId)
     const existing = states.get(scopeId)
     if (existing) return existing
+    const previous = previousStates[scopeId]
     const created: AgentRuntimeState = {
       scopeId,
       agentInstanceId: resolvedAgentInstanceId,
@@ -793,6 +949,10 @@ function withAgentRuntimeStates(slice: SceneSlice): SceneSlice {
       terminalSessions: [],
       pendingInteraction: null,
       latestTimelineMessage: null,
+      messageCount: previous?.messageCount ?? 0,
+      retainedMessageCount: 0,
+      hydrationState: previous?.hydrationState ?? "ready",
+      lastHydratedAt: previous?.lastHydratedAt ?? null,
     }
     states.set(scopeId, created)
     return created
@@ -816,11 +976,16 @@ function withAgentRuntimeStates(slice: SceneSlice): SceneSlice {
 
   for (const runtimeState of states.values()) {
     runtimeState.pendingInteraction = restorePendingInteractionFromMessages(runtimeState.messages)
+    runtimeState.retainedMessageCount = runtimeState.messages.length
+    runtimeState.messageCount = Math.max(runtimeState.messageCount, runtimeState.messages.length)
+    if (runtimeState.retainedMessageCount > 0 && runtimeState.hydrationState === "needs_hydration") {
+      // 有正文可展示时，不把 UI 卡在 needs_hydration；真正 eviction 清空后才需要定向补水。
+      runtimeState.hydrationState = "ready"
+    }
   }
 
   // 关键：任意 Agent 更新都会重建全部 scope。若某 scope 内容未变，复用旧引用，
   // 避免其他 Agent 更新导致当前 MessageList 误重渲染/滚底。
-  const previousStates = slice.agentRuntimeStates
   const agentRuntimeStates = Object.fromEntries(
     Array.from(states.entries()).map(([scopeId, nextState]) => [
       scopeId,
@@ -921,6 +1086,11 @@ function terminalLineLimitForTier(tier: SceneCacheTier): number {
 
 function trimMessagesForTier(messages: ChatMessage[], tier: SceneCacheTier): ChatMessage[] {
   const limit = messageLimitForTier(tier)
+  // cold 等 limit<=0：只保留 pending interaction 正文，其余全部 eviction。
+  // 注意 JS 的 array.slice(-0) === array.slice(0)，会错误保留全部内容。
+  if (limit <= 0) {
+    return messages.filter((message) => message.interactionState === "pending")
+  }
   if (messages.length <= limit) return messages
   const retained = messages.slice(-limit)
   const pendingMessages = messages.filter((message) => message.interactionState === "pending")
@@ -928,6 +1098,82 @@ function trimMessagesForTier(messages: ChatMessage[], tier: SceneCacheTier): Cha
   const retainedIds = new Set(retained.map((message) => message.id))
   const missingPendingMessages = pendingMessages.filter((message) => !retainedIds.has(message.id))
   return missingPendingMessages.length > 0 ? [...missingPendingMessages, ...retained] : retained
+}
+
+/** 列出需要按 agent_instance_id 定向补水的 Agent scope。 */
+export function listAgentScopesNeedingHydration(
+  scene: Pick<SceneSlice, "agentRuntimeStates"> | null | undefined,
+): AgentRuntimeState[] {
+  if (!scene) return []
+  return Object.values(scene.agentRuntimeStates ?? {}).filter((state) => {
+    if (state.hydrationState === "needs_hydration") return true
+    if (state.hydrationState === "hydrating") return false
+    return state.retainedMessageCount === 0 && state.messageCount > 0
+  })
+}
+
+export function markAgentScopesHydrating(
+  sceneId: string,
+  agentInstanceIds: Array<string | null | undefined>,
+): void {
+  useChatStore.setState((state) => {
+    const existing = state.scenes[sceneId]
+    if (!existing) return state
+    let changed = false
+    const agentRuntimeStates = { ...existing.agentRuntimeStates }
+    for (const agentInstanceId of agentInstanceIds) {
+      const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, existing.rootAgentInstanceId)
+      const current = agentRuntimeStates[scopeId]
+      if (!current || current.hydrationState === "hydrating") continue
+      agentRuntimeStates[scopeId] = {
+        ...current,
+        hydrationState: "hydrating",
+      }
+      changed = true
+    }
+    if (!changed) return state
+    return {
+      scenes: {
+        ...state.scenes,
+        [sceneId]: {
+          ...existing,
+          agentRuntimeStates,
+        },
+      },
+    }
+  })
+}
+
+export function markAgentScopesHydrationFailed(
+  sceneId: string,
+  agentInstanceIds: Array<string | null | undefined>,
+): void {
+  useChatStore.setState((state) => {
+    const existing = state.scenes[sceneId]
+    if (!existing) return state
+    let changed = false
+    const agentRuntimeStates = { ...existing.agentRuntimeStates }
+    for (const agentInstanceId of agentInstanceIds) {
+      const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, existing.rootAgentInstanceId)
+      const current = agentRuntimeStates[scopeId]
+      if (!current) continue
+      agentRuntimeStates[scopeId] = {
+        ...current,
+        hydrationState: current.retainedMessageCount > 0 ? "ready" : "failed",
+      }
+      changed = true
+    }
+    if (!changed) return state
+    return {
+      scenes: {
+        ...state.scenes,
+        [sceneId]: {
+          ...existing,
+          agentRuntimeStates,
+        },
+      },
+    }
+  })
 }
 
 function trimTailByTier<T>(items: T[], limit: number): T[] {

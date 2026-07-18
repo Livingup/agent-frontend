@@ -90,11 +90,12 @@ export const WARM_SCENE_COUNT = 3
 /** 长期未访问后降级为 cold 的阈值：2 小时。 */
 export const COLD_AFTER_INACTIVE_MS = 2 * 60 * 60 * 1000
 
-// ── Scene 内存裁剪上限（按 cache tier） ─────────────────────────────
+// ── Agent UI working-set 上限（按 cache tier，每 Agent 独立） ─────────
+// 注意：这些额度必须按 agent_instance_id 独立生效，禁止跨 Agent 合并后统一尾裁剪。
 
 export const MAX_HOT_MESSAGES = 200
 export const MAX_WARM_MESSAGES = 100
-/** cold 默认不保留消息正文；pending interaction 由裁剪保护逻辑单独保留。 */
+/** cold 默认不保留该 Agent 消息正文；pending interaction 由裁剪保护逻辑单独保留。 */
 export const MAX_COLD_MESSAGES = 0
 /** 生产路径 rawEvents=0；仅 chat.debug=1 时 hot 允许调试窗口。 */
 export const MAX_HOT_RAW_EVENTS = 0

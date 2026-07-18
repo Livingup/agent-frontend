@@ -62,7 +62,16 @@ import { SceneTabsBar, type SceneTabViewModel } from "@/features/chat/components
 import { TerminalPanelContainer } from "@/features/chat/components/TerminalPanelContainer"
 import { TokenMeterContainer } from "@/features/chat/components/TokenMeterContainer"
 import { WorkspaceTree, type WorkspaceNode, type WorkspaceTreeStatus } from "@/features/chat/components/WorkspaceTree"
-import { getAgentRuntimeState, useChatStore, type AgentScopedChatBubbleHydration, type SceneRestoreReason, type SceneSlice } from "@/features/chat/model/chatStore"
+import {
+  getAgentRuntimeState,
+  listAgentScopesNeedingHydration,
+  markAgentScopesHydrating,
+  markAgentScopesHydrationFailed,
+  useChatStore,
+  type AgentScopedChatBubbleHydration,
+  type SceneRestoreReason,
+  type SceneSlice,
+} from "@/features/chat/model/chatStore"
 import { useSceneUiStore } from "@/features/chat/model/sceneStore"
 import { useWorkspaceUiStore } from "@/features/chat/model/workspaceStore"
 import {
@@ -1480,6 +1489,81 @@ export function ChatPage() {
     )
   }
 
+  async function rehydrateAgentsNeedingChatBubbles(sceneId: string) {
+    const scene = useChatStore.getState().scenes[sceneId]
+    if (!scene?.agentInstance || scene.isRestoring) return
+    const needing = listAgentScopesNeedingHydration(scene)
+    if (needing.length === 0) return
+    const agentInstanceIds = needing.map((state) => state.agentInstanceId)
+    markAgentScopesHydrating(sceneId, agentInstanceIds)
+    try {
+      const batches = await Promise.all(needing.map(async (state) => {
+        if (!state.agentInstanceId) {
+          const unassigned = await listSceneChatBubbles(sceneId, { limit: 100 })
+          return {
+            agentInstanceId: scene.rootAgentInstanceId,
+            scopeId: state.scopeId,
+            bubbles: unassigned.messages.filter((bubble) => !textValue(bubble.agent_instance_id)),
+          }
+        }
+        const result = await listSceneChatBubbles(sceneId, {
+          limit: 100,
+          agent_instance_id: state.agentInstanceId,
+        })
+        return {
+          agentInstanceId: state.agentInstanceId,
+          scopeId: state.scopeId,
+          bubbles: result.messages,
+        }
+      }))
+      const nonEmptyBatches = batches
+        .filter((batch) => batch.bubbles.length > 0)
+        .map((batch) => ({
+          agentInstanceId: batch.agentInstanceId,
+          bubbles: batch.bubbles,
+        } satisfies AgentScopedChatBubbleHydration))
+      if (nonEmptyBatches.length > 0) {
+        hydrateSceneFromAgentBubbles(sceneId, nonEmptyBatches, { mode: "baseline" })
+      }
+      const emptyScopeIds = new Set(
+        batches.filter((batch) => batch.bubbles.length === 0).map((batch) => batch.scopeId),
+      )
+      if (emptyScopeIds.size > 0) {
+        // 权威快照为空：标记 ready，允许真正空会话，而不是永远 needs_hydration。
+        useChatStore.setState((state) => {
+          const existing = state.scenes[sceneId]
+          if (!existing) return state
+          const agentRuntimeStates = { ...existing.agentRuntimeStates }
+          let changed = false
+          for (const scopeId of emptyScopeIds) {
+            const current = agentRuntimeStates[scopeId]
+            if (!current) continue
+            agentRuntimeStates[scopeId] = {
+              ...current,
+              hydrationState: "ready",
+              messageCount: current.retainedMessageCount,
+              lastHydratedAt: Date.now(),
+            }
+            changed = true
+          }
+          if (!changed) return state
+          return {
+            scenes: {
+              ...state.scenes,
+              [sceneId]: {
+                ...existing,
+                agentRuntimeStates,
+              },
+            },
+          }
+        })
+      }
+    } catch (error) {
+      console.warn("[chat] agent-scoped chat bubble rehydrate failed:", sceneId, error)
+      markAgentScopesHydrationFailed(sceneId, agentInstanceIds)
+    }
+  }
+
   const activateScene = (sceneId: string | null) => {
     if (!sceneId) {
       setActiveScene(null)
@@ -1501,6 +1585,9 @@ export function ChatPage() {
       restoreSceneCommunication(sceneId, "manual")
     } else if (shouldResync) {
       restoreSceneCommunication(sceneId, "sse_gap")
+    } else {
+      // Scene SSE 仍健康时也要检查 Agent UI cache eviction 后的定向补水。
+      void rehydrateAgentsNeedingChatBubbles(sceneId)
     }
   }
 
@@ -2125,8 +2212,12 @@ export function ChatPage() {
       restoreSceneCommunication(activeSceneId, "sse_gap")
       return
     }
-    if (!missingCommunication) return
-    restoreSceneCommunication(activeSceneId, "manual")
+    if (missingCommunication) {
+      restoreSceneCommunication(activeSceneId, "manual")
+      return
+    }
+    // 通信健康不等于 Agent UI 历史仍在内存：cache eviction 后走定向 Chat Bubble 补水。
+    void rehydrateAgentsNeedingChatBubbles(activeSceneId)
   }, [activeSceneId, sceneCacheStateKeys])
 
   useEffect(() => {
