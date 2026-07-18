@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { AlertCircle, Loader2, RotateCcw, Save } from "lucide-react"
+import { AlertCircle, Copy, Loader2, RotateCcw, Save } from "lucide-react"
 
 import {
   type ContextCompressionPolicyStatus,
@@ -8,6 +8,7 @@ import {
   type ContextCompressionSettings,
   type ContextCompressionWorker,
   type ContextCompressionWorkerPromptDetail,
+  getContextCompressionQualityAnalysisText,
   getContextCompressionSettings,
   getContextCompressionWorkerPrompt,
   listContextCompressionProfiles,
@@ -227,6 +228,7 @@ export function ContextCompressionPage() {
           onBrowse={requestBrowseProfile}
           onActivate={activateProfile}
         />
+        <QualityAnalysisTool />
       </div>
 
       <div className="flex min-h-0 flex-1">
@@ -718,6 +720,90 @@ function WorkerDetailPanel({
           ) : null}
         </>
       )}
+    </div>
+  )
+}
+
+function QualityAnalysisTool() {
+  const [jobId, setJobId] = useState("")
+  const [text, setText] = useState("")
+  const [error, setError] = useState<string | null>(null)
+  const [copyHint, setCopyHint] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+
+  const loadText = async () => {
+    const trimmed = jobId.trim()
+    if (!trimmed) {
+      setError("请输入 job_id。")
+      setText("")
+      return
+    }
+    setLoading(true)
+    setError(null)
+    setCopyHint(null)
+    try {
+      const result = await getContextCompressionQualityAnalysisText(trimmed)
+      setText(result.text)
+    } catch (err) {
+      setText("")
+      setError(err instanceof Error ? err.message : "加载质量分析文本失败。")
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const copyText = async () => {
+    if (!text.trim()) return
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopyHint("已复制到剪贴板。")
+    } catch {
+      setCopyHint("复制失败，请手动全选文本。")
+    }
+  }
+
+  return (
+    <div className="mt-4 rounded-lg border border-app-border/80 bg-app-surface/70 p-3">
+      <div className="mb-2 text-sm font-medium text-app-primary">压缩质量分析文本</div>
+      <p className="mb-3 text-xs leading-5 text-app-secondary">
+        输入已完成压缩的 job_id，生成可直接复制给 AI 的质量分析样本（native_history + 最终 Markdown）。
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          value={jobId}
+          onChange={(event) => setJobId(event.target.value)}
+          placeholder="ccjob-..."
+          className="h-9 min-w-[18rem] flex-1 rounded-md border border-app-border/80 bg-app-bg px-3 text-sm text-app-primary outline-none placeholder:text-app-subtle focus:border-app-border-strong"
+        />
+        <button
+          type="button"
+          onClick={() => void loadText()}
+          disabled={loading}
+          className="inline-flex h-9 items-center gap-1 rounded-md bg-blue-600 px-3 text-xs font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {loading ? <Loader2 size={12} className="animate-spin" /> : null}
+          生成文本
+        </button>
+        <button
+          type="button"
+          onClick={() => void copyText()}
+          disabled={!text.trim()}
+          className="inline-flex h-9 items-center gap-1 rounded-md border border-app-border/80 bg-app-bg px-3 text-xs text-app-secondary transition hover:border-app-border-strong hover:text-app-primary disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Copy size={12} />
+          一键复制
+        </button>
+      </div>
+      {error ? <div className="mt-2 text-xs text-red-400">{error}</div> : null}
+      {copyHint ? <div className="mt-2 text-xs text-emerald-300">{copyHint}</div> : null}
+      {text ? (
+        <textarea
+          value={text}
+          readOnly
+          spellCheck={false}
+          className="mt-3 h-56 w-full resize-y rounded-md border border-app-border/80 bg-app-bg px-3 py-2 font-mono text-[11px] leading-5 text-app-secondary outline-none"
+        />
+      ) : null}
     </div>
   )
 }

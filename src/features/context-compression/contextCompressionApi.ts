@@ -135,3 +135,17 @@ export function resetContextCompressionWorkerPrompt(profileId: string, workerNam
     },
   )
 }
+
+export type ContextCompressionQualityAnalysisText = {
+  job_id: string
+  status: string
+  text: string
+  native_history_markdown: string
+  final_markdown: string
+}
+
+export function getContextCompressionQualityAnalysisText(jobId: string) {
+  return requestJson<ContextCompressionQualityAnalysisText>(
+    `/api/context-compression/jobs/${encodeURIComponent(jobId)}/quality-analysis-text`,
+  )
+}
