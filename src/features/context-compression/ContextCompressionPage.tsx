@@ -326,7 +326,7 @@ function ProfileCards({
   activating: boolean
   onBrowse: (profileId: string) => void
   onActivate: (profileId: string) => void
-) {
+}) {
   return (
     <div className="grid gap-3 md:grid-cols-2">
       {profiles.map((profile) => {
@@ -396,7 +396,7 @@ function WorkerList({
   selectedKey: string
   browsingProfileId: string
   onSelect: (name: string) => void
-) {
+}) {
   const grouped = useMemo(() => {
     const order: string[] = []
     const map = new Map<string, ContextCompressionWorker[]>()
@@ -482,7 +482,7 @@ function PolicyBindingBar({
   saving: boolean
   saveError: unknown
   onSave: (policyGroupId: string | null) => void
-) {
+}) {
   const initial = settings.llm_policy_group_id ?? ""
   const [draft, setDraft] = useState<string>(initial)
   useEffect(() => {
@@ -555,7 +555,7 @@ function PolicyStatusHint({
 }: {
   status: ContextCompressionPolicyStatus
   message: string | null
-) {
+}) {
   if (status === "ok") return null
   if (status === "unset") {
     return <span className="text-xs text-amber-300">未选择策略组，压缩将无法运行</span>
@@ -596,7 +596,7 @@ function WorkerDetailPanel({
   onSavePrompt: () => void
   onResetPrompt: () => void
   onDiscardEdit: () => void
-) {
+}) {
   if (!worker) {
     return (
       <div className="flex h-full items-center justify-center px-6 text-sm text-app-muted">
