@@ -2260,3 +2260,6 @@ async function writeClipboardText(text: string): Promise<void> {
   textarea.remove()
   if (!copied) throw new Error("document.execCommand copy failed")
 }
+
+
+
