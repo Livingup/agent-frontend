@@ -1102,6 +1102,7 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
             {workerSummary ? <span>{workerSummary}</span> : null}
             {compression.durationMs !== undefined ? <span>{formatDuration(compression.durationMs)}</span> : null}
           </div>
+          {compression.jobId ? <ContextCompressionJobIdChip jobId={compression.jobId} /> : null}
         </div>
         {compression.compressionIndex !== null && compression.compressionIndex !== undefined ? (
           <span className="shrink-0 rounded-full border border-context-compression-border bg-summary-panel-body-bg px-2 py-0.5 text-xs font-medium text-context-compression-accent">
@@ -1427,6 +1428,61 @@ function contextCompressionSummaryStatusText({
   if (status === "loading") return "点击后正在读取完整摘要"
   if (status === "failed") return "摘要读取失败，可点击查看错误"
   return hasMarkdownReference ? "点击后读取完整摘要" : "本次完成事件未提供压缩摘要引用"
+}
+
+/**
+ * 展示上下文压缩主 Job ID。
+ *
+ * 这里必须使用 compression.jobId（同 job 事件聚合主键），不能展示 archiveJobId 或 compressionIndex。
+ * 完整 ID 可断行，避免窄屏横向溢出；复制按钮写入完整 jobId。
+ */
+function ContextCompressionJobIdChip({ jobId }: { jobId: string }) {
+  const [copied, setCopied] = useState(false)
+  const copyFeedbackTimeoutRef = useRef<number | null>(null)
+  useEffect(() => {
+    return () => {
+      if (copyFeedbackTimeoutRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimeoutRef.current)
+      }
+    }
+  }, [])
+  const handleCopy = () => {
+    void writeClipboardText(jobId)
+      .then(() => {
+        setCopied(true)
+        if (copyFeedbackTimeoutRef.current !== null) {
+          window.clearTimeout(copyFeedbackTimeoutRef.current)
+        }
+        copyFeedbackTimeoutRef.current = window.setTimeout(() => setCopied(false), COPY_FEEDBACK_DURATION_MS)
+      })
+      .catch((error) => {
+        console.warn("[chat] copy context compression job id failed:", error)
+      })
+  }
+  return (
+    <div className="mt-2 flex min-w-0 items-start gap-2 text-[11px] leading-5">
+      <span className="shrink-0 font-medium text-app-secondary">Job ID</span>
+      <code
+        className="min-w-0 flex-1 break-all font-mono text-app-muted"
+        title={jobId}
+      >
+        {jobId}
+      </code>
+      <button
+        type="button"
+        onClick={handleCopy}
+        className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded transition focus:outline-none focus:ring-2 focus:ring-context-compression-accent/25 ${
+          copied
+            ? "bg-app-success-surface text-app-success hover:bg-app-success-surface"
+            : "text-app-muted hover:bg-context-compression-bg hover:text-context-compression-accent"
+        }`}
+        title={copied ? "已复制 Job ID" : "复制 Job ID"}
+        aria-label={copied ? "已复制上下文压缩 Job ID" : "复制上下文压缩 Job ID"}
+      >
+        {copied ? <Check size={12} /> : <Copy size={12} />}
+      </button>
+    </div>
+  )
 }
 
 function LlmRequestIdChip({ requestId }: { requestId: string }) {

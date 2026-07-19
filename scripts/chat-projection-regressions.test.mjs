@@ -310,6 +310,8 @@ test("six queued workers remain six through activity, terminal events, and stale
   )
   assert.equal(storedCompression.workers.length, 6)
   assert.equal(storedCompression.status, "completed")
+  assert.equal(storedCompression.jobId, jobId)
+  assert.notEqual(storedCompression.jobId, storedCompression.archiveJobId ?? "")
 })
 
 function conversationProjection(sceneId) {
