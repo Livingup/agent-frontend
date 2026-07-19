@@ -64,7 +64,8 @@ import { TokenMeterContainer } from "@/features/chat/components/TokenMeterContai
 import { WorkspaceTree, type WorkspaceNode, type WorkspaceTreeStatus } from "@/features/chat/components/WorkspaceTree"
 import {
   getAgentRuntimeState,
-  listAgentScopesNeedingHydration,
+  liveEventAgentInstanceId,
+  liveEventRequiresAgentOwner,
   markAgentScopesHydrating,
   markAgentScopesHydrationFailed,
   useChatStore,
@@ -86,6 +87,7 @@ import {
   saveChatBubblePersistenceSnapshot,
   type ChatBubblePersistenceOutboxEntry,
 } from "@/features/chat/runtime/chatBubblePersistenceOutbox"
+import { rehydrateAgentChatBubbles } from "@/features/chat/runtime/agentScopedChatBubbleRehydration"
 import { useSceneCommunication } from "@/features/chat/hooks/useSceneCommunication"
 import {
   getCommunicationView,
@@ -158,6 +160,18 @@ const EMPTY_WORKSPACE_NODES: WorkspaceNode[] = []
 const WORKSPACE_TREE_INITIAL_MAX_DEPTH = 2
 const WORKSPACE_TREE_LAZY_MAX_DEPTH = 2
 const WORKSPACE_TREE_MAX_ENTRIES_PER_DIRECTORY = 80
+
+type AgentScopedChatBubbleLoadResult =
+  | {
+      status: "fulfilled"
+      agentInstanceId: string
+      bubbles: ChatBubbleMessageDto[]
+    }
+  | {
+      status: "rejected"
+      agentInstanceId: string
+      error: unknown
+    }
 
 type ActiveSceneSummary = {
   agentInstance: AgentRuntimeInstance | null
@@ -287,26 +301,13 @@ function summarizeAgentEvents(events: AgentEvent[]) {
 
 function summarizeSceneRuntime(scene: SceneSlice | undefined) {
   if (!scene) return null
-  const agentStates = Object.values(scene.agentRuntimeStates ?? {})
-  const allMessages = agentStates.flatMap((state) => state.messages)
-  const executionProcessMessages = allMessages.filter(isExecutionProcessMessage)
-  let toolCount = 0
-  for (const message of executionProcessMessages) {
-    const iterations = (message.content.metadata as { iterations?: Array<{ tools?: unknown[] }> } | undefined)?.iterations
-    if (!Array.isArray(iterations)) continue
-    for (const iteration of iterations) {
-      if (Array.isArray(iteration?.tools)) toolCount += iteration.tools.length
-    }
-  }
   return {
     cacheTier: scene.cacheTier,
     isDirty: scene.isDirty,
     isRestoring: scene.isRestoring,
     lastSeq: scene.lastSeq,
-    agentScopes: agentStates.length,
-    retainedMessages: agentStates.reduce((total, state) => total + state.retainedMessageCount, 0),
-    executionProcessBubbles: executionProcessMessages.length,
-    tools: toolCount,
+    agentInventorySize: scene.agentInstanceOrder.length,
+    selectedAgentInstanceId: scene.selectedAgentInstanceId,
     runStatus: scene.runStatus,
   }
 }
@@ -348,35 +349,30 @@ function chatBubbleRoleFromAcceptedMessage(metadata: Record<string, unknown>, ch
 
 function findAcceptedInteractionSelection(
   sceneId: string,
+  agentInstanceId: string,
   payload: UserMessageAcceptedPayload,
 ): InteractionSelection | undefined {
-  const scene = useChatStore.getState().scenes[sceneId]
-  if (!scene) return undefined
-  for (const agentState of Object.values(scene.agentRuntimeStates ?? {})) {
-    const queuedMessage = agentState.queuedUserMessages.find((message) => (
-      (payload.pending_message_id && message.pendingMessageId === payload.pending_message_id)
-      || (payload.client_message_id && message.clientMessageId === payload.client_message_id)
-    ))
-    if (queuedMessage?.interactionSelection) return queuedMessage.interactionSelection
-  }
-  for (const agentState of Object.values(scene.agentRuntimeStates ?? {})) {
-    const acceptedMessage = agentState.messages.find((message) => (
-      (payload.client_message_id && message.clientMessageId === payload.client_message_id)
-      || (payload.user_message_id && message.backendMessageId === payload.user_message_id)
-      || (payload.pending_message_id && message.content.metadata?.chat_bubble_pending_message_id === payload.pending_message_id)
-    ))
-    if (!acceptedMessage) continue
-    const interactionMessageId = textValue(acceptedMessage.content.metadata?.interaction_message_id)
-    if (!interactionMessageId) continue
-    const optionId = textValue(acceptedMessage.content.metadata?.interaction_option_id)
-    return optionId ? { interactionMessageId, optionId } : { interactionMessageId }
-  }
-  return undefined
+  const agentState = getAgentRuntimeState(sceneId, agentInstanceId)
+  if (!agentState) return undefined
+  const queuedMessage = agentState.queuedUserMessages.find((message) => (
+    (payload.pending_message_id && message.pendingMessageId === payload.pending_message_id)
+    || (payload.client_message_id && message.clientMessageId === payload.client_message_id)
+  ))
+  if (queuedMessage?.interactionSelection) return queuedMessage.interactionSelection
+  const acceptedMessage = agentState.messages.find((message) => (
+    (payload.client_message_id && message.clientMessageId === payload.client_message_id)
+    || (payload.user_message_id && message.backendMessageId === payload.user_message_id)
+    || (payload.pending_message_id && message.content.metadata?.chat_bubble_pending_message_id === payload.pending_message_id)
+  ))
+  const interactionMessageId = textValue(acceptedMessage?.content.metadata?.interaction_message_id)
+  if (!interactionMessageId) return undefined
+  const optionId = textValue(acceptedMessage?.content.metadata?.interaction_option_id)
+  return optionId ? { interactionMessageId, optionId } : { interactionMessageId }
 }
 
 function buildTaskBoundaryBubbleBody(
   event: AgentEvent,
-  agentInstanceId: string | null,
+  agentInstanceId: string,
   taskId: string | null,
   conversationId: string | null,
 ): CreateChatBubbleMessageRequest | null {
@@ -400,14 +396,13 @@ function buildTaskBoundaryBubbleBody(
 function buildExecutionProcessBubbleBody(
   sceneId: string,
   event: AgentEvent,
-  agentInstanceId: string | null,
-  rootAgentInstanceId: string | null,
+  agentInstanceId: string,
   taskId: string | null,
   conversationId: string | null,
 ): CreateChatBubbleMessageRequest | null {
   if (!isExecutionProcessEvent(event)) return null
   const runtimeState = getAgentRuntimeState(sceneId, agentInstanceId)
-  const current = findOpenExecutionProcessMessage(sceneId, event, agentInstanceId, rootAgentInstanceId, taskId, conversationId)
+  const current = findOpenExecutionProcessMessage(sceneId, event, agentInstanceId, taskId, conversationId)
   if (!current && event.type.startsWith("tool.call.")) return null
   // usage/收尾补充事件：无 open bubble 时只走 control/token，不新建 execution 行。
   if (!current && event.type === "llm.response.completed") return null
@@ -445,8 +440,7 @@ function buildExecutionProcessBubbleBody(
 function buildUserVisibleToolResultBubbleBody(
   sceneId: string,
   event: AgentEvent,
-  agentInstanceId: string | null,
-  rootAgentInstanceId: string | null,
+  agentInstanceId: string,
   taskId: string | null,
   conversationId: string | null,
 ): CreateChatBubbleMessageRequest | null {
@@ -458,7 +452,6 @@ function buildUserVisibleToolResultBubbleBody(
         sceneId,
         event,
         agentInstanceId,
-        rootAgentInstanceId,
         taskId,
         conversationId,
         metadata.tool_call_id,
@@ -494,7 +487,7 @@ function buildUserVisibleToolResultBubbleBody(
 function buildContextCompressionBubbleBody(
   sceneId: string,
   event: AgentEvent,
-  agentInstanceId: string | null,
+  agentInstanceId: string,
   taskId: string | null,
   conversationId: string | null,
 ): CreateChatBubbleMessageRequest | null {
@@ -533,7 +526,6 @@ function findOpenExecutionProcessMessage(
   sceneId: string,
   event: AgentEvent,
   agentInstanceId: string | null,
-  rootAgentInstanceId: string | null,
   taskId: string | null,
   conversationId: string | null,
 ) {
@@ -543,10 +535,10 @@ function findOpenExecutionProcessMessage(
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
     if (!isExecutionProcessMessage(message)) {
-      if (isTaskBoundaryMessage(message) && isExecutionProcessMessageOwnedByAgent(message, agentInstanceId, rootAgentInstanceId)) break
+      if (isTaskBoundaryMessage(message) && isExecutionProcessMessageOwnedByAgent(message, agentInstanceId)) break
       continue
     }
-    if (!isExecutionProcessMessageOwnedByAgent(message, agentInstanceId, rootAgentInstanceId)) continue
+    if (!isExecutionProcessMessageOwnedByAgent(message, agentInstanceId)) continue
     const metadata = normalizeExecutionProcessMetadata(message.content.metadata)
     if (!isExecutionProcessMessageInScope(metadata, taskId, conversationId)) continue
     candidates.push(message)
@@ -559,12 +551,11 @@ function findExecutionProcessToolArgumentsPreview(
   sceneId: string,
   event: AgentEvent,
   agentInstanceId: string | null,
-  rootAgentInstanceId: string | null,
   taskId: string | null,
   conversationId: string | null,
   toolCallId: string,
  ): Record<string, unknown> | null {
-  const current = findOpenExecutionProcessMessage(sceneId, event, agentInstanceId, rootAgentInstanceId, taskId, conversationId)
+  const current = findOpenExecutionProcessMessage(sceneId, event, agentInstanceId, taskId, conversationId)
   if (!current) return null
   const metadata = normalizeExecutionProcessMetadata(current.content.metadata)
   for (const iteration of metadata.iterations) {
@@ -577,11 +568,9 @@ function findExecutionProcessToolArgumentsPreview(
 function isExecutionProcessMessageOwnedByAgent(
   message: { agentInstanceId?: string },
   agentInstanceId: string | null,
-  rootAgentInstanceId: string | null,
 ): boolean {
-  if (!agentInstanceId) return true
-  if (message.agentInstanceId === agentInstanceId) return true
-  return !message.agentInstanceId && agentInstanceId === rootAgentInstanceId
+  if (!agentInstanceId) return false
+  return message.agentInstanceId === agentInstanceId
 }
 
 function isExecutionProcessMessageInScope(
@@ -678,10 +667,12 @@ function isReleasedChildAgentPanel(
 }
 
 function localChatBubbleFromRequest(sceneId: string, body: CreateChatBubbleMessageRequest, createdAt: string): ChatBubbleMessageDto {
+  const agentInstanceId = chatBubbleRequestAgentInstanceId(body)
+  if (!agentInstanceId) throw new Error("ChatBubble snapshot requires agent_instance_id")
   return {
     bubble_id: body.bubble_id ?? createClientId("chat-bubble"),
     scene_id: sceneId,
-    agent_instance_id: body.agent_instance_id ?? null,
+    agent_instance_id: agentInstanceId,
     task_id: body.task_id ?? null,
     conversation_id: body.conversation_id ?? null,
     role: body.role,
@@ -710,9 +701,16 @@ function isExecutionProcessBubbleSnapshot(body: CreateChatBubbleMessageRequest):
   return body.metadata?.bubble_kind === "execution_process"
 }
 
-function shouldHydratePersistedBubble(sceneId: string, bubble: ChatBubbleMessageDto): boolean {
-  const scene = useChatStore.getState().scenes[sceneId]
-  const agentInstanceId = textValue(bubble.agent_instance_id) ?? scene?.rootAgentInstanceId ?? null
+function chatBubbleRequestAgentInstanceId(body: CreateChatBubbleMessageRequest): string | null {
+  return textValue(body.agent_instance_id) ?? textValue(body.metadata?.agent_instance_id)
+}
+
+function shouldHydratePersistedBubble(
+  sceneId: string,
+  bubble: ChatBubbleMessageDto,
+): boolean {
+  const agentInstanceId = textValue(bubble.agent_instance_id)
+  if (!agentInstanceId) return false
   const current = getAgentRuntimeState(sceneId, agentInstanceId)?.messages.find((message) => message.id === bubble.bubble_id)
   if (!current) return true
   const localSeq = numberValue(current.content.metadata?.communication_seq) ?? 0
@@ -823,7 +821,6 @@ export function ChatPage() {
     Object.values(state.scenes).map((slice) => JSON.stringify([
       slice.sceneId,
       slice.sceneName,
-      Object.values(slice.agentRuntimeStates ?? {}).reduce((total, state) => total + state.retainedMessageCount, 0),
       slice.runStatus,
       Object.values(slice.agentRuntimeStates ?? {}).some((state) => Boolean(state.pendingInteraction)),
       slice.selectedAgentInstanceId,
@@ -840,16 +837,15 @@ export function ChatPage() {
   ))
   const openedSceneTabs = useMemo<SceneTabViewModel[]>(
     () => openedSceneTabKeys.map((key) => {
-      const [sceneId, sceneName, messageCount, runStatus, hasPendingInteraction] = JSON.parse(key) as [
+      const [sceneId, sceneName, runStatus, hasPendingInteraction] = JSON.parse(key) as [
         string,
         string,
-        number,
         string,
         boolean,
         string | null,
         string,
       ]
-      return { sceneId, sceneName, messageCount, runStatus, hasPendingInteraction }
+      return { sceneId, sceneName, runStatus, hasPendingInteraction }
     }),
     [openedSceneTabKeys],
   )
@@ -1135,6 +1131,17 @@ export function ChatPage() {
         ? response.agent_instances
         : [response.root_agent_instance]
       const rootAgentInstanceId = response.root_agent_instance.instance_id
+      const attachedAgentInstanceIds = Array.from(new Set([
+        rootAgentInstanceId,
+        ...attachedAgentInstances.map((instance) => instance.instance_id),
+      ].map((value) => value.trim()).filter(Boolean)))
+      setSceneAgentInventory(
+        args.sceneId,
+        attachedAgentInstances,
+        response.parent_child_relations ?? [],
+        rootAgentInstanceId,
+      )
+      markAgentScopesHydrating(args.sceneId, attachedAgentInstanceIds)
       const [bubbleBatchesResult, latestEventsResult, terminalSessionsResult] = await Promise.allSettled([
         loadAgentScopedChatBubbleBatches(args.sceneId, attachedAgentInstances, rootAgentInstanceId, SCENE_ATTACH_HYDRATE_REQUEST_TIMEOUT_MS),
         listCommunicationMessages(response.communication_stream_id, {
@@ -1144,12 +1151,18 @@ export function ChatPage() {
         loadSceneTerminalSessions(
           args.sceneId,
           args.workspacePath,
-          rootAgentInstanceId,
+          attachedAgentInstanceIds,
           SCENE_ATTACH_HYDRATE_REQUEST_TIMEOUT_MS,
         ),
       ])
 
-      const chatBubbleBatches = bubbleBatchesResult.status === "fulfilled" ? bubbleBatchesResult.value : []
+      const chatBubbleLoads: AgentScopedChatBubbleLoadResult[] = bubbleBatchesResult.status === "fulfilled"
+        ? bubbleBatchesResult.value
+        : attachedAgentInstanceIds.map((agentInstanceId) => ({
+            status: "rejected" as const,
+            agentInstanceId,
+            error: bubbleBatchesResult.reason,
+          }))
       if (bubbleBatchesResult.status === "rejected") {
         console.warn("[chat] hydrate chat bubbles failed:", bubbleBatchesResult.reason)
       }
@@ -1174,7 +1187,7 @@ export function ChatPage() {
         console.warn("[chat] hydrate terminal output failed:", terminalSessionsResult.reason)
       }
 
-      return { sceneId: args.sceneId, response, attachedAgentInstances, chatBubbleBatches, latestSeq, terminalSessions }
+      return { sceneId: args.sceneId, response, attachedAgentInstances, chatBubbleLoads, latestSeq, terminalSessions }
     },
     onMutate: (args) => {
       const isReattach = sceneCommunication.isReattaching(args.sceneId)
@@ -1200,7 +1213,7 @@ export function ChatPage() {
         errorMessage: undefined,
       }))
     },
-    onSuccess: ({ sceneId, response, attachedAgentInstances, chatBubbleBatches, latestSeq, terminalSessions }) => {
+    onSuccess: ({ sceneId, response, attachedAgentInstances, chatBubbleLoads, latestSeq, terminalSessions }) => {
       sceneCommunication.clearRecoveryRetry(sceneId)
       sceneCommunication.clearHeartbeatQuickRetry(sceneId)
       // 重连成功：清空退避计数，后续如果又遇到 expired 从第 1 阶重新调度。
@@ -1227,7 +1240,25 @@ export function ChatPage() {
         response.root_agent_instance.instance_id,
       )
       setStreamId(sceneId, response.communication_stream_id)
-      hydrateSceneFromAgentBubbles(sceneId, chatBubbleBatches, { mode: "baseline" })
+      const fulfilledChatBubbleBatches = chatBubbleLoads.flatMap((result) => (
+        result.status === "fulfilled"
+          ? [{ agentInstanceId: result.agentInstanceId, bubbles: result.bubbles } satisfies AgentScopedChatBubbleHydration]
+          : []
+      ))
+      if (fulfilledChatBubbleBatches.length > 0) {
+        hydrateSceneFromAgentBubbles(sceneId, fulfilledChatBubbleBatches, { mode: "baseline" })
+      }
+      const failedAgentInstanceIds = chatBubbleLoads.flatMap((result) => (
+        result.status === "rejected" ? [result.agentInstanceId] : []
+      ))
+      if (failedAgentInstanceIds.length > 0) {
+        markAgentScopesHydrationFailed(sceneId, failedAgentInstanceIds)
+        for (const failed of chatBubbleLoads) {
+          if (failed.status === "rejected") {
+            console.warn("[chat] Agent ChatBubble hydration failed:", failed.agentInstanceId, failed.error)
+          }
+        }
+      }
       restoreChatBubblePersistenceOutbox(sceneId)
       sceneCommunication.mergeCursor(sceneId, latestSeq)
       const hydratedSeq = sceneCommunication.getCursor(sceneId)
@@ -1236,8 +1267,9 @@ export function ChatPage() {
         streamId: response.communication_stream_id,
         latestSeq,
         hydratedSeq,
-        chatBubbles: chatBubbleBatches.reduce((total, batch) => total + batch.bubbles.length, 0),
-        chatBubbleScopes: chatBubbleBatches.length,
+        chatBubbles: fulfilledChatBubbleBatches.reduce((total, batch) => total + batch.bubbles.length, 0),
+        chatBubbleScopes: fulfilledChatBubbleBatches.length,
+        failedChatBubbleScopes: failedAgentInstanceIds.length,
         scene: summarizeSceneRuntime(useChatStore.getState().scenes[sceneId]),
       })
       hydrateTerminalSessions(sceneId, terminalSessions)
@@ -1290,9 +1322,13 @@ export function ChatPage() {
     },
   })
 
-  function enqueueInteractionAnsweredPatch(sceneId: string, interactionSelection: InteractionSelection) {
+  function enqueueInteractionAnsweredPatch(
+    sceneId: string,
+    agentInstanceId: string,
+    interactionSelection: InteractionSelection,
+  ) {
     chatBubblePersistence.enqueue({
-      id: `patch-selection:${interactionSelection.interactionMessageId}:${interactionSelection.optionId ?? "free-text"}`,
+      id: `patch-selection:${agentInstanceId}:${interactionSelection.interactionMessageId}:${interactionSelection.optionId ?? "free-text"}`,
       sceneId,
       label: "interaction selection",
       run: (signal) => patchSceneChatBubble(
@@ -1368,16 +1404,17 @@ export function ChatPage() {
           attachments: variables.attachments,
           createdAt: new Date().toISOString(),
           status: "queued",
-          agentInstanceId: data.agent_instance_id,
+          agentInstanceId: data.agent_instance_id ?? variables.instanceId,
         }
         enqueueUserMessage(variables.sceneId, queuedMessage, variables.interactionSelection)
         return
       }
       if (variables.interactionSelection) {
-        enqueueInteractionAnsweredPatch(variables.sceneId, variables.interactionSelection)
+        enqueueInteractionAnsweredPatch(variables.sceneId, variables.instanceId, variables.interactionSelection)
       }
       appendUserMessage(
         variables.sceneId,
+        variables.instanceId,
         variables.message,
         data.client_message_id ?? variables.clientMessageId,
         variables.interactionSelection,
@@ -1396,7 +1433,7 @@ export function ChatPage() {
         errorMessage,
       })
       showMobileSendDiagnostic(`发送失败：${errorMessage}`)
-      markQueuedUserMessageFailed(variables.sceneId, variables.clientMessageId, errorMessage)
+      markQueuedUserMessageFailed(variables.sceneId, variables.instanceId, variables.clientMessageId, errorMessage)
     },
   })
 
@@ -1405,11 +1442,12 @@ export function ChatPage() {
       removeAgentInstancePendingUserMessage(args.instanceId, args.pendingMessageId),
     onSuccess: (data, variables) => {
       setAgentInstance(variables.sceneId, data.agent_instance, { syncRunStatus: false })
-      removeQueuedUserMessage(variables.sceneId, variables.pendingMessageId)
+      removeQueuedUserMessage(variables.sceneId, variables.instanceId, variables.pendingMessageId)
     },
     onError: (error, variables) => {
       appendAssistantMessage(
         variables.sceneId,
+        variables.instanceId,
         error instanceof Error ? error.message : "Recall queued message failed.",
       )
     },
@@ -1421,6 +1459,7 @@ export function ChatPage() {
     onError: (error, variables) => {
       appendAssistantMessage(
         variables.sceneId,
+        variables.instanceId,
         error instanceof Error ? error.message : "Switch execution policy failed.",
       )
     },
@@ -1438,6 +1477,7 @@ export function ChatPage() {
     onError: (error, variables) => {
       appendAssistantMessage(
         variables.sceneId,
+        variables.instanceId,
         error instanceof Error ? error.message : "Interrupt failed.",
       )
     },
@@ -1498,79 +1538,28 @@ export function ChatPage() {
     )
   }
 
-  async function rehydrateAgentsNeedingChatBubbles(sceneId: string) {
-    const scene = useChatStore.getState().scenes[sceneId]
-    if (!scene?.agentInstance || scene.isRestoring) return
-    const needing = listAgentScopesNeedingHydration(scene)
-    if (needing.length === 0) return
-    const agentInstanceIds = needing.map((state) => state.agentInstanceId)
-    markAgentScopesHydrating(sceneId, agentInstanceIds)
-    try {
-      const batches = await Promise.all(needing.map(async (state) => {
-        if (!state.agentInstanceId) {
-          const unassigned = await listSceneChatBubbles(sceneId, { limit: 100 })
-          return {
-            agentInstanceId: scene.rootAgentInstanceId,
-            scopeId: state.scopeId,
-            bubbles: unassigned.messages.filter((bubble) => !textValue(bubble.agent_instance_id)),
-          }
-        }
-        const result = await listSceneChatBubbles(sceneId, {
-          limit: 100,
-          agent_instance_id: state.agentInstanceId,
-        })
-        return {
-          agentInstanceId: state.agentInstanceId,
-          scopeId: state.scopeId,
-          bubbles: result.messages,
-        }
-      }))
-      const nonEmptyBatches = batches
-        .filter((batch) => batch.bubbles.length > 0)
-        .map((batch) => ({
-          agentInstanceId: batch.agentInstanceId,
-          bubbles: batch.bubbles,
-        } satisfies AgentScopedChatBubbleHydration))
-      if (nonEmptyBatches.length > 0) {
-        hydrateSceneFromAgentBubbles(sceneId, nonEmptyBatches, { mode: "baseline" })
-      }
-      const emptyScopeIds = new Set(
-        batches.filter((batch) => batch.bubbles.length === 0).map((batch) => batch.scopeId),
-      )
-      if (emptyScopeIds.size > 0) {
-        // 权威快照为空：标记 ready，允许真正空会话，而不是永远 needs_hydration。
-        useChatStore.setState((state) => {
-          const existing = state.scenes[sceneId]
-          if (!existing) return state
-          const agentRuntimeStates = { ...existing.agentRuntimeStates }
-          let changed = false
-          for (const scopeId of emptyScopeIds) {
-            const current = agentRuntimeStates[scopeId]
-            if (!current) continue
-            agentRuntimeStates[scopeId] = {
-              ...current,
-              hydrationState: "ready",
-              messageCount: current.retainedMessageCount,
-              lastHydratedAt: Date.now(),
-            }
-            changed = true
-          }
-          if (!changed) return state
-          return {
-            scenes: {
-              ...state.scenes,
-              [sceneId]: {
-                ...existing,
-                agentRuntimeStates,
-              },
-            },
-          }
-        })
-      }
-    } catch (error) {
-      console.warn("[chat] agent-scoped chat bubble rehydrate failed:", sceneId, error)
-      markAgentScopesHydrationFailed(sceneId, agentInstanceIds)
-    }
+  async function rehydrateAgentsNeedingChatBubbles(
+    sceneId: string,
+    agentInstanceId: string | null | undefined,
+  ) {
+    await rehydrateAgentChatBubbles(sceneId, agentInstanceId, {
+      getScene: (targetSceneId) => useChatStore.getState().scenes[targetSceneId],
+      listChatBubbles: (targetSceneId, targetAgentInstanceId) => listSceneChatBubbles(targetSceneId, {
+        limit: 100,
+        agent_instance_id: targetAgentInstanceId,
+      }),
+      markHydrating: markAgentScopesHydrating,
+      hydrate: hydrateSceneFromAgentBubbles,
+      markFailed: markAgentScopesHydrationFailed,
+      onError: (targetSceneId, targetAgentInstanceId, error) => {
+        console.warn(
+          "[chat] agent-scoped ChatBubble rehydrate failed:",
+          targetSceneId,
+          targetAgentInstanceId,
+          error,
+        )
+      },
+    })
   }
 
   const activateScene = (sceneId: string | null) => {
@@ -1588,6 +1577,10 @@ export function ChatPage() {
         !sceneCommunication.hasHeartbeat(sceneId)
       ),
     )
+    const targetAgentInstanceId = scene?.selectedAgentInstanceId
+      ?? scene?.agentInstance?.instance_id
+      ?? scene?.rootAgentInstanceId
+      ?? null
     setActiveScene(sceneId)
     navigate("/chat")
     if (shouldRestore) {
@@ -1595,8 +1588,8 @@ export function ChatPage() {
     } else if (shouldResync) {
       restoreSceneCommunication(sceneId, "sse_gap")
     } else {
-      // Scene SSE 仍健康时也要检查 Agent UI cache eviction 后的定向补水。
-      void rehydrateAgentsNeedingChatBubbles(sceneId)
+      // Scene SSE 仍健康时，只检查当前选中 Agent 的 UI cache eviction 并定向补水。
+      void rehydrateAgentsNeedingChatBubbles(sceneId, targetAgentInstanceId)
     }
   }
 
@@ -1646,7 +1639,7 @@ export function ChatPage() {
 
   const recallQueuedUserMessage = (message: QueuedUserMessage) => {
     if (!activeSceneId) return
-    const instanceId = message.agentInstanceId ?? agentInstance?.instance_id
+    const instanceId = message.agentInstanceId
     if (!instanceId) return
     recallQueuedMessageMutation.mutate({
       sceneId: activeSceneId,
@@ -1740,11 +1733,28 @@ export function ChatPage() {
   // 已全部下沉至 sceneCommunication manager（详见 runtime/sceneCommunication.ts）。
   // 调用方转为 sceneCommunication.startHeartbeat / scheduleRecoveryRetry / clearAllPendingEvents 等对应接口。
 
-  function hydratePersistedBubbleAck(sceneId: string, bubble: ChatBubbleMessageDto) {
+  function hydratePersistedBubbleAck(
+    sceneId: string,
+    bubble: ChatBubbleMessageDto,
+    expectedAgentInstanceId: string | null,
+  ) {
+    const agentInstanceId = textValue(bubble.agent_instance_id)
+    if (!agentInstanceId) {
+      console.warn("[chat] drop persisted bubble ACK: missing agent owner", sceneId, bubble.bubble_id)
+      return
+    }
+    if (expectedAgentInstanceId && expectedAgentInstanceId !== agentInstanceId) {
+      console.warn("[chat] drop persisted bubble ACK: owner mismatch", {
+        sceneId,
+        bubbleId: bubble.bubble_id,
+        expectedAgentInstanceId,
+        actualAgentInstanceId: agentInstanceId,
+      })
+      return
+    }
     if (!shouldHydratePersistedBubble(sceneId, bubble)) return
-    const scene = useChatStore.getState().scenes[sceneId]
     hydrateSceneFromAgentBubbles(sceneId, [{
-      agentInstanceId: textValue(bubble.agent_instance_id) ?? scene?.rootAgentInstanceId ?? null,
+      agentInstanceId,
       bubbles: [bubble],
     }])
   }
@@ -1754,10 +1764,15 @@ export function ChatPage() {
     body: CreateChatBubbleMessageRequest,
     createdAt: string,
   ) {
-    const localBubble = localChatBubbleFromRequest(sceneId, body, createdAt)
+    const agentInstanceId = chatBubbleRequestAgentInstanceId(body)
+    if (!agentInstanceId) {
+      console.warn("[chat] drop local bubble snapshot: missing agent owner", sceneId, body.bubble_id)
+      return
+    }
+    const localBubble = localChatBubbleFromRequest(sceneId, { ...body, agent_instance_id: agentInstanceId }, createdAt)
     if (!shouldHydratePersistedBubble(sceneId, localBubble)) return
     hydrateSceneFromAgentBubbles(sceneId, [{
-      agentInstanceId: body.agent_instance_id ?? useChatStore.getState().scenes[sceneId]?.rootAgentInstanceId ?? null,
+      agentInstanceId,
       bubbles: [localBubble],
     }])
   }
@@ -1768,7 +1783,7 @@ export function ChatPage() {
   ) {
     return createSceneChatBubble(entry.sceneId, entry.body, { signal })
       .then((bubble) => {
-        hydratePersistedBubbleAck(entry.sceneId, bubble)
+        hydratePersistedBubbleAck(entry.sceneId, bubble, chatBubbleRequestAgentInstanceId(entry.body))
         acknowledgeChatBubblePersistenceSnapshot(entry.snapshotId)
       })
   }
@@ -1777,9 +1792,13 @@ export function ChatPage() {
     entry: ChatBubblePersistenceOutboxEntry,
     options: { force?: boolean } = {},
   ) {
+    const agentScopeKey = chatBubbleRequestAgentInstanceId(entry.body)
+    if (!agentScopeKey) {
+      console.warn("[chat] drop persistence outbox entry: missing agent owner", entry.sceneId, entry.bubbleId)
+      return
+    }
     const run = (signal: AbortSignal) => persistChatBubblePersistenceSnapshot(entry, signal)
     if (isExecutionProcessBubbleSnapshot(entry.body)) {
-      const agentScopeKey = entry.body.agent_instance_id ?? "root"
       chatBubblePersistence.enqueueLatest({
         id: `outbox:${entry.snapshotId}`,
         key: `${entry.sceneId}:${agentScopeKey}:${entry.bubbleId}`,
@@ -1812,7 +1831,11 @@ export function ChatPage() {
     }
     // Keep the latest complete projection only in the queue until its 120ms cadence fires.
     // This avoids parsing/stringifying the complete accumulated content on every token delta.
-    const agentScopeKey = body.agent_instance_id ?? "root"
+    const agentScopeKey = chatBubbleRequestAgentInstanceId(body)
+    if (!agentScopeKey) {
+      console.warn("[chat] drop content-delta persistence: missing agent owner", sceneId, bubbleId)
+      return
+    }
     chatBubblePersistence.enqueueLatest({
       id: `content-delta:${agentScopeKey}:${eventMessageId}`,
       key: `${sceneId}:${agentScopeKey}:${bubbleId}`,
@@ -1840,9 +1863,13 @@ export function ChatPage() {
     // Terminal 事件只服务右侧终端面板，永不进入 ChatBubble / 左栏消息。
     if (event.type.startsWith("terminal.")) return
     const metadata = event.metadata ?? {}
-    const agentInstanceId = typeof metadata.agent_instance_id === "string"
-      ? metadata.agent_instance_id
-      : useChatStore.getState().scenes[sceneId]?.rootAgentInstanceId ?? null
+    const agentInstanceId = liveEventAgentInstanceId(event)
+    if (!agentInstanceId) {
+      if (liveEventRequiresAgentOwner(event)) {
+        console.warn("[chat] drop owner-required bubble/outbox event: missing agent owner", event.type, event.message_id)
+      }
+      return
+    }
     const taskId = typeof metadata.task_id === "string" ? metadata.task_id : null
     const conversationId = typeof metadata.conversation_id === "string" ? metadata.conversation_id : null
     let label: string | null = null
@@ -1857,8 +1884,8 @@ export function ChatPage() {
         : payload.text
       const persistedChannel = payload.channel ?? "web"
       const persistedRole = chatBubbleRoleFromAcceptedMessage(messageMetadata, persistedChannel)
-      const interactionSelection = findAcceptedInteractionSelection(sceneId, payload)
-      if (interactionSelection) enqueueInteractionAnsweredPatch(sceneId, interactionSelection)
+      const interactionSelection = findAcceptedInteractionSelection(sceneId, agentInstanceId, payload)
+      if (interactionSelection) enqueueInteractionAnsweredPatch(sceneId, agentInstanceId, interactionSelection)
       label = "accepted user bubble"
       hydrateLocalBubble = true
       body = {
@@ -1985,7 +2012,6 @@ export function ChatPage() {
         sceneId,
         event,
         agentInstanceId,
-        useChatStore.getState().scenes[sceneId]?.rootAgentInstanceId ?? null,
         taskId,
         conversationId,
       )
@@ -1997,7 +2023,6 @@ export function ChatPage() {
       sceneId,
       event,
       agentInstanceId,
-      useChatStore.getState().scenes[sceneId]?.rootAgentInstanceId ?? null,
       taskId,
       conversationId,
     )
@@ -2213,7 +2238,7 @@ export function ChatPage() {
   })
 
   useEffect(() => {
-    if (!activeSceneId) return
+    if (!activeSceneId || !activeAgentInstanceId) return
     const scene = useChatStore.getState().scenes[activeSceneId]
     if (!scene?.agentInstance || scene.isRestoring) return
     const healthState = communicationHealthStatesRef.current[activeSceneId]
@@ -2227,9 +2252,9 @@ export function ChatPage() {
       restoreSceneCommunication(activeSceneId, "manual")
       return
     }
-    // 通信健康不等于 Agent UI 历史仍在内存：cache eviction 后走定向 Chat Bubble 补水。
-    void rehydrateAgentsNeedingChatBubbles(activeSceneId)
-  }, [activeSceneId, sceneCacheStateKeys])
+    // 通信健康不等于所选 Agent 的 UI 历史仍在内存：cache eviction 后只补当前 Agent。
+    void rehydrateAgentsNeedingChatBubbles(activeSceneId, activeAgentInstanceId)
+  }, [activeAgentInstanceId, activeSceneId, sceneCacheStateKeys])
 
   useEffect(() => {
     if (!lifecycleState.isVisible) return
@@ -2738,48 +2763,69 @@ async function loadAgentScopedChatBubbleBatches(
   agentInstances: AgentRuntimeInstance[],
   rootAgentInstanceId: string,
   timeoutMs?: number,
- ): Promise<AgentScopedChatBubbleHydration[]> {
+): Promise<AgentScopedChatBubbleLoadResult[]> {
   const uniqueAgentInstanceIds = Array.from(new Set([
     rootAgentInstanceId,
     ...agentInstances.map((instance) => instance.instance_id),
-  ].filter(Boolean)))
-  const scopedResponses = await Promise.all(uniqueAgentInstanceIds.map(async (agentInstanceId) => {
+  ].map((value) => value.trim()).filter(Boolean)))
+  const settled = await Promise.allSettled(uniqueAgentInstanceIds.map(async (agentInstanceId) => {
     const result = await listSceneChatBubbles(
       sceneId,
       { limit: 100, agent_instance_id: agentInstanceId },
       { timeoutMs },
     )
-    return { agentInstanceId, bubbles: result.messages } satisfies AgentScopedChatBubbleHydration
+    const invalidBubble = result.messages.find(
+      (bubble) => textValue(bubble.agent_instance_id) !== agentInstanceId,
+    )
+    if (invalidBubble) {
+      throw new Error(
+        `ChatBubble owner contract violation: bubble=${invalidBubble.bubble_id} expected=${agentInstanceId} actual=${textValue(invalidBubble.agent_instance_id) ?? "missing"}`,
+      )
+    }
+    return result.messages
   }))
-  const unassignedFallback = await listSceneChatBubbles(
-    sceneId,
-    { limit: 500 },
-    { timeoutMs },
-  ).then((result) => result.messages.filter((bubble) => !textValue(bubble.agent_instance_id)))
-  const responses: AgentScopedChatBubbleHydration[] = [
-    ...scopedResponses,
-    ...(unassignedFallback.length > 0 ? [{ agentInstanceId: rootAgentInstanceId, bubbles: unassignedFallback }] : []),
-  ]
-  return responses.filter((batch) => batch.bubbles.length > 0)
+  return settled.map((result, index): AgentScopedChatBubbleLoadResult => (
+    result.status === "fulfilled"
+      ? {
+          status: "fulfilled",
+          agentInstanceId: uniqueAgentInstanceIds[index],
+          bubbles: result.value,
+        }
+      : {
+          status: "rejected",
+          agentInstanceId: uniqueAgentInstanceIds[index],
+          error: result.reason,
+        }
+  ))
 }
 
 async function loadSceneTerminalSessions(
   sceneId: string,
   workspacePath: string,
-  fallbackAgentInstanceId: string,
+  agentInstanceIds: string[],
   timeoutMs?: number,
- ): Promise<TerminalSession[]> {
-  const terminals = await listSceneTerminals(sceneId, workspacePath, { timeoutMs })
-  const sessions = await Promise.all(terminals.map(async (terminal) => {
-    try {
-      const agentInstanceId = terminalAgentInstanceId(terminal) ?? fallbackAgentInstanceId
-      return await loadTerminalSession(sceneId, workspacePath, terminal, agentInstanceId, timeoutMs)
-    } catch (error) {
-      console.warn("[chat] hydrate terminal output failed:", terminal.terminal_id, error)
-      return null
-    }
+): Promise<TerminalSession[]> {
+  const agentResults = await Promise.allSettled(agentInstanceIds.map(async (agentInstanceId) => {
+    const terminals = await listSceneTerminals(sceneId, workspacePath, agentInstanceId, { timeoutMs })
+    const sessions = await Promise.allSettled(terminals.map(
+      (terminal) => loadTerminalSession(sceneId, workspacePath, terminal, agentInstanceId, timeoutMs),
+    ))
+    return sessions.flatMap((result, index) => {
+      if (result.status === "fulfilled") return result.value ? [result.value] : []
+      console.warn(
+        "[chat] hydrate terminal output failed:",
+        terminals[index]?.terminal_id,
+        agentInstanceId,
+        result.reason,
+      )
+      return []
+    })
   }))
-  return sessions.filter((session): session is TerminalSession => session !== null)
+  return agentResults.flatMap((result, index) => {
+    if (result.status === "fulfilled") return result.value
+    console.warn("[chat] list Agent terminals failed:", agentInstanceIds[index], result.reason)
+    return []
+  })
 }
 
 async function loadTerminalSession(
@@ -2794,6 +2840,7 @@ async function loadTerminalSession(
 
   const output = await readSceneTerminalOutput(sceneId, terminal.terminal_id, {
     workspace_path: workspacePath,
+    agent_instance_id: agentInstanceId,
     command_id: command.command_id,
     mode: "tail",
     tail_lines: LATEST_TERMINAL_OUTPUT_LINE_LIMIT,
@@ -2823,15 +2870,6 @@ async function loadTerminalSession(
     exitCode: command.exit_code,
     agentInstanceId,
   }
-}
-
-function terminalAgentInstanceId(terminal: SceneTerminal): string | null {
-  const terminalMetadataAgentInstanceId = textValue(terminal.metadata?.agent_instance_id)
-  if (terminalMetadataAgentInstanceId) return terminalMetadataAgentInstanceId
-
-  const latestCommand = recordValue(terminal.latest_command)
-  const commandMetadata = recordValue(latestCommand?.metadata)
-  return textValue(commandMetadata?.agent_instance_id)
 }
 
 function terminalSessionStatus(commandStatus: string, exitCode?: number | null): TerminalSession["status"] {

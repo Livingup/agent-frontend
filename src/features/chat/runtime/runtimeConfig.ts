@@ -81,17 +81,20 @@ export const COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS = [2_000, 5_000, 10_000, 20
 /** 自动恢复持续超过该阈值后升级提示文案；不停止后台重试。 */
 export const COMMUNICATION_RECOVERY_LONG_RUNNING_NOTICE_MS = 2 * 60 * 1000
 
-// ── Scene 缓存策略 ────────────────────────────────────────────────
+// ── Scene transport/control-plane 缓存策略 ─────────────────────────
 
-/** Scene cache policy 周期性巡检间隔。 */
+/** Scene transport cache policy 周期性巡检间隔。 */
 export const SCENE_CACHE_POLICY_INTERVAL_MS = 30_000
-/** 同时保持 warm 的 scene 数（除当前 active 外）。 */
+/** 同时保持 warm transport control-plane 的 Scene 数（除当前 active 外）。 */
 export const WARM_SCENE_COUNT = 3
 /** 长期未访问后降级为 cold 的阈值：2 小时。 */
 export const COLD_AFTER_INACTIVE_MS = 2 * 60 * 60 * 1000
 
-// ── Agent UI working-set 上限（按 cache tier，每 Agent 独立） ─────────
-// 注意：这些额度必须按 agent_instance_id 独立生效，禁止跨 Agent 合并后统一尾裁剪。
+// ── Agent UI working-set 上限（按 Agent scope 独立） ─────────────────
+// 注意：额度必须按 agent_instance_id 独立生效；全局预算只能选择降级哪个 Agent scope。
+
+/** 除 active/pending/running 等 pin 外，进程内最多保留的 warm Agent UI scope 数。 */
+export const WARM_AGENT_SCOPE_COUNT = 12
 
 export const MAX_HOT_MESSAGES = 200
 export const MAX_WARM_MESSAGES = 100

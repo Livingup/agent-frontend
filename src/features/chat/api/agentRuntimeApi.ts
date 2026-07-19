@@ -207,7 +207,7 @@ export type ChatBubbleInteractionState = "none" | "pending" | "answered"
 export type ChatBubbleMessageDto = {
   bubble_id: string
   scene_id: string
-  agent_instance_id?: string | null
+  agent_instance_id: string
   task_id?: string | null
   conversation_id?: string | null
   role: "user" | "agent" | "local_agent" | "remote_agent" | "system" | "assistant"
@@ -235,7 +235,7 @@ export type ListChatBubbleMessagesResponse = {
 
 export type CreateChatBubbleMessageRequest = {
   bubble_id?: string | null
-  agent_instance_id?: string | null
+  agent_instance_id: string
   task_id?: string | null
   conversation_id?: string | null
   role: ChatBubbleMessageDto["role"]
@@ -665,8 +665,22 @@ type RequestOptions = {
   timeoutMs?: number
 }
 
-export function listSceneTerminals(sceneId: string, workspacePath: string, options: RequestOptions = {}) {
-  const search = new URLSearchParams({ workspace_path: workspacePath })
+function requireAgentInstanceId(agentInstanceId: string): string {
+  const value = typeof agentInstanceId === "string" ? agentInstanceId.trim() : ""
+  if (!value) throw new Error("agent_instance_id is required for Agent-scoped Runtime requests")
+  return value
+}
+
+export function listSceneTerminals(
+  sceneId: string,
+  workspacePath: string,
+  agentInstanceId: string,
+  options: RequestOptions = {},
+) {
+  const search = new URLSearchParams({
+    workspace_path: workspacePath,
+    agent_instance_id: requireAgentInstanceId(agentInstanceId),
+  })
   return requestJson<SceneTerminal[]>(`/api/scene/${encodeURIComponent(sceneId)}/terminals?${search.toString()}`, {
     timeoutMs: options.timeoutMs,
   })
@@ -677,6 +691,7 @@ export function readSceneTerminalOutput(
   terminalId: string,
   query: {
     workspace_path: string
+    agent_instance_id: string
     command_id?: string | null
     mode?: "tail" | "page" | "since" | "search"
     tail_lines?: number
@@ -684,7 +699,10 @@ export function readSceneTerminalOutput(
   },
   options: RequestOptions = {},
 ) {
-  const search = new URLSearchParams({ workspace_path: query.workspace_path })
+  const search = new URLSearchParams({
+    workspace_path: query.workspace_path,
+    agent_instance_id: requireAgentInstanceId(query.agent_instance_id),
+  })
   if (query.command_id) search.set("command_id", query.command_id)
   if (query.mode) search.set("mode", query.mode)
   if (typeof query.tail_lines === "number") search.set("tail_lines", String(query.tail_lines))
@@ -695,8 +713,16 @@ export function readSceneTerminalOutput(
   )
 }
 
-export function deleteSceneTerminal(sceneId: string, terminalId: string, workspacePath: string) {
-  const search = new URLSearchParams({ workspace_path: workspacePath })
+export function deleteSceneTerminal(
+  sceneId: string,
+  terminalId: string,
+  workspacePath: string,
+  agentInstanceId: string,
+) {
+  const search = new URLSearchParams({
+    workspace_path: workspacePath,
+    agent_instance_id: requireAgentInstanceId(agentInstanceId),
+  })
   return requestJson<SceneTerminal>(
     `/api/scene/${encodeURIComponent(sceneId)}/terminals/${encodeURIComponent(terminalId)}?${search.toString()}`,
     { method: "DELETE" },
@@ -705,13 +731,14 @@ export function deleteSceneTerminal(sceneId: string, terminalId: string, workspa
 
 export function listSceneChatBubbles(
   sceneId: string,
-  query: { limit?: number; before_sort_order?: number | null; agent_instance_id?: string | null } = {},
+  query: { limit?: number; before_sort_order?: number | null; agent_instance_id: string },
   options: RequestOptions = {},
 ) {
-  const search = new URLSearchParams()
+  const search = new URLSearchParams({
+    agent_instance_id: requireAgentInstanceId(query.agent_instance_id),
+  })
   if (typeof query.limit === "number") search.set("limit", String(query.limit))
   if (typeof query.before_sort_order === "number") search.set("before_sort_order", String(query.before_sort_order))
-  if (query.agent_instance_id) search.set("agent_instance_id", query.agent_instance_id)
   const queryString = search.toString()
   const url = `/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/chat-bubbles${
     queryString ? `?${queryString}` : ""

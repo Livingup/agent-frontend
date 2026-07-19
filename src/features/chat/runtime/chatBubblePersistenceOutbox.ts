@@ -5,7 +5,7 @@ import { createClientId } from "@/shared/utils/clientId"
  * Chat Bubble 投影持久化 outbox。
  *
  * SSE transport cursor 只表示事件已进入前端运行态；它不能替代 Bubble 已完成 durable ack。
- * 本模块把每个 (sceneId, bubbleId) 的最新完整快照保存到 localStorage，直到 REST upsert 成功确认。
+ * 本模块把每个 (sceneId, agentInstanceId, bubbleId) 的最新完整快照保存到 localStorage，直到 REST upsert 成功确认。
  * 刷新/重连后的 attach 可以重试这些快照，不需要把 communication event log 当作完整 UI 历史渲染。
  */
 
@@ -38,6 +38,10 @@ export function saveChatBubblePersistenceSnapshot(
   if (!bubbleId) {
     throw new Error("Chat Bubble persistence outbox requires bubble_id")
   }
+  const agentInstanceId = chatBubbleRequestAgentInstanceId(body)
+  if (!agentInstanceId) {
+    throw new Error("Chat Bubble persistence outbox requires agent_instance_id")
+  }
   const now = new Date().toISOString()
   const entry: ChatBubblePersistenceOutboxEntry = {
     version: OUTBOX_VERSION,
@@ -50,7 +54,9 @@ export function saveChatBubblePersistenceSnapshot(
     updatedAt: now,
   }
   const next = readOutbox().filter((candidate) => !(
-    candidate.sceneId === sceneId && candidate.bubbleId === bubbleId
+    candidate.sceneId === sceneId
+    && chatBubbleRequestAgentInstanceId(candidate.body) === agentInstanceId
+    && candidate.bubbleId === bubbleId
   ))
   next.push(entry)
   writeOutbox(next)
@@ -82,6 +88,13 @@ export function clearChatBubblePersistenceSnapshots(sceneId: string): void {
   const entries = readOutbox()
   const next = entries.filter((entry) => entry.sceneId !== sceneId)
   if (next.length !== entries.length) writeOutbox(next)
+}
+
+function chatBubbleRequestAgentInstanceId(body: CreateChatBubbleMessageRequest): string | null {
+  const direct = body.agent_instance_id
+  if (typeof direct === "string" && direct.length > 0) return direct
+  const metadataOwner = body.metadata?.agent_instance_id
+  return typeof metadataOwner === "string" && metadataOwner.length > 0 ? metadataOwner : null
 }
 
 function readOutbox(): ChatBubblePersistenceOutboxEntry[] {
@@ -125,6 +138,7 @@ function isOutboxEntry(value: unknown): value is ChatBubblePersistenceOutboxEntr
     typeof candidate.bubbleId === "string" &&
     typeof candidate.label === "string" &&
     Boolean(candidate.body && typeof candidate.body === "object") &&
+    Boolean(candidate.body && chatBubbleRequestAgentInstanceId(candidate.body)) &&
     typeof candidate.createdAt === "string" &&
     typeof candidate.updatedAt === "string"
 }

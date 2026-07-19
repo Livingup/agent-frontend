@@ -275,6 +275,62 @@ test("outbox keeps only the latest bubble snapshot and an old ACK cannot remove 
   assert.deepEqual(outboxModule.listChatBubblePersistenceSnapshots("scene-3"), [])
 })
 
+test("outbox rejects an ownerless projection snapshot instead of falling back to root", (t) => {
+  const storage = installLocalStorage(t)
+  const ownerless = executionBubble("ownerless-bubble", 29, "ownerless")
+  delete ownerless.agent_instance_id
+
+  assert.throws(
+    () => outboxModule.saveChatBubblePersistenceSnapshot(
+      "scene-ownerless",
+      "ownerless live projection",
+      ownerless,
+      "2026-01-01T00:00:00.000Z",
+    ),
+    /requires agent_instance_id/,
+  )
+  assert.equal(storage.setItemCalls, 0)
+  assert.deepEqual(outboxModule.listChatBubblePersistenceSnapshots("scene-ownerless"), [])
+})
+
+test("outbox latest-wins identity is isolated by Agent scope when bubble IDs collide", (t) => {
+  installLocalStorage(t)
+  const rootFirst = outboxModule.saveChatBubblePersistenceSnapshot(
+    "scene-collision",
+    "root partial",
+    executionBubble("shared-bubble", 30, "root partial", "agent-root"),
+    "2026-01-01T00:00:00.000Z",
+  )
+  const child = outboxModule.saveChatBubblePersistenceSnapshot(
+    "scene-collision",
+    "child complete",
+    executionBubble("shared-bubble", 31, "child complete", "agent-child"),
+    "2026-01-01T00:00:01.000Z",
+  )
+  const rootLatest = outboxModule.saveChatBubblePersistenceSnapshot(
+    "scene-collision",
+    "root complete",
+    executionBubble("shared-bubble", 32, "root complete", "agent-root"),
+    "2026-01-01T00:00:02.000Z",
+  )
+
+  const snapshots = outboxModule.listChatBubblePersistenceSnapshots("scene-collision")
+  assert.equal(snapshots.length, 2)
+  assert.deepEqual(
+    Object.fromEntries(snapshots.map((entry) => [entry.body.agent_instance_id, entry.body.text])),
+    { "agent-child": "child complete", "agent-root": "root complete" },
+  )
+  assert.equal(snapshots.some((entry) => entry.snapshotId === rootFirst.snapshotId), false)
+  assert.equal(snapshots.some((entry) => entry.snapshotId === child.snapshotId), true)
+  assert.equal(snapshots.some((entry) => entry.snapshotId === rootLatest.snapshotId), true)
+
+  outboxModule.acknowledgeChatBubblePersistenceSnapshot(child.snapshotId)
+  assert.deepEqual(
+    outboxModule.listChatBubblePersistenceSnapshots("scene-collision").map((entry) => entry.snapshotId),
+    [rootLatest.snapshotId],
+  )
+})
+
 test("repeated attach replay reuses the same bubble ID and does not duplicate an in-flight snapshot", async (t) => {
   installLocalStorage(t)
   const queue = queueModule.createChatBubblePersistenceQueue({
@@ -291,10 +347,12 @@ test("repeated attach replay reuses the same bubble ID and does not duplicate an
     "2026-01-01T00:00:02.000Z",
   )
   const persistedBubbleIds = []
+  let resolveDurableAck
+  const durableAck = new Promise((resolve) => { resolveDurableAck = resolve })
   const replay = () => outboxModule.replayChatBubblePersistenceSnapshots("scene-4", (entry) => {
     queue.enqueueLatest({
       id: `outbox:${entry.snapshotId}`,
-      key: entry.bubbleId,
+      key: `${entry.sceneId}:${entry.body.agent_instance_id}:${entry.bubbleId}`,
       sceneId: entry.sceneId,
       label: entry.label,
       delayMs: 0,
@@ -303,13 +361,15 @@ test("repeated attach replay reuses the same bubble ID and does not duplicate an
         persistedBubbleIds.push(entry.body.bubble_id)
         await sleep(10)
         outboxModule.acknowledgeChatBubblePersistenceSnapshot(entry.snapshotId)
+        resolveDurableAck()
       },
     })
   })
 
   replay()
   replay()
-  await waitFor(() => outboxModule.listChatBubblePersistenceSnapshots("scene-4").length === 0)
+  await durableAck
+  assert.deepEqual(outboxModule.listChatBubblePersistenceSnapshots("scene-4"), [])
   replay()
   await sleep(20)
 
@@ -317,9 +377,10 @@ test("repeated attach replay reuses the same bubble ID and does not duplicate an
   assert.deepEqual(persistedBubbleIds, ["bubble-4"])
 })
 
-function executionBubble(bubbleId, communicationSeq, text) {
+function executionBubble(bubbleId, communicationSeq, text, agentInstanceId = "agent-root") {
   return {
     bubble_id: bubbleId,
+    agent_instance_id: agentInstanceId,
     role: "agent",
     status: text === "complete" ? "completed" : "streaming",
     text,

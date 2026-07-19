@@ -5,7 +5,6 @@ import { statusToneClasses } from "@/features/chat/components/statusTone"
 export type SceneTabViewModel = {
   sceneId: string
   sceneName: string
-  messageCount: number
   runStatus: string
   hasPendingInteraction: boolean
 }
@@ -75,7 +74,7 @@ export function SceneTabsBar({
               type="button"
               onClick={() => onSelectTab(slice.sceneId)}
               className="electron-no-drag flex min-w-0 max-w-48 items-center gap-1.5"
-              title={`${slice.sceneName}\nID ${slice.sceneId}\n${slice.messageCount} 条消息·${slice.runStatus}${pendingInteractionLabel}`}
+              title={`${slice.sceneName}\nID ${slice.sceneId}\n${slice.runStatus}${pendingInteractionLabel}`}
             >
               {isBackgroundPendingInteraction ? (
                 <span

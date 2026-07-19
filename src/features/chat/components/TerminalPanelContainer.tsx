@@ -23,9 +23,10 @@ export function TerminalPanelContainer({
   const removeTerminalSessions = useChatStore((state) => state.removeTerminalSessions)
   const handleCloseTerminal = useCallback(async (terminalId: string) => {
     if (!workspacePath) throw new Error("缺少 workspacePath，无法关闭终端。")
-    await deleteSceneTerminal(sceneId, terminalId, workspacePath)
-    removeTerminalSessions(sceneId, terminalId)
-  }, [removeTerminalSessions, sceneId, workspacePath])
+    if (!agentInstanceId) throw new Error("缺少 Agent 实例，无法关闭终端。")
+    await deleteSceneTerminal(sceneId, terminalId, workspacePath, agentInstanceId)
+    removeTerminalSessions(sceneId, agentInstanceId, terminalId)
+  }, [agentInstanceId, removeTerminalSessions, sceneId, workspacePath])
   return (
     <TerminalPanel
       key={terminalScopeId}

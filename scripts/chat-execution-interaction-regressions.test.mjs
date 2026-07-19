@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { createServer } from "vite"
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
+const FIXTURE_AGENT_INSTANCE_ID = "agent-execution-fixture"
 
 let viteServer
 let executionModule
@@ -191,19 +192,21 @@ test("Execution rounds increment by adjacent timeline block, ignore non-timeline
 
 test("interaction stays active without a visible successor and ignores timeline, ACK, refresh, and queued messages", () => {
   const sceneId = "interaction-active"
+  const agentInstanceId = `${sceneId}-agent`
   const store = storeModule.useChatStore
   store.getState().openScene(sceneId, "Interaction active")
+  store.getState().setRootAgentInstanceId(sceneId, agentInstanceId)
   store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
-    agentInstanceId: null,
-    bubbles: [interactionBubble("interaction-1", 10)],
+    agentInstanceId,
+    bubbles: [forAgent(interactionBubble("interaction-1", 10), agentInstanceId)],
   }])
   store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
-    agentInstanceId: null,
-    bubbles: [executionBubbleDto("execution-hidden", 11)],
+    agentInstanceId,
+    bubbles: [forAgent(executionBubbleDto("execution-hidden", 11), agentInstanceId)],
   }])
   store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
-    agentInstanceId: null,
-    bubbles: [taskBoundaryBubbleDto("timeline-boundary", 12)],
+    agentInstanceId,
+    bubbles: [forAgent(taskBoundaryBubbleDto("timeline-boundary", 12), agentInstanceId)],
   }])
   store.getState().enqueueUserMessage(sceneId, {
     id: "pending-user",
@@ -212,11 +215,12 @@ test("interaction stays active without a visible successor and ignores timeline,
     text: "queued reply",
     createdAt: "2026-01-01T00:00:13.000Z",
     status: "queued",
+    agentInstanceId,
   }, { interactionMessageId: "interaction-1" })
-  store.getState().markQueuedUserMessageFailed(sceneId, "queued-client", "failed")
+  store.getState().markQueuedUserMessageFailed(sceneId, agentInstanceId, "queued-client", "failed")
   store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
-    agentInstanceId: null,
-    bubbles: [interactionBubble("interaction-1", 14, "answered")],
+    agentInstanceId,
+    bubbles: [forAgent(interactionBubble("interaction-1", 14, "answered"), agentInstanceId)],
   }])
 
   const scene = store.getState().scenes[sceneId]
@@ -226,21 +230,23 @@ test("interaction stays active without a visible successor and ignores timeline,
   assert.equal(conversation.visibleMessages.some((message) => message.id === "execution-hidden"), false)
   assert.equal(interactionResolution(sceneId, "interaction-1"), "active")
   assert.equal(runtimeState.pendingInteraction?.eventId, "interaction-1")
-  assert.equal(scene.pendingInteraction?.eventId, "interaction-1")
+  assert.equal(Object.hasOwn(scene, "pendingInteraction"), false)
   assert.equal(scene.runStatus, "paused")
 })
 
 test("left conversation keeps completed and failed task boundaries while excluding execution blocks", () => {
   const sceneId = "left-task-boundaries"
+  const agentInstanceId = `${sceneId}-agent`
   const store = storeModule.useChatStore
   store.getState().openScene(sceneId, sceneId)
+  store.getState().setRootAgentInstanceId(sceneId, agentInstanceId)
   store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
-    agentInstanceId: null,
+    agentInstanceId,
     bubbles: [
-      ordinaryBubble("before-boundaries", 1, "agent"),
-      executionBubbleDto("timeline-only", 2),
-      taskBoundaryBubbleDto("completed-boundary", 3),
-      taskBoundaryBubbleDto("failed-boundary", 4, "failed", "release validation failed"),
+      forAgent(ordinaryBubble("before-boundaries", 1, "agent"), agentInstanceId),
+      forAgent(executionBubbleDto("timeline-only", 2), agentInstanceId),
+      forAgent(taskBoundaryBubbleDto("completed-boundary", 3), agentInstanceId),
+      forAgent(taskBoundaryBubbleDto("failed-boundary", 4, "failed", "release validation failed"), agentInstanceId),
     ],
   }], { mode: "baseline" })
 
@@ -262,8 +268,8 @@ test("left conversation keeps completed and failed task boundaries while excludi
   // A durable hydration after the local snapshot must merge the same terminal boundary
   // into its original visual slot rather than duplicate it.
   store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
-    agentInstanceId: null,
-    bubbles: [taskBoundaryBubbleDto("completed-boundary", 3)],
+    agentInstanceId,
+    bubbles: [forAgent(taskBoundaryBubbleDto("completed-boundary", 3), agentInstanceId)],
   }], { mode: "incremental" })
   const recoveredProjection = projectionModule.buildAgentConversationProjection(
     store.getState().scenes[sceneId], sceneId, null,
@@ -274,6 +280,7 @@ test("left conversation keeps completed and failed task boundaries while excludi
 
 test("queued explicit selection stays active until acceptance then finalizes as selected", () => {
   const sceneId = "interaction-queued-accepted"
+  const agentInstanceId = `${sceneId}-agent`
   hydrateConversation(sceneId, [interactionBubble("interaction-queued-accepted", 1)])
   const store = storeModule.useChatStore
   store.getState().enqueueUserMessage(sceneId, {
@@ -283,6 +290,7 @@ test("queued explicit selection stays active until acceptance then finalizes as 
     text: "Option A",
     createdAt: "2026-01-01T00:00:02.000Z",
     status: "queued",
+    agentInstanceId,
   }, { interactionMessageId: "interaction-queued-accepted", optionId: "option-a" })
   assert.equal(interactionResolution(sceneId, "interaction-queued-accepted"), "active")
   store.getState().appendEvent(sceneId, {
@@ -292,7 +300,7 @@ test("queued explicit selection stays active until acceptance then finalizes as 
     correlation_id: "queued-option-client",
     type: "user.message.accepted",
     created_at: "2026-01-01T00:00:03.000Z",
-    metadata: {},
+    metadata: { agent_instance_id: agentInstanceId },
     payload: {
       pending_message_id: "pending-option",
       client_message_id: "queued-option-client",
@@ -303,7 +311,7 @@ test("queued explicit selection stays active until acceptance then finalizes as 
     },
   })
   assert.equal(interactionResolution(sceneId, "interaction-queued-accepted"), "selected")
-  assert.equal(store.getState().scenes[sceneId].queuedUserMessages.length, 0)
+  assert.equal(storeModule.resolveAgentRuntimeState(store.getState().scenes[sceneId], agentInstanceId).queuedUserMessages.length, 0)
   store.getState().appendEvent(sceneId, {
     stream_id: "stream",
     seq: 4,
@@ -311,7 +319,7 @@ test("queued explicit selection stays active until acceptance then finalizes as 
     correlation_id: "queued-option-client",
     type: "user.message.accepted",
     created_at: "2026-01-01T00:00:04.000Z",
-    metadata: {},
+    metadata: { agent_instance_id: agentInstanceId },
     payload: {
       pending_message_id: "pending-option",
       client_message_id: "queued-option-client",
@@ -322,9 +330,10 @@ test("queued explicit selection stays active until acceptance then finalizes as 
     },
   })
   const replayScene = store.getState().scenes[sceneId]
+  const replayAgentState = storeModule.resolveAgentRuntimeState(replayScene, agentInstanceId)
   assert.equal(interactionResolution(sceneId, "interaction-queued-accepted"), "selected")
-  assert.equal(replayScene.messages.filter((message) => message.role === "user").length, 1)
-  const acceptedUser = replayScene.messages.find((message) => message.role === "user")
+  assert.equal(replayAgentState.messages.filter((message) => message.role === "user").length, 1)
+  const acceptedUser = replayAgentState.messages.find((message) => message.role === "user")
   assert.equal(acceptedUser.content.metadata.interaction_message_id, "interaction-queued-accepted")
   assert.equal(acceptedUser.content.metadata.interaction_option_id, "option-a")
   const refreshedSceneId = "interaction-queued-refreshed"
@@ -396,47 +405,50 @@ test("selected Agent projections isolate interaction successors and Execution ro
   assert.equal(executionModule.nextExecutionRound(agentBRuntimeState.latestTimelineMessage), 1)
   assert.equal(agentARuntimeState.pendingInteraction?.eventId, "interaction-a")
   assert.equal(storeModule.resolveAgentRuntimeState(scene, "agent-b").pendingInteraction, null)
-  assert.equal(scene.pendingInteraction?.eventId, "interaction-a")
+  assert.equal(Object.hasOwn(scene, "pendingInteraction"), false)
   assert.equal(scene.runStatus, "paused")
 
   store.getState().selectAgentInstance(sceneId, "agent-b")
   const selectedBScene = store.getState().scenes[sceneId]
-  assert.equal(selectedBScene.pendingInteraction, null)
+  assert.equal(Object.hasOwn(selectedBScene, "pendingInteraction"), false)
   assert.equal(selectedBScene.runStatus, "running")
 
   store.getState().selectAgentInstance(sceneId, "agent-a")
   const reselectedAScene = store.getState().scenes[sceneId]
-  assert.equal(reselectedAScene.pendingInteraction?.eventId, "interaction-a")
+  assert.equal(Object.hasOwn(reselectedAScene, "pendingInteraction"), false)
+  assert.equal(storeModule.resolveAgentRuntimeState(reselectedAScene, "agent-a").pendingInteraction?.eventId, "interaction-a")
   assert.equal(reselectedAScene.runStatus, "paused")
 })
 
 test("runtime timeline cursor preserves rounds across stale ACK and resets on incremental task boundaries", () => {
   const sceneId = "timeline-cursor-stale-ack"
+  const agentInstanceId = `${sceneId}-agent`
   const store = storeModule.useChatStore
   store.getState().openScene(sceneId, sceneId)
-  const currentExecution = baseBubble("execution-current", 10, "agent", {
+  store.getState().setRootAgentInstanceId(sceneId, agentInstanceId)
+  const currentExecution = forAgent(baseBubble("execution-current", 10, "agent", {
     ...legacyExecutionMetadata([legacyIteration("cursor", "cursor-request")]),
     execution_round: 7,
     execution_round_end: 7,
-  })
-  store.getState().hydrateSceneFromAgentBubbles(sceneId, [{ agentInstanceId: null, bubbles: [currentExecution] }], { mode: "baseline" })
-  const staleExecution = baseBubble("execution-current", 5, "agent", {
+  }), agentInstanceId)
+  store.getState().hydrateSceneFromAgentBubbles(sceneId, [{ agentInstanceId, bubbles: [currentExecution] }], { mode: "baseline" })
+  const staleExecution = forAgent(baseBubble("execution-current", 5, "agent", {
     ...legacyExecutionMetadata([legacyIteration("cursor", "cursor-request")]),
     execution_round: 2,
     execution_round_end: 2,
-  })
-  store.getState().hydrateSceneFromAgentBubbles(sceneId, [{ agentInstanceId: null, bubbles: [staleExecution] }], { mode: "incremental" })
+  }), agentInstanceId)
+  store.getState().hydrateSceneFromAgentBubbles(sceneId, [{ agentInstanceId, bubbles: [staleExecution] }], { mode: "incremental" })
   let runtimeState = storeModule.resolveAgentRuntimeState(store.getState().scenes[sceneId], null)
   assert.equal(runtimeState.latestTimelineMessage.content.metadata.execution_round, 7)
   assert.equal(executionModule.nextExecutionRound(runtimeState.latestTimelineMessage), 8)
-  const failedBoundary = baseBubble("failed-incremental-boundary", 11, "agent", {
+  const failedBoundary = forAgent(baseBubble("failed-incremental-boundary", 11, "agent", {
     bubble_kind: "task_boundary",
     boundary_kind: "task_terminal",
     task_status: "failed",
     label: "任务失败",
     completed_at: "2026-01-01T00:00:11.000Z",
-  })
-  store.getState().hydrateSceneFromAgentBubbles(sceneId, [{ agentInstanceId: null, bubbles: [failedBoundary] }], { mode: "incremental" })
+  }), agentInstanceId)
+  store.getState().hydrateSceneFromAgentBubbles(sceneId, [{ agentInstanceId, bubbles: [failedBoundary] }], { mode: "incremental" })
   runtimeState = storeModule.resolveAgentRuntimeState(store.getState().scenes[sceneId], null)
   assert.equal(runtimeState.latestTimelineMessage.id, "failed-incremental-boundary")
   assert.equal(executionModule.nextExecutionRound(runtimeState.latestTimelineMessage), 1)
@@ -463,13 +475,14 @@ test("interaction successor semantics distinguish custom user reply, non-user su
   assert.equal(interactionResolution(supersededScene, "interaction-superseded"), "superseded")
   const supersededState = storeModule.useChatStore.getState().scenes[supersededScene]
   assert.equal(storeModule.resolveAgentRuntimeState(supersededState, null).pendingInteraction, null)
-  assert.equal(supersededState.pendingInteraction, null)
+  assert.equal(Object.hasOwn(supersededState, "pendingInteraction"), false)
   assert.notEqual(supersededState.runStatus, "paused")
 
   const selectedScene = "interaction-selected"
   hydrateConversation(selectedScene, [interactionBubble("interaction-selected", 1)])
   storeModule.useChatStore.getState().appendUserMessage(
     selectedScene,
+    `${selectedScene}-agent`,
     "Option A",
     "selected-client",
     { interactionMessageId: "interaction-selected", optionId: "option-a" },
@@ -496,8 +509,13 @@ function interactionResolution(sceneId, interactionMessageId) {
 
 function hydrateConversation(sceneId, bubbles) {
   const store = storeModule.useChatStore
+  const agentInstanceId = `${sceneId}-agent`
   store.getState().openScene(sceneId, sceneId)
-  store.getState().hydrateSceneFromAgentBubbles(sceneId, [{ agentInstanceId: null, bubbles }], { mode: "baseline" })
+  store.getState().setRootAgentInstanceId(sceneId, agentInstanceId)
+  store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
+    agentInstanceId,
+    bubbles: bubbles.map((bubble) => forAgent(bubble, agentInstanceId)),
+  }], { mode: "baseline" })
 }
 
 function llmEvent(type, seq, llmCallId, llmRequestId, extra = {}) {
@@ -594,7 +612,7 @@ function baseBubble(id, seq, role, metadata, interaction = {}) {
   return {
     bubble_id: id,
     scene_id: "scene",
-    agent_instance_id: null,
+    agent_instance_id: FIXTURE_AGENT_INSTANCE_ID,
     task_id: null,
     conversation_id: null,
     role,

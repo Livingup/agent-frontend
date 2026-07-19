@@ -13,6 +13,8 @@ import { fileResourceContentUrl, type UserMessageAttachment } from "@/features/c
 import { ResourceLocatorPanel, useResourceLocatorDetails } from "@/features/chat/components/ResourceLocatorPanel"
 import type { ChatMessage, InteractionSelection, QueuedUserMessage } from "@/features/chat/model/chatTypes"
 import { useAgentConversationProjection } from "@/features/chat/hooks/useAgentUiProjection"
+import { resolveAgentRuntimeState, useChatStore, type AgentHydrationState } from "@/features/chat/model/chatStore"
+import { messageListHydrationPresentation } from "@/features/chat/model/messageListHydration"
 import type { InteractionResolution } from "@/features/chat/model/agentUiProjection"
 import { conversationProjectionMessageIdentity } from "@/features/chat/model/conversationProjection"
 import { useChatPanelUiStore } from "@/features/chat/model/chatPanelUiStore"
@@ -115,6 +117,9 @@ export const MessageList = memo(function MessageList({
     visibleIdentityKey,
     scopeId: scrollScopeId,
   } = useAgentConversationProjection(sceneId, agentInstanceId)
+  const hydrationState = useChatStore((state) => (
+    resolveAgentRuntimeState(state.scenes[sceneId], agentInstanceId)?.hydrationState ?? "ready"
+  ))
   const savedScrollState = useChatPanelUiStore((state) => state.conversationScrollStates[scrollScopeId])
   const patchConversationScrollState = useChatPanelUiStore((state) => state.patchConversationScrollState)
   const removeConversationScrollState = useChatPanelUiStore((state) => state.removeConversationScrollState)
@@ -378,8 +383,19 @@ export const MessageList = memo(function MessageList({
         />
       )
       : undefined,
-    EmptyPlaceholder: () => <MessageListEmptyPlaceholder className={emptyPlaceholderClassName} />,
-  }), [emptyPlaceholderClassName, hiddenConversationMessageCount, hiddenNoticeClassName, hiddenNoticeWrapperClassName])
+    EmptyPlaceholder: () => (
+      <MessageListEmptyPlaceholder
+        className={emptyPlaceholderClassName}
+        hydrationState={hydrationState}
+      />
+    ),
+  }), [
+    emptyPlaceholderClassName,
+    hiddenConversationMessageCount,
+    hiddenNoticeClassName,
+    hiddenNoticeWrapperClassName,
+    hydrationState,
+  ])
   const itemContent = useCallback((_: number, message: ChatMessage) => (
     <MessageItemView
       message={message}
@@ -392,6 +408,9 @@ export const MessageList = memo(function MessageList({
 
   return (
     <div ref={containerRef} className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {visibleMessages.length > 0 && hydrationState !== "ready" ? (
+        <MessageListHydrationNotice hydrationState={hydrationState} compact />
+      ) : null}
       <Virtuoso
         key={`${sceneId}:${agentInstanceId ?? "all"}`}
         ref={virtuosoRef}
@@ -534,12 +553,58 @@ const HiddenConversationNotice = memo(function HiddenConversationNotice({
   )
 })
 
-const MessageListEmptyPlaceholder = memo(function MessageListEmptyPlaceholder({ className }: { className: string }) {
+const MessageListEmptyPlaceholder = memo(function MessageListEmptyPlaceholder({
+  className,
+  hydrationState,
+}: {
+  className: string
+  hydrationState: AgentHydrationState
+}) {
+  const presentation = messageListHydrationPresentation(hydrationState)
+  if (hydrationState !== "ready") {
+    return (
+      <div className={className}>
+        <MessageListHydrationNotice hydrationState={hydrationState} />
+      </div>
+    )
+  }
   return (
     <div className={className}>
       <div className="max-w-md text-center">
-        <div className="text-lg font-semibold text-slate-950">Send your first message</div>
-        <div className="mt-2 text-sm text-slate-500">The Agent instance is ready. Use the left tree to select project files; terminal output appears on the right.</div>
+        <div className="text-lg font-semibold text-slate-950">{presentation.title}</div>
+        <div className="mt-2 text-sm text-slate-500">{presentation.detail}</div>
+      </div>
+    </div>
+  )
+})
+
+const MessageListHydrationNotice = memo(function MessageListHydrationNotice({
+  hydrationState,
+  compact = false,
+}: {
+  hydrationState: Exclude<AgentHydrationState, "ready">
+  compact?: boolean
+}) {
+  const presentation = messageListHydrationPresentation(hydrationState)
+  return (
+    <div
+      role="status"
+      className={compact
+        ? "absolute left-1/2 top-3 z-20 flex max-w-[min(90%,38rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-slate-200/90 bg-white/95 px-3 py-1.5 text-xs text-slate-700 shadow-sm backdrop-blur"
+        : "max-w-md rounded-2xl border border-slate-200/90 bg-white/90 px-5 py-4 text-center shadow-sm"}
+    >
+      {presentation.isFailure
+        ? <XCircle size={compact ? 14 : 18} className="shrink-0 text-amber-600" />
+        : <Loader2 size={compact ? 14 : 18} className="shrink-0 animate-spin text-[#4f6f96]" />}
+      <div className={compact ? "truncate" : ""}>
+        <div className={compact ? "font-medium" : "font-semibold text-slate-950"}>
+          {presentation.title}
+        </div>
+        {!compact ? (
+          <div className="mt-1 text-sm text-slate-500">
+            {presentation.detail}
+          </div>
+        ) : null}
       </div>
     </div>
   )

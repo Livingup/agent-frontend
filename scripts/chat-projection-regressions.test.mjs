@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { createServer } from "vite"
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
+const FIXTURE_AGENT_INSTANCE_ID = "agent-projection-fixture"
 
 let viteServer
 let storeModule
@@ -37,12 +38,14 @@ after(async () => {
 
 test("optimistic user keeps one stable identity and visual slot through local hydrate, ACK, reconnect, and scroll state writes", () => {
   const sceneId = "scene-order"
+  const agentInstanceId = FIXTURE_AGENT_INSTANCE_ID
   const clientMessageId = "client-21-19"
   const store = storeModule.useChatStore
   store.getState().openScene(sceneId, "Ordering regression")
+  store.getState().setRootAgentInstanceId(sceneId, agentInstanceId)
 
   store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
-    agentInstanceId: null,
+    agentInstanceId: FIXTURE_AGENT_INSTANCE_ID,
     bubbles: [chatBubble({
       id: "durable-before",
       sortOrder: 10,
@@ -52,7 +55,7 @@ test("optimistic user keeps one stable identity and visual slot through local hy
     })],
   }], { mode: "baseline" })
 
-  store.getState().appendUserMessage(sceneId, "21:19 user", clientMessageId)
+  store.getState().appendUserMessage(sceneId, agentInstanceId, "21:19 user", clientMessageId)
   const optimisticProjection = conversationProjection(sceneId)
   const optimisticIdentity = projectionModule.conversationProjectionMessageIdentity(
     optimisticProjection.visibleMessages.find((message) => message.clientMessageId === clientMessageId),
@@ -63,7 +66,7 @@ test("optimistic user keeps one stable identity and visual slot through local hy
   ])
 
   store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
-    agentInstanceId: null,
+    agentInstanceId: FIXTURE_AGENT_INSTANCE_ID,
     bubbles: [chatBubble({
       id: "accepted-user-event",
       role: "user",
@@ -79,7 +82,7 @@ test("optimistic user keeps one stable identity and visual slot through local hy
   }])
 
   store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
-    agentInstanceId: null,
+    agentInstanceId: FIXTURE_AGENT_INSTANCE_ID,
     bubbles: [chatBubble({
       id: "later-result",
       sortOrder: 0,
@@ -89,7 +92,7 @@ test("optimistic user keeps one stable identity and visual slot through local hy
     })],
   }])
   store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
-    agentInstanceId: null,
+    agentInstanceId: FIXTURE_AGENT_INSTANCE_ID,
     bubbles: [chatBubble({
       id: "later-result",
       sortOrder: 20,
@@ -114,7 +117,7 @@ test("optimistic user keeps one stable identity and visual slot through local hy
   )
 
   store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
-    agentInstanceId: null,
+    agentInstanceId: FIXTURE_AGENT_INSTANCE_ID,
     bubbles: [
       chatBubble({ id: "later-result", sortOrder: 20, seq: 3600, createdAt: "2026-07-14T23:56:33.000Z", text: "later durable result" }),
       chatBubble({ id: "durable-before", sortOrder: 10, seq: 3400, createdAt: "2026-07-14T20:00:00.000Z", text: "before" }),
@@ -158,12 +161,13 @@ test("older communication snapshot cannot overwrite a newer hydrated bubble", ()
   const sceneId = "scene-stale"
   const store = storeModule.useChatStore
   store.getState().openScene(sceneId, "Stale ACK")
+  store.getState().setRootAgentInstanceId(sceneId, FIXTURE_AGENT_INSTANCE_ID)
   store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
-    agentInstanceId: null,
+    agentInstanceId: FIXTURE_AGENT_INSTANCE_ID,
     bubbles: [chatBubble({ id: "same-bubble", sortOrder: 0, seq: 500, text: "new snapshot" })],
   }])
   store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
-    agentInstanceId: null,
+    agentInstanceId: FIXTURE_AGENT_INSTANCE_ID,
     bubbles: [chatBubble({ id: "same-bubble", sortOrder: 99, seq: 400, text: "stale ACK" })],
   }])
 
@@ -276,8 +280,9 @@ test("six queued workers remain six through activity, terminal events, and stale
   const sceneId = "scene-context-workers"
   const store = storeModule.useChatStore
   store.getState().openScene(sceneId, "Context worker ACK")
+  store.getState().setRootAgentInstanceId(sceneId, FIXTURE_AGENT_INSTANCE_ID)
   store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
-    agentInstanceId: null,
+    agentInstanceId: FIXTURE_AGENT_INSTANCE_ID,
     bubbles: [chatBubble({
       id: `context-compression-${jobId}`,
       status: "completed",
@@ -289,7 +294,7 @@ test("six queued workers remain six through activity, terminal events, and stale
     })],
   }])
   store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
-    agentInstanceId: null,
+    agentInstanceId: FIXTURE_AGENT_INSTANCE_ID,
     bubbles: [chatBubble({
       id: `context-compression-${jobId}`,
       status: "streaming",
@@ -323,7 +328,7 @@ function chatBubble({
   clientMessageId = null,
   backendMessageId = null,
   bubbleKind = "agent_result",
-  agentInstanceId = null,
+  agentInstanceId = FIXTURE_AGENT_INSTANCE_ID,
   metadata = {},
 }) {
   return {

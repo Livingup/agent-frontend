@@ -1,6 +1,6 @@
 import type { ChatMessage, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
 
-export const UNASSIGNED_AGENT_SCOPE_ID = "__all__"
+export const NO_AGENT_SELECTED_SCOPE_ID = "__no_agent_selected__"
 
 export type ChatAgentScope = {
   sceneId: string
@@ -10,14 +10,7 @@ export type ChatAgentScope = {
 }
 
 export function chatAgentScopeId(sceneId: string, agentInstanceId: string | null | undefined): string {
-  return `${sceneId}:${agentInstanceId ?? UNASSIGNED_AGENT_SCOPE_ID}`
-}
-
-export function resolveChatAgentScopeAgentInstanceId(
-  agentInstanceId: string | null | undefined,
-  rootAgentInstanceId: string | null | undefined,
- ): string | null {
-  return agentInstanceId ?? rootAgentInstanceId ?? null
+  return `${sceneId}:${agentInstanceId ?? NO_AGENT_SELECTED_SCOPE_ID}`
 }
 
 export function chatAgentRuntimeScopeId(
@@ -25,7 +18,8 @@ export function chatAgentRuntimeScopeId(
   agentInstanceId: string | null | undefined,
   rootAgentInstanceId: string | null | undefined,
  ): string {
-  return chatAgentScopeId(sceneId, resolveChatAgentScopeAgentInstanceId(agentInstanceId, rootAgentInstanceId))
+  const selectedAgentInstanceId = agentInstanceId ?? rootAgentInstanceId ?? null
+  return chatAgentScopeId(sceneId, selectedAgentInstanceId)
 }
 
 export function createChatAgentScope(
@@ -33,7 +27,7 @@ export function createChatAgentScope(
   agentInstanceId: string | null | undefined,
   rootAgentInstanceId: string | null | undefined,
  ): ChatAgentScope {
-  const scopedAgentInstanceId = agentInstanceId ?? null
+  const scopedAgentInstanceId = agentInstanceId ?? rootAgentInstanceId ?? null
   return {
     sceneId,
     agentInstanceId: scopedAgentInstanceId,
@@ -47,16 +41,15 @@ export function isAgentOwnedMessage(
   agentInstanceId: string | null | undefined,
   rootAgentInstanceId: string | null | undefined,
  ): boolean {
-  if (!agentInstanceId) return true
+  if (!agentInstanceId) return false
   return message.agentInstanceId === agentInstanceId
-    || (!message.agentInstanceId && agentInstanceId === rootAgentInstanceId)
 }
 
 export function isAgentOwnedQueuedMessage(
   message: QueuedUserMessage,
   agentInstanceId: string | null | undefined,
  ): boolean {
-  if (!agentInstanceId) return true
+  if (!agentInstanceId) return false
   return message.agentInstanceId === agentInstanceId
 }
 
@@ -65,7 +58,6 @@ export function isAgentOwnedTerminalSession(
   agentInstanceId: string | null | undefined,
   rootAgentInstanceId: string | null | undefined,
  ): boolean {
-  if (!agentInstanceId) return true
+  if (!agentInstanceId) return false
   return session.agentInstanceId === agentInstanceId
-    || (!session.agentInstanceId && agentInstanceId === rootAgentInstanceId)
 }
