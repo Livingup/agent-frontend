@@ -155,6 +155,40 @@ export type ObjectStorageSettingsBody = {
   connect_timeout_seconds: number
 }
 
+export type CloudUserConfigDatabaseSettings = {
+  configured: boolean
+  enabled: boolean
+  backend: string
+  host: string
+  port: number
+  database: string
+  username: string
+  sslmode: string
+  connect_timeout_seconds: number
+  password_configured: boolean
+  updated_at: string | null
+  bootstrap_db_path: string
+  shared_config_snapshot_ready: boolean
+  snapshot_updated_at: string | null
+  snapshot_revision: number | null
+  active_at_start: boolean
+  effective_target_matches_saved: boolean
+  restart_required: boolean
+  warnings: string[]
+}
+
+export type CloudUserConfigDatabaseSettingsBody = {
+  enabled: boolean
+  backend: string
+  host: string
+  port: number
+  database: string
+  username: string
+  password?: string | null
+  sslmode: string
+  connect_timeout_seconds: number
+}
+
 export type SkillSettings = {
   skills_dir: string
   db_path: string
@@ -201,6 +235,17 @@ export function getObjectStorageSettings() {
 
 export function updateObjectStorageSettings(body: ObjectStorageSettingsBody) {
   return requestJson<ObjectStorageSettings>("/api/file-resources/object-storage-settings", {
+    method: "PUT",
+    body,
+  })
+}
+
+export function getCloudUserConfigDatabaseSettings() {
+  return requestJson<CloudUserConfigDatabaseSettings>("/api/runtime-bootstrap/database-settings")
+}
+
+export function updateCloudUserConfigDatabaseSettings(body: CloudUserConfigDatabaseSettingsBody) {
+  return requestJson<CloudUserConfigDatabaseSettings>("/api/runtime-bootstrap/database-settings", {
     method: "PUT",
     body,
   })

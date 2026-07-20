@@ -20,15 +20,23 @@ import {
 } from "lucide-react"
 
 import {
+  getCloudUserConfigDatabaseSettings,
   getObjectStorageSettings,
   getSystemSettings,
+  updateCloudUserConfigDatabaseSettings,
   updateObjectStorageSettings,
+  type CloudUserConfigDatabaseSettings,
+  type CloudUserConfigDatabaseSettingsBody,
   type ObjectStorageSettings,
   type ObjectStorageSettingsBody,
   type PersistenceInventoryItem,
   type SystemSettingsSnapshot,
 } from "@/features/settings/settingsApi"
-import { getFrontendWebEntryReference } from "@/shared/api/runtimeAccess"
+import {
+  canRestartRuntimeFromDesktop,
+  getFrontendWebEntryReference,
+  restartRuntimeFromDesktop,
+} from "@/shared/api/runtimeAccess"
 
 type ConfigRecord = Record<string, unknown>
 type FieldKind = "text" | "number" | "path" | "url" | "provider" | "secret"
@@ -173,7 +181,18 @@ const SERVICE_DOMAINS: ServiceDomainDefinition[] = [
 export function SettingsPage() {
   const queryClient = useQueryClient()
   const systemSettingsQuery = useQuery({ queryKey: ["settings", "system-settings"], queryFn: getSystemSettings })
+  const databaseSettingsQuery = useQuery({
+    queryKey: ["settings", "cloud-user-config-database"],
+    queryFn: getCloudUserConfigDatabaseSettings,
+  })
   const objectStorageQuery = useQuery({ queryKey: ["settings", "object-storage"], queryFn: getObjectStorageSettings })
+  const databaseSettingsMutation = useMutation({
+    mutationFn: updateCloudUserConfigDatabaseSettings,
+    onSuccess: (next) => {
+      queryClient.setQueryData(["settings", "cloud-user-config-database"], next)
+      void queryClient.invalidateQueries({ queryKey: ["settings", "object-storage"] })
+    },
+  })
   const objectStorageMutation = useMutation({
     mutationFn: updateObjectStorageSettings,
     onSuccess: (next) => {
@@ -188,6 +207,12 @@ export function SettingsPage() {
       </header>
 
       <UserSettingsPanel
+        databaseSettings={databaseSettingsQuery.data}
+        databaseSettingsLoading={databaseSettingsQuery.isLoading}
+        databaseSettingsError={databaseSettingsQuery.error}
+        databaseSettingsSaving={databaseSettingsMutation.isPending}
+        databaseSettingsSaveError={databaseSettingsMutation.error}
+        onSaveDatabaseSettings={(body) => databaseSettingsMutation.mutateAsync(body)}
         objectStorageSettings={objectStorageQuery.data}
         objectStorageLoading={objectStorageQuery.isLoading}
         objectStorageError={objectStorageQuery.error}
@@ -297,6 +322,12 @@ async function writeClipboardText(text: string): Promise<void> {
 }
 
 function UserSettingsPanel({
+  databaseSettings,
+  databaseSettingsLoading,
+  databaseSettingsError,
+  databaseSettingsSaving,
+  databaseSettingsSaveError,
+  onSaveDatabaseSettings,
   objectStorageSettings,
   objectStorageLoading,
   objectStorageError,
@@ -304,6 +335,12 @@ function UserSettingsPanel({
   objectStorageSaveError,
   onSaveObjectStorage,
 }: {
+  databaseSettings: CloudUserConfigDatabaseSettings | undefined
+  databaseSettingsLoading: boolean
+  databaseSettingsError: unknown
+  databaseSettingsSaving: boolean
+  databaseSettingsSaveError: unknown
+  onSaveDatabaseSettings: (body: CloudUserConfigDatabaseSettingsBody) => Promise<CloudUserConfigDatabaseSettings>,
   objectStorageSettings: ObjectStorageSettings | undefined
   objectStorageLoading: boolean
   objectStorageError: unknown
@@ -312,7 +349,15 @@ function UserSettingsPanel({
   onSaveObjectStorage: (body: ObjectStorageSettingsBody) => void
 }) {
   return (
-    <section className="mb-7">
+    <section className="mb-7 space-y-5">
+      <CloudUserConfigDatabaseSettingsCard
+        settings={databaseSettings}
+        isLoading={databaseSettingsLoading}
+        error={databaseSettingsError}
+        saving={databaseSettingsSaving}
+        saveError={databaseSettingsSaveError}
+        onSave={onSaveDatabaseSettings}
+      />
       <ObjectStorageSettingsCard
         settings={objectStorageSettings}
         isLoading={objectStorageLoading}
@@ -321,6 +366,255 @@ function UserSettingsPanel({
         saveError={objectStorageSaveError}
         onSave={onSaveObjectStorage}
       />
+    </section>
+  )
+}
+
+function CloudUserConfigDatabaseSettingsCard({
+  settings,
+  isLoading,
+  error,
+  saving,
+  saveError,
+  onSave,
+}: {
+  settings: CloudUserConfigDatabaseSettings | undefined
+  isLoading: boolean
+  error: unknown
+  saving: boolean
+  saveError: unknown
+  onSave: (body: CloudUserConfigDatabaseSettingsBody) => Promise<CloudUserConfigDatabaseSettings>,
+}) {
+  const [host, setHost] = useState("")
+  const [port, setPort] = useState("5432")
+  const [database, setDatabase] = useState("")
+  const [username, setUsername] = useState("")
+  const [password, setPassword] = useState("")
+  const [sslmode, setSslmode] = useState("require")
+  const [connectTimeoutSeconds, setConnectTimeoutSeconds] = useState("10")
+  const [successMessage, setSuccessMessage] = useState<string | null>(null)
+  const [restarting, setRestarting] = useState(false)
+  const [restartError, setRestartError] = useState<string | null>(null)
+  const canRestartDesktop = canRestartRuntimeFromDesktop()
+
+  useEffect(() => {
+    if (!settings) return
+    setHost(settings.host ?? "")
+    setPort(String(settings.port || 5432))
+    setDatabase(settings.database ?? "")
+    setUsername(settings.username ?? "")
+    setSslmode(settings.sslmode || "require")
+    setConnectTimeoutSeconds(String(settings.connect_timeout_seconds || 10))
+    setPassword("")
+    setSuccessMessage(null)
+    setRestartError(null)
+  }, [settings])
+
+  if (isLoading) return <LoadingCard label="正在加载用户通用数据 PostgreSQL 设置" />
+  if (error || !settings) return <ErrorCard title="PostgreSQL 设置加载失败" error={error} />
+
+  const parseStrictPositiveInt = (value: string): number | null => {
+    const trimmed = value.trim()
+    if (!/^\d+$/.test(trimmed)) return null
+    const parsed = Number(trimmed)
+    if (!Number.isSafeInteger(parsed) || parsed <= 0) return null
+    return parsed
+  }
+
+  const portNumber = parseStrictPositiveInt(port)
+  const timeoutNumber = parseStrictPositiveInt(connectTimeoutSeconds)
+  const validationError = (() => {
+    if (!host.trim() || !database.trim() || !username.trim()) {
+      return "请填写 Host、Database 和 Username。"
+    }
+    if (portNumber == null) {
+      return "Port 必须是大于 0 的整数，不能包含非数字字符。"
+    }
+    if (timeoutNumber == null) {
+      return "连接超时秒数必须是大于 0 的整数，不能包含非数字字符。"
+    }
+    if (!settings.password_configured && !password.trim()) {
+      return "首次配置时必须填写 Password。"
+    }
+    return null
+  })()
+
+  const dirty =
+    host.trim() !== (settings.host ?? "") ||
+    (portNumber ?? -1) !== (settings.port || 5432) ||
+    database.trim() !== (settings.database ?? "") ||
+    username.trim() !== (settings.username ?? "") ||
+    sslmode.trim() !== (settings.sslmode || "require") ||
+    (timeoutNumber ?? -1) !== (settings.connect_timeout_seconds || 10) ||
+    password.trim().length > 0
+
+  const statusOk = settings.configured && settings.shared_config_snapshot_ready
+  const statusLabel = !settings.configured
+    ? "未配置"
+    : settings.restart_required
+      ? "已保存待重启"
+      : settings.effective_target_matches_saved
+        ? "当前进程已生效"
+        : "已配置"
+
+  const updateField = (updater: () => void) => {
+    updater()
+    setSuccessMessage(null)
+    setRestartError(null)
+  }
+
+  const handleSave = async () => {
+    if (validationError || portNumber == null || timeoutNumber == null) return
+    setSuccessMessage(null)
+    setRestartError(null)
+    try {
+      const next = await onSave({
+        enabled: true,
+        backend: "postgresql",
+        host: host.trim(),
+        port: portNumber,
+        database: database.trim(),
+        username: username.trim(),
+        password: password.trim() ? password : null,
+        sslmode: sslmode.trim() || "require",
+        connect_timeout_seconds: timeoutNumber,
+      })
+      setPassword("")
+      if (next.restart_required) {
+        setSuccessMessage("连接配置已保存到本机。请重启 Runtime 后生效；当前进程仍可能使用旧数据库。")
+      } else {
+        setSuccessMessage("连接配置已保存。")
+      }
+    } catch {
+      setSuccessMessage(null)
+    }
+  }
+
+  const handleRestart = async () => {
+    setRestarting(true)
+    setRestartError(null)
+    try {
+      await restartRuntimeFromDesktop()
+      setSuccessMessage("已请求重启 Runtime，请等待服务恢复后重新打开设置页确认生效状态。")
+    } catch (restartFailure) {
+      setRestartError(restartFailure instanceof Error ? restartFailure.message : "Runtime 自动重启失败，请手动重启。")
+    } finally {
+      setRestarting(false)
+    }
+  }
+
+  return (
+    <section className="rounded-2xl border border-app-border/80 bg-app-surface/80">
+      <div className="flex flex-col gap-3 border-b border-app-border/80 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <h2 className="text-lg font-semibold text-app-primary">用户通用数据 PostgreSQL</h2>
+          <p className="mt-1 text-sm leading-6 text-app-secondary">
+            本机连接用户共享配置权威库的地址与账号。密码只保存在本机 bootstrap，不会写入共享库，也不会回显明文。
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <StatusPill ok={statusOk} okLabel={statusLabel} failLabel={statusLabel} />
+          <StatusPill
+            ok={settings.shared_config_snapshot_ready}
+            okLabel="快照就绪"
+            failLabel="快照待修复"
+          />
+        </div>
+      </div>
+
+      <div className="grid gap-4 p-5 md:grid-cols-2">
+        <SettingsField label="PostgreSQL Host" hint="例如 127.0.0.1 或 db.mindloop.chat">
+          <input value={host} onChange={(event) => updateField(() => setHost(event.target.value))} className={inputClassName} placeholder="请输入 Host" />
+        </SettingsField>
+        <SettingsField label="Port" hint="本地 Docker 常见 5432；云端映射常见 25432">
+          <input value={port} onChange={(event) => updateField(() => setPort(event.target.value))} className={inputClassName} placeholder="5432" />
+        </SettingsField>
+        <SettingsField label="Database" hint="项目默认 agent_runtime">
+          <input value={database} onChange={(event) => updateField(() => setDatabase(event.target.value))} className={inputClassName} placeholder="agent_runtime" />
+        </SettingsField>
+        <SettingsField label="Username" hint="项目默认 agent_runtime_client">
+          <input value={username} onChange={(event) => updateField(() => setUsername(event.target.value))} className={inputClassName} placeholder="agent_runtime_client" />
+        </SettingsField>
+        <SettingsField
+          label="Password"
+          hint={settings.password_configured ? "已配置；留空表示不覆盖。" : "尚未配置，保存时必须填写。"}
+        >
+          <input
+            value={password}
+            type="password"
+            onChange={(event) => updateField(() => setPassword(event.target.value))}
+            className={inputClassName}
+            placeholder={settings.password_configured ? "已配置，输入新值可覆盖" : "请输入 Password"}
+            autoComplete="new-password"
+          />
+        </SettingsField>
+        <SettingsField label="SSL Mode" hint="本机无 TLS 时用 disable；云端通常 require">
+          <input value={sslmode} onChange={(event) => updateField(() => setSslmode(event.target.value))} className={inputClassName} placeholder="require" />
+        </SettingsField>
+        <SettingsField label="Connect Timeout Seconds" hint="连接超时秒数">
+          <input value={connectTimeoutSeconds} onChange={(event) => updateField(() => setConnectTimeoutSeconds(event.target.value))} className={inputClassName} placeholder="10" />
+        </SettingsField>
+        <ReadonlySettingsValue
+          label="快照 revision"
+          value={settings.snapshot_revision == null ? "未知" : String(settings.snapshot_revision)}
+        />
+      </div>
+
+      {settings.warnings.length > 0 ? (
+        <div className="space-y-2 px-5 pb-2">
+          {settings.warnings.map((warning) => (
+            <InlineMessage key={warning} tone="warn" text={warning} />
+          ))}
+        </div>
+      ) : null}
+      {successMessage ? (
+        <div className="px-5 pb-2">
+          <div className="mb-2 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
+            <CheckCircle2 size={13} className="mt-0.5 shrink-0" />
+            {successMessage}
+          </div>
+        </div>
+      ) : null}
+      {restartError ? (
+        <div className="px-5 pb-2">
+          <InlineMessage tone="error" text={restartError} />
+        </div>
+      ) : null}
+
+      <div className="border-t border-app-border/80 px-5 py-4">
+        {validationError && dirty ? <InlineMessage tone="warn" text={validationError} /> : null}
+        {saveError ? <InlineMessage tone="error" text={saveError instanceof Error ? saveError.message : "保存失败。"} /> : null}
+        <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+          <button
+            type="button"
+            disabled={!dirty || saving || Boolean(validationError)}
+            onClick={() => void handleSave()}
+            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3 text-xs font-medium text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+            保存设置
+          </button>
+          {canRestartDesktop && settings.restart_required ? (
+            <button
+              type="button"
+              disabled={restarting || saving}
+              onClick={() => void handleRestart()}
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-app-border/80 bg-app-surface/85 px-3 text-xs font-medium text-app-primary transition hover:bg-app-selected disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {restarting ? <Loader2 size={13} className="animate-spin" /> : <Server size={13} />}
+              重启 Runtime
+            </button>
+          ) : null}
+          {!canRestartDesktop && settings.restart_required ? (
+            <span className="text-xs leading-5 text-app-muted">
+              浏览器/移动端请手动重启 Runtime 后生效。
+            </span>
+          ) : null}
+          <span className="min-w-0 truncate text-xs text-app-muted">
+            本机设置库：<span className="font-mono">{settings.bootstrap_db_path || "未设置"}</span>
+          </span>
+        </div>
+      </div>
     </section>
   )
 }
