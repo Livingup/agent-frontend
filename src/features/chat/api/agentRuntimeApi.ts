@@ -571,6 +571,16 @@ export type DetachSceneResponse = {
   cancelled_instance_count: number
 }
 
+export type CompleteCurrentSceneTaskOutcome = "completed" | "task_ended" | "task_not_started" | "running_agents"
+
+export type CompleteCurrentSceneTaskResponse = {
+  outcome: CompleteCurrentSceneTaskOutcome
+  message: string
+  scene_id: string
+  task_id: string | null
+  root_agent_instance_id: string | null
+}
+
 /**
  * 当前客户端离开 scene：仅释放对应 client_session_id 的 presence，不取消任务。
  * 用于关闭前端 Tab、workspace 切换或 beforeunload；显式取消任务请使用 stopScene()。
@@ -601,6 +611,17 @@ export function stopScene(sceneId: string, body: DetachSceneRequest) {
     method: "POST",
     body,
   })
+}
+
+/** 用户从 root Agent 面板直接成功完成 Scene 当前 Task；不经过 LLM。 */
+export function completeCurrentSceneTask(sceneId: string, workspacePath: string) {
+  return requestJson<CompleteCurrentSceneTaskResponse>(
+    `/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/tasks/current/complete`,
+    {
+      method: "POST",
+      body: { workspace_path: workspacePath },
+    },
+  )
 }
 
 export function getLacpInstanceRegistration(instanceId: string): Promise<LacpRegistrationResponse> {
