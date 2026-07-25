@@ -727,10 +727,10 @@ export const Composer = memo(function Composer({
                 disabled={isCompletingTask}
                 title="结束任务会话"
                 aria-label="结束任务会话"
-                className={[
-                  "inline-flex shrink-0 items-center justify-center rounded-lg border border-app-danger-border bg-app-danger-surface text-app-danger transition hover:border-app-danger hover:text-app-danger-hover disabled:cursor-not-allowed disabled:opacity-50",
-                  isMobilePresentation ? "size-10" : "size-7",
-                ].join(" ")}
+                className={isMobilePresentation
+                  ? "inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
+                  : "rounded-lg p-1.5 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                }
               >
                 {isCompletingTask ? <Loader2 size={15} className="animate-spin" /> : <SquareCheckBig size={15} />}
               </button>
