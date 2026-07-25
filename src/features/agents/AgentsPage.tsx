@@ -485,6 +485,19 @@ function AgentEditor({
     setForm((current) => ({ ...current, ...next }))
   }
 
+  function addMcpBindings(bindingsToAdd: McpToolBinding[]) {
+    setForm((current) => {
+      const existingServiceIds = new Set(current.mcp_tools.map((binding) => binding.service_id))
+      const newBindings = bindingsToAdd.filter((binding) => {
+        if (existingServiceIds.has(binding.service_id)) return false
+        existingServiceIds.add(binding.service_id)
+        return true
+      })
+      if (newBindings.length === 0) return current
+      return { ...current, mcp_tools: [...current.mcp_tools, ...newBindings] }
+    })
+  }
+
   function handleSubmit(event: FormEvent) {
     event.preventDefault()
     setErrMsg("")
@@ -570,6 +583,7 @@ function AgentEditor({
             mcpServices={mcpServices}
             activeMcpServiceId={activeMcpServiceId}
             onActiveMcpServiceChange={setActiveMcpServiceId}
+            onAddMcpBindings={addMcpBindings}
             skills={skills}
             availableSubAgents={availableSubAgents}
           />
@@ -722,6 +736,7 @@ function AgentEditorResourcePanel({
   mcpServices,
   activeMcpServiceId,
   onActiveMcpServiceChange,
+  onAddMcpBindings,
   skills,
   availableSubAgents,
 }: {
@@ -733,6 +748,7 @@ function AgentEditorResourcePanel({
   mcpServices: McpServiceSummary[]
   activeMcpServiceId: string | null
   onActiveMcpServiceChange: (serviceId: string | null) => void
+  onAddMcpBindings: (bindings: McpToolBinding[]) => void
   skills: SkillInfo[]
   availableSubAgents: AgentDefinition[]
 }) {
@@ -757,7 +773,7 @@ function AgentEditorResourcePanel({
         bindings={form.mcp_tools}
         activeServiceId={activeMcpServiceId}
         onActiveServiceChange={onActiveMcpServiceChange}
-        onChange={(mcp_tools) => patch({ mcp_tools })}
+        onAdd={onAddMcpBindings}
       />
     )
   }

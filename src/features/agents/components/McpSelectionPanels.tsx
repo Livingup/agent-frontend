@@ -1,5 +1,5 @@
-import { useQuery } from "@tanstack/react-query"
-import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
 import { listMcpTools, type McpServiceSummary, type McpToolBinding, type McpToolSummary2 } from "@/features/studio/studioApi"
 import { matchesQuery } from "@/shared/components/ResourceManagement"
@@ -99,16 +99,19 @@ export function McpServiceLibraryPanel({
   bindings,
   activeServiceId,
   onActiveServiceChange,
-  onChange,
+  onAdd,
 }: {
   services: McpServiceSummary[]
   bindings: McpToolBinding[]
   activeServiceId: string | null
   onActiveServiceChange: (serviceId: string | null) => void
-  onChange: (bindings: McpToolBinding[]) => void
+  onAdd: (bindings: McpToolBinding[]) => void
 }) {
+  const queryClient = useQueryClient()
   const [query, setQuery] = useState("")
   const [bindingFilter, setBindingFilter] = useState<BindingFilter>("all")
+  const [pendingServiceIds, setPendingServiceIds] = useState<Set<string>>(() => new Set())
+  const pendingServiceIdsRef = useRef(new Set<string>())
   const bindingMap = useMemo(() => new Map(bindings.map((binding) => [binding.service_id, binding])), [bindings])
   const filtered = useMemo(
     () =>
@@ -125,16 +128,55 @@ export function McpServiceLibraryPanel({
   )
   const groups = useMemo(() => groupMcpServices(filtered), [filtered])
 
-  function selectService(serviceId: string) {
-    if (!bindingMap.has(serviceId)) onChange([...bindings, { service_id: serviceId, tool_ids: [] }])
-    onActiveServiceChange(serviceId)
+  function beginAddingServices(candidateServices: McpServiceSummary[]) {
+    const servicesToAdd = candidateServices.filter((service) => !bindingMap.has(service.service_id) && !pendingServiceIdsRef.current.has(service.service_id))
+    if (servicesToAdd.length === 0) return servicesToAdd
+    servicesToAdd.forEach((service) => pendingServiceIdsRef.current.add(service.service_id))
+    setPendingServiceIds(new Set(pendingServiceIdsRef.current))
+    return servicesToAdd
   }
 
-  function selectGroup(groupServices: McpServiceSummary[]) {
-    const newBindings = groupServices.filter((service) => !bindingMap.has(service.service_id)).map((service) => ({ service_id: service.service_id, tool_ids: [] }))
-    if (newBindings.length === 0) return
-    onChange([...bindings, ...newBindings])
-    onActiveServiceChange(newBindings[0].service_id)
+  function finishAddingServices(addedServices: McpServiceSummary[]) {
+    addedServices.forEach((service) => pendingServiceIdsRef.current.delete(service.service_id))
+    setPendingServiceIds(new Set(pendingServiceIdsRef.current))
+  }
+
+  async function createDefaultBinding(service: McpServiceSummary): Promise<McpToolBinding> {
+    if (!service.connected) return { service_id: service.service_id, tool_ids: [] }
+    try {
+      const tools = await queryClient.fetchQuery(mcpToolsQueryOptions(service.service_id))
+      return { service_id: service.service_id, tool_ids: uniqueStrings(tools.map((tool) => tool.name)) }
+    } catch {
+      return { service_id: service.service_id, tool_ids: [] }
+    }
+  }
+
+  async function selectService(service: McpServiceSummary) {
+    if (bindingMap.has(service.service_id)) {
+      onActiveServiceChange(service.service_id)
+      return
+    }
+    const [serviceToAdd] = beginAddingServices([service])
+    if (!serviceToAdd) return
+    try {
+      const newBinding = await createDefaultBinding(serviceToAdd)
+      onAdd([newBinding])
+      onActiveServiceChange(serviceToAdd.service_id)
+    } finally {
+      finishAddingServices([serviceToAdd])
+    }
+  }
+
+  async function selectGroup(groupServices: McpServiceSummary[]) {
+    const servicesToAdd = beginAddingServices(groupServices)
+    if (servicesToAdd.length === 0) return
+    try {
+      const newBindings = await Promise.all(servicesToAdd.map(createDefaultBinding))
+      onAdd(newBindings)
+      onActiveServiceChange(newBindings[0].service_id)
+    } finally {
+      finishAddingServices(servicesToAdd)
+    }
   }
 
   return (
@@ -157,20 +199,24 @@ export function McpServiceLibraryPanel({
             name={group.name}
             totalCount={group.services.length}
             selectedCount={group.services.filter((service) => bindingMap.has(service.service_id)).length}
-            onSelectAll={() => selectGroup(group.services)}
+            pendingCount={group.services.filter((service) => pendingServiceIds.has(service.service_id)).length}
+            onSelectAll={() => void selectGroup(group.services)}
           >
             {group.services.map((service) => {
               const binding = bindingMap.get(service.service_id)
               const bound = Boolean(binding)
+              const pending = pendingServiceIds.has(service.service_id)
               const active = activeServiceId === service.service_id
               return (
                 <button
                   key={service.service_id}
                   type="button"
-                  onClick={() => selectService(service.service_id)}
+                  onClick={() => void selectService(service)}
+                  disabled={pending}
+                  aria-busy={pending}
                   className={cn(
                     themeClassNames.resource.card,
-                    "px-2.5 py-2",
+                    "px-2.5 py-2 disabled:cursor-wait disabled:opacity-70",
                     active ? themeClassNames.resource.cardActive : bound && themeClassNames.resource.cardBound,
                   )}
                 >
@@ -183,7 +229,7 @@ export function McpServiceLibraryPanel({
                         </div>
                       )}
                     </div>
-                    <span className={cn("shrink-0", bound ? themeClassNames.badge.selected : themeClassNames.badge.neutral)}>{bound ? "配置" : "绑定"}</span>
+                    <span className={cn("shrink-0", bound ? themeClassNames.badge.selected : themeClassNames.badge.neutral)}>{pending ? "读取中" : bound ? "配置" : "绑定"}</span>
                   </div>
                   <div className="mt-1 truncate font-mono text-[11px] text-app-muted">{service.service_id}</div>
                   {service.description && <div className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-app-muted">{service.description}</div>}
@@ -201,10 +247,8 @@ function McpToolPermissionPanel({ binding, service, onChange }: { binding: McpTo
   const [query, setQuery] = useState("")
   const [statusFilter, setStatusFilter] = useState<ToolStatusFilter>("all")
   const toolsQuery = useQuery({
-    queryKey: ["mcp-tools", binding.service_id],
-    queryFn: () => listMcpTools(binding.service_id),
+    ...mcpToolsQueryOptions(binding.service_id),
     enabled: Boolean(service?.connected),
-    retry: false,
   })
   const tools = toolsQuery.data ?? []
   const selected = useMemo(() => new Set(binding.tool_ids), [binding.tool_ids])
@@ -341,8 +385,9 @@ function FilterButton({ active, onClick, children }: { active: boolean; onClick:
   )
 }
 
-function McpGroupSection({ name, totalCount, selectedCount, onSelectAll, children }: { name: string; totalCount: number; selectedCount: number; onSelectAll: () => void; children: ReactNode }) {
+function McpGroupSection({ name, totalCount, selectedCount, pendingCount, onSelectAll, children }: { name: string; totalCount: number; selectedCount: number; pendingCount: number; onSelectAll: () => void; children: ReactNode }) {
   const allSelected = totalCount > 0 && selectedCount >= totalCount
+  const adding = pendingCount > 0
   const [collapsed, setCollapsed] = useState(false)
   return (
     <section className="space-y-1.5">
@@ -357,8 +402,8 @@ function McpGroupSection({ name, totalCount, selectedCount, onSelectAll, childre
           </span>
           <span className={cn("h-px min-w-4 flex-1", themeClassNames.resource.groupDivider)} />
         </button>
-        <button type="button" onClick={onSelectAll} disabled={allSelected} className={cn("shrink-0", allSelected ? "rounded px-2 py-0.5 text-[11px] text-app-subtle" : themeClassNames.button.accentLink)}>
-          {allSelected ? "已全选" : "全选"}
+        <button type="button" onClick={onSelectAll} disabled={allSelected || adding} className={cn("shrink-0", allSelected || adding ? "rounded px-2 py-0.5 text-[11px] text-app-subtle" : themeClassNames.button.accentLink)}>
+          {adding ? `读取中 ${pendingCount}` : allSelected ? "已全选" : "全选"}
         </button>
       </div>
       {!collapsed && <div className={themeClassNames.resource.groupList}>{children}</div>}
@@ -369,6 +414,14 @@ function McpGroupSection({ name, totalCount, selectedCount, onSelectAll, childre
 function McpBadge({ children, tone = "default" }: { children: ReactNode; tone?: "default" | "success" | "warning" }) {
   const className = tone === "success" ? themeClassNames.badge.success : tone === "warning" ? themeClassNames.badge.warning : themeClassNames.badge.neutral
   return <span className={className}>{children}</span>
+}
+
+function mcpToolsQueryOptions(serviceId: string) {
+  return {
+    queryKey: ["mcp-tools", serviceId] as const,
+    queryFn: () => listMcpTools(serviceId),
+    retry: false,
+  }
 }
 
 function toggleId(ids: string[], id: string) {
