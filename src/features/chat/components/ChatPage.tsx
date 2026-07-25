@@ -873,13 +873,11 @@ export function ChatPage() {
   const [interruptPendingCountsByAgentInstanceId, setInterruptPendingCountsByAgentInstanceId] = useState<PendingOperationCounts>({})
   const [taskCompletionPendingSceneId, setTaskCompletionPendingSceneId] = useState<string | null>(null)
   const taskCompletionInFlightSceneIdRef = useRef<string | null>(null)
-  const [taskCompletionNoticesBySceneId, setTaskCompletionNoticesBySceneId] = useState<Record<string, string | null>>({})
   const activeAgentInstanceId = selectedAgentInstanceId ?? agentInstance?.instance_id ?? null
   const isRootAgentPanel = Boolean(activeAgentInstanceId && activeAgentInstanceId === rootAgentInstanceId)
   const isActiveAgentSendPending = activeAgentInstanceId ? (sendPendingCountsByAgentInstanceId[activeAgentInstanceId] ?? 0) > 0 : false
   const isActiveAgentInterruptPending = activeAgentInstanceId ? (interruptPendingCountsByAgentInstanceId[activeAgentInstanceId] ?? 0) > 0 : false
-  const isTaskCompletionPending = taskCompletionPendingSceneId !== null
-  const activeSceneTaskCompletionNotice = activeSceneId ? taskCompletionNoticesBySceneId[activeSceneId] ?? null : null
+  const isTaskCompletionPending = Boolean(activeSceneId && taskCompletionPendingSceneId === activeSceneId)
   const communicationHealthStatesRef = useRef(communicationHealthStates)
   // header 上的 toggle 控制用户偏好；终端面板还要求当前选中 Agent 至少有一个可见终端会话才会真的渲染。
   const workspacePanelVisible = usePanelVisibilityStore((state) => state.workspacePanelVisible)
@@ -1494,7 +1492,6 @@ export function ChatPage() {
       completeCurrentSceneTask(args.sceneId, args.workspacePath),
     onMutate: (variables) => {
       setTaskCompletionPendingSceneId(variables.sceneId)
-      setTaskCompletionNoticesBySceneId((current) => ({ ...current, [variables.sceneId]: null }))
     },
     onSettled: (_data, _error, variables) => {
       setTaskCompletionPendingSceneId((current) => current === variables.sceneId ? null : current)
@@ -1502,12 +1499,11 @@ export function ChatPage() {
         taskCompletionInFlightSceneIdRef.current = null
       }
     },
-    onSuccess: (result, variables) => {
-      setTaskCompletionNoticesBySceneId((current) => ({ ...current, [variables.sceneId]: result.message }))
+    onSuccess: (result) => {
+      if (result.outcome !== "completed") window.alert(result.message)
     },
-    onError: (error, variables) => {
-      const message = error instanceof Error ? error.message : "结束任务会话失败。"
-      setTaskCompletionNoticesBySceneId((current) => ({ ...current, [variables.sceneId]: message }))
+    onError: (error) => {
+      window.alert(error instanceof Error ? error.message : "结束任务会话失败。")
     },
   })
 
@@ -1519,7 +1515,6 @@ export function ChatPage() {
       || isTaskCompletionPending
       || completeCurrentTaskMutation.isPending
       || taskCompletionInFlightSceneIdRef.current !== null
-      || isActiveAgentSendPending
     ) return
     const confirmed = window.confirm(
       "确认结束当前 Task 会话？当前 Task、终端和子 Agent 将结束并清理；Scene 和主 Agent 会继续保留。",
@@ -1726,10 +1721,6 @@ export function ChatPage() {
         interactionSelection = { interactionMessageId: pendingInteraction.eventId }
       }
     }
-    setTaskCompletionNoticesBySceneId((current) => {
-      if (!current[activeSceneId]) return current
-      return { ...current, [activeSceneId]: null }
-    })
     const clientMessageId = createClientId("client-msg")
     recordMobileChatDebugLog("send.submitUserMessage.mutate", {
       sceneId: activeSceneId,
@@ -2673,7 +2664,7 @@ export function ChatPage() {
                         agentInstanceId={agentInstance.instance_id}
                         onSubmitUserMessage={submitUserMessage}
                         onRecallQueuedUserMessage={recallQueuedUserMessage}
-                        submitDisabled={isActiveAgentSendPending || isTaskCompletionPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations)}
+                        submitDisabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations)}
                         presentation="mobile"
                       />
                     </div>
@@ -2709,12 +2700,11 @@ export function ChatPage() {
                 <Composer
                   sceneId={activeSceneId}
                   agentInstanceId={agentInstance.instance_id}
-                  disabled={isActiveAgentSendPending || isTaskCompletionPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations)}
+                  disabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations)}
                   placeholder={isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations) ? "该子 Agent 已结束，不能继续输入。" : `Send to ${agentInstance.agent_definition_id}, instance ${agentInstance.instance_id}`}
                   isRunning={effectiveAgentPanelStatus(agentInstance, rootAgentInstanceId, parentChildRelations) === "running" && !isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations)}
                   isInterrupting={isActiveAgentInterruptPending}
                   isCompletingTask={isTaskCompletionPending}
-                  taskCompletionNotice={isRootAgentPanel ? activeSceneTaskCompletionNotice : null}
                   presentation="mobile"
                   onInterrupt={() =>
                     interruptMutation.mutate({
@@ -2744,7 +2734,7 @@ export function ChatPage() {
                     agentInstanceId={agentInstance.instance_id}
                     onSubmitUserMessage={submitUserMessage}
                     onRecallQueuedUserMessage={recallQueuedUserMessage}
-                    submitDisabled={isActiveAgentSendPending || isTaskCompletionPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations)}
+                    submitDisabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations)}
                   />
                 </div>
                 {executionMonitorSceneId ? (
@@ -2759,12 +2749,11 @@ export function ChatPage() {
               <Composer
                 sceneId={activeSceneId}
                 agentInstanceId={agentInstance.instance_id}
-                disabled={isActiveAgentSendPending || isTaskCompletionPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations)}
+                disabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations)}
                 placeholder={isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations) ? "该子 Agent 已结束，不能继续输入。" : `Send to ${agentInstance.agent_definition_id}, instance ${agentInstance.instance_id}`}
                 isRunning={effectiveAgentPanelStatus(agentInstance, rootAgentInstanceId, parentChildRelations) === "running" && !isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations)}
                 isInterrupting={isActiveAgentInterruptPending}
                 isCompletingTask={isTaskCompletionPending}
-                taskCompletionNotice={isRootAgentPanel ? activeSceneTaskCompletionNotice : null}
                 onInterrupt={() =>
                   interruptMutation.mutate({
                     sceneId: activeSceneId,

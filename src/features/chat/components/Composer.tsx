@@ -52,7 +52,6 @@ export const Composer = memo(function Composer({
   isRunning = false,
   isInterrupting = false,
   isCompletingTask = false,
-  taskCompletionNotice = null,
   presentation = "desktop",
   onInterrupt,
   onCompleteTask,
@@ -67,7 +66,6 @@ export const Composer = memo(function Composer({
   isRunning?: boolean
   isInterrupting?: boolean
   isCompletingTask?: boolean
-  taskCompletionNotice?: string | null
   presentation?: "desktop" | "mobile"
   onInterrupt?: () => void
   onCompleteTask?: () => void
@@ -101,15 +99,13 @@ export const Composer = memo(function Composer({
   const isUploading = attachments.some((attachment) => attachment.status === "uploading" || attachment.status === "cancelling")
   const readyAttachments = attachments.filter((attachment) => attachment.status === "ready")
   const trimmedValue = value.trim()
-  const sendDisabledReason = isCompletingTask
-    ? "正在结束任务会话，请稍候。"
-    : disabled
-      ? "上一条消息仍在发送，请稍候。"
-      : isUploading
-        ? "附件仍在上传，请等上传完成后再发送。"
-        : !trimmedValue && readyAttachments.length === 0
-          ? "请输入消息，或先选择图片 / PDF 附件。"
-          : null
+  const sendDisabledReason = disabled
+    ? "上一条消息仍在发送，请稍候。"
+    : isUploading
+      ? "附件仍在上传，请等上传完成后再发送。"
+      : !trimmedValue && readyAttachments.length === 0
+        ? "请输入消息，或先选择图片 / PDF 附件。"
+        : null
   const sendDisabled = Boolean(sendDisabledReason)
   const isMobilePresentation = presentation === "mobile"
 
@@ -650,15 +646,6 @@ export const Composer = memo(function Composer({
         onDrop={handleDrop}
         className={isMobilePresentation ? "rounded-xl border border-slate-200 bg-white p-2 shadow-[0_4px_16px_rgba(15,23,42,0.06)]" : "rounded-2xl border border-slate-200/90 bg-white/[0.92] p-3 shadow-[0_16px_44px_rgba(15,23,42,0.12)]"}
       >
-        {taskCompletionNotice ? (
-          <div
-            role="status"
-            aria-live="polite"
-            className="mb-2 rounded-xl border border-app-border bg-app-bg px-3 py-2 text-xs text-app-secondary shadow-sm"
-          >
-            {taskCompletionNotice}
-          </div>
-        ) : null}
         {notice ? (
           <div className="mb-2 rounded-xl border border-amber-200/80 bg-amber-50/80 px-3 py-2 text-xs text-amber-900 shadow-sm">
             {notice}
@@ -683,7 +670,7 @@ export const Composer = memo(function Composer({
           onChange={(event) => updateComposerDraft(event.currentTarget.value, "change")}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
-          disabled={disabled || isCompletingTask}
+          disabled={disabled}
           className={isMobilePresentation ? "h-12 w-full resize-none bg-transparent px-1 text-[15px] leading-6 text-slate-900 outline-none placeholder:text-slate-400" : "h-20 w-full resize-none bg-transparent px-1 text-sm leading-6 text-slate-900 outline-none placeholder:text-slate-400"}
           placeholder={placeholder}
         />
@@ -694,7 +681,7 @@ export const Composer = memo(function Composer({
                 <button
                   type="button"
                   onClick={() => openMobileFilePicker("file", fileInputRef.current)}
-                  disabled={disabled || isCompletingTask}
+                  disabled={disabled}
                   className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
                   aria-label="选择图片或 PDF 附件"
                 >
@@ -718,7 +705,7 @@ export const Composer = memo(function Composer({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  disabled={disabled || isCompletingTask}
+                  disabled={disabled}
                   className="rounded-lg p-1.5 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Paperclip size={16} />
@@ -733,21 +720,23 @@ export const Composer = memo(function Composer({
                 />
               </>
             )}
-          </div>
-          <div className="flex items-center gap-2">
             {onCompleteTask ? (
               <button
                 type="button"
                 onClick={onCompleteTask}
-                disabled={isCompletingTask || Boolean(disabled) || isUploading}
-                title="结束当前 Task 会话"
-                aria-label={isCompletingTask ? "正在结束当前 Task 会话" : "结束当前 Task 会话"}
-                className="inline-flex h-8 items-center gap-1 rounded-lg border border-app-danger-border bg-app-danger-surface px-2.5 text-xs font-medium text-app-danger transition hover:border-app-danger hover:text-app-danger-hover disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={isCompletingTask}
+                title="结束任务会话"
+                aria-label="结束任务会话"
+                className={[
+                  "inline-flex shrink-0 items-center justify-center rounded-lg border border-app-danger-border bg-app-danger-surface text-app-danger transition hover:border-app-danger hover:text-app-danger-hover disabled:cursor-not-allowed disabled:opacity-50",
+                  isMobilePresentation ? "size-10" : "size-7",
+                ].join(" ")}
               >
-                {isCompletingTask ? <Loader2 size={14} className="animate-spin" /> : <SquareCheckBig size={14} />}
-                <span>结束任务会话</span>
+                {isCompletingTask ? <Loader2 size={15} className="animate-spin" /> : <SquareCheckBig size={15} />}
               </button>
             ) : null}
+          </div>
+          <div className="flex items-center gap-2">
             {isRunning && onInterrupt ? (
               <button
                 type="button"
