@@ -1,4 +1,4 @@
-import { FileText, ImageIcon, Loader2, Paperclip, Send, SquareCheckBig, X, XCircle } from "lucide-react"
+import { CircleStop, FileText, ImageIcon, Loader2, Paperclip, Send, X, XCircle } from "lucide-react"
 import { memo, useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react"
 
 import { getAgentInstanceFileInputState, type FileInputLimits, type FileInputStats } from "@/features/chat/api/agentRuntimeApi"
@@ -732,7 +732,7 @@ export const Composer = memo(function Composer({
                   : "rounded-lg p-1.5 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                 }
               >
-                {isCompletingTask ? <Loader2 size={15} className="animate-spin" /> : <SquareCheckBig size={15} />}
+                {isCompletingTask ? <Loader2 size={15} className="animate-spin" /> : <CircleStop size={15} />}
               </button>
             ) : null}
           </div>
