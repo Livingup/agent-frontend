@@ -1,5 +1,5 @@
 import { CircleStop, FileText, ImageIcon, Loader2, Paperclip, Send, X, XCircle } from "lucide-react"
-import { memo, useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react"
+import { memo, useCallback, useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent, type MutableRefObject } from "react"
 
 import { getAgentInstanceFileInputState, type FileInputLimits, type FileInputStats } from "@/features/chat/api/agentRuntimeApi"
 import {
@@ -52,6 +52,7 @@ export const Composer = memo(function Composer({
   isRunning = false,
   isInterrupting = false,
   isCompletingTask = false,
+  textAreaElementRef,
   presentation = "desktop",
   onInterrupt,
   onCompleteTask,
@@ -66,6 +67,7 @@ export const Composer = memo(function Composer({
   isRunning?: boolean
   isInterrupting?: boolean
   isCompletingTask?: boolean
+  textAreaElementRef?: MutableRefObject<HTMLTextAreaElement | null>
   presentation?: "desktop" | "mobile"
   onInterrupt?: () => void
   onCompleteTask?: () => void
@@ -82,7 +84,11 @@ export const Composer = memo(function Composer({
   })
   const setComposerDraft = useChatStore((state) => state.setComposerDraft)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const textAreaRef = useRef<HTMLTextAreaElement>(null)
+  const textAreaRef = useRef<HTMLTextAreaElement | null>(null)
+  const setTextAreaElement = useCallback((element: HTMLTextAreaElement | null) => {
+    textAreaRef.current = element
+    if (textAreaElementRef) textAreaElementRef.current = element
+  }, [textAreaElementRef])
   const noticeTimerByScopeIdRef = useRef<Map<string, number>>(new Map())
   const [attachmentsByScopeId, setAttachmentsByScopeId] = useState<Record<string, ComposerAttachment[]>>({})
   const attachmentsByScopeIdRef = useRef<Record<string, ComposerAttachment[]>>({})
@@ -664,7 +670,7 @@ export const Composer = memo(function Composer({
           </div>
         ) : null}
         <textarea
-          ref={textAreaRef}
+          ref={setTextAreaElement}
           value={value}
           onInput={(event) => updateComposerDraft(event.currentTarget.value, "input")}
           onChange={(event) => updateComposerDraft(event.currentTarget.value, "change")}

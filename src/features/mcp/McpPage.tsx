@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Plus, Trash2 } from "lucide-react"
 
@@ -30,10 +30,21 @@ import {
   filterOptionsFromCounts,
   matchesQuery,
 } from "@/shared/components/ResourceManagement"
+import { useAppConfirm, useAppNotification } from "@/shared/interaction/AppInteractionProvider"
 
 type ViewMode = { kind: "list" } | { kind: "detail"; serviceId: string } | { kind: "add" } | { kind: "edit"; serviceId: string }
 
 export function McpPage() {
+  const confirm = useAppConfirm()
+  const { notify } = useAppNotification()
+  const deleteServiceClaimRef = useRef<string | null>(null)
+  const interactionOwnerMountedRef = useRef(true)
+  useEffect(() => {
+    interactionOwnerMountedRef.current = true
+    return () => {
+      interactionOwnerMountedRef.current = false
+    }
+  }, [])
   const { data, isLoading, error } = useQuery({ queryKey: ["mcp"], queryFn: listMcpServices })
   const services = data ?? []
   const [view, setView] = useState<ViewMode>({ kind: "list" })
@@ -86,7 +97,56 @@ export function McpPage() {
       qc.invalidateQueries({ queryKey: ["mcp"] })
       setView({ kind: "list" })
     },
+    onSettled: (_data, _error, serviceId) => {
+      if (deleteServiceClaimRef.current === serviceId) deleteServiceClaimRef.current = null
+    },
   })
+  const mcpInteractionStateRef = useRef({ view, services, deletePending: deleteMut.isPending })
+  mcpInteractionStateRef.current = { view, services, deletePending: deleteMut.isPending }
+
+  const requestDeleteService = async (serviceId: string) => {
+    const current = mcpInteractionStateRef.current
+    const service = current.services.find((item) => item.service_id === serviceId)
+    const target = {
+      resource: "mcp-service" as const,
+      id: serviceId,
+      displayName: service?.name?.trim() || serviceId,
+      deletable: current.view.kind === "detail" && current.view.serviceId === serviceId && Boolean(service),
+    }
+    if (!target.deletable || deleteMut.isPending || deleteServiceClaimRef.current !== null) return
+    deleteServiceClaimRef.current = target.id
+    let mutationStarted = false
+    try {
+      const confirmed = await confirm({
+        title: "删除 MCP 服务",
+        description: `确认删除 MCP 服务「${target.displayName}」？`,
+        confirmLabel: "删除服务",
+        cancelLabel: "取消",
+        tone: "danger",
+      })
+      if (!confirmed) return
+      const latest = mcpInteractionStateRef.current
+      const latestService = latest.services.find((item) => item.service_id === target.id)
+      if (
+        !interactionOwnerMountedRef.current
+        || latest.view.kind !== "detail"
+        || latest.view.serviceId !== target.id
+        || latest.deletePending
+        || !latestService
+      ) {
+        notify({
+          title: "未删除 MCP 服务",
+          message: "确认期间目标服务、当前详情或删除任务状态已变化，请重新操作。",
+          tone: "warning",
+        })
+        return
+      }
+      deleteMut.mutate(target.id)
+      mutationStarted = true
+    } finally {
+      if (!mutationStarted && deleteServiceClaimRef.current === target.id) deleteServiceClaimRef.current = null
+    }
+  }
 
   if (view.kind !== "list") {
     const selectedId = view.kind === "detail" || view.kind === "edit" ? view.serviceId : "__add"
@@ -110,7 +170,7 @@ export function McpPage() {
               serviceId={view.serviceId}
               onEdit={() => setView({ kind: "edit", serviceId: view.serviceId })}
               onDelete={() => {
-                if (confirm("确定删除该 MCP 服务？")) deleteMut.mutate(view.serviceId)
+                void requestDeleteService(view.serviceId)
               }}
             />
           ) : (

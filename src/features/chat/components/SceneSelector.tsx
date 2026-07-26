@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Loader2, MessageSquarePlus, Sparkles } from "lucide-react"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { createScene, deleteScene, listScenesByProject, type Project, type Scene } from "@/features/chat/api/sceneApi"
 import { listLlmExecutionPolicies, type LlmExecutionPolicy } from "@/features/settings/settingsApi"
 import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
+import { useAppConfirm, useAppNotification } from "@/shared/interaction/AppInteractionProvider"
 
 const SCENE_LIST_KEY = (projectId: string) => ["chat", "scenes", projectId] as const
 
@@ -40,6 +41,9 @@ export function SceneSelector({
   onSelect: (scene: Scene, fallbackLlm: SceneFallbackLlm | null) => void
 }) {
   const queryClient = useQueryClient()
+  const confirm = useAppConfirm()
+  const { notify } = useAppNotification()
+  const archiveConfirmationSceneIdRef = useRef<string | null>(null)
   const [showCreateForm, setShowCreateForm] = useState(false)
   const [newSceneName, setNewSceneName] = useState("")
   const [newSceneDescription, setNewSceneDescription] = useState("")
@@ -151,6 +155,18 @@ export function SceneSelector({
   })
 
   const scenes = (scenesQuery.data ?? []).filter((scene) => scene.status !== "archived")
+  const archiveInteractionStateRef = useRef({
+    projectId: project.project_id,
+    workspacePath,
+    activeSceneIds: scenes.map((scene) => scene.scene_id),
+    deletePending: deleteSceneMutation.isPending,
+  })
+  archiveInteractionStateRef.current = {
+    projectId: project.project_id,
+    workspacePath,
+    activeSceneIds: scenes.map((scene) => scene.scene_id),
+    deletePending: deleteSceneMutation.isPending,
+  }
   const isLoading = scenesQuery.isLoading
   const isCreating = createSceneMutation.isPending
   const isLoadingAgents = agentsQuery.isLoading || policiesQuery.isLoading
@@ -165,6 +181,44 @@ export function SceneSelector({
           : policiesQuery.error instanceof Error
             ? policiesQuery.error.message
             : null
+
+  const requestArchiveScene = async (scene: Scene) => {
+    const targetSceneId = scene.scene_id
+    const targetSceneName = scene.name
+    const targetProjectId = project.project_id
+    const targetWorkspacePath = workspacePath
+    if (archiveConfirmationSceneIdRef.current !== null || deleteSceneMutation.isPending) return
+    archiveConfirmationSceneIdRef.current = targetSceneId
+    try {
+      const confirmed = await confirm({
+        title: "归档对话场景",
+        description: `归档并从对话列表移除 "${targetSceneName}"？相关消息历史不会被清除，后续可通过日志清理清除已归档 Scene 数据。`,
+        confirmLabel: "归档 Scene",
+        cancelLabel: "取消",
+        tone: "danger",
+      })
+      if (!confirmed) return
+      const latest = archiveInteractionStateRef.current
+      if (
+        latest.projectId !== targetProjectId
+        || latest.workspacePath !== targetWorkspacePath
+        || latest.deletePending
+        || !latest.activeSceneIds.includes(targetSceneId)
+      ) {
+        notify({
+          title: "未归档 Scene",
+          message: "确认期间项目、工作区、Scene 列表或归档任务状态已变化，请重新操作。",
+          tone: "warning",
+        })
+        return
+      }
+      deleteSceneMutation.mutate(targetSceneId)
+    } finally {
+      if (archiveConfirmationSceneIdRef.current === targetSceneId) {
+        archiveConfirmationSceneIdRef.current = null
+      }
+    }
+  }
 
   return (
     <div className="flex min-h-0 flex-1 items-stretch justify-center overflow-hidden">
@@ -356,9 +410,7 @@ export function SceneSelector({
                         type="button"
                         onClick={(event) => {
                           event.stopPropagation()
-                          if (window.confirm(`归档并从对话列表移除 "${scene.name}"？相关消息历史不会被清除，后续可通过日志清理清除已归档 Scene 数据。`)) {
-                            deleteSceneMutation.mutate(scene.scene_id)
-                          }
+                          void requestArchiveScene(scene)
                         }}
                         className="absolute right-3 top-3 hidden rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] text-slate-500 hover:border-red-400 hover:text-red-600 group-hover:block"
                       >

@@ -43,7 +43,7 @@ import type {
 import type { InteractionSelection, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
 import { loadWorkspaceTree, type WorkspaceTreeResponse } from "@/features/chat/api/workspacesApi"
 import { listRecentWorkspaces, openOrCreateProject, type Scene } from "@/features/chat/api/sceneApi"
-import { confirmDiscardMemoryDraft } from "@/features/memory/memoryDraftGuard"
+import { readMemoryDraftGuardSnapshot } from "@/features/memory/memoryDraftGuard"
 import { AgentStatusBadge } from "@/features/chat/components/AgentStatusBadge"
 import { AgentInteractionSoundToggle } from "@/features/chat/components/AgentInteractionSoundToggle"
 import {
@@ -742,8 +742,11 @@ export function ChatPage() {
   const [loadingDirectoryPaths, setLoadingDirectoryPaths] = useState<Set<string>>(() => new Set())
   const [directoryLoadErrors, setDirectoryLoadErrors] = useState<Record<string, string | undefined>>({})
   const autoLoadedWorkspacePathRef = useRef<string | null>(null)
+  const workspaceSwitchConfirmationPathRef = useRef<string | null>(null)
+  const workspaceOpenInFlightPathRef = useRef<string | null>(null)
   const workspaceSystemOpenInFlightPathRef = useRef<string | null>(null)
   const workspaceRevealPromptPathRef = useRef<string | null>(null)
+  const composerTextAreaRef = useRef<HTMLTextAreaElement | null>(null)
   const claimedSceneKeysRef = useRef<Set<string>>(new Set())
   const chatBubblePersistence = useChatBubblePersistence()
   const lifecycleState = usePageLifecycleState()
@@ -1071,6 +1074,11 @@ export function ChatPage() {
       setWorkspacePathInput(data.path)
       setCurrentWorkspace({ name: data.name, path: data.path })
       if (variables.mode === "open") resetProject()
+    },
+    onSettled: (_data, _error, variables) => {
+      if (variables.mode === "open" && workspaceOpenInFlightPathRef.current === variables.directoryPath) {
+        workspaceOpenInFlightPathRef.current = null
+      }
     },
   })
 
@@ -1515,14 +1523,24 @@ export function ChatPage() {
       }
     },
     onSuccess: (result) => {
-      if (result.outcome !== "completed") window.alert(result.message)
+      if (result.outcome !== "completed") {
+        notify({
+          title: "结束任务会话",
+          message: result.message,
+          tone: "warning",
+        })
+      }
     },
     onError: (error) => {
-      window.alert(error instanceof Error ? error.message : "结束任务会话失败。")
+      notify({
+        title: "结束任务会话失败",
+        message: error instanceof Error ? error.message : "结束任务会话失败。",
+        tone: "error",
+      })
     },
   })
 
-  const requestCompleteCurrentTask = () => {
+  const requestCompleteCurrentTask = async () => {
     if (
       !activeSceneId
       || !currentWorkspacePath
@@ -1531,14 +1549,49 @@ export function ChatPage() {
       || completeCurrentTaskMutation.isPending
       || taskCompletionInFlightSceneIdRef.current !== null
     ) return
-    const confirmed = window.confirm(
-      "确认结束当前 Task 会话？当前 Task、终端和子 Agent 将结束并清理；Scene 和主 Agent 会继续保留。",
-    )
-    if (!confirmed) return
-    taskCompletionInFlightSceneIdRef.current = activeSceneId
+    const targetSceneId = activeSceneId
+    const targetWorkspacePath = currentWorkspacePath
+    taskCompletionInFlightSceneIdRef.current = targetSceneId
+    const releaseConfirmationClaim = () => {
+      if (taskCompletionInFlightSceneIdRef.current === targetSceneId) {
+        taskCompletionInFlightSceneIdRef.current = null
+      }
+    }
+    const confirmed = await confirm({
+      title: "结束当前 Task 会话",
+      description: "当前 Task、终端和子 Agent 将结束并清理；Scene 和主 Agent 会继续保留。",
+      confirmLabel: "结束任务会话",
+      cancelLabel: "取消",
+      tone: "danger",
+      focusFallback: () => composerTextAreaRef.current,
+      preferFocusFallback: true,
+    })
+    if (!confirmed) {
+      releaseConfirmationClaim()
+      return
+    }
+    const latestWorkspacePath = useSceneUiStore.getState().currentWorkspacePath
+    const latestScene = useChatStore.getState().scenes[targetSceneId]
+    const latestSelectedAgentInstanceId = latestScene
+      ? latestScene.selectedAgentInstanceId ?? latestScene.agentInstance?.instance_id ?? latestScene.rootAgentInstanceId
+      : null
+    if (
+      latestWorkspacePath !== targetWorkspacePath
+      || useChatStore.getState().activeSceneId !== targetSceneId
+      || !latestScene
+      || latestSelectedAgentInstanceId !== latestScene.rootAgentInstanceId
+    ) {
+      releaseConfirmationClaim()
+      notify({
+        title: "未结束任务会话",
+        message: "确认期间当前工作区、Scene 或 Agent 面板已变化，请在目标根 Agent 面板重新操作。",
+        tone: "warning",
+      })
+      return
+    }
     completeCurrentTaskMutation.mutate({
-      sceneId: activeSceneId,
-      workspacePath: currentWorkspacePath,
+      sceneId: targetSceneId,
+      workspacePath: targetWorkspacePath,
     })
   }
 
@@ -1758,11 +1811,44 @@ export function ChatPage() {
   }
 
 
-  const openWorkspace = (directoryPath: string) => {
+  const openWorkspace = async (directoryPath: string) => {
     const path = directoryPath.trim()
-    if (!path) return
-    if (path !== currentWorkspacePath && !confirmDiscardMemoryDraft()) return
+    if (!path || workspaceMutation.isPending || workspaceOpenInFlightPathRef.current !== null) return
+    const sourceWorkspacePath = currentWorkspacePath
+    if (path !== sourceWorkspacePath) {
+      if (workspaceSwitchConfirmationPathRef.current !== null) return
+      const guard = readMemoryDraftGuardSnapshot()
+      if (guard.dirty) {
+        workspaceSwitchConfirmationPathRef.current = path
+        try {
+          const confirmed = await confirm({
+            title: "切换项目工作区",
+            description: guard.confirmLeaveMessage,
+            confirmLabel: "放弃修改并切换",
+            cancelLabel: "留在当前项目",
+            tone: "warning",
+          })
+          if (!confirmed) return
+        } finally {
+          if (workspaceSwitchConfirmationPathRef.current === path) {
+            workspaceSwitchConfirmationPathRef.current = null
+          }
+        }
+      }
+      const latestWorkspacePath = useSceneUiStore.getState().currentWorkspacePath
+      if (latestWorkspacePath === path) return
+      if (latestWorkspacePath !== sourceWorkspacePath) {
+        notify({
+          title: "未切换项目工作区",
+          message: "确认期间当前项目已经变化，请重新选择目标工作区。",
+          tone: "warning",
+        })
+        return
+      }
+    }
+    if (workspaceMutation.isPending || workspaceOpenInFlightPathRef.current !== null) return
     autoLoadedWorkspacePathRef.current = path
+    workspaceOpenInFlightPathRef.current = path
     workspaceMutation.mutate({ directoryPath: path, mode: "open" })
   }
 
@@ -2323,10 +2409,8 @@ export function ChatPage() {
     setWorkspacePathInput(currentWorkspace.path)
     if (workspace?.path === currentWorkspace.path) return
     if (autoLoadedWorkspacePathRef.current === currentWorkspace.path) return
-    if (currentWorkspace.path !== currentWorkspacePath && !confirmDiscardMemoryDraft()) return
-    autoLoadedWorkspacePathRef.current = currentWorkspace.path
-    workspaceMutation.mutate({ directoryPath: currentWorkspace.path, mode: "open" })
-  }, [currentWorkspace?.path, currentWorkspacePath, workspace?.path, workspaceMutation])
+    void openWorkspace(currentWorkspace.path)
+  }, [currentWorkspace?.path, currentWorkspacePath, workspace?.path])
 
   // 把本 Tab 已打开的所有 scene 注册到占用清单；关闭 Tab / workspace 切换时自动释放。
   // 占用状态由 sceneClaimRegistry 模块同步到其他浏览器 Tab。
@@ -2805,6 +2889,7 @@ export function ChatPage() {
                   isRunning={effectiveAgentPanelStatus(agentInstance, rootAgentInstanceId, parentChildRelations) === "running" && !isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations)}
                   isInterrupting={isActiveAgentInterruptPending}
                   isCompletingTask={isTaskCompletionPending}
+                  textAreaElementRef={composerTextAreaRef}
                   presentation="mobile"
                   onInterrupt={() =>
                     interruptMutation.mutate({
@@ -2854,6 +2939,7 @@ export function ChatPage() {
                 isRunning={effectiveAgentPanelStatus(agentInstance, rootAgentInstanceId, parentChildRelations) === "running" && !isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations)}
                 isInterrupting={isActiveAgentInterruptPending}
                 isCompletingTask={isTaskCompletionPending}
+                textAreaElementRef={composerTextAreaRef}
                 onInterrupt={() =>
                   interruptMutation.mutate({
                     sceneId: activeSceneId,

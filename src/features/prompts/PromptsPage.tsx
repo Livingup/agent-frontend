@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Plus, Trash2 } from "lucide-react"
-import { useCallback, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 
 import {
   createPromptSnippet,
@@ -21,11 +21,22 @@ import {
   filterOptionsFromCounts,
   matchesQuery,
 } from "@/shared/components/ResourceManagement"
+import { useAppConfirm, useAppNotification } from "@/shared/interaction/AppInteractionProvider"
 
 type EditingSnippet = { mode: "create" } | { mode: "edit"; original: PromptSnippet }
 
 export function PromptsPage() {
   const qc = useQueryClient()
+  const confirm = useAppConfirm()
+  const { notify } = useAppNotification()
+  const deletePromptClaimRef = useRef<string | null>(null)
+  const interactionOwnerMountedRef = useRef(true)
+  useEffect(() => {
+    interactionOwnerMountedRef.current = true
+    return () => {
+      interactionOwnerMountedRef.current = false
+    }
+  }, [])
   const { data, isLoading, error } = useQuery({ queryKey: ["prompts"], queryFn: listPromptSnippets })
   const snippets = data ?? []
   const [search, setSearch] = useState("")
@@ -49,14 +60,49 @@ export function PromptsPage() {
   const deleteMut = useMutation({
     mutationFn: deletePromptSnippet,
     onSuccess: () => qc.invalidateQueries({ queryKey: ["prompts"] }),
-  })
-
-  const handleDelete = useCallback(
-    (name: string) => {
-      if (confirm(`确认删除提示词片段「${name}」？`)) deleteMut.mutate(name)
+    onSettled: (_data, _error, name) => {
+      if (deletePromptClaimRef.current === name) deletePromptClaimRef.current = null
     },
-    [deleteMut],
-  )
+  })
+  const promptInteractionStateRef = useRef({ editing, snippets, deletePending: deleteMut.isPending })
+  promptInteractionStateRef.current = { editing, snippets, deletePending: deleteMut.isPending }
+
+  const requestDeletePrompt = async (snippet: PromptSnippet) => {
+    const target = {
+      resource: "prompt-snippet" as const,
+      name: snippet.name,
+      displayName: snippet.name,
+      category: snippet.category || "default",
+      deletable: true,
+    }
+    if (deleteMut.isPending || deletePromptClaimRef.current !== null) return
+    deletePromptClaimRef.current = target.name
+    let mutationStarted = false
+    try {
+      const confirmed = await confirm({
+        title: "删除提示词片段",
+        description: `确认删除提示词片段「${target.displayName}」？`,
+        confirmLabel: "删除片段",
+        cancelLabel: "取消",
+        tone: "danger",
+      })
+      if (!confirmed) return
+      const latest = promptInteractionStateRef.current
+      const latestSnippet = latest.snippets.find((item) => item.name === target.name)
+      if (!interactionOwnerMountedRef.current || latest.editing !== null || latest.deletePending || !latestSnippet) {
+        notify({
+          title: "未删除提示词片段",
+          message: "确认期间提示词列表、当前详情或删除任务状态已变化，请重新操作。",
+          tone: "warning",
+        })
+        return
+      }
+      deleteMut.mutate(target.name)
+      mutationStarted = true
+    } finally {
+      if (!mutationStarted && deletePromptClaimRef.current === target.name) deletePromptClaimRef.current = null
+    }
+  }
 
   if (editing) {
     const selectedKey = editing.mode === "edit" ? editing.original.name : "__create"
@@ -112,7 +158,10 @@ export function PromptsPage() {
               badges={
                 <button
                   type="button"
-                  onClick={() => handleDelete(snippet.name)}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    void requestDeletePrompt(snippet)
+                  }}
                   className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-red-400 hover:bg-red-500/10 hover:text-red-300"
                 >
                   <Trash2 size={12} />

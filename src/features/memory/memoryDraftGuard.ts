@@ -12,8 +12,15 @@ export const useMemoryDraftGuardStore = create<MemoryDraftGuardState>((set) => (
   setDirty: (dirty) => set({ dirty }),
 }))
 
-export function confirmDiscardMemoryDraft(message?: string) {
+export type MemoryDraftGuardSnapshot = {
+  dirty: boolean
+  confirmLeaveMessage: string
+}
+
+export function readMemoryDraftGuardSnapshot(message?: string): MemoryDraftGuardSnapshot {
   const { dirty, confirmLeaveMessage } = useMemoryDraftGuardStore.getState()
-  if (!dirty) return true
-  return window.confirm(message ?? confirmLeaveMessage)
+  return {
+    dirty,
+    confirmLeaveMessage: message ?? confirmLeaveMessage,
+  }
 }

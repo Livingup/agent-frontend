@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Clipboard, Database, FileSearch, RefreshCw, Search, ShieldAlert, Trash2 } from "lucide-react"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
@@ -17,6 +17,7 @@ import {
   type LogsLifecycleFilter,
 } from "@/features/logs/logsApi"
 import { HttpError } from "@/shared/api/httpClient"
+import { useAppConfirm, useAppNotification } from "@/shared/interaction/AppInteractionProvider"
 
 type MessageKind = "request" | "response"
 type ViewMode = "raw" | "pretty"
@@ -162,6 +163,9 @@ function LogsOverviewPanel() {
 }
 
 function LogsCleanupPanel() {
+  const confirm = useAppConfirm()
+  const { notify } = useAppNotification()
+  const executeConfirmationRef = useRef(false)
   const [selectedLifecycle, setSelectedLifecycle] = useState<LogsLifecycleFilter[]>([])
   const [selectedCategories, setSelectedCategories] = useState<LogsCleanupCategory[]>([])
   const [currentJobId, setCurrentJobId] = useState<string | null>(null)
@@ -237,6 +241,22 @@ function LogsCleanupPanel() {
   }, [activeJob, pendingExecuteJobsQuery])
   const canPreview = selectedLifecycle.length > 0 && selectedCategories.length > 0 && !createJobMutation.isPending && !isJobRunning
   const canExecute = Boolean(lastPreviewJob?.result && previewKey === requestKey && lastPreviewJob.result.total_matched_count > 0 && !createJobMutation.isPending && !isJobRunning)
+  const cleanupInteractionStateRef = useRef({
+    requestKey,
+    previewKey,
+    previewJobId: lastPreviewJob?.job_id ?? null,
+    canExecute,
+    mutationPending: createJobMutation.isPending,
+    jobRunning: isJobRunning,
+  })
+  cleanupInteractionStateRef.current = {
+    requestKey,
+    previewKey,
+    previewJobId: lastPreviewJob?.job_id ?? null,
+    canExecute,
+    mutationPending: createJobMutation.isPending,
+    jobRunning: isJobRunning,
+  }
   const result = lastExecuteJob?.result ?? lastPreviewJob?.result ?? undefined
 
   const handlePreview = () => {
@@ -245,11 +265,46 @@ function LogsCleanupPanel() {
     createJobMutation.mutate({ mode: "preview", request })
   }
 
-  const handleExecute = () => {
-    if (!canExecute) return
-    if (!window.confirm("确认执行日志清理？该操作只删除当前预览命中的已勾选类别，并会在后台串行执行。")) return
-    setJobError(null)
-    createJobMutation.mutate({ mode: "execute", request })
+  const handleExecute = async () => {
+    if (!canExecute || executeConfirmationRef.current) return
+    const targetRequest = {
+      lifecycle_filters: [...request.lifecycle_filters],
+      categories: [...request.categories],
+    }
+    const targetRequestKey = requestKey
+    const targetPreviewKey = previewKey
+    const targetPreviewJobId = lastPreviewJob?.job_id ?? null
+    executeConfirmationRef.current = true
+    try {
+      const confirmed = await confirm({
+        title: "执行日志清理",
+        description: "该操作只删除当前预览命中的已勾选类别，并会在后台串行执行。受保护存储不会被删除。",
+        confirmLabel: "执行删除",
+        cancelLabel: "取消",
+        tone: "danger",
+      })
+      if (!confirmed) return
+      const latest = cleanupInteractionStateRef.current
+      if (
+        !latest.canExecute
+        || latest.mutationPending
+        || latest.jobRunning
+        || latest.requestKey !== targetRequestKey
+        || latest.previewKey !== targetPreviewKey
+        || latest.previewJobId !== targetPreviewJobId
+      ) {
+        notify({
+          title: "未执行日志清理",
+          message: "确认期间筛选条件、预览结果或任务状态已变化，请重新预览后再执行。",
+          tone: "warning",
+        })
+        return
+      }
+      setJobError(null)
+      createJobMutation.mutate({ mode: "execute", request: targetRequest })
+    } finally {
+      executeConfirmationRef.current = false
+    }
   }
 
   return (

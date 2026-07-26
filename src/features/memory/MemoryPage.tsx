@@ -25,12 +25,15 @@ import {
   filterOptionsFromCounts,
   matchesQuery,
 } from "@/shared/components/ResourceManagement"
+import { useAppConfirm, useAppNotification } from "@/shared/interaction/AppInteractionProvider"
 import { themeClassNames } from "@/shared/theme/classes"
 
 type EditorMessage = { tone: "info" | "error"; text: string }
 
 export function MemoryPage() {
   const queryClient = useQueryClient()
+  const confirm = useAppConfirm()
+  const { notify } = useAppNotification()
   const currentWorkspacePath = useSceneUiStore((state) => state.currentWorkspacePath)
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null)
   const [search, setSearch] = useState("")
@@ -42,6 +45,8 @@ export function MemoryPage() {
   const [editing, setEditing] = useState(false)
   const setMemoryDraftDirty = useMemoryDraftGuardStore((state) => state.setDirty)
   const previousWorkspacePathRef = useRef<string | null>(currentWorkspacePath)
+  const pendingMemoryActionRef = useRef<string | null>(null)
+  const navigationConfirmationPendingRef = useRef(false)
 
   const memoryListQuery = useQuery({
     queryKey: ["workspace-memory", "list", currentWorkspacePath],
@@ -57,6 +62,20 @@ export function MemoryPage() {
   )
   const selectedEntry = entries.find((entry) => entry.agent_id === selectedAgentId) ?? null
   const dirty = draftContent !== baselineContent
+  const memoryInteractionStateRef = useRef({
+    workspacePath: currentWorkspacePath,
+    selectedAgentId,
+    draftContent,
+    baselineContent,
+    entryIds: entries.map((entry) => entry.agent_id),
+  })
+  memoryInteractionStateRef.current = {
+    workspacePath: currentWorkspacePath,
+    selectedAgentId,
+    draftContent,
+    baselineContent,
+    entryIds: entries.map((entry) => entry.agent_id),
+  }
 
   useEffect(() => {
     const previousWorkspacePath = previousWorkspacePathRef.current
@@ -116,14 +135,40 @@ export function MemoryPage() {
   }, [dirty])
 
   const navigationBlocker = useBlocker(dirty)
+  const navigationBlockerRef = useRef(navigationBlocker)
+  navigationBlockerRef.current = navigationBlocker
   useEffect(() => {
-    if (navigationBlocker.state !== "blocked") return
-    if (window.confirm("当前记忆有未保存修改，离开页面会放弃这些修改。是否继续？")) {
-      navigationBlocker.proceed()
-    } else {
-      navigationBlocker.reset()
-    }
-  }, [navigationBlocker])
+    if (navigationBlocker.state !== "blocked" || navigationConfirmationPendingRef.current) return
+    const targetLocationKey = navigationBlocker.location.key
+      || `${navigationBlocker.location.pathname}${navigationBlocker.location.search}${navigationBlocker.location.hash}`
+    navigationConfirmationPendingRef.current = true
+    void (async () => {
+      const confirmed = await confirm({
+        title: "离开 Memory 页面",
+        description: "当前记忆有未保存修改，离开页面会放弃这些修改。",
+        confirmLabel: "放弃修改并离开",
+        cancelLabel: "继续编辑",
+        tone: "warning",
+      })
+      const currentBlocker = navigationBlockerRef.current
+      if (currentBlocker.state !== "blocked") return
+      const currentLocationKey = currentBlocker.location.key
+        || `${currentBlocker.location.pathname}${currentBlocker.location.search}${currentBlocker.location.hash}`
+      if (currentLocationKey !== targetLocationKey) {
+        currentBlocker.reset()
+        notify({
+          title: "未离开 Memory 页面",
+          message: "确认期间目标页面已变化，请重新执行导航。",
+          tone: "warning",
+        })
+        return
+      }
+      if (confirmed) currentBlocker.proceed()
+      else currentBlocker.reset()
+    })().finally(() => {
+      navigationConfirmationPendingRef.current = false
+    })
+  }, [confirm, navigationBlocker, notify])
 
   const saveMutation = useMutation({
     mutationFn: ({
@@ -173,29 +218,95 @@ export function MemoryPage() {
     setEditorMessage(null)
   }
 
-  const handleSelectEntry = (entry: WorkspaceMemoryEntry) => {
-    if (entry.agent_id === selectedAgentId) return
-    if (dirty && !window.confirm("当前记忆有未保存修改，切换 Agent 会放弃这些修改。是否继续？")) return
-    if (dirty) discardCurrentDraft()
-    setSelectedAgentId(entry.agent_id)
+  const confirmDiscardCurrentDraft = async ({
+    actionKey,
+    title,
+    description,
+  }: {
+    actionKey: string
+    title: string
+    description: string
+  }) => {
+    const snapshot = { ...memoryInteractionStateRef.current }
+    if (snapshot.draftContent === snapshot.baselineContent) return snapshot
+    if (pendingMemoryActionRef.current !== null) return null
+    pendingMemoryActionRef.current = actionKey
+    try {
+      const confirmed = await confirm({
+        title,
+        description,
+        confirmLabel: "放弃修改并继续",
+        cancelLabel: "继续编辑",
+        tone: "warning",
+      })
+      if (!confirmed) return null
+      const latest = memoryInteractionStateRef.current
+      if (
+        latest.workspacePath !== snapshot.workspacePath
+        || latest.selectedAgentId !== snapshot.selectedAgentId
+        || latest.draftContent !== snapshot.draftContent
+        || latest.baselineContent !== snapshot.baselineContent
+      ) {
+        notify({
+          title: "操作已取消",
+          message: "确认期间 Memory 草稿或当前对象已变化，请重新执行操作。",
+          tone: "warning",
+        })
+        return null
+      }
+      return snapshot
+    } finally {
+      if (pendingMemoryActionRef.current === actionKey) pendingMemoryActionRef.current = null
+    }
+  }
+
+  const handleSelectEntry = async (entry: WorkspaceMemoryEntry) => {
+    const targetAgentId = entry.agent_id
+    if (targetAgentId === memoryInteractionStateRef.current.selectedAgentId) return
+    const snapshot = await confirmDiscardCurrentDraft({
+      actionKey: `select:${targetAgentId}`,
+      title: "切换 Memory Agent",
+      description: "当前记忆有未保存修改，切换 Agent 会放弃这些修改。",
+    })
+    if (!snapshot) return
+    if (!memoryInteractionStateRef.current.entryIds.includes(targetAgentId)) {
+      notify({
+        title: "未切换 Agent",
+        message: "目标 Agent 的 Memory 条目已变化，请刷新后重试。",
+        tone: "warning",
+      })
+      return
+    }
+    if (snapshot.draftContent !== snapshot.baselineContent) discardCurrentDraft()
+    setSelectedAgentId(targetAgentId)
     setEditing(false)
     setEditorMessage(null)
   }
 
-  const handleBackToList = () => {
-    if (dirty && !window.confirm("当前记忆有未保存修改，返回列表会放弃这些修改。是否继续？")) return
-    if (dirty) discardCurrentDraft()
+  const handleBackToList = async () => {
+    const snapshot = await confirmDiscardCurrentDraft({
+      actionKey: "back-to-list",
+      title: "返回 Memory 列表",
+      description: "当前记忆有未保存修改，返回列表会放弃这些修改。",
+    })
+    if (!snapshot) return
+    if (snapshot.draftContent !== snapshot.baselineContent) discardCurrentDraft()
     setSelectedAgentId(null)
     setEditing(false)
     setEditorMessage(null)
   }
 
-  const handleRefresh = () => {
-    if (dirty && !window.confirm("当前记忆有未保存修改，刷新会放弃这些修改。是否继续？")) return
-    if (dirty) discardCurrentDraft()
-    void queryClient.invalidateQueries({ queryKey: ["workspace-memory", "list", currentWorkspacePath] })
-    if (selectedAgentId) {
-      void queryClient.invalidateQueries({ queryKey: ["workspace-memory", "content", currentWorkspacePath, selectedAgentId] })
+  const handleRefresh = async () => {
+    const snapshot = await confirmDiscardCurrentDraft({
+      actionKey: "refresh",
+      title: "刷新 Memory",
+      description: "当前记忆有未保存修改，刷新会放弃这些修改。",
+    })
+    if (!snapshot) return
+    if (snapshot.draftContent !== snapshot.baselineContent) discardCurrentDraft()
+    void queryClient.invalidateQueries({ queryKey: ["workspace-memory", "list", snapshot.workspacePath] })
+    if (snapshot.selectedAgentId) {
+      void queryClient.invalidateQueries({ queryKey: ["workspace-memory", "content", snapshot.workspacePath, snapshot.selectedAgentId] })
     }
     setEditing(false)
   }

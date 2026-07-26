@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertCircle, Copy, Loader2, RotateCcw, Save } from "lucide-react"
 
@@ -22,9 +22,13 @@ import {
   listLlmExecutionPolicies,
 } from "@/features/settings/settingsApi"
 import { DarkSelect, type DarkSelectOption } from "@/shared/components/DarkSelect"
+import { useAppConfirm, useAppNotification } from "@/shared/interaction/AppInteractionProvider"
 
 export function ContextCompressionPage() {
   const queryClient = useQueryClient()
+  const confirm = useAppConfirm()
+  const { notify } = useAppNotification()
+  const profileConfirmationRef = useRef<string | null>(null)
 
   const settingsQuery = useQuery({
     queryKey: ["context-compression", "settings"],
@@ -94,6 +98,24 @@ export function ContextCompressionPage() {
   }, [promptQuery.data, selectedWorkerName, currentBrowsingId])
 
   const dirty = draftText !== editorBaseline
+  const compressionInteractionStateRef = useRef({
+    browsingProfileId: currentBrowsingId,
+    activeProfileId,
+    selectedWorkerName,
+    draftText,
+    editorBaseline,
+    llmPolicyGroupId: settings?.llm_policy_group_id ?? null,
+    profileIds: profiles.map((profile) => profile.profile_id),
+  })
+  compressionInteractionStateRef.current = {
+    browsingProfileId: currentBrowsingId,
+    activeProfileId,
+    selectedWorkerName,
+    draftText,
+    editorBaseline,
+    llmPolicyGroupId: settings?.llm_policy_group_id ?? null,
+    profileIds: profiles.map((profile) => profile.profile_id),
+  }
 
   const settingsMutation = useMutation({
     mutationFn: updateContextCompressionSettings,
@@ -102,6 +124,8 @@ export function ContextCompressionPage() {
       queryClient.invalidateQueries({ queryKey: ["context-compression", "profiles"] })
     },
   })
+  const settingsMutationPendingRef = useRef(settingsMutation.isPending)
+  settingsMutationPendingRef.current = settingsMutation.isPending
 
   const savePromptMutation = useMutation({
     mutationFn: ({
@@ -163,27 +187,78 @@ export function ContextCompressionPage() {
     return workers.find((w) => w.name === selectedWorkerName) ?? null
   }, [workers, selectedWorkerName])
 
-  const requestBrowseProfile = (profileId: string) => {
-    if (profileId === currentBrowsingId) return
-    if (dirty) {
-      const ok = window.confirm("当前 prompt 有未保存修改，切换浏览套件将丢弃编辑，是否继续？")
-      if (!ok) return
+  const requestBrowseProfile = async (profileId: string) => {
+    const snapshot = { ...compressionInteractionStateRef.current }
+    if (profileId === snapshot.browsingProfileId || profileConfirmationRef.current !== null) return
+    profileConfirmationRef.current = `browse:${profileId}`
+    try {
+      if (snapshot.draftText !== snapshot.editorBaseline) {
+        const confirmed = await confirm({
+          title: "切换浏览套件",
+          description: "当前 prompt 有未保存修改，切换浏览套件将丢弃编辑。",
+          confirmLabel: "放弃修改并切换",
+          cancelLabel: "继续编辑",
+          tone: "warning",
+        })
+        if (!confirmed) return
+      }
+      const latest = compressionInteractionStateRef.current
+      if (
+        latest.browsingProfileId !== snapshot.browsingProfileId
+        || latest.selectedWorkerName !== snapshot.selectedWorkerName
+        || latest.draftText !== snapshot.draftText
+        || latest.editorBaseline !== snapshot.editorBaseline
+        || !latest.profileIds.includes(profileId)
+      ) {
+        notify({
+          title: "未切换浏览套件",
+          message: "确认期间当前套件、Worker 或 prompt 草稿已变化，请重新操作。",
+          tone: "warning",
+        })
+        return
+      }
+      setBrowsingProfileId(profileId)
+      setSelectedWorkerName(null)
+      setEditorMessage(null)
+    } finally {
+      if (profileConfirmationRef.current === `browse:${profileId}`) profileConfirmationRef.current = null
     }
-    setBrowsingProfileId(profileId)
-    setSelectedWorkerName(null)
-    setEditorMessage(null)
   }
 
-  const activateProfile = (profileId: string) => {
-    if (profileId === activeProfileId) return
-    const ok = window.confirm(
-      "仅对之后新触发的压缩任务生效；进行中的压缩不会切换流水线。确认设为当前生效？",
-    )
-    if (!ok) return
-    settingsMutation.mutate({
-      llm_policy_group_id: settings?.llm_policy_group_id ?? null,
-      active_profile_id: profileId,
-    })
+  const activateProfile = async (profileId: string) => {
+    const snapshot = { ...compressionInteractionStateRef.current }
+    if (profileId === snapshot.activeProfileId || profileConfirmationRef.current !== null || settingsMutation.isPending) return
+    profileConfirmationRef.current = `activate:${profileId}`
+    try {
+      const confirmed = await confirm({
+        title: "设为当前生效套件",
+        description: "该设置仅对之后新触发的压缩任务生效；进行中的压缩不会切换流水线。",
+        confirmLabel: "设为当前生效",
+        cancelLabel: "取消",
+        tone: "primary",
+      })
+      if (!confirmed) return
+      const latest = compressionInteractionStateRef.current
+      if (
+        latest.activeProfileId !== snapshot.activeProfileId
+        || latest.llmPolicyGroupId !== snapshot.llmPolicyGroupId
+        || !latest.profileIds.includes(profileId)
+        || settingsMutationPendingRef.current
+      ) {
+        notify({
+          title: "未切换生效套件",
+          message: "确认期间上下文压缩设置或目标套件已变化，请重新操作。",
+          tone: "warning",
+        })
+        return
+      }
+      settingsMutation.mutate({
+        llm_policy_group_id: snapshot.llmPolicyGroupId,
+        active_profile_id: profileId,
+      })
+    } finally {
+      if (profileConfirmationRef.current === `activate:${profileId}`) profileConfirmationRef.current = null
+    }
   }
 
   if (settingsQuery.isLoading || profilesQuery.isLoading) {

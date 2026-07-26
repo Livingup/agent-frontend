@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react"
 
@@ -21,6 +21,7 @@ import {
   type LlmRetryPolicy,
 } from "@/features/settings/settingsApi"
 import { DetailLayout, ResourceCard, ResourceGrid, ResourceManagementLayout, StatusText, countBy, filterOptionsFromCounts, matchesQuery } from "@/shared/components/ResourceManagement"
+import { useAppConfirm, useAppNotification } from "@/shared/interaction/AppInteractionProvider"
 
 export type ImageGenerationRegistryResource = "providers" | "models" | "policies"
 
@@ -84,6 +85,17 @@ const DEFAULT_RETRY: LlmRetryPolicy = {
 
 export function ImageGenerationLlmRegistryPanel({ resource }: { resource: ImageGenerationRegistryResource }) {
   const queryClient = useQueryClient()
+  const confirm = useAppConfirm()
+  const { notify } = useAppNotification()
+  const providerDeleteClaimRef = useRef<string | null>(null)
+  const policyDeleteClaimRef = useRef<string | null>(null)
+  const interactionOwnerMountedRef = useRef(true)
+  useEffect(() => {
+    interactionOwnerMountedRef.current = true
+    return () => {
+      interactionOwnerMountedRef.current = false
+    }
+  }, [])
   const modelsQuery = useQuery({ queryKey: IMAGE_GENERATION_LLM_MODELS_QUERY_KEY, queryFn: listImageGenerationLlmModels })
   const providersQuery = useQuery({ queryKey: IMAGE_GENERATION_LLM_PROVIDERS_QUERY_KEY, queryFn: listImageGenerationLlmProviders })
   const policiesQuery = useQuery({ queryKey: IMAGE_GENERATION_LLM_POLICIES_QUERY_KEY, queryFn: listImageGenerationLlmExecutionPolicies })
@@ -126,13 +138,121 @@ export function ImageGenerationLlmRegistryPanel({ resource }: { resource: ImageG
       void queryClient.invalidateQueries({ queryKey: IMAGE_GENERATION_LLM_PROVIDERS_QUERY_KEY })
       void queryClient.invalidateQueries({ queryKey: IMAGE_GENERATION_LLM_POLICIES_QUERY_KEY })
     },
+    onSettled: (_data, _error, providerId) => {
+      if (providerDeleteClaimRef.current === providerId) providerDeleteClaimRef.current = null
+    },
   })
   const deletePolicyMut = useMutation({
     mutationFn: deleteImageGenerationLlmExecutionPolicy,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: IMAGE_GENERATION_LLM_POLICIES_QUERY_KEY })
     },
+    onSettled: (_data, _error, policyGroupId) => {
+      if (policyDeleteClaimRef.current === policyGroupId) policyDeleteClaimRef.current = null
+    },
   })
+
+  const imageRegistryInteractionStateRef = useRef({
+    resource,
+    editing,
+    providers,
+    policies,
+    deleteProviderPending: deleteProviderMut.isPending,
+    deletePolicyPending: deletePolicyMut.isPending,
+  })
+  imageRegistryInteractionStateRef.current = {
+    resource,
+    editing,
+    providers,
+    policies,
+    deleteProviderPending: deleteProviderMut.isPending,
+    deletePolicyPending: deletePolicyMut.isPending,
+  }
+
+  const requestDeleteProvider = async (provider: LlmProviderDefinition) => {
+    const target = {
+      resource: "image-generation-provider" as const,
+      id: provider.provider_id,
+      displayName: provider.provider_id,
+      deletable: hasEditableImageProviderBindings(provider),
+    }
+    if (!target.deletable || deleteProviderMut.isPending || providerDeleteClaimRef.current !== null) return
+    providerDeleteClaimRef.current = target.id
+    let mutationStarted = false
+    try {
+      const confirmed = await confirm({
+        title: "删除图片生成服务商",
+        description: `确认删除图片生成服务商「${target.displayName}」？`,
+        confirmLabel: "删除服务商",
+        cancelLabel: "取消",
+        tone: "danger",
+      })
+      if (!confirmed) return
+      const latest = imageRegistryInteractionStateRef.current
+      const latestProvider = latest.providers.find((item) => item.provider_id === target.id)
+      if (
+        !interactionOwnerMountedRef.current
+        || latest.resource !== "providers"
+        || latest.editing !== null
+        || latest.deleteProviderPending
+        || !latestProvider
+        || !hasEditableImageProviderBindings(latestProvider)
+      ) {
+        notify({
+          title: "未删除图片生成服务商",
+          message: "确认期间资源列表、当前详情或删除任务状态已变化，请重新操作。",
+          tone: "warning",
+        })
+        return
+      }
+      deleteProviderMut.mutate(target.id)
+      mutationStarted = true
+    } finally {
+      if (!mutationStarted && providerDeleteClaimRef.current === target.id) providerDeleteClaimRef.current = null
+    }
+  }
+
+  const requestDeletePolicy = async (policy: LlmExecutionPolicy) => {
+    const target = {
+      resource: "image-generation-policy" as const,
+      id: policy.policy_group_id,
+      displayName: policy.name?.trim() || policy.policy_group_id,
+      deletable: true,
+    }
+    if (deletePolicyMut.isPending || policyDeleteClaimRef.current !== null) return
+    policyDeleteClaimRef.current = target.id
+    let mutationStarted = false
+    try {
+      const confirmed = await confirm({
+        title: "删除图片生成服务商策略",
+        description: `确认删除图片生成服务商策略「${target.displayName}」？`,
+        confirmLabel: "删除策略",
+        cancelLabel: "取消",
+        tone: "danger",
+      })
+      if (!confirmed) return
+      const latest = imageRegistryInteractionStateRef.current
+      const latestPolicy = latest.policies.find((item) => item.policy_group_id === target.id)
+      if (
+        !interactionOwnerMountedRef.current
+        || latest.resource !== "policies"
+        || latest.editing !== null
+        || latest.deletePolicyPending
+        || !latestPolicy
+      ) {
+        notify({
+          title: "未删除图片生成服务商策略",
+          message: "确认期间资源列表、当前详情或删除任务状态已变化，请重新操作。",
+          tone: "warning",
+        })
+        return
+      }
+      deletePolicyMut.mutate(target.id)
+      mutationStarted = true
+    } finally {
+      if (!mutationStarted && policyDeleteClaimRef.current === target.id) policyDeleteClaimRef.current = null
+    }
+  }
 
   if (editing?.resource === "provider") {
     return (
@@ -193,7 +313,7 @@ export function ImageGenerationLlmRegistryPanel({ resource }: { resource: ImageG
                     type="button"
                     onClick={(event) => {
                       event.stopPropagation()
-                      if (confirm(`确认删除图片生成服务商「${provider.provider_id}」？`)) deleteProviderMut.mutate(provider.provider_id)
+                      void requestDeleteProvider(provider)
                     }}
                     className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300"
                   >
@@ -227,7 +347,7 @@ export function ImageGenerationLlmRegistryPanel({ resource }: { resource: ImageG
                     type="button"
                     onClick={(event) => {
                       event.stopPropagation()
-                      if (confirm(`确认删除图片生成服务商策略「${policy.policy_group_id}」？`)) deletePolicyMut.mutate(policy.policy_group_id)
+                      void requestDeletePolicy(policy)
                     }}
                     className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300"
                   >

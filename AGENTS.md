@@ -114,6 +114,7 @@ HTTP/Electron delivery
 ## 前端技术实现约束
 
 - **架构优先**：涉及 Shell、路由、Runtime access、Chat/runtime、移动端布局或 Electron 边界的实现前，必须先确认本规则和 `DESIGN.md` 是否已覆盖该平台差异；未覆盖时先补规则再实现。
+- **全局确认与通知边界**：生产 Renderer 禁止使用任何浏览器原生阻塞式对话框，包括未限定的 `alert(...)` / `confirm(...)` / `prompt(...)`、`window.*`、`globalThis.*`，也禁止按平台回退到 Electron 主进程原生弹窗；Electron、desktop-web、mobile-web 必须统一使用应用组合根装配的共享异步确认/持久通知能力。`beforeunload` 浏览器协议确认是唯一例外。异步确认调用方必须快照业务目标、阻止重复请求，并在用户确认后重新校验目标与前置条件；关闭 modal 时由共享层负责 exactly-once 结算、焦点圈定与恢复，禁止用 BrowserWindow `blur()/focus()` 或定时反复 `focus()` 作为正常路径。验收必须使用能区分本地 `useAppConfirm()` 绑定与 DOM 全局符号的源码/AST 检查，不能只搜索 `window.confirm` 或按调用数量判断。
 - **生命周期感知**：所有实时事件消费必须区分前台与后台策略。前台优先低延迟批处理和快速刷新；后台优先低成本缓冲、合并、必要状态推进和恢复后的 snapshot/replay 校准。不要把正确性依赖放在 `requestAnimationFrame`、可见页面渲染或用户焦点上。
 - **事件一致性**：SSE/运行时事件必须维护按场景的 sequence cursor，支持 `after_seq` replay、gap 检测和 snapshot resync。事件 reducer 必须幂等，重复事件、重连事件和后台恢复事件不能造成重复 UI 或错误状态。
 - **状态更新批处理**：高频事件不得逐条触发大范围 Zustand/React 更新。需要先在本地队列或缓冲区聚合，再按前台/后台节奏 flush；超过安全阈值时才强制 flush，避免主线程长任务和输入阻塞。

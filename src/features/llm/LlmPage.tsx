@@ -45,6 +45,7 @@ import {
   filterOptionsFromCounts,
   matchesQuery,
 } from "@/shared/components/ResourceManagement"
+import { useAppConfirm, useAppNotification } from "@/shared/interaction/AppInteractionProvider"
 
 export type ActiveResource = "providers" | "models" | "policies"
 type Editing =
@@ -130,6 +131,18 @@ export function LlmPage({ resource }: { resource: ActiveResource }) {
 
 export function LlmRegistryManager({ resource, registryApi }: { resource: ActiveResource; registryApi: LlmRegistryApi }) {
   const qc = useQueryClient()
+  const confirm = useAppConfirm()
+  const { notify } = useAppNotification()
+  const providerDeleteClaimRef = useRef<string | null>(null)
+  const modelDeleteClaimRef = useRef<string | null>(null)
+  const policyDeleteClaimRef = useRef<string | null>(null)
+  const interactionOwnerMountedRef = useRef(true)
+  useEffect(() => {
+    interactionOwnerMountedRef.current = true
+    return () => {
+      interactionOwnerMountedRef.current = false
+    }
+  }, [])
   const queryKeys = useMemo<LlmRegistryQueryKeys>(() => ({
     metadata: [...registryApi.queryKeyPrefix, "metadata"],
     models: [...registryApi.queryKeyPrefix, "models"],
@@ -209,15 +222,172 @@ export function LlmRegistryManager({ resource, registryApi }: { resource: Active
       qc.invalidateQueries({ queryKey: queryKeys.models })
       qc.invalidateQueries({ queryKey: queryKeys.providers })
     },
+    onSettled: (_data, _error, modelId) => {
+      if (modelDeleteClaimRef.current === modelId) modelDeleteClaimRef.current = null
+    },
   })
   const deleteProviderMut = useMutation({
     mutationFn: registryApi.deleteProvider,
     onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.providers }),
+    onSettled: (_data, _error, providerId) => {
+      if (providerDeleteClaimRef.current === providerId) providerDeleteClaimRef.current = null
+    },
   })
   const deletePolicyMut = useMutation({
     mutationFn: registryApi.deleteExecutionPolicy,
     onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.policies }),
+    onSettled: (_data, _error, policyGroupId) => {
+      if (policyDeleteClaimRef.current === policyGroupId) policyDeleteClaimRef.current = null
+    },
   })
+  const registryInteractionStateRef = useRef({
+    resource,
+    editing,
+    models,
+    providers,
+    policies,
+    deleteModelPending: deleteModelMut.isPending,
+    deleteProviderPending: deleteProviderMut.isPending,
+    deletePolicyPending: deletePolicyMut.isPending,
+  })
+  registryInteractionStateRef.current = {
+    resource,
+    editing,
+    models,
+    providers,
+    policies,
+    deleteModelPending: deleteModelMut.isPending,
+    deleteProviderPending: deleteProviderMut.isPending,
+    deletePolicyPending: deletePolicyMut.isPending,
+  }
+
+  const requestDeleteProvider = async (provider: LlmProviderDefinition) => {
+    const target = {
+      resource: "llm-provider" as const,
+      id: provider.provider_id,
+      displayName: provider.provider_id,
+      deletable: !isBuiltinProvider(provider),
+    }
+    if (!target.deletable || deleteProviderMut.isPending || providerDeleteClaimRef.current !== null) return
+    providerDeleteClaimRef.current = target.id
+    let mutationStarted = false
+    try {
+      const confirmed = await confirm({
+        title: "删除 LLM 服务商",
+        description: `确认删除服务商「${target.displayName}」？`,
+        confirmLabel: "删除服务商",
+        cancelLabel: "取消",
+        tone: "danger",
+      })
+      if (!confirmed) return
+      const latest = registryInteractionStateRef.current
+      const latestProvider = latest.providers.find((item) => item.provider_id === target.id)
+      if (
+        !interactionOwnerMountedRef.current
+        || latest.resource !== "providers"
+        || latest.editing !== null
+        || latest.deleteProviderPending
+        || !latestProvider
+        || isBuiltinProvider(latestProvider)
+      ) {
+        notify({
+          title: "未删除 LLM 服务商",
+          message: "确认期间资源列表、当前详情或删除任务状态已变化，请重新操作。",
+          tone: "warning",
+        })
+        return
+      }
+      deleteProviderMut.mutate(target.id)
+      mutationStarted = true
+    } finally {
+      if (!mutationStarted && providerDeleteClaimRef.current === target.id) providerDeleteClaimRef.current = null
+    }
+  }
+
+  const requestDeleteModel = async (model: LlmModelMetadata) => {
+    const target = {
+      resource: "llm-model" as const,
+      id: model.model_id,
+      displayName: model.model_id,
+      deletable: !isBuiltinModel(model),
+    }
+    if (!target.deletable || deleteModelMut.isPending || modelDeleteClaimRef.current !== null) return
+    modelDeleteClaimRef.current = target.id
+    let mutationStarted = false
+    try {
+      const confirmed = await confirm({
+        title: "删除 LLM 模型",
+        description: `确认删除模型「${target.displayName}」？`,
+        confirmLabel: "删除模型",
+        cancelLabel: "取消",
+        tone: "danger",
+      })
+      if (!confirmed) return
+      const latest = registryInteractionStateRef.current
+      const latestModel = latest.models.find((item) => item.model_id === target.id)
+      if (
+        !interactionOwnerMountedRef.current
+        || latest.resource !== "models"
+        || latest.editing !== null
+        || latest.deleteModelPending
+        || !latestModel
+        || isBuiltinModel(latestModel)
+      ) {
+        notify({
+          title: "未删除 LLM 模型",
+          message: "确认期间资源列表、当前详情或删除任务状态已变化，请重新操作。",
+          tone: "warning",
+        })
+        return
+      }
+      deleteModelMut.mutate(target.id)
+      mutationStarted = true
+    } finally {
+      if (!mutationStarted && modelDeleteClaimRef.current === target.id) modelDeleteClaimRef.current = null
+    }
+  }
+
+  const requestDeletePolicy = async (policy: LlmExecutionPolicy) => {
+    const target = {
+      resource: "llm-policy" as const,
+      id: policy.policy_group_id,
+      displayName: policy.name?.trim() || policy.policy_group_id,
+      deletable: true,
+    }
+    if (deletePolicyMut.isPending || policyDeleteClaimRef.current !== null) return
+    policyDeleteClaimRef.current = target.id
+    let mutationStarted = false
+    try {
+      const confirmed = await confirm({
+        title: "删除 LLM 策略组",
+        description: `确认删除策略组「${target.displayName}」？`,
+        confirmLabel: "删除策略组",
+        cancelLabel: "取消",
+        tone: "danger",
+      })
+      if (!confirmed) return
+      const latest = registryInteractionStateRef.current
+      const latestPolicy = latest.policies.find((item) => item.policy_group_id === target.id)
+      if (
+        !interactionOwnerMountedRef.current
+        || latest.resource !== "policies"
+        || latest.editing !== null
+        || latest.deletePolicyPending
+        || !latestPolicy
+      ) {
+        notify({
+          title: "未删除 LLM 策略组",
+          message: "确认期间资源列表、当前详情或删除任务状态已变化，请重新操作。",
+          tone: "warning",
+        })
+        return
+      }
+      deletePolicyMut.mutate(target.id)
+      mutationStarted = true
+    } finally {
+      if (!mutationStarted && policyDeleteClaimRef.current === target.id) policyDeleteClaimRef.current = null
+    }
+  }
 
   if (editing) {
     const selectedKey = getEditingKey(editing)
@@ -301,8 +471,9 @@ export function LlmRegistryManager({ resource, registryApi }: { resource: Active
                 actions={isBuiltinProvider(provider) ? null : (
                   <button
                     type="button"
-                    onClick={() => {
-                      if (confirm(`确认删除服务商「${provider.provider_id}」？`)) deleteProviderMut.mutate(provider.provider_id)
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      void requestDeleteProvider(provider)
                     }}
                     className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300"
                   >
@@ -323,7 +494,7 @@ export function LlmRegistryManager({ resource, registryApi }: { resource: Active
               models={filteredModels}
               onEdit={(model) => { if (!isBuiltinModel(model)) setEditing({ resource: "model", mode: "edit", original: model }) }}
               onDelete={(model) => {
-                if (confirm(`确认删除模型「${model.model_id}」？`)) deleteModelMut.mutate(model.model_id)
+                void requestDeleteModel(model)
               }}
             />
           )}
@@ -343,7 +514,7 @@ export function LlmRegistryManager({ resource, registryApi }: { resource: Active
                     type="button"
                     onClick={(event) => {
                       event.stopPropagation()
-                      if (confirm(`确认删除策略组「${policy.policy_group_id}」？`)) deletePolicyMut.mutate(policy.policy_group_id)
+                      void requestDeletePolicy(policy)
                     }}
                     className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300"
                   >

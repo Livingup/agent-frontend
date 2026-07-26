@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Plus, Trash2 } from "lucide-react"
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react"
 
 import {
   createAgentDefinition,
@@ -42,6 +42,7 @@ import {
   filterOptionsFromCounts,
   matchesQuery,
 } from "@/shared/components/ResourceManagement"
+import { useAppConfirm, useAppNotification } from "@/shared/interaction/AppInteractionProvider"
 import { cn, themeClassNames } from "@/shared/theme/classes"
 
 type ViewMode = { kind: "list" } | { kind: "detail"; agentId: string } | { kind: "create" } | { kind: "edit"; agentId: string }
@@ -76,6 +77,16 @@ type AgentFormPatch = (next: Partial<AgentFormState>) => void
 
 export function AgentsPage() {
   const qc = useQueryClient()
+  const confirm = useAppConfirm()
+  const { notify } = useAppNotification()
+  const deleteAgentClaimRef = useRef<string | null>(null)
+  const interactionOwnerMountedRef = useRef(true)
+  useEffect(() => {
+    interactionOwnerMountedRef.current = true
+    return () => {
+      interactionOwnerMountedRef.current = false
+    }
+  }, [])
   const { data, isLoading, error } = useQuery({ queryKey: ["agents"], queryFn: listAgents })
   const agents = data ?? []
   const [view, setView] = useState<ViewMode>({ kind: "list" })
@@ -140,7 +151,57 @@ export function AgentsPage() {
       qc.invalidateQueries({ queryKey: ["agents"] })
       setView({ kind: "list" })
     },
+    onSettled: (_data, _error, agentId) => {
+      if (deleteAgentClaimRef.current === agentId) deleteAgentClaimRef.current = null
+    },
   })
+  const agentInteractionStateRef = useRef({ view, agents, deletePending: deleteMut.isPending })
+  agentInteractionStateRef.current = { view, agents, deletePending: deleteMut.isPending }
+
+  const requestDeleteAgent = async (agentId: string) => {
+    const current = agentInteractionStateRef.current
+    const agent = current.agents.find((item) => item.agent_id === agentId)
+    const target = {
+      resource: "agent-definition" as const,
+      id: agentId,
+      displayName: agent?.name?.trim() || agentId,
+      builtinBackgroundAgent: agent?.builtin_background_agent ?? false,
+      deletable: current.view.kind === "detail" && current.view.agentId === agentId && Boolean(agent),
+    }
+    if (!target.deletable || deleteMut.isPending || deleteAgentClaimRef.current !== null) return
+    deleteAgentClaimRef.current = target.id
+    let mutationStarted = false
+    try {
+      const confirmed = await confirm({
+        title: "删除 Agent 定义",
+        description: `确认删除 Agent 定义「${target.displayName}」？`,
+        confirmLabel: "删除 Agent",
+        cancelLabel: "取消",
+        tone: "danger",
+      })
+      if (!confirmed) return
+      const latest = agentInteractionStateRef.current
+      const latestAgent = latest.agents.find((item) => item.agent_id === target.id)
+      if (
+        !interactionOwnerMountedRef.current
+        || latest.view.kind !== "detail"
+        || latest.view.agentId !== target.id
+        || latest.deletePending
+        || !latestAgent
+      ) {
+        notify({
+          title: "未删除 Agent 定义",
+          message: "确认期间目标 Agent、当前详情或删除任务状态已变化，请重新操作。",
+          tone: "warning",
+        })
+        return
+      }
+      deleteMut.mutate(target.id)
+      mutationStarted = true
+    } finally {
+      if (!mutationStarted && deleteAgentClaimRef.current === target.id) deleteAgentClaimRef.current = null
+    }
+  }
 
   if (view.kind === "create" || view.kind === "edit") {
     return (
@@ -176,7 +237,7 @@ export function AgentsPage() {
             onEdit={() => setView({ kind: "edit", agentId: view.agentId })}
             onToggle={(agent) => (agent.disabled ? enableMut.mutate(agent.agent_id) : disableMut.mutate(agent.agent_id))}
             onDelete={() => {
-              if (confirm(`确认删除 Agent 定义「${view.agentId}」？`)) deleteMut.mutate(view.agentId)
+              void requestDeleteAgent(view.agentId)
             }}
           />
         }
