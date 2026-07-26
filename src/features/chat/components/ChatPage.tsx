@@ -150,6 +150,7 @@ import {
 import { listLlmExecutionPolicies, type LlmExecutionPolicy } from "@/features/settings/settingsApi"
 import { listAgents, type AgentDefinition } from "@/features/studio/studioApi"
 import { usePageLifecycleState } from "@/shared/hooks/usePageLifecycleState"
+import { useAppConfirm, useAppNotification } from "@/shared/interaction/AppInteractionProvider"
 import { useIsMobileRuntimeLayout } from "@/shared/hooks/useRuntimeLayoutMode"
 import { HttpError } from "@/shared/api/httpClient"
 import { detectRuntimeClientKind, getOrCreateRuntimeDeviceId } from "@/shared/api/runtimeAccess"
@@ -318,6 +319,12 @@ function backendControlPlaneErrorMessage(error: unknown): string {
   return detail
     ? `后端控制面无响应或健康检查失败：${detail}`
     : "后端控制面无响应或健康检查失败。"
+}
+
+function desktopPathOperationErrorMessage(error: unknown, fallbackMessage: string): string {
+  if (error instanceof Error && error.message.trim()) return error.message.trim()
+  if (typeof error === "string" && error.trim()) return error.trim()
+  return fallbackMessage
 }
 
 function textValue(value: unknown): string | null {
@@ -720,6 +727,8 @@ function shouldHydratePersistedBubble(
 
 export function ChatPage() {
   const navigate = useNavigate()
+  const confirm = useAppConfirm()
+  const { notify } = useAppNotification()
   const currentWorkspace = useWorkspaceUiStore((state) => state.currentWorkspace)
   const selectedPath = useWorkspaceUiStore((state) => state.selectedPath)
   const setCurrentWorkspace = useWorkspaceUiStore((state) => state.setCurrentWorkspace)
@@ -733,10 +742,16 @@ export function ChatPage() {
   const [loadingDirectoryPaths, setLoadingDirectoryPaths] = useState<Set<string>>(() => new Set())
   const [directoryLoadErrors, setDirectoryLoadErrors] = useState<Record<string, string | undefined>>({})
   const autoLoadedWorkspacePathRef = useRef<string | null>(null)
+  const workspaceSystemOpenInFlightPathRef = useRef<string | null>(null)
+  const workspaceRevealPromptPathRef = useRef<string | null>(null)
   const claimedSceneKeysRef = useRef<Set<string>>(new Set())
   const chatBubblePersistence = useChatBubblePersistence()
   const lifecycleState = usePageLifecycleState()
   const isMobileLayout = useIsMobileRuntimeLayout()
+  const desktopBridge = typeof window === "undefined" ? undefined : window.spreadDesktop
+  const canOpenWorkspacePathWithSystem = !isMobileLayout
+    && desktopBridge?.isElectron === true
+    && typeof desktopBridge.openSystemPath === "function"
   const [mobileSendDiagnostic, setMobileSendDiagnostic] = useState<string | null>(null)
   const mobileSendDiagnosticTimerRef = useRef<number | null>(null)
   const recordMobileChatDebugLog = useCallback((label: string, payload?: unknown) => {
@@ -1764,6 +1779,90 @@ export function ChatPage() {
     workspaceDirectoryMutation.mutate({ directoryPath: path })
   }
 
+  const openWorkspaceNodeWithSystem = async (node: WorkspaceNode) => {
+    const bridge = typeof window === "undefined" ? undefined : window.spreadDesktop
+    if (bridge?.isElectron !== true || typeof bridge.openSystemPath !== "function") return
+    const targetPath = node.path
+    if (!targetPath || workspaceSystemOpenInFlightPathRef.current !== null) return
+    const workspacePathAtRequest = useWorkspaceUiStore.getState().currentWorkspace?.path ?? null
+    workspaceSystemOpenInFlightPathRef.current = targetPath
+    let openResult: SpreadDesktopPathOperationResult
+    try {
+      openResult = await bridge.openSystemPath(targetPath)
+    } catch (error) {
+      openResult = {
+        ok: false,
+        error: desktopPathOperationErrorMessage(error, "调用操作系统打开路径时发生错误。"),
+      }
+    } finally {
+      if (workspaceSystemOpenInFlightPathRef.current === targetPath) {
+        workspaceSystemOpenInFlightPathRef.current = null
+      }
+    }
+    if (openResult?.ok === true) return
+    const openError = desktopPathOperationErrorMessage(openResult?.error, "操作系统未能打开该路径。")
+    if (typeof bridge.revealSystemPath !== "function" || workspaceRevealPromptPathRef.current !== null) {
+      notify({
+        title: `无法使用系统打开 ${node.name}`,
+        message: `${targetPath}\n${openError}`,
+        tone: "error",
+      })
+      return
+    }
+
+    workspaceRevealPromptPathRef.current = targetPath
+    let shouldReveal = false
+    try {
+      shouldReveal = await confirm({
+        title: `无法使用系统打开 ${node.name}`,
+        description: `${targetPath}\n\n${openError}\n\n是否改为在系统文件管理器中显示该路径？`,
+        confirmLabel: "在文件管理器中显示",
+        cancelLabel: "关闭",
+        tone: "warning",
+      })
+    } finally {
+      if (workspaceRevealPromptPathRef.current === targetPath) {
+        workspaceRevealPromptPathRef.current = null
+      }
+    }
+    if (!shouldReveal) return
+
+    const latestWorkspacePath = useWorkspaceUiStore.getState().currentWorkspace?.path ?? null
+    if (latestWorkspacePath !== workspacePathAtRequest) {
+      notify({
+        title: "未在文件管理器中显示",
+        message: "确认期间当前项目工作区已经变化，请在新的工作区中重新操作。",
+        tone: "warning",
+      })
+      return
+    }
+    const latestBridge = typeof window === "undefined" ? undefined : window.spreadDesktop
+    if (latestBridge?.isElectron !== true || typeof latestBridge.revealSystemPath !== "function") {
+      notify({
+        title: "无法在文件管理器中显示",
+        message: "桌面系统能力当前不可用。",
+        tone: "error",
+      })
+      return
+    }
+    let revealResult: SpreadDesktopPathOperationResult
+    try {
+      revealResult = await latestBridge.revealSystemPath(targetPath)
+    } catch (error) {
+      revealResult = {
+        ok: false,
+        error: desktopPathOperationErrorMessage(error, "调用系统文件管理器时发生错误。"),
+      }
+    }
+    if (revealResult?.ok !== true) {
+      notify({
+        title: "无法在文件管理器中显示",
+        message: `${targetPath}\n${desktopPathOperationErrorMessage(revealResult?.error, "操作系统未能定位该路径。")}`,
+        tone: "error",
+      })
+    }
+  }
+
   // P1-6 抽取：recordHeartbeatResult / sendSceneHeartbeat / handleHeartbeatExpired / useEffect heartbeatExpiredHandlerRef
   // 已全部下沉至 sceneCommunication manager（详见 hooks/useSceneCommunication.ts 与 runtime/sceneCommunication.ts）。
   // requestReattach 回调走 restoreSceneCommunicationRef.current，同 heartbeat_expired 路径语义一致。
@@ -2372,6 +2471,7 @@ export function ChatPage() {
             onRefresh={() => refreshWorkspaceTree(workspace?.path ?? currentWorkspace?.path ?? null)}
             onSelectNode={(node) => setSelectedPath(node.path)}
             onLoadDirectory={loadWorkspaceDirectory}
+            onOpenNode={canOpenWorkspacePathWithSystem ? openWorkspaceNodeWithSystem : undefined}
           />
 
           <div

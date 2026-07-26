@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld("spreadDesktop", {
   openNewWindow: () => ipcRenderer.invoke("spread:open-new-window"),
   openPdfWindow: (targetUrl) => ipcRenderer.invoke("spread:open-pdf-window", targetUrl),
   openExternalUrl: (targetUrl) => ipcRenderer.invoke("spread:open-external-url", targetUrl),
+  openSystemPath: (targetPath) => ipcRenderer.invoke("spread:open-system-path", targetPath),
+  revealSystemPath: (targetPath) => ipcRenderer.invoke("spread:reveal-system-path", targetPath),
   getFileUri,
   appendLlmStreamLog: (line) => ipcRenderer.invoke("spread:append-llm-stream-log", line),
   appendNetworkLog: (records) => ipcRenderer.invoke("spread:append-network-log", records),

@@ -1738,6 +1738,31 @@ function createRuntimeTray() {
   }
 }
 
+function desktopPathOperationError(error, fallbackMessage) {
+  if (error instanceof Error && error.message.trim()) return error.message
+  if (typeof error === "string" && error.trim()) return error
+  return fallbackMessage
+}
+
+async function resolveExistingDesktopPath(targetPath) {
+  if (typeof targetPath !== "string" || targetPath.trim().length === 0) {
+    return { ok: false, error: "targetPath must be a non-empty string" }
+  }
+  if (targetPath.includes("\0")) {
+    return { ok: false, error: "targetPath must not contain NUL characters" }
+  }
+  if (!path.isAbsolute(targetPath)) {
+    return { ok: false, error: "targetPath must be absolute" }
+  }
+  try {
+    const realPath = await fs.realpath(targetPath)
+    await fs.stat(realPath)
+    return { ok: true, path: realPath }
+  } catch (error) {
+    return { ok: false, error: desktopPathOperationError(error, "targetPath does not exist") }
+  }
+}
+
 app.whenReady().then(async () => {
   appendElectronMainLog("app.whenReady begin")
   registerRendererProtocol()
@@ -1769,6 +1794,26 @@ app.whenReady().then(async () => {
     }
     await shell.openExternal(parsedUrl.toString())
     return { ok: true }
+  })
+  ipcMain.handle("spread:open-system-path", async (_event, targetPath) => {
+    const resolvedPath = await resolveExistingDesktopPath(targetPath)
+    if (!resolvedPath.ok) return resolvedPath
+    try {
+      const error = await shell.openPath(resolvedPath.path)
+      return error ? { ok: false, error } : { ok: true }
+    } catch (error) {
+      return { ok: false, error: desktopPathOperationError(error, "failed to open targetPath") }
+    }
+  })
+  ipcMain.handle("spread:reveal-system-path", async (_event, targetPath) => {
+    const resolvedPath = await resolveExistingDesktopPath(targetPath)
+    if (!resolvedPath.ok) return resolvedPath
+    try {
+      shell.showItemInFolder(resolvedPath.path)
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: desktopPathOperationError(error, "failed to reveal targetPath") }
+    }
   })
   ipcMain.handle("spread:append-llm-stream-log", async (_event, line) => {
     if (typeof line !== "string") return { ok: false, error: "line must be string" }

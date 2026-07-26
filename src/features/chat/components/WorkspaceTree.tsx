@@ -29,6 +29,7 @@ export function WorkspaceTree({
   onRefresh,
   onSelectNode,
   onLoadDirectory,
+  onOpenNode,
 }: {
   workspaceName: string | null
   workspacePath: string | null
@@ -42,6 +43,7 @@ export function WorkspaceTree({
   onRefresh?: () => void
   onSelectNode?: (node: WorkspaceNode) => void
   onLoadDirectory?: (node: WorkspaceNode) => void
+  onOpenNode?: (node: WorkspaceNode) => void
 }) {
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => collectInitiallyExpandedPaths(nodes))
   const [selectedFilePaths, setSelectedFilePaths] = useState<Set<string>>(() => new Set())
@@ -134,6 +136,7 @@ export function WorkspaceTree({
   }
 
   const handleNodeClick = (node: WorkspaceNode, event: MouseEvent<HTMLButtonElement>) => {
+    if (event.detail > 1) return
     if (node.type === "file" && (event.ctrlKey || event.metaKey)) {
       setSelectedFilePaths((current) => {
         const next = new Set(current)
@@ -146,13 +149,24 @@ export function WorkspaceTree({
 
     setSelectedFilePaths(node.type === "file" ? new Set([node.path]) : new Set())
     onSelectNode?.(node)
-    if (node.type === "folder") {
-      const willExpand = !expandedPaths.has(node.path)
-      togglePath(node.path)
-      if (willExpand && node.children_loaded === false && !activeLoadingDirectoryPaths.has(node.path)) {
-        onLoadDirectory?.(node)
-      }
+  }
+
+  const handleFolderToggle = (node: WorkspaceNode, event: MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    if (node.type !== "folder") return
+    const willExpand = !expandedPaths.has(node.path)
+    togglePath(node.path)
+    if (willExpand && node.children_loaded === false && !activeLoadingDirectoryPaths.has(node.path)) {
+      onLoadDirectory?.(node)
     }
+  }
+
+  const handleNodeDoubleClick = (node: WorkspaceNode, event: MouseEvent<HTMLButtonElement>) => {
+    if (!onOpenNode) return
+    event.preventDefault()
+    event.stopPropagation()
+    onOpenNode(node)
   }
 
   const handleFileDragStart = (node: WorkspaceNode, event: DragEvent<HTMLButtonElement>) => {
@@ -177,8 +191,13 @@ export function WorkspaceTree({
         >
           <button
             type="button"
+            title={workspacePath ?? undefined}
             disabled={!hasWorkspace}
             onClick={handleRootClick}
+            onDoubleClick={onOpenNode ? (event) => {
+              if (!workspaceName || !workspacePath) return
+              handleNodeDoubleClick({ name: workspaceName, path: workspacePath, type: "folder", children: nodes }, event)
+            } : undefined}
             className="flex h-full min-w-0 flex-1 items-center gap-1 rounded-md px-1 text-left disabled:cursor-not-allowed"
           >
             {status === "loading" ? <Loader2 size={14} className="shrink-0 animate-spin" /> : <FolderOpen size={14} className="shrink-0" />}
@@ -267,6 +286,8 @@ export function WorkspaceTree({
                     directoryLoadErrors={activeDirectoryLoadErrors}
                     highlightQuery={normalizedSearchQuery}
                     onNodeClick={handleNodeClick}
+                    onNodeDoubleClick={onOpenNode ? handleNodeDoubleClick : undefined}
+                    onFolderToggle={handleFolderToggle}
                     onFileDragStart={handleFileDragStart}
                   />
                 ))}
@@ -289,6 +310,8 @@ function TreeNode({
   directoryLoadErrors,
   highlightQuery,
   onNodeClick,
+  onNodeDoubleClick,
+  onFolderToggle,
   onFileDragStart,
 }: {
   node: WorkspaceNode
@@ -300,6 +323,8 @@ function TreeNode({
   directoryLoadErrors: Record<string, string | undefined>
   highlightQuery: string
   onNodeClick: (node: WorkspaceNode, event: MouseEvent<HTMLButtonElement>) => void
+  onNodeDoubleClick?: (node: WorkspaceNode, event: MouseEvent<HTMLButtonElement>) => void
+  onFolderToggle: (node: WorkspaceNode, event: MouseEvent<HTMLButtonElement>) => void
   onFileDragStart: (node: WorkspaceNode, event: DragEvent<HTMLButtonElement>) => void
 }) {
   const isFolder = node.type === "folder"
@@ -308,35 +333,56 @@ function TreeNode({
   const isSelected = isFolder ? selectedPath === node.path : isMultiSelected
   const isLoadingChildren = isFolder && loadingDirectoryPaths.has(node.path)
   const loadError = isFolder ? directoryLoadErrors[node.path] : undefined
+  const isFolderToggleDisabled = isFolder && Boolean(highlightQuery)
 
   return (
     <div>
-      <button
-        type="button"
-        title={node.path}
-        aria-pressed={isSelected}
-        draggable={!isFolder}
-        onClick={(event) => onNodeClick(node, event)}
-        onDragStart={!isFolder ? (event) => onFileDragStart(node, event) : undefined}
+      <div
         className={[
-          "flex h-7 w-full items-center gap-1.5 rounded-md pr-2 text-left text-[13px]",
+          "group flex h-7 w-full items-center gap-1 rounded-md pr-2 text-[13px] transition",
           isMultiSelected
             ? "bg-white/90 text-slate-950 shadow-sm ring-1 ring-[#4f6f96]/35"
             : isSelected
               ? "bg-white/85 text-slate-950 shadow-sm"
               : "text-slate-600 hover:bg-white/65 hover:text-slate-950",
-          !isFolder ? "cursor-grab active:cursor-grabbing" : "",
         ].join(" ")}
         style={{ paddingLeft: `${depth * 14 + 8}px` }}
       >
         {isFolder ? (
-          isLoadingChildren ? <Loader2 size={14} className="shrink-0 animate-spin" /> : isOpen ? <ChevronDown size={14} className="shrink-0" /> : <ChevronRight size={14} className="shrink-0" />
-        ) : <span className="w-3.5 shrink-0" />}
-        {isFolder ? <Folder size={14} className="shrink-0 text-[#4f6f96]" /> : <FileText size={14} className="shrink-0 text-slate-500" />}
-        <span className="whitespace-nowrap">
-          {isFolder || !highlightQuery ? node.name : <HighlightedFileName name={node.name} normalizedQuery={highlightQuery} />}
-        </span>
-      </button>
+          <button
+            type="button"
+            aria-label={isFolderToggleDisabled
+              ? `搜索期间目录 ${node.name} 的展开状态由搜索结果自动控制`
+              : isOpen ? `折叠目录 ${node.name}` : `展开目录 ${node.name}`}
+            aria-expanded={isOpen}
+            aria-disabled={isFolderToggleDisabled}
+            title={isFolderToggleDisabled ? "搜索期间目录由结果自动展开；清除搜索后可手动展开或折叠" : isOpen ? "折叠目录" : "展开目录"}
+            disabled={isFolderToggleDisabled}
+            onClick={(event) => onFolderToggle(node, event)}
+            className="inline-flex size-5 shrink-0 items-center justify-center rounded text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4f6f96]/35 disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent disabled:hover:text-slate-500"
+          >
+            {isLoadingChildren ? <Loader2 size={14} className="animate-spin" /> : isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          </button>
+        ) : <span className="size-5 shrink-0" />}
+        <button
+          type="button"
+          title={node.path}
+          aria-pressed={isSelected}
+          draggable={!isFolder}
+          onClick={(event) => onNodeClick(node, event)}
+          onDoubleClick={onNodeDoubleClick ? (event) => onNodeDoubleClick(node, event) : undefined}
+          onDragStart={!isFolder ? (event) => onFileDragStart(node, event) : undefined}
+          className={[
+            "flex h-full min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-left focus-visible:outline-none",
+            !isFolder ? "cursor-grab active:cursor-grabbing" : "",
+          ].join(" ")}
+        >
+          {isFolder ? <Folder size={14} className="shrink-0 text-[#4f6f96]" /> : <FileText size={14} className="shrink-0 text-slate-500" />}
+          <span className="min-w-0 whitespace-nowrap">
+            {isFolder || !highlightQuery ? node.name : <HighlightedFileName name={node.name} normalizedQuery={highlightQuery} />}
+          </span>
+        </button>
+      </div>
       {isOpen ? (
         <div>
           {isLoadingChildren ? (
@@ -362,6 +408,8 @@ function TreeNode({
               directoryLoadErrors={directoryLoadErrors}
               highlightQuery={highlightQuery}
               onNodeClick={onNodeClick}
+              onNodeDoubleClick={onNodeDoubleClick}
+              onFolderToggle={onFolderToggle}
               onFileDragStart={onFileDragStart}
             />
           ))}
