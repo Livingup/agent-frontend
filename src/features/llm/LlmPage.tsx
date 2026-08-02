@@ -3,26 +3,20 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { FileText, Image, Plus, Trash2, Type } from "lucide-react"
 
 import {
-  deleteCodexOAuthAccount,
   deleteLlmModel,
   deleteLlmExecutionPolicy,
   deleteLlmProvider,
-  ensureCodexOAuthProvider,
   getLlmRegistryMetadata,
-  listCodexOAuthAccounts,
   listLlmExecutionPolicies,
   listLlmModels,
   listLlmProviders,
-  refreshCodexOAuthAccount,
   saveLlmExecutionPolicy,
   saveLlmModel,
   saveLlmProvider,
-  startCodexOAuthLogin,
-  type CodexOAuthAccount,
-  type LlmApiKey,
   type LlmExecutionPolicy,
   type LlmExecutionPolicyBody,
   type LlmExecutionPolicyCandidate,
+  type LlmApiKey,
   type LlmRegistryMetadata,
   type LlmModelMetadata,
   type LlmModelMetadataBody,
@@ -31,6 +25,7 @@ import {
   type LlmProviderModelBinding,
   type LlmRetryPolicy,
 } from "@/features/settings/settingsApi"
+import { CodexAccountPanel } from "@/features/llm/CodexAccountPanel"
 import { DarkSelect } from "@/shared/components/DarkSelect"
 import {
   AdaptiveResourceLayout,
@@ -65,7 +60,6 @@ export type LlmRegistryApi = {
   deleteProvider: (providerId: string) => Promise<null>
   saveExecutionPolicy: (policyGroupId: string, body: LlmExecutionPolicyBody) => Promise<LlmExecutionPolicy>
   deleteExecutionPolicy: (policyGroupId: string) => Promise<null>
-  allowCodexOAuth?: boolean
 }
 
 type LlmRegistryQueryKeys = {
@@ -87,7 +81,8 @@ const INPUT_MODALITY_ORDER = ["text", "image", "pdf"]
 const DEFAULT_UNSUPPORTED_INPUT_MODALITY_STRATEGY = "degrade"
 const UNSUPPORTED_INPUT_MODALITY_STRATEGY_SKIP_CANDIDATE = "skip_candidate"
 const CODEX_PROVIDER_ID = "openai_codex"
-const CODEX_API_KEY_REF_PREFIX = "codex-oauth-ref:"
+const CODEX_DISPLAY_API_BASE_URL = "https://chatgpt.com/backend-api/codex"
+const CODEX_API_FORMAT = "codex_responses"
 const UNSUPPORTED_INPUT_MODALITY_STRATEGY_LABELS: Record<string, string> = {
   degrade: "降级调用（继续调用当前候选）",
   [UNSUPPORTED_INPUT_MODALITY_STRATEGY_SKIP_CANDIDATE]: "跳过候选（切换到下一个支持模态的候选）",
@@ -122,7 +117,6 @@ const DEFAULT_LLM_REGISTRY_API: LlmRegistryApi = {
   deleteProvider: deleteLlmProvider,
   saveExecutionPolicy: saveLlmExecutionPolicy,
   deleteExecutionPolicy: deleteLlmExecutionPolicy,
-  allowCodexOAuth: true,
 }
 
 export function LlmPage({ resource }: { resource: ActiveResource }) {
@@ -916,20 +910,12 @@ function ProviderEditor({
   const [retryStatusCodesText, setRetryStatusCodesText] = useState(() => (original?.retry ?? DEFAULT_RETRY).retryable_status_codes.join(","))
   const [bindings, setBindings] = useState<BindingRow[]>(() => (original?.models?.length ? original.models.map(bindingToRow) : []))
   const [localError, setLocalError] = useState("")
-  const [codexNotice, setCodexNotice] = useState("")
-  const [codexAuthorizationUrl, setCodexAuthorizationUrl] = useState("")
   const providerTitle = isCreate ? "新增服务商" : original?.provider_id
-  const codexOAuthEnabled = registryApi.allowCodexOAuth !== false
-  const isCodexProvider = codexOAuthEnabled && (providerId.trim() === CODEX_PROVIDER_ID || original?.provider_id === CODEX_PROVIDER_ID || Boolean(original && isManagedOAuthProvider(original)))
+  const isCodexProvider = providerId.trim() === CODEX_PROVIDER_ID || original?.provider_id === CODEX_PROVIDER_ID
   const providerIdError = providerId.trim() ? "" : "服务商 ID 必填"
   const groupError = group.trim() ? "" : "分组必填"
-  const apiBaseUrlError = apiBaseUrl.trim() ? "" : "默认 API Base URL 必填"
+  const apiBaseUrlError = isCodexProvider || apiBaseUrl.trim() ? "" : "默认 API Base URL 必填"
   const defaultApiKeysError = isCodexProvider || normalizeApiKeys(apiKeys).length > 0 ? "" : "默认 API Keys 必填"
-  const codexAccountsQuery = useQuery({
-    queryKey: ["codex-oauth", "accounts"],
-    queryFn: listCodexOAuthAccounts,
-    enabled: isCodexProvider,
-  })
   const saveMut = useMutation({
     mutationFn: ({ id, body }: { id: string; body: LlmProviderDefinitionBody }) => registryApi.saveProvider(id, body),
     onSuccess: () => {
@@ -937,63 +923,25 @@ function ProviderEditor({
       onClose()
     },
   })
-  const connectCodexMut = useMutation({
-    mutationFn: startCodexOAuthLogin,
-    onSuccess: (result) => {
-      setCodexAuthorizationUrl(result.authorization_url)
-      setCodexNotice("已生成 ChatGPT/Codex 授权链接。可复制链接到可访问 OpenAI 的浏览器或网络环境打开；授权完成后，请点击“刷新账号列表”。")
-    },
-  })
-  const refreshCodexAccountMut = useMutation({
-    mutationFn: refreshCodexOAuthAccount,
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["codex-oauth", "accounts"] })
-      qc.invalidateQueries({ queryKey: queryKeys.providers })
-      setCodexNotice("授权账号 token 已刷新。")
-    },
-  })
-  const deleteCodexAccountMut = useMutation({
-    mutationFn: deleteCodexOAuthAccount,
-    onSuccess: (_data, credentialId) => {
-      const deletedRef = codexRefFromCredentialId(credentialId)
-      setApiKeys((rows) => rows.filter((row) => row.key !== deletedRef))
-      qc.invalidateQueries({ queryKey: ["codex-oauth", "accounts"] })
-      qc.invalidateQueries({ queryKey: queryKeys.providers })
-      setCodexNotice("授权账号已删除。")
-    },
-  })
-  const ensureCodexProviderMut = useMutation({
-    mutationFn: ensureCodexOAuthProvider,
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: queryKeys.providers })
-      setCodexNotice("Codex 官方服务商已同步。")
-    },
-  })
-
-  useEffect(() => {
-    if (!isCodexProvider || !codexAccountsQuery.data) return
-    setApiKeys((rows) => {
-      const nextRows = syncCodexApiKeyRows(rows, codexAccountsQuery.data)
-      return areApiKeyRowsEquivalent(rows, nextRows) ? rows : nextRows
-    })
-  }, [codexAccountsQuery.data, isCodexProvider])
 
   function handleSave() {
     setLocalError("")
     try {
       if (!providerId.trim()) throw new Error("服务商 ID 不能为空")
       if (!group.trim()) throw new Error("分组不能为空")
-      if (!apiBaseUrl.trim()) throw new Error("API Base URL 不能为空")
+      if (!isCodexProvider && !apiBaseUrl.trim()) throw new Error("API Base URL 不能为空")
       const normalizedApiKeys = normalizeApiKeys(apiKeys)
       if (!isCodexProvider && normalizedApiKeys.length === 0) throw new Error("默认 API Keys 不能为空")
-      const normalizedRetry: LlmRetryPolicy = { ...retry, retryable_status_codes: parseRetryableStatusCodes(retryStatusCodesText) }
+      const normalizedRetry: LlmRetryPolicy = isCodexProvider
+        ? { max_retries_per_key: 0, initial_delay_seconds: 0, max_delay_seconds: 0, retryable_status_codes: [] }
+        : { ...retry, retryable_status_codes: parseRetryableStatusCodes(retryStatusCodesText) }
       const body: LlmProviderDefinitionBody = {
         group: group.trim(),
-        api_base_url: apiBaseUrl.trim(),
-        custom_headers: rowsToObject(headers),
-        api_keys: normalizedApiKeys,
+        api_base_url: isCodexProvider ? CODEX_DISPLAY_API_BASE_URL : apiBaseUrl.trim(),
+        custom_headers: isCodexProvider ? {} : rowsToObject(headers),
+        api_keys: isCodexProvider ? [] : normalizedApiKeys,
         retry: normalizedRetry,
-        models: normalizeBindings(bindings),
+        models: normalizeBindings(bindings, isCodexProvider),
       }
       saveMut.mutate({ id: providerId.trim(), body })
     } catch (error) {
@@ -1012,37 +960,31 @@ function ProviderEditor({
             <TextField label="服务商 ID" value={providerId} onChange={setProviderId} disabled={!isCreate} mono required error={providerIdError} />
             <TextField label="分组" value={group} onChange={setGroup} mono required error={groupError} />
             <div className="lg:col-span-2">
-              <TextField label="默认 API Base URL" value={apiBaseUrl} onChange={setApiBaseUrl} mono required error={apiBaseUrlError} />
+              {isCodexProvider ? (
+                <div className="rounded border border-app-accent-muted/25 bg-app-selected/40 px-3 py-2 text-xs leading-5 text-app-secondary">
+                  <div className="font-medium text-app-accent">SDK 管理的 Codex 传输</div>
+                  <div>Registry 中的固定地址仅用于兼容展示，不是 Runtime 请求目标；Bearer、私有 header、客户端指纹、账号路由和重试均由 louyi-codex SDK 管理。</div>
+                </div>
+              ) : (
+                <TextField label="默认 API Base URL" value={apiBaseUrl} onChange={setApiBaseUrl} mono required error={apiBaseUrlError} />
+              )}
             </div>
           </div>
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-            <KeyValueEditor title="自定义请求头" rows={headers} onChange={setHeaders} compact />
-            {isCodexProvider ? (
-              <CodexOAuthAccountPanel
-                rows={apiKeys}
-                accounts={codexAccountsQuery.data ?? []}
-                loading={codexAccountsQuery.isLoading}
-                error={mutationError(codexAccountsQuery.error)}
-                notice={codexNotice}
-                authorizationUrl={codexAuthorizationUrl}
-                onRowsChange={setApiKeys}
-                onConnect={() => connectCodexMut.mutate()}
-                onRefreshList={() => {
-                  codexAccountsQuery.refetch()
-                  ensureCodexProviderMut.mutate()
-                }}
-                onRefreshAccount={(credentialId) => refreshCodexAccountMut.mutate(credentialId)}
-                onDeleteAccount={(credentialId) => deleteCodexAccountMut.mutate(credentialId)}
-                busy={connectCodexMut.isPending || refreshCodexAccountMut.isPending || deleteCodexAccountMut.isPending || ensureCodexProviderMut.isPending}
-                actionError={mutationError(connectCodexMut.error) || mutationError(refreshCodexAccountMut.error) || mutationError(deleteCodexAccountMut.error) || mutationError(ensureCodexProviderMut.error)}
-              />
-            ) : (
+          {isCodexProvider ? (
+            <CodexAccountPanel />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+              <KeyValueEditor title="自定义请求头" rows={headers} onChange={setHeaders} compact />
               <ApiKeyEditor title="默认 API Keys" rows={apiKeys} onChange={setApiKeys} compact required error={defaultApiKeysError} />
-            )}
-          </div>
-          <RetryEditor value={retry} statusCodesText={retryStatusCodesText} onStatusCodesTextChange={setRetryStatusCodesText} onChange={setRetry} compact required />
+            </div>
+          )}
+          {isCodexProvider ? (
+            <div className="rounded border border-app-border/80 bg-app-surface/60 px-3 py-2 text-xs text-app-muted">SDK 拥有账号级 refresh、额度、健康探测、路由和 failover；此 Provider 不接受 API Keys、custom headers 或通用 retry 配置。</div>
+          ) : (
+            <RetryEditor value={retry} statusCodesText={retryStatusCodesText} onStatusCodesTextChange={setRetryStatusCodesText} onChange={setRetry} compact required />
+          )}
         </ProviderEditorBlock>
-        <BindingEditor rows={bindings} models={models} modelById={modelById} apiFormats={apiFormats} onChange={setBindings} />
+        <BindingEditor managedCodex={isCodexProvider} rows={bindings} models={models} modelById={modelById} apiFormats={apiFormats} onChange={setBindings} />
       </div>
     </DetailLayout>
   )
@@ -1070,9 +1012,10 @@ function ProviderEditorBlock({ title, children }: { title: string; children: Rea
   )
 }
 
-function BindingEditor({ rows, models, modelById, apiFormats, onChange }: { rows: BindingRow[]; models: LlmModelMetadata[]; modelById: Map<string, LlmModelMetadata>; apiFormats: string[]; onChange: (rows: BindingRow[]) => void }) {
+function BindingEditor({ managedCodex, rows, models, modelById, apiFormats, onChange }: { managedCodex: boolean; rows: BindingRow[]; models: LlmModelMetadata[]; modelById: Map<string, LlmModelMetadata>; apiFormats: string[]; onChange: (rows: BindingRow[]) => void }) {
   const [selectedUiId, setSelectedUiId] = useState(rows[0]?.uiId ?? "")
   const selectedRow = rows.find((row) => row.uiId === selectedUiId) ?? rows[0]
+  const selectableApiFormats = managedCodex ? [CODEX_API_FORMAT] : apiFormats.filter((item) => item !== CODEX_API_FORMAT)
 
   function addBinding() {
     const model = models[0]
@@ -1082,7 +1025,7 @@ function BindingEditor({ rows, models, modelById, apiFormats, onChange }: { rows
       id: createUniqueBindingId(modelId || "model", rows),
       model_id: modelId,
       model_alias: modelId,
-      api_format: apiFormats[0] ?? "",
+      api_format: selectableApiFormats[0] ?? "",
       tool_choice: null,
       thinking: null,
       custom_request_params: null,
@@ -1107,7 +1050,9 @@ function BindingEditor({ rows, models, modelById, apiFormats, onChange }: { rows
   const selectedIdError = selectedRow && !selectedRow.id.trim() ? "自定义 ID 必填" : ""
   const selectedModelError = selectedRow && !selectedRow.model_id.trim() ? "模型型号必填" : ""
   const selectedAliasError = selectedRow && !selectedRow.model_alias.trim() ? "API 请求时模型名必填" : ""
-  const selectedApiFormatError = selectedRow && !selectedRow.api_format.trim() ? "API 协议必填" : ""
+  const selectedApiFormatError = selectedRow && !managedCodex && selectedRow.api_format === CODEX_API_FORMAT
+    ? `${CODEX_API_FORMAT} 仅可用于 ${CODEX_PROVIDER_ID}`
+    : selectedRow && !(managedCodex || selectedRow.api_format.trim()) ? "API 协议必填" : ""
   const selectedToolChoiceError = selectedRow && !selectedRow.tool_choice?.trim() ? "Tool Choice JSON 必填" : ""
   const selectedThinkingError = selectedRow && !selectedRow.thinking?.trim() ? "Thinking JSON 必填" : ""
   const bindingOptions = rows.map((row) => ({ value: row.uiId, label: row.id || "未命名接入" }))
@@ -1145,18 +1090,19 @@ function BindingEditor({ rows, models, modelById, apiFormats, onChange }: { rows
                   <TextField label="自定义 ID" value={selectedRow.id} onChange={(value) => patchSelected({ id: value })} mono required error={selectedIdError} />
                   <SelectField label="模型型号" value={selectedRow.model_id} onChange={(value) => patchBindingModel(rows, selectedRow.uiId, value, onChange)} options={models.map((model) => ({ value: model.model_id, label: model.model_id }))} required error={selectedModelError} />
                   <TextField label="API 请求时模型名" value={selectedRow.model_alias} onChange={(value) => patchSelected({ model_alias: value })} mono required error={selectedAliasError} />
-                  <SelectField label="API 协议" value={selectedRow.api_format} onChange={(value) => patchSelected({ api_format: value })} options={apiFormats.map((item) => ({ value: item, label: item }))} required error={selectedApiFormatError} />
+                  <SelectField label="API 协议" value={managedCodex ? CODEX_API_FORMAT : selectedRow.api_format} onChange={(value) => patchSelected({ api_format: value })} options={selectableApiFormats.map((item) => ({ value: item, label: item }))} required error={selectedApiFormatError} />
                 </div>
-                <TextField label="专属 Base URL（不填则使用服务商的 base url）" value={selectedRow.api_base_url ?? ""} onChange={(value) => patchSelected({ api_base_url: value || null })} mono />
+                {!managedCodex && <TextField label="专属 Base URL（不填则使用服务商的 base url）" value={selectedRow.api_base_url ?? ""} onChange={(value) => patchSelected({ api_base_url: value || null })} mono />}
                 <div className="grid grid-cols-1 gap-3">
-                  <JsonTemplateField field="tool_choice" apiFormat={selectedRow.api_format} label="Tool Choice JSON" value={selectedRow.tool_choice ?? ""} onChange={(value) => patchSelected({ tool_choice: value || null })} required error={selectedToolChoiceError} />
-                  <JsonTemplateField field="thinking" apiFormat={selectedRow.api_format} label="Thinking JSON" value={selectedRow.thinking ?? ""} onChange={(value) => patchSelected({ thinking: value || null })} required error={selectedThinkingError} />
+                  <JsonTemplateField field="tool_choice" apiFormat={managedCodex ? CODEX_API_FORMAT : selectedRow.api_format} label="Tool Choice JSON" value={selectedRow.tool_choice ?? ""} onChange={(value) => patchSelected({ tool_choice: value || null })} required error={selectedToolChoiceError} />
+                  <JsonTemplateField field="thinking" apiFormat={managedCodex ? CODEX_API_FORMAT : selectedRow.api_format} label="Thinking JSON" value={selectedRow.thinking ?? ""} onChange={(value) => patchSelected({ thinking: value || null })} required error={selectedThinkingError} />
                   <MultilineField label="自定义请求参数（用于自定义Tool Choice/Thinking设置外的参数值）" value={selectedRow.custom_request_params ?? ""} onChange={(value) => patchSelected({ custom_request_params: value || null })} />
                 </div>
-                <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                {!managedCodex && <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                   <KeyValueEditor title="自定义请求头（同名会覆盖服务商请求头）" rows={selectedRow.custom_headers} onChange={(value) => patchSelected({ custom_headers: value })} compact />
                   <ApiKeyEditor title="模型专用 API Keys（不设置则使用服务商 API Keys）" rows={selectedRow.api_keys} onChange={(value) => patchSelected({ api_keys: value })} compact />
-                </div>
+                </div>}
+                {managedCodex && <div className="rounded border border-app-border/80 bg-app-surface/60 px-3 py-2 text-xs text-app-muted">Codex 接入项仅保留标准 Responses 模型与参数；SDK 负责请求目标、凭证、代理、session 和重试。</div>}
               </div>
             </div>
           )}
@@ -1256,142 +1202,6 @@ function ApiKeyEditor({ title = "API Keys", rows, onChange, compact, required, e
           </div>
         ))}
       </div>
-    </section>
-  )
-}
-
-function CodexOAuthAccountPanel({
-  rows,
-  accounts,
-  loading,
-  error,
-  notice,
-  authorizationUrl,
-  onRowsChange,
-  onConnect,
-  onRefreshList,
-  onRefreshAccount,
-  onDeleteAccount,
-  busy,
-  actionError,
-}: {
-  rows: ApiKeyRow[]
-  accounts: CodexOAuthAccount[]
-  loading: boolean
-  error: string
-  notice: string
-  authorizationUrl: string
-  onRowsChange: (rows: ApiKeyRow[]) => void
-  onConnect: () => void
-  onRefreshList: () => void
-  onRefreshAccount: (credentialId: string) => void
-  onDeleteAccount: (credentialId: string) => void
-  busy: boolean
-  actionError: string
-}) {
-  const [draggingUiId, setDraggingUiId] = useState<string | null>(null)
-  const accountByRef = new Map(accounts.map((account) => [codexRefFromCredentialId(account.credential_id), account]))
-  const orderedRows = rows.filter((row) => accountByRef.has(row.key))
-
-  function moveRow(sourceUiId: string, targetUiId: string) {
-    if (sourceUiId === targetUiId) return
-    const sourceIndex = rows.findIndex((row) => row.uiId === sourceUiId)
-    const targetIndex = rows.findIndex((row) => row.uiId === targetUiId)
-    if (sourceIndex < 0 || targetIndex < 0) return
-    const next = [...rows]
-    const [moved] = next.splice(sourceIndex, 1)
-    next.splice(targetIndex, 0, moved)
-    onRowsChange(next)
-  }
-
-  return (
-    <section className="rounded-lg border border-app-accent-muted/25 bg-app-selected/35 p-4">
-      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="text-sm font-medium text-app-accent">Codex 官方账号授权</div>
-          <div className="mt-1 text-xs leading-5 text-app-secondary">ChatGPT/Codex OAuth token 存在后端凭证库；这里的账号顺序会保存为 `codex-oauth-ref` Key 轮换顺序。</div>
-        </div>
-        <div className="flex shrink-0 flex-wrap gap-2">
-          <button type="button" onClick={onRefreshList} disabled={busy} className="rounded border border-app-border/80 px-3 py-1.5 text-xs text-app-secondary hover:bg-app-selected disabled:opacity-40">
-            刷新账号列表
-          </button>
-          <button type="button" onClick={onConnect} disabled={busy} className="rounded bg-app-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-app-accent-hover disabled:opacity-40">
-            连接 ChatGPT/Codex 账号
-          </button>
-        </div>
-      </div>
-      {loading && <div className="mb-2 text-xs text-app-secondary">正在读取 Codex 授权账号...</div>}
-      {notice && <div className="mb-2 rounded border border-app-accent-muted/25 bg-app-selected/50 px-3 py-2 text-xs text-app-accent">{notice}</div>}
-      {authorizationUrl && (
-        <div className="mb-2 rounded border border-app-border/80 bg-app-surface-muted/90 p-3">
-          <div className="mb-2 text-xs font-medium text-app-primary">ChatGPT/Codex 授权链接</div>
-          <div className="break-all rounded border border-app-border/80 bg-app-surface-muted px-3 py-2 font-mono text-[11px] leading-5 text-app-secondary">{authorizationUrl}</div>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <a href={authorizationUrl} target="_blank" rel="noreferrer" className="rounded bg-app-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-app-accent-hover">
-              打开授权链接
-            </a>
-            <button type="button" onClick={() => void navigator.clipboard.writeText(authorizationUrl)} className="rounded border border-app-border/80 px-3 py-1.5 text-xs text-app-secondary hover:bg-app-selected">
-              复制链接
-            </button>
-          </div>
-        </div>
-      )}
-      {(error || actionError) && <div className="mb-2 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error || actionError}</div>}
-      {orderedRows.length === 0 ? (
-        <div className="rounded border border-dashed border-app-border/80 p-3 text-xs text-app-muted">暂无授权账号。点击连接后完成浏览器授权，再刷新账号列表。</div>
-      ) : (
-        <div className="space-y-2">
-          {orderedRows.map((row, index) => {
-            const account = accountByRef.get(row.key)
-            if (!account) return null
-            return (
-              <div
-                key={row.uiId}
-                draggable
-                onDragStart={(event: DragEvent<HTMLDivElement>) => {
-                  event.dataTransfer.effectAllowed = "move"
-                  event.dataTransfer.setData("text/plain", row.uiId)
-                  setDraggingUiId(row.uiId)
-                }}
-                onDragOver={(event: DragEvent<HTMLDivElement>) => {
-                  event.preventDefault()
-                  event.dataTransfer.dropEffect = "move"
-                }}
-                onDrop={(event: DragEvent<HTMLDivElement>) => {
-                  event.preventDefault()
-                  const sourceUiId = event.dataTransfer.getData("text/plain") || draggingUiId
-                  if (sourceUiId) moveRow(sourceUiId, row.uiId)
-                  setDraggingUiId(null)
-                }}
-                onDragEnd={() => setDraggingUiId(null)}
-                className={`grid grid-cols-1 gap-3 rounded border border-app-border/80 bg-app-surface-muted/85 p-3 md:grid-cols-[2.5rem_minmax(0,1fr)_auto] ${draggingUiId === row.uiId ? "opacity-50" : ""}`}
-              >
-                <div className="flex items-center">
-                  <div className="flex h-9 w-10 cursor-grab select-none items-center justify-center rounded border border-app-border/80 bg-app-surface/80 font-mono text-xs text-app-secondary" title="拖动调整账号轮换顺序">
-                    {index + 1}
-                  </div>
-                </div>
-                <div className="min-w-0">
-                  <div className="truncate text-sm text-app-primary">{account.label}</div>
-                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-app-muted">
-                    <span className="font-mono">{account.account_id ?? account.credential_id}</span>
-                    <span>originator {account.originator}</span>
-                    <span>过期 {formatCodexAccountExpiry(account.expires_at)}</span>
-                  </div>
-                </div>
-                <div className="flex items-center justify-end gap-2">
-                  <button type="button" onClick={() => onRefreshAccount(account.credential_id)} disabled={busy} className="rounded px-2 py-1 text-xs text-app-accent transition hover:bg-app-selected/70 hover:text-app-accent-hover disabled:opacity-40">
-                    刷新 token
-                  </button>
-                  <button type="button" onClick={() => onDeleteAccount(account.credential_id)} disabled={busy} className="rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 disabled:opacity-40">
-                    删除
-                  </button>
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      )}
     </section>
   )
 }
@@ -1600,39 +1410,6 @@ function normalizeApiKeys(rows: ApiKeyRow[]) {
   return rows.filter((row) => row.key.trim()).map(({ key, name }) => ({ key: key.trim(), name: name?.trim() || null }))
 }
 
-function codexRefFromCredentialId(credentialId: string) {
-  return `${CODEX_API_KEY_REF_PREFIX}${credentialId}`
-}
-
-function syncCodexApiKeyRows(rows: ApiKeyRow[], accounts: CodexOAuthAccount[]) {
-  const accountByRef = new Map(accounts.map((account) => [codexRefFromCredentialId(account.credential_id), account]))
-  const seen = new Set<string>()
-  const nextRows: ApiKeyRow[] = []
-  for (const row of rows) {
-    const account = accountByRef.get(row.key)
-    if (!account || seen.has(row.key)) continue
-    seen.add(row.key)
-    nextRows.push({ ...row, name: account.label })
-  }
-  for (const account of accounts) {
-    const ref = codexRefFromCredentialId(account.credential_id)
-    if (seen.has(ref)) continue
-    seen.add(ref)
-    nextRows.push({ uiId: crypto.randomUUID(), key: ref, name: account.label })
-  }
-  return nextRows
-}
-
-function areApiKeyRowsEquivalent(left: ApiKeyRow[], right: ApiKeyRow[]) {
-  if (left.length !== right.length) return false
-  return left.every((item, index) => item.key === right[index]?.key && (item.name ?? null) === (right[index]?.name ?? null))
-}
-
-function formatCodexAccountExpiry(expiresAtSeconds: number) {
-  if (!Number.isFinite(expiresAtSeconds) || expiresAtSeconds <= 0) return "未知"
-  return new Date(expiresAtSeconds * 1000).toLocaleString()
-}
-
 function jsonTemplate(value: unknown) {
   return JSON.stringify(value, null, 2)
 }
@@ -1680,7 +1457,7 @@ function bindingToRow(binding: LlmProviderModelBinding): BindingRow {
   }
 }
 
-function normalizeBindings(rows: BindingRow[]) {
+function normalizeBindings(rows: BindingRow[], managedCodex = false) {
   const seenIds = new Set<string>()
   return rows.map((row) => {
     const id = row.id.trim()
@@ -1689,20 +1466,21 @@ function normalizeBindings(rows: BindingRow[]) {
     seenIds.add(id)
     if (!row.model_id.trim()) throw new Error(`模型接入「${id}」必须选择模型型号`)
     if (!row.model_alias.trim()) throw new Error(`模型接入「${id}」必须填写 API 请求时模型名`)
-    if (!row.api_format.trim()) throw new Error(`模型接入「${id}」必须选择 API 协议`)
+    if (!managedCodex && !row.api_format.trim()) throw new Error(`模型接入「${id}」必须选择 API 协议`)
+    if (!managedCodex && row.api_format.trim() === CODEX_API_FORMAT) throw new Error(`${CODEX_API_FORMAT} 仅可用于 ${CODEX_PROVIDER_ID}`)
     if (!row.tool_choice?.trim()) throw new Error(`模型接入「${id}」Tool Choice JSON 不能为空`)
     if (!row.thinking?.trim()) throw new Error(`模型接入「${id}」Thinking JSON 不能为空`)
     return {
       id,
       model_id: row.model_id.trim(),
       model_alias: row.model_alias.trim(),
-      api_format: row.api_format.trim(),
+      api_format: managedCodex ? CODEX_API_FORMAT : row.api_format.trim(),
       tool_choice: normalizeJsonText(row.tool_choice, `模型接入「${id}」Tool Choice`),
       thinking: normalizeJsonText(row.thinking, `模型接入「${id}」Thinking`),
       custom_request_params: normalizeJsonText(row.custom_request_params, `模型接入「${id}」请求参数`),
-      api_base_url: row.api_base_url?.trim() || null,
-      custom_headers: rowsToObject(row.custom_headers),
-      api_keys: normalizeApiKeys(row.api_keys),
+      api_base_url: managedCodex ? null : row.api_base_url?.trim() || null,
+      custom_headers: managedCodex ? {} : rowsToObject(row.custom_headers),
+      api_keys: managedCodex ? [] : normalizeApiKeys(row.api_keys),
     }
   })
 }
@@ -1845,9 +1623,6 @@ function isBuiltinModel(model: LlmModelMetadata) {
   return model.source === "builtin"
 }
 
-function isManagedOAuthProvider(provider: LlmProviderDefinition) {
-  return provider.managed === true && provider.auth_type === "oauth"
-}
 
 function isBuiltinProvider(provider: LlmProviderDefinition) {
   return provider.builtin === true || provider.provider_type === "builtin"

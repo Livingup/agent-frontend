@@ -78,27 +78,138 @@ export type LlmRegistryMetadata = {
   unsupported_input_modality_strategies: string[]
 }
 
-export type CodexOAuthLoginStartResponse = {
+export type CodexProxySummary = {
+  configured: boolean
+  scheme: string | null
+  host: string | null
+  port: number | null
+}
+
+export type CodexErrorSummary = {
+  code: string
+  message: string
+  retryable: boolean
+  http_status: number | null
+  retry_at: string | null
+}
+
+export type CodexQuotaWindow = {
+  kind: "five_hour" | "weekly" | string
+  used_percent: number
+  remaining_percent: number
+  resets_at: string | null
+  exhausted: boolean
+}
+
+export type CodexQuota = {
+  account_id: string
+  five_hour: CodexQuotaWindow | null
+  weekly: CodexQuotaWindow | null
+  fetched_at: string
+  source: string
+}
+
+export type CodexAccountStatus = {
+  health: string
+  reason_code: string
+  reason_message: string | null
+  since: string
+  retry_at: string | null
+  last_error: CodexErrorSummary | null
+  exhausted_windows: string[]
+  failure_count: number
+  last_http_status: number | null
+}
+
+export type CodexAccount = {
+  account_id: string
+  display_label: string
+  alias: string | null
+  enabled: boolean
+  status: CodexAccountStatus
+  priority: number
+  order: number
+  proxy: CodexProxySummary
+  plan_type: string | null
+  quota: CodexQuota | null
+  active_requests: number
+  created_at: string
+  updated_at: string
+  version: number
+}
+
+export type CodexBrowserAuthStart = {
+  attempt_id: string
   authorization_url: string
-  state: string
-  redirect_uri: string
+  callback_url: string
   expires_at: string
 }
 
-export type CodexOAuthAccount = {
-  credential_id: string
-  account_id: string | null
-  email: string | null
-  display_name: string | null
-  label: string
-  expires_at: number
-  scopes: string | null
-  originator: string
-  session_id: string
-  disabled: boolean
+export type CodexDeviceAuthStart = {
+  attempt_id: string
+  verification_url: string
+  user_code: string
+  interval_seconds: number
+  expires_at: string
+}
+
+export type CodexAuthResult = {
+  attempt_id: string
+  account: CodexAccount
+  created: boolean
+}
+
+export type CodexAuthAttempt = {
+  attempt_id: string
+  kind: string
+  status: string
   created_at: string
-  updated_at: string
-  last_used_at: string | null
+  expires_at: string
+  result: CodexAuthResult | null
+  last_error: CodexErrorSummary | null
+}
+
+export type CodexDevicePoll = {
+  attempt_id: string
+  status: string
+  next_poll_at: string | null
+  auth_result: CodexAuthResult | null
+  error: CodexErrorSummary | null
+}
+
+export type CodexAccountPatch = {
+  expected_version: number
+  alias?: string | null
+  priority?: number
+  proxy?: { action: "replace"; proxy_url: string } | { action: "clear" }
+}
+
+export type CodexOperation = {
+  operation_id: string
+  kind: string
+  account_id: string
+  status: string
+  force: boolean
+  started_at: string
+  completed_at: string | null
+  remaining_active_requests: number
+  error: CodexErrorSummary | null
+}
+
+export type CodexRecoveryCheck = {
+  kind: string
+  passed: boolean
+  error: CodexErrorSummary | null
+}
+
+export type CodexRecovery = {
+  account: CodexAccount
+  recovered: boolean
+  checks: CodexRecoveryCheck[]
+}
+
+export type CodexRouting = {
+  strategy: "priority_drain" | "round_robin" | string
 }
 
 export type PersistenceInventoryItem = {
@@ -286,33 +397,107 @@ export function listImageGenerationLlmProviders() {
   return requestJson<LlmProviderDefinition[]>("/api/image-generation/llm-registry/providers")
 }
 
-export function listCodexOAuthAccounts() {
-  return requestJson<CodexOAuthAccount[]>("/api/codex-oauth/accounts")
+export function listCodexAccounts(includeDisabled = true) {
+  return requestJson<CodexAccount[]>(`/api/codex-oauth/accounts?include_disabled=${includeDisabled ? "true" : "false"}`)
 }
 
-export function startCodexOAuthLogin() {
-  return requestJson<CodexOAuthLoginStartResponse>("/api/codex-oauth/login/start", {
+export function getCodexAccount(accountId: string) {
+  return requestJson<CodexAccount>(`/api/codex-oauth/accounts/${encodeURIComponent(accountId)}`)
+}
+
+export function updateCodexAccount(accountId: string, body: CodexAccountPatch) {
+  return requestJson<CodexAccount>(`/api/codex-oauth/accounts/${encodeURIComponent(accountId)}`, {
+    method: "PATCH",
+    body,
+  })
+}
+
+export function reorderCodexAccounts(accountIds: string[], expectedVersions: Record<string, number> | null = null) {
+  return requestJson<CodexAccount[]>("/api/codex-oauth/accounts/reorder", {
     method: "POST",
-    body: {},
+    body: { account_ids: accountIds, expected_versions: expectedVersions },
   })
 }
 
-export function refreshCodexOAuthAccount(credentialId: string) {
-  return requestJson<CodexOAuthAccount>(`/api/codex-oauth/accounts/${encodeURIComponent(credentialId)}/refresh`, {
+export function enableCodexAccount(accountId: string) {
+  return requestJson<CodexAccount>(`/api/codex-oauth/accounts/${encodeURIComponent(accountId)}/enable`, { method: "POST" })
+}
+
+export function disableCodexAccount(accountId: string, force = false) {
+  return requestJson<CodexOperation>(`/api/codex-oauth/accounts/${encodeURIComponent(accountId)}/disable`, {
     method: "POST",
+    body: force ? { force: true } : {},
   })
 }
 
-export function deleteCodexOAuthAccount(credentialId: string) {
-  return requestJson<null>(`/api/codex-oauth/accounts/${encodeURIComponent(credentialId)}`, {
-    method: "DELETE",
+export function recoverCodexAccount(accountId: string) {
+  return requestJson<CodexRecovery>(`/api/codex-oauth/accounts/${encodeURIComponent(accountId)}/recover`, { method: "POST" })
+}
+
+export function refreshCodexQuota(accountId: string) {
+  return requestJson<CodexQuota>(`/api/codex-oauth/accounts/${encodeURIComponent(accountId)}/quota/refresh`, { method: "POST" })
+}
+
+export function getCodexQuota(accountId: string) {
+  return requestJson<CodexQuota | null>(`/api/codex-oauth/accounts/${encodeURIComponent(accountId)}/quota`)
+}
+
+export function deleteCodexAccount(accountId: string, force = false) {
+  const suffix = force ? "?force=true" : ""
+  return requestJson<CodexOperation>(`/api/codex-oauth/accounts/${encodeURIComponent(accountId)}${suffix}`, { method: "DELETE" })
+}
+
+export function getCodexOperation(operationId: string) {
+  return requestJson<CodexOperation>(`/api/codex-oauth/operations/${encodeURIComponent(operationId)}`)
+}
+
+export function waitCodexOperation(operationId: string, timeoutSeconds = 30) {
+  return requestJson<CodexOperation>(`/api/codex-oauth/operations/${encodeURIComponent(operationId)}/wait?timeout_seconds=${timeoutSeconds}`, { method: "POST" })
+}
+
+export function getCodexRouting() {
+  return requestJson<CodexRouting>("/api/codex-oauth/routing")
+}
+
+export function setCodexRouting(strategy: string) {
+  return requestJson<CodexRouting>("/api/codex-oauth/routing", { method: "PUT", body: { strategy } })
+}
+
+export function startCodexBrowserAuth(proxyUrl?: string) {
+  return requestJson<CodexBrowserAuthStart>("/api/codex-oauth/auth/browser/start", {
+    method: "POST",
+    body: proxyUrl?.trim() ? { proxy_url: proxyUrl.trim() } : {},
   })
+}
+
+export function startCodexDeviceAuth(proxyUrl?: string) {
+  return requestJson<CodexDeviceAuthStart>("/api/codex-oauth/auth/device/start", {
+    method: "POST",
+    body: proxyUrl?.trim() ? { proxy_url: proxyUrl.trim() } : {},
+  })
+}
+
+export function getCodexAuthAttempt(attemptId: string) {
+  return requestJson<CodexAuthAttempt>(`/api/codex-oauth/auth/attempts/${encodeURIComponent(attemptId)}`)
+}
+
+export function pollCodexDeviceAuth(attemptId: string) {
+  return requestJson<CodexDevicePoll>(`/api/codex-oauth/auth/device/${encodeURIComponent(attemptId)}/poll`, { method: "POST" })
+}
+
+export function submitCodexBrowserCallback(attemptId: string, callbackUrl: string) {
+  return requestJson<CodexAuthResult>(`/api/codex-oauth/auth/browser/${encodeURIComponent(attemptId)}/callback`, {
+    method: "POST",
+    body: { callback_url: callbackUrl },
+  })
+}
+
+export function cancelCodexAuthAttempt(attemptId: string) {
+  return requestJson<CodexAuthAttempt>(`/api/codex-oauth/auth/attempts/${encodeURIComponent(attemptId)}/cancel`, { method: "POST" })
 }
 
 export function ensureCodexOAuthProvider() {
-  return requestJson<null>("/api/codex-oauth/provider/ensure", {
-    method: "POST",
-  })
+  return requestJson<null>("/api/codex-oauth/provider/ensure", { method: "POST" })
 }
 
 export function listLlmExecutionPolicies() {
