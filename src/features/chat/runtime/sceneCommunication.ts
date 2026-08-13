@@ -199,6 +199,8 @@ export function createSceneCommunicationManager(
 ): SceneCommunicationManager {
   // === SSE 资源 ===
   const eventClients = new Map<string, SseClient<AgentEvent>>()
+  const eventClientUrls = new Map<string, string>()
+  const eventClientStates = new Map<string, "connecting" | "open" | "failed">()
 
   // === Heartbeat 资源 ===
   const heartbeatIntervals = new Map<string, ReturnType<typeof setInterval>>()
@@ -368,7 +370,13 @@ export function createSceneCommunicationManager(
 
   function connectEventStream(sceneId: string, eventStreamUrl: string): void {
     const existing = eventClients.get(sceneId)
+    const existingUrl = eventClientUrls.get(sceneId)
+    const existingState = eventClientStates.get(sceneId)
+    if (existing && existingUrl === eventStreamUrl && (existingState === "connecting" || existingState === "open")) return
     if (existing) existing.close()
+    eventClients.delete(sceneId)
+    eventClientUrls.delete(sceneId)
+    eventClientStates.delete(sceneId)
     callbacks.updateCommunicationHealth(sceneId, (current) => ({
       ...current,
       sseStatus: keepUsableSseStatus(current, "connecting"),
@@ -376,9 +384,11 @@ export function createSceneCommunicationManager(
       sseErrorCount: 0,
       errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
     }))
-    const client = createAgentCommunicationClient(
+    let client: SseClient<AgentEvent>
+    client = createAgentCommunicationClient(
       eventStreamUrl,
       (event) => {
+        if (eventClients.get(sceneId) !== client) return
         const previousSeq = communicationSeqCursor.get(sceneId) ?? 0
         const hasSeqGap = previousSeq > 0 && event.seq > previousSeq + 1
         if (!hasSeqGap) settleRecoveredCommunication(sceneId, { markClean: true })
@@ -409,6 +419,8 @@ export function createSceneCommunicationManager(
       {
         getAfterSeq: () => communicationSeqCursor.get(sceneId) ?? 0,
         onOpen: () => {
+          if (eventClients.get(sceneId) !== client) return
+          eventClientStates.set(sceneId, "open")
           settleRecoveredCommunication(sceneId, { markClean: true })
           callbacks.updateCommunicationHealth(sceneId, (current) => ({
             ...current,
@@ -429,6 +441,8 @@ export function createSceneCommunicationManager(
           }
         },
         onError: () => {
+          if (eventClients.get(sceneId) !== client) return
+          eventClientStates.set(sceneId, "failed")
           callbacks.updateCommunicationHealth(sceneId, (current) => ({
             ...current,
             sseStatus: keepUsableSseStatus(current, "reconnecting"),
@@ -436,11 +450,17 @@ export function createSceneCommunicationManager(
             errorMessage: "前后端实时事件流连接异常，正在重连。",
           }))
         },
-        onActivity: (activity) => recordSseActivity(sceneId, activity),
+        onActivity: (activity) => {
+          if (eventClients.get(sceneId) !== client) return
+          if (activity.kind !== "error") eventClientStates.set(sceneId, "open")
+          recordSseActivity(sceneId, activity)
+        },
       },
     )
-    client.connect()
     eventClients.set(sceneId, client)
+    eventClientUrls.set(sceneId, eventStreamUrl)
+    eventClientStates.set(sceneId, "connecting")
+    client.connect()
   }
 
   function closeEventClient(sceneId: string): void {
@@ -448,11 +468,15 @@ export function createSceneCommunicationManager(
     if (!client) return
     client.close()
     eventClients.delete(sceneId)
+    eventClientUrls.delete(sceneId)
+    eventClientStates.delete(sceneId)
   }
 
   function closeAllEventClients(): void {
     for (const client of eventClients.values()) client.close()
     eventClients.clear()
+    eventClientUrls.clear()
+    eventClientStates.clear()
   }
 
   function hasEventClient(sceneId: string): boolean {

@@ -748,6 +748,7 @@ export function ChatPage() {
   const workspaceRevealPromptPathRef = useRef<string | null>(null)
   const composerTextAreaRef = useRef<HTMLTextAreaElement | null>(null)
   const claimedSceneKeysRef = useRef<Set<string>>(new Set())
+  const attachSceneInFlightRef = useRef<Map<string, symbol>>(new Map())
   const chatBubblePersistence = useChatBubblePersistence()
   const lifecycleState = usePageLifecycleState()
   const isMobileLayout = useIsMobileRuntimeLayout()
@@ -1140,6 +1141,7 @@ export function ChatPage() {
       workspacePath: string
       fallbackLlm: SceneFallbackLlm | null
       restoreReason?: SceneRestoreReason
+      attachClaim: symbol
     }) => {
       await ensureBackendHealthy(args.sceneId)
       const response = await attachScene(args.sceneId, {
@@ -1348,7 +1350,22 @@ export function ChatPage() {
         sceneCommunication.scheduleRecoveryRetry(variables.sceneId)
       }
     },
+    onSettled: (_data, _error, variables) => {
+      if (attachSceneInFlightRef.current.get(variables.sceneId) !== variables.attachClaim) return
+      attachSceneInFlightRef.current.delete(variables.sceneId)
+      sceneCommunication.unmarkReattaching(variables.sceneId)
+    },
   })
+
+  const mutateAttachScene = (
+    args: Omit<Parameters<typeof attachSceneMutation.mutate>[0], "attachClaim">,
+  ): boolean => {
+    if (attachSceneInFlightRef.current.has(args.sceneId)) return false
+    const claim = Symbol(args.sceneId)
+    attachSceneInFlightRef.current.set(args.sceneId, claim)
+    attachSceneMutation.mutate({ ...args, attachClaim: claim })
+    return true
+  }
 
   function enqueueInteractionAnsweredPatch(
     sceneId: string,
@@ -1614,7 +1631,7 @@ export function ChatPage() {
       restoreStatus: "reattaching",
       errorMessage: undefined,
     }))
-    attachSceneMutation.mutate({ sceneId: activeSceneId, workspacePath: wsPath, fallbackLlm: null, restoreReason: "manual" })
+    mutateAttachScene({ sceneId: activeSceneId, workspacePath: wsPath, fallbackLlm: null, restoreReason: "manual" })
   }
 
   const restoreSceneCommunication = (sceneId: string, reason: Exclude<SceneRestoreReason, null>) => {
@@ -1631,7 +1648,7 @@ export function ChatPage() {
     }
     sceneCommunication.clearRecoveryRetry(sceneId)
     // 不在新 attach 成功前关闭现有 SSE / heartbeat：它们可能仍能维持消息与 watchdog 覆盖。
-    // attach 成功后的 connectEventStream/startHeartbeat 会原子替换旧资源；关闭 tab 才显式清理。
+    // attach 成功后复用同 URL 的健康 SSE，只替换失效或 URL 变化的资源；关闭 tab 才显式清理。
     // 通信链路不可信（心跳过期/SSE gap）→ 标脏 scene，避免 re-attach 中途失败时
     // UI 仍认为它是 clean。manual（用户主动 retry）和 cold（首次唤起）不标脏。
     if (reason === "heartbeat_expired" || reason === "sse_gap") {
@@ -1644,10 +1661,9 @@ export function ChatPage() {
       restoreStatus: "reattaching",
       errorMessage: undefined,
     }))
-    attachSceneMutation.mutate(
-      { sceneId, workspacePath: wsPath, fallbackLlm: null, restoreReason: reason },
-      { onSettled: () => sceneCommunication.unmarkReattaching(sceneId) },
-    )
+    if (!mutateAttachScene({ sceneId, workspacePath: wsPath, fallbackLlm: null, restoreReason: reason })) {
+      sceneCommunication.unmarkReattaching(sceneId)
+    }
   }
 
   async function rehydrateAgentsNeedingChatBubbles(
@@ -1721,7 +1737,7 @@ export function ChatPage() {
     claimScene(claimKey)
     claimedSceneKeysRef.current.add(claimKey)
     openSceneInChatStore(scene.scene_id, scene.name)
-    attachSceneMutation.mutate({
+    mutateAttachScene({
       sceneId: scene.scene_id,
       workspacePath: currentWorkspacePath,
       fallbackLlm,
@@ -2765,7 +2781,7 @@ export function ChatPage() {
               isAttaching={attachSceneMutation.isPending}
               error={attachSceneMutation.error instanceof Error ? attachSceneMutation.error.message : null}
               onRetry={() =>
-                attachSceneMutation.mutate({
+                mutateAttachScene({
                   sceneId: activeSceneId,
                   workspacePath: currentWorkspacePath,
                   fallbackLlm: null,

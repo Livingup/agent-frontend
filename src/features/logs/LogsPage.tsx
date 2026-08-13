@@ -10,6 +10,7 @@ import {
   getLogsCleanupJobs,
   getLogsOverview,
   type LlmHttpTrace,
+  type LlmHttpTraceUpstreamAttempt,
   type LogsCleanupCategory,
   type LogsCleanupJob,
   type LogsCleanupMode,
@@ -37,9 +38,25 @@ type PrettySseEvent = {
   comments?: string[]
 }
 type JsonExpansionOverrides = Record<string, boolean>
+type HttpResponseEvidence = {
+  kind: "status-received" | "no-response" | "status-not-received"
+  label: string
+}
+type HttpResponseEvidenceSource = {
+  status_code: number | null
+  response_headers: Record<string, string>
+  response_body_text: string | null
+  response_body_bytes: number
+  response_body_truncated: boolean
+  response_body_redacted: boolean
+  sse_event_count: number | null
+}
+type SdkTerminalStatus = "completed" | "incomplete" | "failed" | "cancelled" | "pending"
 
 const JSON_STRING_PREVIEW_LENGTH = 160
 const JSON_INDENT_PX = 18
+const NO_HTTP_RESPONSE_RECEIVED = "NO HTTP RESPONSE RECEIVED"
+const HTTP_RESPONSE_STATUS_NOT_RECEIVED = "HTTP RESPONSE STATUS NOT RECEIVED"
 
 type LogsWorkspaceTab = "overview" | "cleanup" | "llm-http"
 
@@ -653,8 +670,31 @@ function LlmHttpTracePanel() {
   const [viewMode, setViewMode] = useState<ViewMode>("raw")
   const [copied, setCopied] = useState(false)
   const [jsonExpansionOverrides, setJsonExpansionOverrides] = useState<JsonExpansionOverrides>({})
+  const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null)
   const traceMutation = useMutation({ mutationFn: getLlmHttpTrace })
   const trace = traceMutation.data
+  const upstreamAttempts = useMemo(() => trace?.upstream_attempts ?? [], [trace])
+  const selectedAttempt = (
+    upstreamAttempts.find((item) => item.attempt_id === selectedAttemptId)
+    ?? upstreamAttempts[upstreamAttempts.length - 1]
+    ?? null
+  )
+  const hasCanonicalCallbackSnapshot = isCanonicalSdkCallbackAttempt(selectedAttempt)
+  const traceSourceDescription = hasCanonicalCallbackSnapshot
+    ? "查看 SDK upstream-attempt callback 快照；它不是 socket-level HTTP wire，SDK 内部重试可逐次切换。"
+    : selectedAttempt
+      ? "旧 Codex Trace 历史记录；其内容可能已脱敏或由旧逻辑重建，无法恢复为 SDK callback 原文。"
+      : "查看 LLM 请求关联的 HTTP Trace；普通 API-key Provider 保持原有请求/响应日志语义。"
+  const activeTrace = useMemo(
+    () => trace ? projectTraceAttempt(trace, selectedAttempt) : undefined,
+    [selectedAttempt, trace],
+  )
+  const activeResponseEvidence = useMemo(
+    () => activeTrace
+      ? describeHttpResponseEvidence(activeTrace, selectedAttempt?.lifecycle_events)
+      : null,
+    [activeTrace, selectedAttempt],
+  )
 
   useEffect(() => {
     if (initialId.trim()) {
@@ -663,26 +703,46 @@ function LlmHttpTracePanel() {
   }, [])
 
   useEffect(() => {
+    if (upstreamAttempts.length === 0) {
+      setSelectedAttemptId(null)
+      return
+    }
+    setSelectedAttemptId((current) => (
+      current && upstreamAttempts.some((item) => item.attempt_id === current)
+        ? current
+        : upstreamAttempts[upstreamAttempts.length - 1].attempt_id
+    ))
+  }, [trace?.llm_request_id, upstreamAttempts])
+
+  useEffect(() => {
     setJsonExpansionOverrides({})
-  }, [selectedKind, trace?.llm_request_id, viewMode])
+  }, [selectedAttempt?.attempt_id, selectedKind, trace?.llm_request_id, viewMode])
 
   const prettyPayload = useMemo(() => {
-    if (!trace || viewMode !== "pretty") return null
-    if (selectedKind === "request") return resolvePrettyPayload(trace.request_body_json, trace.request_body_text)
-    return resolvePrettyPayload(trace.response_body_json, trace.response_body_text ?? "", {
-      parseSse: trace.is_stream || trace.response_content_type?.includes("text/event-stream") === true,
+    if (!activeTrace || viewMode !== "pretty") return null
+    if (selectedKind === "request") return resolvePrettyPayload(activeTrace.request_body_json, activeTrace.request_body_text)
+    if (activeResponseEvidence?.kind === "no-response") return null
+    if (activeResponseEvidence?.kind === "status-not-received" && !activeTrace.response_body_text) return null
+    return resolvePrettyPayload(activeTrace.response_body_json, activeTrace.response_body_text ?? "", {
+      parseSse: activeTrace.is_stream || activeTrace.response_content_type?.includes("text/event-stream") === true,
     })
-  }, [selectedKind, trace, viewMode])
+  }, [activeResponseEvidence, activeTrace, selectedKind, viewMode])
 
   const displayedText = useMemo(() => {
-    if (!trace) return ""
+    if (!activeTrace) return ""
     if (selectedKind === "request") {
-      if (viewMode === "raw") return trace.raw_request_text ?? buildRawRequest(trace)
+      if (viewMode === "raw") return activeTrace.raw_request_text ?? buildRawRequest(activeTrace)
       return prettyPayload?.text ?? ""
     }
-    if (viewMode === "raw") return trace.raw_response_text ?? buildRawResponse(trace)
+    if (!activeResponseEvidence) return ""
+    if (viewMode === "raw") {
+      return activeTrace.raw_response_text ?? buildRawResponse(activeTrace, activeResponseEvidence)
+    }
+    if (activeResponseEvidence.kind !== "status-received" && !prettyPayload?.text) {
+      return responseEvidenceMarker(activeResponseEvidence)
+    }
     return prettyPayload?.text ?? ""
-  }, [prettyPayload, selectedKind, trace, viewMode])
+  }, [activeResponseEvidence, activeTrace, prettyPayload, selectedKind, viewMode])
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -713,9 +773,9 @@ function LlmHttpTracePanel() {
         <div className="flex items-start justify-between gap-4">
           <div>
             <h1 className="text-sm font-semibold text-app-primary">LLM HTTP Request Trace</h1>
-            <p className="mt-0.5 text-xs text-app-muted">查看单次 LLM 调用的真实 HTTP 请求和响应报文。</p>
+            <p className="mt-0.5 text-xs text-app-muted">{traceSourceDescription}</p>
           </div>
-          {trace ? <TraceStatus trace={trace} /> : null}
+          {activeTrace ? <TraceStatus trace={activeTrace} /> : null}
         </div>
         <form onSubmit={handleSubmit} className="mt-4 flex min-w-0 items-center gap-2">
           <label className="sr-only" htmlFor="llm-request-id">
@@ -740,9 +800,20 @@ function LlmHttpTracePanel() {
         </form>
       </header>
       <main className="min-h-0 flex-1 overflow-auto p-5">
-        {traceMutation.isError ? <ErrorPanel error={traceMutation.error} /> : trace ? (
+        {traceMutation.isError ? <ErrorPanel error={traceMutation.error} /> : trace && activeTrace ? (
           <div className="space-y-4">
-            <TraceSummary trace={trace} />
+            {upstreamAttempts.length > 1 ? (
+              <UpstreamAttemptSelector
+                attempts={upstreamAttempts}
+                selectedAttemptId={selectedAttempt?.attempt_id ?? ""}
+                onChange={setSelectedAttemptId}
+              />
+            ) : null}
+            <TraceSummary
+              trace={activeTrace}
+              selectedAttempt={selectedAttempt}
+              upstreamAttemptCount={upstreamAttempts.length}
+            />
             <section className="overflow-hidden rounded-lg border border-app-border/80 bg-app-surface/80">
               <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                 <div className="flex flex-wrap items-center gap-2">
@@ -773,7 +844,9 @@ function LlmHttpTracePanel() {
                 </button>
               </div>
               <div className="break-all border-y border-app-border/80 bg-app-bg px-4 py-2 font-mono text-[11px] text-app-muted">
-                {selectedKind === "request" ? trace.method : `HTTP ${trace.status_code ?? "pending"}`} · {viewMode.toUpperCase()} · {trace.llm_request_id}
+                {selectedKind === "request" ? activeTrace.method : activeResponseEvidence?.label} · {viewMode.toUpperCase()} · {activeTrace.llm_request_id}
+                {selectedAttempt ? ` · upstream attempt #${selectedAttempt.attempt_index}` : ""}
+                {` · ${hasCanonicalCallbackSnapshot ? "SDK CALLBACK SNAPSHOT · NOT SOCKET WIRE" : selectedAttempt ? "LEGACY CODEX TRACE · CALLBACK ORIGINAL UNAVAILABLE" : "PROVIDER HTTP TRACE"}`}
               </div>
               {viewMode === "pretty" && prettyPayload ? (
                 <JsonTree
@@ -796,19 +869,73 @@ function LlmHttpTracePanel() {
   )
 }
 
-function TraceStatus({ trace }: { trace: LlmHttpTrace }) {
-  const tone = trace.status === "completed" ? "bg-green-500/20 text-green-400" : trace.status === "failed" ? "bg-red-500/20 text-red-400" : "bg-blue-500/20 text-blue-300"
-  return <span className={["rounded-full px-2.5 py-1 text-xs font-medium", tone].join(" ")}>{trace.status}</span>
+function UpstreamAttemptSelector({
+  attempts,
+  selectedAttemptId,
+  onChange,
+}: {
+  attempts: LlmHttpTraceUpstreamAttempt[]
+  selectedAttemptId: string
+  onChange: (attemptId: string) => void
+}) {
+  const canonicalCount = attempts.filter(isCanonicalSdkCallbackAttempt).length
+  const provenanceNote = canonicalCount === attempts.length
+    ? `共 ${attempts.length} 次 SDK callback attempts；按 callback sequence 保存完整 envelope/payload，且明确不是 socket-level wire。`
+    : canonicalCount === 0
+      ? `共 ${attempts.length} 次旧 Codex attempts；这些历史内容可能已脱敏或重建，不能恢复或称为 callback 原文。`
+      : `共 ${attempts.length} 次 attempts，其中 ${canonicalCount} 次具有 canonical SDK callback ledger；其余为不可恢复的 legacy trace。`
+  return (
+    <section className="rounded-lg border border-app-border/80 bg-app-surface/80 p-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <div className="text-xs font-medium text-app-secondary">SDK upstream HTTP attempt</div>
+          <div className="mt-1 text-[11px] leading-4 text-app-muted">
+            {provenanceNote}
+          </div>
+        </div>
+        <label className="min-w-[18rem] text-[11px] uppercase tracking-wide text-app-muted">
+          Attempt
+          <select
+            value={selectedAttemptId}
+            onChange={(event) => onChange(event.target.value)}
+            className="mt-1 block h-9 w-full rounded-md border border-app-border/80 bg-app-bg px-3 font-mono text-xs normal-case tracking-normal text-app-primary outline-none focus:border-app-border-strong"
+          >
+            {attempts.map((attempt) => (
+              <option key={attempt.attempt_id} value={attempt.attempt_id}>
+                #{attempt.attempt_index} · {attempt.attempt_kind} · {attempt.method} · {describeHttpResponseEvidence(attempt, attempt.lifecycle_events).label} · SDK terminal {deriveSdkTerminalStatus(attempt)} · {isCanonicalSdkCallbackAttempt(attempt) ? attempt.capture_complete ? "snapshot complete" : attempt.capture_error ? "capture incomplete" : "capturing" : "legacy trace"} · trace {attempt.status} · {attempt.duration_ms == null ? "duration -" : `${attempt.duration_ms}ms`}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+    </section>
+  )
 }
 
-function TraceSummary({ trace }: { trace: LlmHttpTrace }) {
+
+function TraceStatus({ trace }: { trace: LlmHttpTrace }) {
+  const tone = trace.status === "completed" ? "bg-green-500/20 text-green-400" : trace.status === "failed" ? "bg-red-500/20 text-red-400" : "bg-blue-500/20 text-blue-300"
+  return <span className={["rounded-full px-2.5 py-1 text-xs font-medium", tone].join(" ")}>trace {trace.status}</span>
+}
+
+function TraceSummary({
+  trace,
+  selectedAttempt,
+  upstreamAttemptCount,
+}: {
+  trace: LlmHttpTrace
+  selectedAttempt: LlmHttpTraceUpstreamAttempt | null
+  upstreamAttemptCount: number
+}) {
+  const responseEvidence = describeHttpResponseEvidence(trace, selectedAttempt?.lifecycle_events)
   const items = [
     ["Provider", trace.provider_id],
     ["Model", trace.model_alias ?? trace.model_id],
     ["API", trace.api_format],
-    ["HTTP", `${trace.method} ${trace.status_code ?? "pending"}`],
+    ["HTTP", `${trace.method} · ${responseEvidence.label}`],
+    ["SDK Terminal", selectedAttempt ? deriveSdkTerminalStatus(selectedAttempt) : "-"],
     ["Duration", trace.duration_ms == null ? "-" : `${trace.duration_ms}ms`],
-    ["Stream", trace.is_stream ? `yes${trace.sse_event_count == null ? "" : ` · ${trace.sse_event_count} events`}` : "no"],
+    ["Stream", trace.is_stream ? `yes${trace.sse_event_count == null ? "" : ` · ${trace.sse_event_count} ${selectedAttempt ? "frames" : "events"}`}` : "no"],
     ["Started", formatDateTime(trace.started_at)],
     ["Completed", trace.completed_at ? formatDateTime(trace.completed_at) : "-"],
   ]
@@ -818,12 +945,12 @@ function TraceSummary({ trace }: { trace: LlmHttpTrace }) {
         <SummaryField
           label="Request ID"
           value={trace.llm_request_id}
-          helper="单次 HTTP 请求尝试；用于精确查询日志。"
+          helper={upstreamAttemptCount > 0 ? "逻辑 LLM Request ID；关联全部 SDK 上游 HTTP attempts。" : "单次 HTTP 请求尝试；用于精确查询日志。"}
         />
         <SummaryField
-          label="Call ID"
-          value={trace.llm_call_id}
-          helper="一次逻辑 LLM 调用；同一 call 下可包含多次 candidate/key/retry 请求。"
+          label={selectedAttempt ? `Upstream Attempt ${selectedAttempt.attempt_index}/${upstreamAttemptCount}` : "Call ID"}
+          value={selectedAttempt?.attempt_id ?? trace.llm_call_id}
+          helper={selectedAttempt ? `${selectedAttempt.attempt_kind} · SDK request ${selectedAttempt.sdk_request_id}` : "一次逻辑 LLM 调用；同一 call 下可包含多次 candidate/key/retry 请求。"}
           muted
         />
       </div>
@@ -1323,14 +1450,125 @@ function jsonPrimitiveClassName(value: unknown): string {
   return "text-app-secondary"
 }
 
+function isCanonicalSdkCallbackAttempt(attempt: LlmHttpTraceUpstreamAttempt | null): boolean {
+  return Boolean(
+    attempt
+    && attempt.capture_source === "louyi_sdk_upstream_attempt_callback"
+    && attempt.socket_level_wire === false
+    && attempt.callback_events.length > 0
+  )
+}
+
+
+function projectTraceAttempt(
+  trace: LlmHttpTrace,
+  attempt: LlmHttpTraceUpstreamAttempt | null,
+): LlmHttpTrace {
+  if (!attempt) return trace
+  return {
+    ...trace,
+    status: attempt.status,
+    method: attempt.method,
+    url: attempt.url,
+    request_headers: attempt.request_headers,
+    request_body_text: attempt.request_body_text,
+    request_body_bytes: attempt.request_body_bytes,
+    request_body_truncated: attempt.request_body_truncated,
+    request_body_redacted: attempt.request_body_redacted,
+    status_code: attempt.status_code,
+    response_headers: attempt.response_headers,
+    response_body_text: attempt.response_body_text,
+    response_body_bytes: attempt.response_body_bytes,
+    response_body_truncated: attempt.response_body_truncated,
+    response_body_redacted: attempt.response_body_redacted,
+    response_content_type: attempt.response_content_type,
+    is_stream: attempt.is_stream,
+    sse_event_count: attempt.sse_event_count,
+    error_type: attempt.error_type,
+    error_message: attempt.error_message,
+    started_at: attempt.started_at,
+    completed_at: attempt.completed_at,
+    duration_ms: attempt.duration_ms,
+    raw_request_text: attempt.raw_request_text,
+    raw_response_text: attempt.raw_response_text,
+    truncated: attempt.request_body_truncated || attempt.response_body_truncated,
+    request_body_json: parseJsonText(attempt.request_body_text),
+    response_body_json: parseJsonText(attempt.response_body_text),
+  }
+}
+
+
+function parseJsonText(value: string | null): unknown | null {
+  if (!value) return null
+  try {
+    return JSON.parse(value)
+  } catch {
+    return null
+  }
+}
+
+
 function buildRawRequest(trace: LlmHttpTrace): string {
   const headers = Object.entries(trace.request_headers).map(([key, value]) => `${key}: ${value}`).join("\n")
   return `${trace.method} ${trace.url}\n${headers}\n\n${trace.request_body_text}`
 }
 
-function buildRawResponse(trace: LlmHttpTrace): string {
-  const headers = Object.entries(trace.response_headers).map(([key, value]) => `${key}: ${value}`).join("\n")
-  return `HTTP ${trace.status_code ?? "unknown"}\n${headers}\n\n${trace.response_body_text ?? ""}`
+function describeHttpResponseEvidence(
+  trace: HttpResponseEvidenceSource,
+  lifecycleEvents: LlmHttpTraceUpstreamAttempt["lifecycle_events"] = [],
+): HttpResponseEvidence {
+  if (trace.status_code != null) {
+    return { kind: "status-received", label: `HTTP ${trace.status_code}` }
+  }
+  const hasLifecycleEvidence = lifecycleEvents.some((event) => (
+    event.kind === "response_headers"
+    || event.kind === "response_body_chunk"
+    || event.kind === "sse_frame"
+  ))
+  const hasResponseEvidence = (
+    Object.keys(trace.response_headers).length > 0
+    || Boolean(trace.response_body_text)
+    || trace.response_body_bytes > 0
+    || trace.response_body_truncated
+    || trace.response_body_redacted
+    || (trace.sse_event_count ?? 0) > 0
+    || hasLifecycleEvidence
+  )
+  if (!hasResponseEvidence) {
+    return { kind: "no-response", label: NO_HTTP_RESPONSE_RECEIVED }
+  }
+  return { kind: "status-not-received", label: HTTP_RESPONSE_STATUS_NOT_RECEIVED }
+}
+
+function responseEvidenceMarker(evidence: HttpResponseEvidence): string {
+  return `[${evidence.label}]`
+}
+
+function deriveSdkTerminalStatus(attempt: LlmHttpTraceUpstreamAttempt): SdkTerminalStatus {
+  const terminalEvent = [...attempt.lifecycle_events].reverse().find((event) => event.kind === "terminal")
+  if (
+    terminalEvent?.status === "completed"
+    || terminalEvent?.status === "incomplete"
+    || terminalEvent?.status === "failed"
+    || terminalEvent?.status === "cancelled"
+  ) {
+    return terminalEvent.status
+  }
+  return "pending"
+}
+
+function buildRawResponse(
+  trace: LlmHttpTrace,
+  evidence: HttpResponseEvidence = describeHttpResponseEvidence(trace),
+): string {
+  const headerEntries = Object.entries(trace.response_headers)
+  const body = trace.response_body_text ?? ""
+  if (evidence.kind === "no-response") {
+    return responseEvidenceMarker(evidence)
+  }
+  const statusLine = evidence.kind === "status-received" ? evidence.label : responseEvidenceMarker(evidence)
+  const headers = headerEntries.map(([key, value]) => `${key}: ${value}`).join("\n")
+  return `${statusLine}\n${headers}\n\n${body}`
 }
 
 function formatDateTime(value: string): string {

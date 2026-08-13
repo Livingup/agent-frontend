@@ -85,12 +85,40 @@ export type CodexProxySummary = {
   port: number | null
 }
 
+export type CodexDiagnosticDetails = {
+  field?: string
+  path?: Array<string | number>
+  validator?: string
+  parameter?: string
+  reason_code?: string
+  validator_value?: { type: string; length?: number }
+  total?: number
+  enabled?: number
+  disabled?: number
+  available?: number
+  rate_limited?: number
+  exhausted?: number
+  error?: number
+  unknown?: number
+  earliest_retry_at?: string
+}
+
 export type CodexErrorSummary = {
   code: string
   message: string
   retryable: boolean
   http_status: number | null
   retry_at: string | null
+  stage?: string | null
+  error_type?: string | null
+  details?: CodexDiagnosticDetails | null
+  transport_subtype?: string | null
+  request_id?: string | null
+  attempt_id?: string | null
+  account_id?: string | null
+  upstream_request_id?: string | null
+  partial_output?: boolean
+  proxy?: CodexProxySummary | null
 }
 
 export type CodexQuotaWindow = {
@@ -101,12 +129,60 @@ export type CodexQuotaWindow = {
   exhausted: boolean
 }
 
+export type CodexQuotaRateLimitWindow = {
+  used_percent?: number | null
+  limit_window_seconds?: number | null
+  window_minutes?: number | null
+  reset_after_seconds?: number | null
+  resets_at?: string | null
+}
+
+export type CodexQuotaRateLimitBucket = {
+  limit_id?: string
+  limit_name?: string | null
+  allowed?: boolean | null
+  limit_reached?: boolean | null
+  primary?: CodexQuotaRateLimitWindow | null
+  secondary?: CodexQuotaRateLimitWindow | null
+}
+
+export type CodexQuotaCredits = {
+  has_credits?: boolean | null
+  unlimited?: boolean | null
+  balance?: string | null
+}
+
+export type CodexQuotaSpendControlLimit = {
+  source?: string | null
+  limit?: string
+  used?: string
+  remaining?: string
+  used_percent?: number
+  remaining_percent?: number
+  reset_after_seconds?: number
+  resets_at?: string | null
+}
+
+export type CodexQuotaSpendControl = {
+  reached?: boolean
+  individual_limit?: CodexQuotaSpendControlLimit | null
+}
+
 export type CodexQuota = {
   account_id: string
   five_hour: CodexQuotaWindow | null
   weekly: CodexQuotaWindow | null
   fetched_at: string
   source: string
+  plan_type?: string | null
+  rate_limit?: CodexQuotaRateLimitBucket | null
+  additional_rate_limits?: CodexQuotaRateLimitBucket[]
+  credits?: CodexQuotaCredits | null
+  spend_control?: CodexQuotaSpendControl | null
+  rate_limit_reached_type?: string | null
+  active_fetched_at?: string | null
+  passive_observed_at?: string | null
+  rate_limits_by_limit_id?: Record<string, CodexQuotaRateLimitBucket>
 }
 
 export type CodexAccountStatus = {
@@ -125,6 +201,7 @@ export type CodexAccount = {
   account_id: string
   display_label: string
   alias: string | null
+  email?: string | null
   enabled: boolean
   status: CodexAccountStatus
   priority: number

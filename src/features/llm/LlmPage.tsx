@@ -938,7 +938,7 @@ function ProviderEditor({
       const body: LlmProviderDefinitionBody = {
         group: group.trim(),
         api_base_url: isCodexProvider ? CODEX_DISPLAY_API_BASE_URL : apiBaseUrl.trim(),
-        custom_headers: isCodexProvider ? {} : rowsToObject(headers),
+        custom_headers: rowsToObject(headers),
         api_keys: isCodexProvider ? [] : normalizedApiKeys,
         retry: normalizedRetry,
         models: normalizeBindings(bindings, isCodexProvider),
@@ -962,24 +962,21 @@ function ProviderEditor({
             <div className="lg:col-span-2">
               {isCodexProvider ? (
                 <div className="rounded border border-app-accent-muted/25 bg-app-selected/40 px-3 py-2 text-xs leading-5 text-app-secondary">
-                  <div className="font-medium text-app-accent">SDK 管理的 Codex 传输</div>
-                  <div>Registry 中的固定地址仅用于兼容展示，不是 Runtime 请求目标；Bearer、私有 header、客户端指纹、账号路由和重试均由 louyi-codex SDK 管理。</div>
+                  <div className="font-medium text-app-accent">Codex 托管连接</div>
+                  <div>固定地址仅用于兼容展示，不是可编辑的请求目标；账号服务统一管理请求连接、账号凭证、账号代理与账号选择。</div>
                 </div>
               ) : (
                 <TextField label="默认 API Base URL" value={apiBaseUrl} onChange={setApiBaseUrl} mono required error={apiBaseUrlError} />
               )}
             </div>
           </div>
+          {isCodexProvider && <CodexAccountPanel />}
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            <KeyValueEditor title="自定义请求头" rows={headers} onChange={setHeaders} compact />
+            {!isCodexProvider && <ApiKeyEditor title="默认 API Keys" rows={apiKeys} onChange={setApiKeys} compact required error={defaultApiKeysError} />}
+          </div>
           {isCodexProvider ? (
-            <CodexAccountPanel />
-          ) : (
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-              <KeyValueEditor title="自定义请求头" rows={headers} onChange={setHeaders} compact />
-              <ApiKeyEditor title="默认 API Keys" rows={apiKeys} onChange={setApiKeys} compact required error={defaultApiKeysError} />
-            </div>
-          )}
-          {isCodexProvider ? (
-            <div className="rounded border border-app-border/80 bg-app-surface/60 px-3 py-2 text-xs text-app-muted">SDK 拥有账号级 refresh、额度、健康探测、路由和 failover；此 Provider 不接受 API Keys、custom headers 或通用 retry 配置。</div>
+            <div className="rounded border border-app-border/80 bg-app-surface/60 px-3 py-2 text-xs text-app-muted">账号服务统一管理 Codex 的请求连接、账号凭证、账号代理与账号选择；服务商级自定义请求头会随请求发送。</div>
           ) : (
             <RetryEditor value={retry} statusCodesText={retryStatusCodesText} onStatusCodesTextChange={setRetryStatusCodesText} onChange={setRetry} compact required />
           )}
@@ -1090,7 +1087,11 @@ function BindingEditor({ managedCodex, rows, models, modelById, apiFormats, onCh
                   <TextField label="自定义 ID" value={selectedRow.id} onChange={(value) => patchSelected({ id: value })} mono required error={selectedIdError} />
                   <SelectField label="模型型号" value={selectedRow.model_id} onChange={(value) => patchBindingModel(rows, selectedRow.uiId, value, onChange)} options={models.map((model) => ({ value: model.model_id, label: model.model_id }))} required error={selectedModelError} />
                   <TextField label="API 请求时模型名" value={selectedRow.model_alias} onChange={(value) => patchSelected({ model_alias: value })} mono required error={selectedAliasError} />
-                  <SelectField label="API 协议" value={managedCodex ? CODEX_API_FORMAT : selectedRow.api_format} onChange={(value) => patchSelected({ api_format: value })} options={selectableApiFormats.map((item) => ({ value: item, label: item }))} required error={selectedApiFormatError} />
+                  {managedCodex ? (
+                    <TextField label="API 协议" value={CODEX_API_FORMAT} onChange={() => undefined} disabled mono required />
+                  ) : (
+                    <SelectField label="API 协议" value={selectedRow.api_format} onChange={(value) => patchSelected({ api_format: value })} options={selectableApiFormats.map((item) => ({ value: item, label: item }))} required error={selectedApiFormatError} />
+                  )}
                 </div>
                 {!managedCodex && <TextField label="专属 Base URL（不填则使用服务商的 base url）" value={selectedRow.api_base_url ?? ""} onChange={(value) => patchSelected({ api_base_url: value || null })} mono />}
                 <div className="grid grid-cols-1 gap-3">
@@ -1098,11 +1099,11 @@ function BindingEditor({ managedCodex, rows, models, modelById, apiFormats, onCh
                   <JsonTemplateField field="thinking" apiFormat={managedCodex ? CODEX_API_FORMAT : selectedRow.api_format} label="Thinking JSON" value={selectedRow.thinking ?? ""} onChange={(value) => patchSelected({ thinking: value || null })} required error={selectedThinkingError} />
                   <MultilineField label="自定义请求参数（用于自定义Tool Choice/Thinking设置外的参数值）" value={selectedRow.custom_request_params ?? ""} onChange={(value) => patchSelected({ custom_request_params: value || null })} />
                 </div>
-                {!managedCodex && <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                   <KeyValueEditor title="自定义请求头（同名会覆盖服务商请求头）" rows={selectedRow.custom_headers} onChange={(value) => patchSelected({ custom_headers: value })} compact />
-                  <ApiKeyEditor title="模型专用 API Keys（不设置则使用服务商 API Keys）" rows={selectedRow.api_keys} onChange={(value) => patchSelected({ api_keys: value })} compact />
-                </div>}
-                {managedCodex && <div className="rounded border border-app-border/80 bg-app-surface/60 px-3 py-2 text-xs text-app-muted">Codex 接入项仅保留标准 Responses 模型与参数；SDK 负责请求目标、凭证、代理、session 和重试。</div>}
+                  {!managedCodex && <ApiKeyEditor title="模型专用 API Keys（不设置则使用服务商 API Keys）" rows={selectedRow.api_keys} onChange={(value) => patchSelected({ api_keys: value })} compact />}
+                </div>
+                {managedCodex && <div className="rounded border border-app-border/80 bg-app-surface/60 px-3 py-2 text-xs text-app-muted">Codex 接入项固定使用 Responses 协议；账号服务统一管理请求连接、账号凭证、账号代理与账号选择，模型接入项的自定义请求头会随请求发送。</div>}
               </div>
             </div>
           )}
@@ -1479,7 +1480,7 @@ function normalizeBindings(rows: BindingRow[], managedCodex = false) {
       thinking: normalizeJsonText(row.thinking, `模型接入「${id}」Thinking`),
       custom_request_params: normalizeJsonText(row.custom_request_params, `模型接入「${id}」请求参数`),
       api_base_url: managedCodex ? null : row.api_base_url?.trim() || null,
-      custom_headers: managedCodex ? {} : rowsToObject(row.custom_headers),
+      custom_headers: rowsToObject(row.custom_headers),
       api_keys: managedCodex ? [] : normalizeApiKeys(row.api_keys),
     }
   })
