@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react"
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Clipboard, Database, FileSearch, RefreshCw, Search, ShieldAlert, Trash2 } from "lucide-react"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
@@ -8,14 +8,18 @@ import {
   getLlmHttpTrace,
   getLogsCleanupJob,
   getLogsCleanupJobs,
+  getLogsCapabilities,
   getLogsOverview,
   type LlmHttpTrace,
   type LlmHttpTraceUpstreamAttempt,
+  type LogsCapabilities,
   type LogsCleanupCategory,
   type LogsCleanupJob,
   type LogsCleanupMode,
+  type LogsCleanupRequest,
   type LogsCleanupResponse,
   type LogsLifecycleFilter,
+  type LogsSpaceReleaseMode,
 } from "@/features/logs/logsApi"
 import { HttpError } from "@/shared/api/httpClient"
 import { useAppConfirm, useAppNotification } from "@/shared/interaction/AppInteractionProvider"
@@ -179,20 +183,86 @@ function LogsOverviewPanel() {
   )
 }
 
+function isLogsCapabilitiesResponse(value: unknown): value is LogsCapabilities {
+  if (!value || typeof value !== "object") return false
+  const record = value as Record<string, unknown>
+  return (
+    Array.isArray(record.supported_space_release_modes)
+    && record.supported_space_release_modes.every((mode) => mode === "logical_only" || mode === "safe_physical_release")
+    && typeof record.release_only_retry_supported === "boolean"
+  )
+}
+
+function normalizeLogsCapabilities(value: LogsCapabilities | undefined): LogsCapabilities {
+  if (!isLogsCapabilitiesResponse(value)) {
+    return {
+      supported_space_release_modes: ["logical_only"],
+      release_only_retry_supported: false,
+    }
+  }
+  return {
+    supported_space_release_modes: value.supported_space_release_modes,
+    release_only_retry_supported: value.release_only_retry_supported,
+  }
+}
+
 function LogsCleanupPanel() {
   const confirm = useAppConfirm()
   const { notify } = useAppNotification()
+  const queryClient = useQueryClient()
   const executeConfirmationRef = useRef(false)
   const [selectedLifecycle, setSelectedLifecycle] = useState<LogsLifecycleFilter[]>([])
   const [selectedCategories, setSelectedCategories] = useState<LogsCleanupCategory[]>([])
+  const [spaceReleaseMode, setSpaceReleaseMode] = useState<LogsSpaceReleaseMode>("logical_only")
   const [currentJobId, setCurrentJobId] = useState<string | null>(null)
   const [lastPreviewJob, setLastPreviewJob] = useState<LogsCleanupJob | null>(null)
   const [lastExecuteJob, setLastExecuteJob] = useState<LogsCleanupJob | null>(null)
   const [jobError, setJobError] = useState<unknown>(null)
+  const [overviewRefreshError, setOverviewRefreshError] = useState<unknown>(null)
   const [jobStatusTick, setJobStatusTick] = useState(() => Date.now())
-  const request = useMemo(() => ({ lifecycle_filters: selectedLifecycle, categories: selectedCategories }), [selectedLifecycle, selectedCategories])
+  const capabilitiesQuery = useQuery({
+    queryKey: ["logs", "capabilities"],
+    queryFn: getLogsCapabilities,
+    retry: false,
+  })
+  const capabilities = normalizeLogsCapabilities(capabilitiesQuery.data)
+  const safeReleaseSupported = capabilities.supported_space_release_modes.includes("safe_physical_release")
+  const capabilitiesFallback = !isLogsCapabilitiesResponse(capabilitiesQuery.data)
+  const request: LogsCleanupRequest = useMemo(() => ({
+    lifecycle_filters: selectedLifecycle,
+    categories: selectedCategories,
+    space_release_mode: spaceReleaseMode,
+    release_only: false,
+  }), [selectedCategories, selectedLifecycle, spaceReleaseMode])
   const requestKey = JSON.stringify(request)
-  const previewKey = lastPreviewJob?.result ? JSON.stringify({ lifecycle_filters: lastPreviewJob.result.lifecycle_filters, categories: lastPreviewJob.result.categories }) : ""
+  const previewKey = lastPreviewJob?.result ? JSON.stringify({
+    lifecycle_filters: lastPreviewJob.result.lifecycle_filters,
+    categories: lastPreviewJob.result.categories,
+    space_release_mode: lastPreviewJob.result.space_release_mode,
+    release_only: lastPreviewJob.result.release_only,
+  }) : ""
+  const previewMatchesRequest = Boolean(
+    lastPreviewJob?.result
+    && previewKey === requestKey
+    && lastPreviewJob.result.space_release_mode === spaceReleaseMode
+    && lastPreviewJob.result.release_only === false
+  )
+  useEffect(() => {
+    if (!safeReleaseSupported && spaceReleaseMode !== "logical_only") {
+      setSpaceReleaseMode("logical_only")
+      setLastPreviewJob(null)
+      setLastExecuteJob(null)
+      notify({
+        title: "已降级为仅删除数据",
+        message: "当前 Runtime 不提供安全空间释放能力；为避免静默降级，已禁用安全释放并要求重新预览。",
+        tone: "warning",
+      })
+    }
+  }, [notify, safeReleaseSupported, spaceReleaseMode])
+  useEffect(() => {
+    setLastPreviewJob(null)
+    setLastExecuteJob(null)
+  }, [selectedLifecycle, selectedCategories, spaceReleaseMode])
   const pendingExecuteJobsQuery = useQuery({
     queryKey: ["logs", "cleanup-jobs", "pending-execute"],
     queryFn: () => getLogsCleanupJobs({ limit: 5, activeOnly: true }),
@@ -224,9 +294,17 @@ function LogsCleanupPanel() {
   const activeJobRefreshLagMs = lastJobRefreshAt ? Math.max(0, jobStatusTick - lastJobRefreshAt) : null
   const isPollingJob = Boolean(currentJobId && isJobRunning)
   const createJobMutation = useMutation({
-    mutationFn: ({ mode, request }: { mode: LogsCleanupMode; request: { lifecycle_filters: LogsLifecycleFilter[]; categories: LogsCleanupCategory[] } }) =>
+    mutationFn: ({ mode, request }: { mode: LogsCleanupMode; request: LogsCleanupRequest }) =>
       createLogsCleanupJob(mode, request),
-    onSuccess: (job) => {
+    onSuccess: (job, variables) => {
+      if (
+        job.mode !== variables.mode
+        || job.space_release_mode !== variables.request.space_release_mode
+        || job.release_only !== Boolean(variables.request.release_only)
+      ) {
+        setJobError(new Error("Runtime 未回显与请求一致的清理模式或空间释放策略，任务结果已拒绝展示。"))
+        return
+      }
       setCurrentJobId(job.job_id)
       setJobError(null)
       if (job.mode === "preview") setLastExecuteJob(null)
@@ -250,19 +328,78 @@ function LogsCleanupPanel() {
 
   useEffect(() => {
     if (!activeJob || activeJob.status === "queued" || activeJob.status === "running") return
-    if (activeJob.mode === "preview") setLastPreviewJob(activeJob)
-    if (activeJob.mode === "execute") setLastExecuteJob(activeJob)
+    const resultMatchesJob = !activeJob.result || (
+      activeJob.result.mode === activeJob.mode
+      && activeJob.result.space_release_mode === activeJob.space_release_mode
+      && activeJob.result.release_only === activeJob.release_only
+      && JSON.stringify(activeJob.result.lifecycle_filters) === JSON.stringify(activeJob.lifecycle_filters)
+      && JSON.stringify(activeJob.result.categories) === JSON.stringify(activeJob.categories)
+      && (
+        activeJob.space_release_mode !== "safe_physical_release"
+        || (
+          activeJob.result.space_release?.requested_mode === "safe_physical_release"
+          && !(activeJob.mode === "execute" && activeJob.result.space_release?.status === "preview_only")
+        )
+      )
+    )
+    if (!resultMatchesJob) {
+      setJobError(new Error("Runtime 未回显完整且与任务一致的清理/空间释放结果，已拒绝展示。"))
+    } else if (activeJob.mode === "preview") {
+      const previewResultKey = activeJob.result ? JSON.stringify({
+        lifecycle_filters: activeJob.result.lifecycle_filters,
+        categories: activeJob.result.categories,
+        space_release_mode: activeJob.result.space_release_mode,
+        release_only: activeJob.result.release_only,
+      }) : ""
+      if (previewResultKey === requestKey && activeJob.space_release_mode === spaceReleaseMode) {
+        setLastPreviewJob(activeJob)
+      } else {
+        setLastPreviewJob(null)
+      }
+    } else if (activeJob.mode === "execute") {
+      if (activeJob.space_release_mode !== spaceReleaseMode && !activeJob.release_only) {
+        setJobError(new Error("任务完成时空间释放模式已变化，结果已拒绝展示；请重新预览。"))
+      } else {
+        setLastExecuteJob(activeJob)
+        if (activeJob.space_release_mode === "safe_physical_release") {
+          void queryClient.refetchQueries({ queryKey: ["logs", "overview"] }).catch((error) => setOverviewRefreshError(error))
+        }
+      }
+    }
     if (activeJob.status === "failed") setJobError(activeJob.error_message ? new Error(activeJob.error_message) : new Error("日志清理任务失败"))
     setCurrentJobId(null)
     void pendingExecuteJobsQuery.refetch()
-  }, [activeJob, pendingExecuteJobsQuery])
+  }, [activeJob, pendingExecuteJobsQuery, queryClient, requestKey, spaceReleaseMode])
   const canPreview = selectedLifecycle.length > 0 && selectedCategories.length > 0 && !createJobMutation.isPending && !isJobRunning
-  const canExecute = Boolean(lastPreviewJob?.result && previewKey === requestKey && lastPreviewJob.result.total_matched_count > 0 && !createJobMutation.isPending && !isJobRunning)
+  const canExecute = Boolean(
+    previewMatchesRequest
+    && lastPreviewJob?.result
+    && (
+      lastPreviewJob.result.total_matched_count > 0
+      || (
+        spaceReleaseMode === "safe_physical_release"
+        && (lastPreviewJob.result.space_release?.eligible_store_count ?? 0) > 0
+      )
+    )
+    && !createJobMutation.isPending
+    && !isJobRunning
+  )
+  const canReleaseOnlyRetry = Boolean(
+    spaceReleaseMode === "safe_physical_release"
+    && capabilities.release_only_retry_supported
+    && lastExecuteJob?.result?.space_release
+    && ["partial", "deferred_busy", "failed"].includes(lastExecuteJob.result.space_release.status)
+    && lastExecuteJob.result.space_release.stores.some((store) => store.eligible && store.status !== "released" && store.status !== "skipped_no_changes")
+    && !createJobMutation.isPending
+    && !isJobRunning
+  )
   const cleanupInteractionStateRef = useRef({
     requestKey,
     previewKey,
     previewJobId: lastPreviewJob?.job_id ?? null,
+    executeJobId: lastExecuteJob?.job_id ?? null,
     canExecute,
+    canReleaseOnlyRetry,
     mutationPending: createJobMutation.isPending,
     jobRunning: isJobRunning,
   })
@@ -270,7 +407,9 @@ function LogsCleanupPanel() {
     requestKey,
     previewKey,
     previewJobId: lastPreviewJob?.job_id ?? null,
+    executeJobId: lastExecuteJob?.job_id ?? null,
     canExecute,
+    canReleaseOnlyRetry,
     mutationPending: createJobMutation.isPending,
     jobRunning: isJobRunning,
   }
@@ -279,14 +418,17 @@ function LogsCleanupPanel() {
   const handlePreview = () => {
     setLastExecuteJob(null)
     setJobError(null)
+    setOverviewRefreshError(null)
     createJobMutation.mutate({ mode: "preview", request })
   }
 
   const handleExecute = async () => {
     if (!canExecute || executeConfirmationRef.current) return
-    const targetRequest = {
+    const targetRequest: LogsCleanupRequest = {
       lifecycle_filters: [...request.lifecycle_filters],
       categories: [...request.categories],
+      space_release_mode: request.space_release_mode,
+      release_only: false,
     }
     const targetRequestKey = requestKey
     const targetPreviewKey = previewKey
@@ -295,8 +437,10 @@ function LogsCleanupPanel() {
     try {
       const confirmed = await confirm({
         title: "执行日志清理",
-        description: "该操作只删除当前预览命中的已勾选类别，并会在后台串行执行。受保护存储不会被删除。",
-        confirmLabel: "执行删除",
+        description: spaceReleaseMode === "safe_physical_release"
+          ? "将先删除当前预览命中的数据，再按选中日志库串行执行 WAL checkpoint 与 VACUUM。操作可能较慢，会等待日志 I/O/数据库空闲并需要临时磁盘空间；安全条件不足时只报告跳过，不会强制关闭连接。"
+          : "该操作只删除当前预览命中的已勾选类别；SQLite 文件空间不会压缩，删除形成的空闲页可供后续写入复用。受保护存储不会被删除。",
+        confirmLabel: spaceReleaseMode === "safe_physical_release" ? "删除并安全释放空间" : "执行删除",
         cancelLabel: "取消",
         tone: "danger",
       })
@@ -312,13 +456,52 @@ function LogsCleanupPanel() {
       ) {
         notify({
           title: "未执行日志清理",
-          message: "确认期间筛选条件、预览结果或任务状态已变化，请重新预览后再执行。",
+          message: "确认期间筛选条件、删除模式、预览结果或任务状态已变化，请重新预览后再执行。",
           tone: "warning",
         })
         return
       }
       setJobError(null)
+      setOverviewRefreshError(null)
       createJobMutation.mutate({ mode: "execute", request: targetRequest })
+    } finally {
+      executeConfirmationRef.current = false
+    }
+  }
+  const handleReleaseOnlyRetry = async () => {
+    if (!canReleaseOnlyRetry || executeConfirmationRef.current || !lastExecuteJob) return
+    const targetJobId = lastExecuteJob.job_id
+    const targetMode = lastExecuteJob.space_release_mode
+    executeConfirmationRef.current = true
+    try {
+      const confirmed = await confirm({
+        title: "重试安全空间释放",
+        description: "本次只重试已选日志库的安全空间维护，不会重复删除任何数据；仍会等待 SQLite 空闲并按实际完成后的 DB/WAL/SHM 文件测量结果展示。",
+        confirmLabel: "仅释放空间",
+        cancelLabel: "取消",
+        tone: "warning",
+      })
+      if (!confirmed) return
+      const latest = cleanupInteractionStateRef.current
+      if (!latest.canReleaseOnlyRetry || latest.executeJobId !== targetJobId || spaceReleaseMode !== targetMode || latest.mutationPending || latest.jobRunning) {
+        notify({
+          title: "未重试空间释放",
+          message: "确认期间任务、模式或状态已变化，请重新查看安全释放结果。",
+          tone: "warning",
+        })
+        return
+      }
+      setJobError(null)
+      setOverviewRefreshError(null)
+      createJobMutation.mutate({
+        mode: "execute",
+        request: {
+          lifecycle_filters: [...lastExecuteJob.lifecycle_filters],
+          categories: [...lastExecuteJob.categories],
+          space_release_mode: "safe_physical_release",
+          release_only: true,
+        },
+      })
     } finally {
       executeConfirmationRef.current = false
     }
@@ -360,6 +543,33 @@ function LogsCleanupPanel() {
                 ))}
               </div>
             </div>
+            <div>
+              <div className="text-xs font-medium text-app-secondary">数据删除模式</div>
+              <div className="mt-2 space-y-2">
+                <label className="flex items-start gap-2 rounded-md border border-app-border/70 bg-app-surface-muted/30 px-3 py-2 text-sm text-app-secondary">
+                  <input
+                    type="radio"
+                    name="logs-space-release-mode"
+                    value="logical_only"
+                    checked={spaceReleaseMode === "logical_only"}
+                    onChange={() => setSpaceReleaseMode("logical_only")}
+                  />
+                  <span><strong className="text-app-primary">仅删除数据（默认）</strong><span className="mt-0.5 block text-xs text-app-muted">真实 DELETE；不压缩 SQLite 文件空间，空闲页留给后续写入复用。</span></span>
+                </label>
+                <label className={["flex items-start gap-2 rounded-md border px-3 py-2 text-sm", safeReleaseSupported ? "border-app-border/70 bg-app-surface-muted/30 text-app-secondary" : "cursor-not-allowed border-app-border/50 bg-app-surface-muted/20 text-app-muted"].join(" ")}>
+                  <input
+                    type="radio"
+                    name="logs-space-release-mode"
+                    value="safe_physical_release"
+                    checked={spaceReleaseMode === "safe_physical_release"}
+                    disabled={!safeReleaseSupported}
+                    onChange={() => setSpaceReleaseMode("safe_physical_release")}
+                  />
+                  <span><strong className="text-app-primary">删除数据并安全释放空间</strong><span className="mt-0.5 block text-xs text-app-muted">可能更耗时；等待日志 I/O/数据库空闲，并需要 VACUUM 临时磁盘空间。安全条件不足时只报告/跳过。</span></span>
+                </label>
+              </div>
+              {capabilitiesFallback ? <div className="mt-2 text-xs text-app-warning">当前 Runtime 未提供能力协商，已仅提供逻辑删除；升级 Runtime 后才可使用安全释放。</div> : null}
+            </div>
             <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">
               <div className="flex items-center gap-2 font-semibold text-amber-950"><ShieldAlert size={14} className="text-amber-700" />受保护存储不会删除</div>
               <div className="mt-1 text-amber-900">Conversation history / Agent Trace Markdown / File resources/archive</div>
@@ -369,7 +579,7 @@ function LogsCleanupPanel() {
                 type="button"
                 disabled={!canPreview}
                 onClick={handlePreview}
-                className="inline-flex h-9 items-center gap-2 rounded-md bg-blue-600 px-4 text-sm font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-app-selected disabled:text-app-muted"
+                className="inline-flex h-9 items-center gap-2 rounded-md bg-app-accent px-4 text-sm font-medium text-white transition hover:bg-app-accent-hover disabled:cursor-not-allowed disabled:bg-app-selected disabled:text-app-muted"
               >
                 {createJobMutation.isPending || (isJobRunning && activeJob?.mode === "preview") ? <RefreshCw size={15} className="animate-spin" /> : <Search size={15} />}
                 {createJobMutation.isPending || (isJobRunning && activeJob?.mode === "preview") ? "预览任务运行中" : "预览影响"}
@@ -378,11 +588,21 @@ function LogsCleanupPanel() {
                 type="button"
                 disabled={!canExecute}
                 onClick={handleExecute}
-                className="inline-flex h-9 items-center gap-2 rounded-md bg-red-600 px-4 text-sm font-medium text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:bg-app-selected disabled:text-app-muted"
+                className="inline-flex h-9 items-center gap-2 rounded-md bg-app-danger px-4 text-sm font-medium text-white transition hover:bg-app-danger-hover disabled:cursor-not-allowed disabled:bg-app-selected disabled:text-app-muted"
               >
                 {createJobMutation.isPending || (isJobRunning && activeJob?.mode === "execute") ? <RefreshCw size={15} className="animate-spin" /> : <Trash2 size={15} />}
-                {createJobMutation.isPending || (isJobRunning && activeJob?.mode === "execute") ? "删除任务运行中" : "执行删除"}
+                {createJobMutation.isPending || (isJobRunning && activeJob?.mode === "execute") ? "清理任务运行中" : spaceReleaseMode === "safe_physical_release" ? "删除并安全释放空间" : "执行删除"}
               </button>
+              {canReleaseOnlyRetry ? (
+                <button
+                  type="button"
+                  onClick={handleReleaseOnlyRetry}
+                  className="inline-flex h-9 items-center gap-2 rounded-md border border-app-warning-border bg-app-warning-surface px-4 text-sm font-medium text-app-warning transition hover:bg-app-surface-hover"
+                >
+                  <RefreshCw size={15} />
+                  仅重试空间释放
+                </button>
+              ) : null}
             </div>
             <CleanupRecoveryStatus
               isLoading={pendingExecuteJobsQuery.isLoading}
@@ -404,9 +624,17 @@ function LogsCleanupPanel() {
             />
             {jobError ? <InlineError error={jobError} /> : null}
             {activeJobQuery.isError ? <InlineError error={activeJobQuery.error} prefix="轮询任务状态失败" /> : null}
+            {overviewRefreshError ? <InlineError error={overviewRefreshError} prefix="日志容量总览刷新失败；空间维护结果不受此网络刷新错误影响" /> : null}
           </div>
         </section>
-        <CleanupResultPanel result={result} activeJob={displayedJob} isPolling={isPollingJob} elapsedMs={activeJobElapsedMs} />
+        <CleanupResultPanel
+          result={result}
+          activeJob={displayedJob}
+          isPolling={isPollingJob}
+          elapsedMs={activeJobElapsedMs}
+          canReleaseOnlyRetry={canReleaseOnlyRetry}
+          onReleaseOnlyRetry={handleReleaseOnlyRetry}
+        />
       </div>
     </div>
   )
@@ -485,6 +713,7 @@ function CleanupJobStatus({
   const statusLabel = job.status === "queued" ? "排队中" : job.status === "running" ? "运行中" : job.status === "succeeded" ? "已完成" : job.status === "cancelled" ? "已取消" : "失败"
   const isActive = job.status === "queued" || job.status === "running"
   const jobTitle = job.mode === "execute" ? "未完成删除任务" : "预览任务"
+  const phaseText = formatCleanupPhase(job)
   const pollingText = isPolling
     ? isFetching
       ? "正在轮询任务状态…本次刷新中"
@@ -512,8 +741,9 @@ function CleanupJobStatus({
       </div>
       <div className="mt-1 font-mono text-blue-900">ID {job.job_id}</div>
       <div className="mt-1 text-blue-900">
-        模式 {job.mode === "execute" ? "执行删除" : "预览影响"} · 状态 {job.status} · 条件 {formatLifecycleFilters(job.lifecycle_filters)} · 类别 {formatCleanupCategories(job.categories)}
+        模式 {job.mode === "execute" ? job.release_only ? "仅释放空间" : "执行删除" : "预览影响"} · 空间模式 {job.space_release_mode === "safe_physical_release" ? "安全释放" : "仅删除数据"} · 状态 {job.status}
       </div>
+      <div className="mt-1 text-blue-900">阶段 {phaseText} · 条件 {formatLifecycleFilters(job.lifecycle_filters)} · 类别 {formatCleanupCategories(job.categories)}</div>
       <div className="mt-1 text-blue-950">
         {pollingText} · 已耗时 {formatDuration(elapsedMs)}
         {lastRefreshAt ? ` · 上次刷新 ${formatTime(lastRefreshAt)}` : " · 尚未收到首次状态"}
@@ -540,11 +770,15 @@ function CleanupResultPanel({
   activeJob,
   isPolling,
   elapsedMs,
+  canReleaseOnlyRetry,
+  onReleaseOnlyRetry,
 }: {
   result: LogsCleanupResponse | undefined
   activeJob: LogsCleanupJob | null | undefined
   isPolling: boolean
   elapsedMs: number
+  canReleaseOnlyRetry: boolean
+  onReleaseOnlyRetry: () => void
 }) {
   if (!result) {
     return (
@@ -554,9 +788,9 @@ function CleanupResultPanel({
           {isPolling && activeJob ? <ActiveJobBadge job={activeJob} elapsedMs={elapsedMs} /> : null}
         </div>
         {isPolling && activeJob ? (
-          <div className="mt-4 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs leading-5 text-blue-950">
-            <div className="inline-flex items-center gap-2 font-semibold"><RefreshCw size={14} className="animate-spin text-blue-700" />{activeJob.mode === "execute" ? "删除任务正在后台执行" : "预览任务正在后台执行"}</div>
-            <div className="mt-1 text-blue-900">当前状态 {activeJob.status}，前端正在轮询任务状态，结果会在任务完成后自动刷新显示。</div>
+          <div className="mt-4 rounded-md border border-app-border/80 bg-app-surface-muted/50 px-3 py-2 text-xs leading-5 text-app-secondary">
+            <div className="inline-flex items-center gap-2 font-semibold"><RefreshCw size={14} className="animate-spin text-app-accent" />{formatCleanupPhase(activeJob)}</div>
+            <div className="mt-1 text-app-muted">当前状态 {activeJob.status}，前端正在轮询任务状态，结果会在任务完成后自动刷新显示。</div>
           </div>
         ) : null}
       </section>
@@ -565,7 +799,7 @@ function CleanupResultPanel({
   return (
     <section className="overflow-hidden rounded-lg border border-app-border/80 bg-app-surface/80">
       <div className="flex items-center justify-between gap-3 border-b border-app-border/80 px-4 py-3">
-        <div className="text-sm font-semibold text-app-primary">{result.mode === "execute" ? "删除结果" : "预览结果"}</div>
+        <div className="text-sm font-semibold text-app-primary">{result.release_only ? "仅空间释放结果" : result.mode === "execute" ? "删除结果" : "预览结果"}</div>
         <div className="flex flex-wrap items-center justify-end gap-2">
           {isPolling && activeJob ? <ActiveJobBadge job={activeJob} elapsedMs={elapsedMs} /> : null}
           <div className="font-mono text-xs text-app-muted">Task {result.scope.task_count} · Scene {result.scope.scene_count}</div>
@@ -577,7 +811,8 @@ function CleanupResultPanel({
             <tr>
               <th className="px-4 py-3 font-medium">类别</th>
               <th className="px-4 py-3 font-medium">命中</th>
-              <th className="px-4 py-3 font-medium">删除</th>
+              <th className="px-4 py-3 font-medium">SQLite 行删除</th>
+              <th className="px-4 py-3 font-medium">归档文件删除</th>
             </tr>
           </thead>
           <tbody>
@@ -586,17 +821,112 @@ function CleanupResultPanel({
                 <td className="px-4 py-3 text-app-primary">{item.label}</td>
                 <td className="px-4 py-3 font-mono text-app-secondary">{item.matched_count}</td>
                 <td className="px-4 py-3 font-mono text-app-secondary">{item.deleted_count}</td>
+                <td className="px-4 py-3 font-mono text-app-secondary">{item.archive_files_deleted_count || "—"}</td>
               </tr>
             ))}
             <tr className="bg-app-surface-muted/60">
               <td className="px-4 py-3 font-semibold text-app-primary">Total</td>
               <td className="px-4 py-3 font-mono font-semibold text-app-primary">{result.total_matched_count}</td>
               <td className="px-4 py-3 font-mono font-semibold text-app-primary">{result.total_deleted_count}</td>
+              <td className="px-4 py-3 font-mono font-semibold text-app-primary">{result.category_results.reduce((count, item) => count + item.archive_files_deleted_count, 0) || "—"}</td>
             </tr>
           </tbody>
         </table>
       </div>
+      {result.space_release ? <CleanupSpaceReleaseSummary spaceRelease={result.space_release} releaseOnly={result.release_only} canReleaseOnlyRetry={canReleaseOnlyRetry} onReleaseOnlyRetry={onReleaseOnlyRetry} /> : null}
     </section>
+  )
+}
+
+function CleanupSpaceReleaseSummary({
+  spaceRelease,
+  releaseOnly,
+  canReleaseOnlyRetry,
+  onReleaseOnlyRetry,
+}: {
+  spaceRelease: NonNullable<LogsCleanupResponse["space_release"]>
+  releaseOnly: boolean
+  canReleaseOnlyRetry: boolean
+  onReleaseOnlyRetry: () => void
+}) {
+  const isLogicalOnly = spaceRelease.requested_mode === "logical_only"
+  const statusText = formatSpaceReleaseStatus(spaceRelease.status)
+  return (
+    <div className="border-t border-app-border/80 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-app-primary">SQLite 空间释放</div>
+          <div className="mt-1 text-xs text-app-muted">模式：{isLogicalOnly ? "仅删除数据" : "删除数据并安全释放空间"} · 状态：{statusText}</div>
+        </div>
+        {canReleaseOnlyRetry ? (
+          <button
+            type="button"
+            onClick={onReleaseOnlyRetry}
+            className="inline-flex h-8 items-center gap-2 rounded-md border border-app-warning-border bg-app-warning-surface px-3 text-xs font-medium text-app-warning transition hover:bg-app-surface-hover"
+          >
+            <RefreshCw size={13} />
+            仅重试空间释放
+          </button>
+        ) : null}
+      </div>
+      {isLogicalOnly ? (
+        <div className="mt-3 rounded-md border border-app-warning-border bg-app-warning-surface px-3 py-2 text-xs leading-5 text-app-warning">
+          SQLite 文件空间未压缩。删除的 SQLite 行形成空闲页，可供后续写入复用；删除数量不是释放字节。
+        </div>
+      ) : (
+        <>
+          <div className={["mt-3 rounded-md border px-3 py-2 text-xs leading-5", spaceRelease.status === "completed" || spaceRelease.status === "skipped_no_changes" ? "border-app-success-border bg-app-success-surface text-app-success" : "border-app-warning-border bg-app-warning-surface text-app-warning"].join(" ")}>
+            {releaseOnly
+              ? "本次未重复删除数据，仅尝试安全释放已有 SQLite 空闲空间。"
+              : spaceRelease.status === "completed" || spaceRelease.status === "skipped_no_changes"
+                ? "数据删除阶段已完成；SQLite 空间维护结果以实际 DB/WAL/SHM 文件测量为准。"
+                : "数据删除阶段已完成；空间释放未完成或仅部分完成，详见各日志库原因。"}
+          </div>
+          <dl className="mt-3 grid gap-x-5 gap-y-2 text-xs sm:grid-cols-2">
+            <div><dt className="text-app-muted">Eligible stores</dt><dd className="mt-0.5 font-mono text-app-primary">{spaceRelease.eligible_store_count}</dd></div>
+            <div><dt className="text-app-muted">实际回收</dt><dd className="mt-0.5 font-mono text-app-primary">{formatBytes(spaceRelease.reclaimed_size_bytes)}</dd></div>
+            <div><dt className="text-app-muted">维护前总大小</dt><dd className="mt-0.5 font-mono text-app-primary">{formatOptionalBytes(spaceRelease.before_total_size_bytes)}</dd></div>
+            <div><dt className="text-app-muted">维护后总大小</dt><dd className="mt-0.5 font-mono text-app-primary">{formatOptionalBytes(spaceRelease.after_total_size_bytes)}</dd></div>
+            <div><dt className="text-app-muted">有符号净变化</dt><dd className="mt-0.5 font-mono text-app-primary">{formatSignedBytes(spaceRelease.net_size_change_bytes)}</dd></div>
+          </dl>
+          {spaceRelease.stores.length > 0 ? (
+            <div className="mt-4 overflow-auto rounded-md border border-app-border/70">
+              <table className="min-w-full text-left text-xs">
+                <thead className="border-b border-app-border/80 bg-app-surface-muted/60 text-app-muted">
+                  <tr>
+                    <th className="px-3 py-2 font-medium">日志库</th>
+                    <th className="px-3 py-2 font-medium">状态</th>
+                    <th className="px-3 py-2 font-medium">DB（前 → 后）</th>
+                    <th className="px-3 py-2 font-medium">WAL（前 → 后）</th>
+                    <th className="px-3 py-2 font-medium">SHM（前 → 后）</th>
+                    <th className="px-3 py-2 font-medium">实际回收 / 净变化</th>
+                    <th className="px-3 py-2 font-medium">说明</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {spaceRelease.stores.map((store) => (
+                    <tr key={store.store_id} className="border-b border-app-border/50 align-top last:border-0">
+                      <td className="px-3 py-2 text-app-primary">{formatCleanupCategories([store.store_id])}</td>
+                      <td className="px-3 py-2 font-medium text-app-secondary">{formatStoreReleaseStatus(store.status)}</td>
+                      <td className="px-3 py-2 font-mono text-app-secondary">{formatOptionalBytes(store.before_db_size_bytes)} → {formatOptionalBytes(store.after_db_size_bytes)}</td>
+                      <td className="px-3 py-2 font-mono text-app-secondary">{formatOptionalBytes(store.before_wal_size_bytes)} → {formatOptionalBytes(store.after_wal_size_bytes)}</td>
+                      <td className="px-3 py-2 font-mono text-app-secondary">{formatOptionalBytes(store.before_shm_size_bytes)} → {formatOptionalBytes(store.after_shm_size_bytes)}</td>
+                      <td className="px-3 py-2 font-mono text-app-secondary">{formatBytes(store.reclaimed_size_bytes)} / {formatSignedBytes(store.net_size_change_bytes)}</td>
+                      <td className="max-w-xs px-3 py-2 text-app-muted">{store.message ?? store.error_code ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+          {spaceRelease.warnings.length > 0 ? (
+            <ul className="mt-3 list-disc space-y-1 pl-5 text-xs leading-5 text-app-warning">
+              {spaceRelease.warnings.map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}
+            </ul>
+          ) : null}
+        </>
+      )}
+    </div>
   )
 }
 
@@ -622,6 +952,16 @@ function toggleSelection<T extends string>(values: T[], value: T): T[] {
   return values.includes(value) ? values.filter((item) => item !== value) : [...values, value]
 }
 
+function formatCleanupPhase(job: LogsCleanupJob): string {
+  if (job.phase === "resolving_scope") return "正在解析生命周期范围"
+  if (job.phase === "deleting_data") return "正在删除选中的日志数据"
+  if (job.phase === "releasing_space") {
+    return job.active_store_id ? `正在安全释放 ${formatCleanupCategories([job.active_store_id])} 的 SQLite 空间` : "正在安全释放 SQLite 空间"
+  }
+  if (job.phase === "completed") return "任务已完成"
+  return "任务失败"
+}
+
 function formatLifecycleFilters(filters: LogsLifecycleFilter[]): string {
   if (filters.length === 0) return "未选择"
   return filters.map((filter) => CLEANUP_LIFECYCLE_OPTIONS.find((option) => option.value === filter)?.label ?? filter).join(" / ")
@@ -630,6 +970,29 @@ function formatLifecycleFilters(filters: LogsLifecycleFilter[]): string {
 function formatCleanupCategories(categories: LogsCleanupCategory[]): string {
   if (categories.length === 0) return "未选择"
   return categories.map((category) => CLEANUP_CATEGORY_OPTIONS.find((option) => option.value === category)?.label ?? category).join(" / ")
+}
+
+function formatSpaceReleaseStatus(status: NonNullable<LogsCleanupResponse["space_release"]>["status"]): string {
+  if (status === "not_requested") return "未请求"
+  if (status === "preview_only") return "仅预览"
+  if (status === "completed") return "已完成"
+  if (status === "partial") return "部分完成"
+  if (status === "skipped_no_changes") return "未检测到可测量缩减"
+  if (status === "deferred_busy") return "因数据库忙而延期"
+  return "失败"
+}
+
+function formatStoreReleaseStatus(status: NonNullable<LogsCleanupResponse["space_release"]>["stores"][number]["status"]): string {
+  if (status === "released") return "已释放"
+  if (status === "skipped_no_changes") return "未检测到缩减"
+  if (status === "not_available") return "不可用"
+  if (status === "busy") return "SQLite 忙"
+  if (status === "timeout") return "等待超时"
+  if (status === "insufficient_disk_space") return "临时磁盘不足"
+  if (status === "permission_denied") return "权限不足"
+  if (status === "io_error") return "I/O 错误"
+  if (status === "preview_only") return "仅预览"
+  return "失败"
 }
 
 function formatBytes(value: number): string {
@@ -642,6 +1005,15 @@ function formatBytes(value: number): string {
     unitIndex += 1
   }
   return `${size >= 10 || unitIndex === 0 ? size.toFixed(0) : size.toFixed(1)} ${units[unitIndex]}`
+}
+
+function formatOptionalBytes(value: number | null): string {
+  return value === null ? "—" : formatBytes(value)
+}
+
+function formatSignedBytes(value: number): string {
+  if (!Number.isFinite(value) || value === 0) return "0 B"
+  return `${value > 0 ? "+" : "−"}${formatBytes(Math.abs(value))}`
 }
 
 function formatDuration(valueMs: number): string {
