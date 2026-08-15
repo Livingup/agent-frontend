@@ -168,6 +168,12 @@ export type LogsCleanupStoreSpaceRelease = {
   store_id: LogsCleanupCategory
   eligible: boolean
   status: "released" | "skipped_no_changes" | "not_available" | "busy" | "timeout" | "insufficient_disk_space" | "permission_denied" | "io_error" | "failed" | "preview_only"
+  vacuum_started: boolean
+  required_working_bytes: number | null
+  available_bytes: number | null
+  page_size_bytes: number | null
+  page_count: number | null
+  freelist_count: number | null
   before_size_bytes: number | null
   after_size_bytes: number | null
   reclaimed_size_bytes: number
@@ -362,6 +368,12 @@ function normalizeLogsCleanupSpaceRelease(payload: unknown, mode: LogsSpaceRelea
       store_id: categoryValue(store.store_id) ?? "communication_messages",
       eligible: store.eligible === true,
       status: storeStatusValue(store.status),
+      vacuum_started: store.vacuum_started === true,
+      required_working_bytes: nullableNumber(store.required_working_bytes),
+      available_bytes: nullableNumber(store.available_bytes),
+      page_size_bytes: nullableNumber(store.page_size_bytes),
+      page_count: nullableNumber(store.page_count),
+      freelist_count: nullableNumber(store.freelist_count),
       before_size_bytes: nullableNumber(store.before_size_bytes),
       after_size_bytes: nullableNumber(store.after_size_bytes),
       reclaimed_size_bytes: numberValue(store.reclaimed_size_bytes),

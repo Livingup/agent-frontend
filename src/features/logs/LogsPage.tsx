@@ -18,6 +18,7 @@ import {
   type LogsCleanupMode,
   type LogsCleanupRequest,
   type LogsCleanupResponse,
+  type LogsCleanupStoreSpaceRelease,
   type LogsLifecycleFilter,
   type LogsSpaceReleaseMode,
 } from "@/features/logs/logsApi"
@@ -851,6 +852,9 @@ function CleanupSpaceReleaseSummary({
 }) {
   const isLogicalOnly = spaceRelease.requested_mode === "logical_only"
   const statusText = formatSpaceReleaseStatus(spaceRelease.status)
+  const sourceVolumeWorkspaceDeferredStores = spaceRelease.stores.filter(
+    (store) => store.error_code === "source_volume_workspace_insufficient",
+  )
   return (
     <div className="border-t border-app-border/80 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -869,12 +873,27 @@ function CleanupSpaceReleaseSummary({
           </button>
         ) : null}
       </div>
+      {canReleaseOnlyRetry ? (
+        <div className="mt-2 text-xs leading-5 text-app-muted">“仅重试空间释放”只重新尝试安全维护，不会重复删除任何数据。</div>
+      ) : null}
       {isLogicalOnly ? (
         <div className="mt-3 rounded-md border border-app-warning-border bg-app-warning-surface px-3 py-2 text-xs leading-5 text-app-warning">
           SQLite 文件空间未压缩。删除的 SQLite 行形成空闲页，可供后续写入复用；删除数量不是释放字节。
         </div>
       ) : (
         <>
+          {sourceVolumeWorkspaceDeferredStores.length > 0 ? (
+            <div className="mt-3 rounded-md border border-app-warning-border bg-app-warning-surface px-3 py-2 text-xs leading-5 text-app-warning">
+              <div className="font-semibold">
+                {releaseOnly
+                  ? "此前数据删除已提交；本次仅重试空间释放时源卷临时空间仍不足，当前维护未启动/未释放；这不代表删除失败。"
+                  : "数据删除已提交；源卷临时空间不足，当前维护未启动/未释放；这不代表删除失败。"}
+              </div>
+              <div className="mt-1">VACUUM 未启动/未执行，实际回收为 0 B。{sourceVolumeWorkspaceDeferredStores.map((store) => `${formatCleanupCategories([store.store_id])}：当前 Runtime 保守预检需 ${formatOptionalBytes(store.required_working_bytes)}，可用 ${formatOptionalBytes(store.available_bytes)}。`).join(" ")}</div>
+              <div className="mt-1">该预检阈值不是 SQLite 的固定必需值；VACUUM 在不同条件下可能需要约两倍数据库大小的临时空间。</div>
+              <div className="mt-1">逻辑 DELETE 已提交；freelist 空闲页只表示 SQLite 可复用/可能缩减的页面，不是已释放字节。当前未启动 checkpoint 或 VACUUM，主库未压缩，WAL 与主库大小均以表中的实测值为准。</div>
+            </div>
+          ) : null}
           <div className={["mt-3 rounded-md border px-3 py-2 text-xs leading-5", spaceRelease.status === "completed" || spaceRelease.status === "skipped_no_changes" ? "border-app-success-border bg-app-success-surface text-app-success" : "border-app-warning-border bg-app-warning-surface text-app-warning"].join(" ")}>
             {releaseOnly
               ? "本次未重复删除数据，仅尝试安全释放已有 SQLite 空闲空间。"
@@ -912,7 +931,7 @@ function CleanupSpaceReleaseSummary({
                       <td className="px-3 py-2 font-mono text-app-secondary">{formatOptionalBytes(store.before_wal_size_bytes)} → {formatOptionalBytes(store.after_wal_size_bytes)}</td>
                       <td className="px-3 py-2 font-mono text-app-secondary">{formatOptionalBytes(store.before_shm_size_bytes)} → {formatOptionalBytes(store.after_shm_size_bytes)}</td>
                       <td className="px-3 py-2 font-mono text-app-secondary">{formatBytes(store.reclaimed_size_bytes)} / {formatSignedBytes(store.net_size_change_bytes)}</td>
-                      <td className="max-w-xs px-3 py-2 text-app-muted">{store.message ?? store.error_code ?? "—"}</td>
+                      <StoreReleaseExplanation store={store} />
                     </tr>
                   ))}
                 </tbody>
@@ -929,6 +948,35 @@ function CleanupSpaceReleaseSummary({
     </div>
   )
 }
+
+function StoreReleaseExplanation({ store }: { store: LogsCleanupStoreSpaceRelease }) {
+  const sourceVolumeWorkspaceInsufficient = store.error_code === "source_volume_workspace_insufficient"
+  const hasPageDiagnostics = (
+    store.page_size_bytes !== null
+    || store.page_count !== null
+    || store.freelist_count !== null
+  )
+  return (
+    <td className="max-w-xs px-3 py-2 text-app-muted">
+      {sourceVolumeWorkspaceInsufficient ? (
+        <>
+          <div className="font-medium text-app-warning">源卷临时工作区不足（{store.error_code}）</div>
+          <div className="mt-1">当前 Runtime 保守预检需 {formatOptionalBytes(store.required_working_bytes)}；可用 {formatOptionalBytes(store.available_bytes)}。</div>
+          <div className="mt-1">VACUUM 未启动/未执行；实际回收为 0 B。该预检阈值不是 SQLite 的固定必需值。{store.message ? ` ${store.message}` : ""}</div>
+        </>
+      ) : (
+        <>
+          <div>{store.message ?? store.error_code ?? "—"}</div>
+          {store.vacuum_started ? <div className="mt-1">VACUUM 已启动；结果以完成后的文件实测为准。</div> : null}
+        </>
+      )}
+      {hasPageDiagnostics ? (
+        <div className="mt-1">SQLite 页面诊断：页大小 {formatOptionalBytes(store.page_size_bytes)}；总页 {store.page_count ?? "—"}；freelist 空闲页 {store.freelist_count ?? "—"}（仅表示可复用/可能缩减的页面，不是已释放字节）。</div>
+      ) : null}
+    </td>
+  )
+}
+
 
 function ActiveJobBadge({ job, elapsedMs }: { job: LogsCleanupJob; elapsedMs: number }) {
   return (
@@ -988,7 +1036,7 @@ function formatStoreReleaseStatus(status: NonNullable<LogsCleanupResponse["space
   if (status === "not_available") return "不可用"
   if (status === "busy") return "SQLite 忙"
   if (status === "timeout") return "等待超时"
-  if (status === "insufficient_disk_space") return "临时磁盘不足"
+  if (status === "insufficient_disk_space") return "源卷临时工作区不足"
   if (status === "permission_denied") return "权限不足"
   if (status === "io_error") return "I/O 错误"
   if (status === "preview_only") return "仅预览"
