@@ -191,6 +191,9 @@ function isLogsCapabilitiesResponse(value: unknown): value is LogsCapabilities {
     Array.isArray(record.supported_space_release_modes)
     && record.supported_space_release_modes.every((mode) => mode === "logical_only" || mode === "safe_physical_release")
     && typeof record.release_only_retry_supported === "boolean"
+    && typeof record.pending_compaction_count === "number"
+    && Number.isFinite(record.pending_compaction_count)
+    && Array.isArray(record.pending_compactions)
   )
 }
 
@@ -199,11 +202,15 @@ function normalizeLogsCapabilities(value: LogsCapabilities | undefined): LogsCap
     return {
       supported_space_release_modes: ["logical_only"],
       release_only_retry_supported: false,
+      pending_compaction_count: 0,
+      pending_compactions: [],
     }
   }
   return {
     supported_space_release_modes: value.supported_space_release_modes,
     release_only_retry_supported: value.release_only_retry_supported,
+    pending_compaction_count: Math.max(0, Math.trunc(value.pending_compaction_count)),
+    pending_compactions: value.pending_compactions.filter((item) => Boolean(item && typeof item === "object")),
   }
 }
 
@@ -340,6 +347,7 @@ function LogsCleanupPanel() {
         || (
           activeJob.result.space_release?.requested_mode === "safe_physical_release"
           && !(activeJob.mode === "execute" && activeJob.result.space_release?.status === "preview_only")
+          && !(activeJob.mode === "execute" && activeJob.result.space_release.stores.some((store) => store.status === "preview_only"))
         )
       )
     )
@@ -389,8 +397,8 @@ function LogsCleanupPanel() {
     spaceReleaseMode === "safe_physical_release"
     && capabilities.release_only_retry_supported
     && lastExecuteJob?.result?.space_release
-    && ["partial", "deferred_busy", "failed"].includes(lastExecuteJob.result.space_release.status)
-    && lastExecuteJob.result.space_release.stores.some((store) => store.eligible && store.status !== "released" && store.status !== "skipped_no_changes")
+    && ["partial", "deferred_busy", "failed", "requires_runtime_restart", "requires_more_space"].includes(lastExecuteJob.result.space_release.status)
+    && lastExecuteJob.result.space_release.stores.some((store) => store.eligible && !["released", "completed", "skipped_no_changes"].includes(store.status))
     && !createJobMutation.isPending
     && !isJobRunning
   )
@@ -439,7 +447,7 @@ function LogsCleanupPanel() {
       const confirmed = await confirm({
         title: "执行日志清理",
         description: spaceReleaseMode === "safe_physical_release"
-          ? "将先删除当前预览命中的数据，再按选中日志库串行执行 WAL checkpoint 与 VACUUM。操作可能较慢，会等待日志 I/O/数据库空闲并需要临时磁盘空间；安全条件不足时只报告跳过，不会强制关闭连接。"
+          ? "将先删除当前预览命中的数据，再按选中日志库执行安全空间维护。空间充足时可执行 checkpoint/VACUUM；低磁盘或连接未完全退出时会保留已提交删除并延期到 Runtime 停止后重启的离线紧凑副本，不会强制关闭连接。"
           : "该操作只删除当前预览命中的已勾选类别；SQLite 文件空间不会压缩，删除形成的空闲页可供后续写入复用。受保护存储不会被删除。",
         confirmLabel: spaceReleaseMode === "safe_physical_release" ? "删除并安全释放空间" : "执行删除",
         cancelLabel: "取消",
@@ -569,7 +577,14 @@ function LogsCleanupPanel() {
                   <span><strong className="text-app-primary">删除数据并安全释放空间</strong><span className="mt-0.5 block text-xs text-app-muted">可能更耗时；等待日志 I/O/数据库空闲，并需要 VACUUM 临时磁盘空间。安全条件不足时只报告/跳过。</span></span>
                 </label>
               </div>
-              {capabilitiesFallback ? <div className="mt-2 text-xs text-app-warning">当前 Runtime 未提供能力协商，已仅提供逻辑删除；升级 Runtime 后才可使用安全释放。</div> : null}
+              {capabilitiesFallback ? <div className="mt-2 text-xs text-app-warning">当前 Runtime 未提供完整能力协商，已仅提供逻辑删除；为避免误报物理释放，请升级 Runtime。</div> : null}
+              {!capabilitiesFallback && capabilities.pending_compaction_count > 0 ? (
+                <div className="mt-2 rounded-md border border-app-warning-border bg-app-warning-surface px-3 py-2 text-xs leading-5 text-app-warning">
+                  <div className="font-semibold">检测到 {capabilities.pending_compaction_count} 个待处理离线紧凑副本</div>
+                  <div className="mt-1">数据删除可以已经提交，但源库尚未证明已缩小；请停止全部 Runtime worker 后重启，再由受控维护窗口完成校验、替换和重开。</div>
+                  <div className="mt-1">{capabilities.pending_compactions.map((item) => `${item.store_id}：目标 ${formatOptionalBytes(item.compact_target_size_bytes)}，可用 ${formatOptionalBytes(item.available_bytes)}${item.error_code ? `（${item.error_code}）` : ""}`).join("；")}</div>
+                </div>
+              ) : null}
             </div>
             <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">
               <div className="flex items-center gap-2 font-semibold text-amber-950"><ShieldAlert size={14} className="text-amber-700" />受保护存储不会删除</div>
@@ -834,6 +849,15 @@ function CleanupResultPanel({
           </tbody>
         </table>
       </div>
+      <div className={["border-t px-4 py-3 text-xs leading-5", result.logical_delete_committed ? "border-app-warning-border bg-app-warning-surface text-app-warning" : "border-app-border/70 bg-app-surface-muted/40 text-app-muted"].join(" ")}>
+        {result.release_only
+          ? "本次为仅空间释放重试：没有重复 DELETE。"
+          : result.logical_delete_committed
+            ? result.cleanup_outcome === "completed"
+              ? "逻辑 DELETE 已提交；物理空间释放结果见下方实测。"
+              : "数据删除已提交；当前维护/VACUUM 未完成或仍待离线重启，不代表删除失败。"
+            : "当前结果不是已提交的逻辑删除。"}
+      </div>
       {result.space_release ? <CleanupSpaceReleaseSummary spaceRelease={result.space_release} releaseOnly={result.release_only} canReleaseOnlyRetry={canReleaseOnlyRetry} onReleaseOnlyRetry={onReleaseOnlyRetry} /> : null}
     </section>
   )
@@ -855,6 +879,15 @@ function CleanupSpaceReleaseSummary({
   const sourceVolumeWorkspaceDeferredStores = spaceRelease.stores.filter(
     (store) => store.error_code === "source_volume_workspace_insufficient",
   )
+  const pendingCompactionStores = spaceRelease.stores.filter((store) => (
+    store.compaction_pending
+    || store.status === "requires_runtime_restart"
+    || store.status === "requires_more_space"
+  ))
+  const targetSpaceInsufficientStores = pendingCompactionStores.filter((store) => (
+    store.error_code === "compact_target_space_insufficient"
+    || store.status === "requires_more_space"
+  ))
   return (
     <div className="border-t border-app-border/80 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -889,9 +922,18 @@ function CleanupSpaceReleaseSummary({
                   ? "此前数据删除已提交；本次仅重试空间释放时源卷临时空间仍不足，当前维护未启动/未释放；这不代表删除失败。"
                   : "数据删除已提交；源卷临时空间不足，当前维护未启动/未释放；这不代表删除失败。"}
               </div>
-              <div className="mt-1">VACUUM 未启动/未执行，实际回收为 0 B。{sourceVolumeWorkspaceDeferredStores.map((store) => `${formatCleanupCategories([store.store_id])}：当前 Runtime 保守预检需 ${formatOptionalBytes(store.required_working_bytes)}，可用 ${formatOptionalBytes(store.available_bytes)}。`).join(" ")}</div>
+              <div className="mt-1">VACUUM 未启动/未执行，实际回收为 0 B。{sourceVolumeWorkspaceDeferredStores.map((store) => `${formatCleanupCategories([store.store_id])}：当前 Runtime 保守预检需 ${formatOptionalBytes(store.required_working_bytes)}，可用 ${formatOptionalBytes(store.available_bytes)}；离线紧凑目标 ${formatOptionalBytes(store.required_compact_target_size_bytes ?? store.compact_target_size_bytes)}。`).join(" ")}</div>
+              <div className="mt-1">请停止全部 Runtime worker 后重启，由受控离线维护完成 compact-copy、校验和替换；“仅重试空间释放”不会重复 DELETE。</div>
               <div className="mt-1">该预检阈值不是 SQLite 的固定必需值；VACUUM 在不同条件下可能需要约两倍数据库大小的临时空间。</div>
               <div className="mt-1">逻辑 DELETE 已提交；freelist 空闲页只表示 SQLite 可复用/可能缩减的页面，不是已释放字节。当前未启动 checkpoint 或 VACUUM，主库未压缩，WAL 与主库大小均以表中的实测值为准。</div>
+            </div>
+          ) : null}
+          {pendingCompactionStores.length > 0 && sourceVolumeWorkspaceDeferredStores.length === 0 ? (
+            <div className="mt-3 rounded-md border border-app-warning-border bg-app-warning-surface px-3 py-2 text-xs leading-5 text-app-warning">
+              <div className="font-semibold">数据删除已提交；当前源库尚未证明已物理缩小，不代表删除失败。</div>
+              <div className="mt-1">{targetSpaceInsufficientStores.length > 0 ? "紧凑副本目标空间不足，VACUUM INTO 未启动或未完成；请先释放/扩展源卷空间。" : "当前 Runtime presence/维护窗口未满足，未执行安全替换；请停止全部 Runtime worker 后重启。"}</div>
+              <div className="mt-1">{pendingCompactionStores.map((store) => `${formatCleanupCategories([store.store_id])}：目标 ${formatOptionalBytes(store.required_compact_target_size_bytes ?? store.compact_target_size_bytes)}，可用 ${formatOptionalBytes(store.available_bytes)}${store.pending_manifest_epoch ? `，manifest ${store.pending_manifest_epoch}` : ""}${store.error_code ? `（${store.error_code}）` : ""}`).join("；")}</div>
+              <div className="mt-1">当前实测回收 {formatBytes(spaceRelease.reclaimed_size_bytes)}；生成临时副本本身不代表 live DB 已释放空间。请使用“仅重试空间释放”时注意不会重复 DELETE。</div>
             </div>
           ) : null}
           <div className={["mt-3 rounded-md border px-3 py-2 text-xs leading-5", spaceRelease.status === "completed" || spaceRelease.status === "skipped_no_changes" ? "border-app-success-border bg-app-success-surface text-app-success" : "border-app-warning-border bg-app-warning-surface text-app-warning"].join(" ")}>
@@ -903,7 +945,11 @@ function CleanupSpaceReleaseSummary({
           </div>
           <dl className="mt-3 grid gap-x-5 gap-y-2 text-xs sm:grid-cols-2">
             <div><dt className="text-app-muted">Eligible stores</dt><dd className="mt-0.5 font-mono text-app-primary">{spaceRelease.eligible_store_count}</dd></div>
+            <div><dt className="text-app-muted">待处理库</dt><dd className="mt-0.5 font-mono text-app-primary">{spaceRelease.pending_compaction_count}</dd></div>
             <div><dt className="text-app-muted">实际回收</dt><dd className="mt-0.5 font-mono text-app-primary">{formatBytes(spaceRelease.reclaimed_size_bytes)}</dd></div>
+            <div><dt className="text-app-muted">freelist 潜在可复用量</dt><dd className="mt-0.5 font-mono text-app-primary">{formatOptionalBytes(spaceRelease.freelist_potential_bytes)}</dd></div>
+            <div><dt className="text-app-muted">紧凑目标大小</dt><dd className="mt-0.5 font-mono text-app-primary">{formatOptionalBytes(spaceRelease.required_compact_target_size_bytes ?? spaceRelease.compact_target_size_bytes)}</dd></div>
+            <div><dt className="text-app-muted">紧凑副本输出</dt><dd className="mt-0.5 font-mono text-app-primary">{formatOptionalBytes(spaceRelease.compact_output_size_bytes)}</dd></div>
             <div><dt className="text-app-muted">维护前总大小</dt><dd className="mt-0.5 font-mono text-app-primary">{formatOptionalBytes(spaceRelease.before_total_size_bytes)}</dd></div>
             <div><dt className="text-app-muted">维护后总大小</dt><dd className="mt-0.5 font-mono text-app-primary">{formatOptionalBytes(spaceRelease.after_total_size_bytes)}</dd></div>
             <div><dt className="text-app-muted">有符号净变化</dt><dd className="mt-0.5 font-mono text-app-primary">{formatSignedBytes(spaceRelease.net_size_change_bytes)}</dd></div>
@@ -951,10 +997,14 @@ function CleanupSpaceReleaseSummary({
 
 function StoreReleaseExplanation({ store }: { store: LogsCleanupStoreSpaceRelease }) {
   const sourceVolumeWorkspaceInsufficient = store.error_code === "source_volume_workspace_insufficient"
+  const compactTargetSpaceInsufficient = store.error_code === "compact_target_space_insufficient" || store.status === "requires_more_space"
+  const pendingRestart = store.compaction_pending || store.status === "requires_runtime_restart" || store.status === "requires_more_space"
   const hasPageDiagnostics = (
     store.page_size_bytes !== null
     || store.page_count !== null
     || store.freelist_count !== null
+    || store.auto_vacuum_mode !== null
+    || store.freelist_potential_bytes !== null
   )
   return (
     <td className="max-w-xs px-3 py-2 text-app-muted">
@@ -967,11 +1017,19 @@ function StoreReleaseExplanation({ store }: { store: LogsCleanupStoreSpaceReleas
       ) : (
         <>
           <div>{store.message ?? store.error_code ?? "—"}</div>
-          {store.vacuum_started ? <div className="mt-1">VACUUM 已启动；结果以完成后的文件实测为准。</div> : null}
+          {pendingRestart ? (
+            <div className="mt-1 font-medium text-app-warning">
+              {compactTargetSpaceInsufficient
+                ? `紧凑副本目标空间不足：目标 ${formatOptionalBytes(store.required_compact_target_size_bytes ?? store.compact_target_size_bytes)}，可用 ${formatOptionalBytes(store.available_bytes)}；源库保持不变。`
+                : "需要停止全部 Runtime worker 后重启，才能取得离线替换边界；当前未宣称 live DB 已释放空间。"}
+            </div>
+          ) : null}
+          {store.compact_copy_started ? <div className="mt-1">已生成并校验紧凑副本 {formatOptionalBytes(store.compact_output_size_bytes)}；只有受控替换、重开和实测完成才计入物理回收。</div> : null}
+          {store.vacuum_started ? <div className="mt-1">VACUUM/紧凑副本已启动；结果以完成后的 DB/WAL/SHM 文件实测为准。</div> : null}
         </>
       )}
       {hasPageDiagnostics ? (
-        <div className="mt-1">SQLite 页面诊断：页大小 {formatOptionalBytes(store.page_size_bytes)}；总页 {store.page_count ?? "—"}；freelist 空闲页 {store.freelist_count ?? "—"}（仅表示可复用/可能缩减的页面，不是已释放字节）。</div>
+        <div className="mt-1">SQLite 页面诊断：页大小 {formatOptionalBytes(store.page_size_bytes)}；总页 {store.page_count ?? "—"}；freelist 空闲页 {store.freelist_count ?? "—"}；auto_vacuum {store.auto_vacuum_mode ?? "—"}；freelist 潜在可复用量 {formatOptionalBytes(store.freelist_potential_bytes)}（不是已释放字节）。</div>
       ) : null}
     </td>
   )
@@ -1006,6 +1064,9 @@ function formatCleanupPhase(job: LogsCleanupJob): string {
   if (job.phase === "releasing_space") {
     return job.active_store_id ? `正在安全释放 ${formatCleanupCategories([job.active_store_id])} 的 SQLite 空间` : "正在安全释放 SQLite 空间"
   }
+  if (job.phase === "compact_copying") return job.active_store_id ? `正在生成并校验 ${formatCleanupCategories([job.active_store_id])} 的紧凑副本` : "正在生成并校验紧凑副本"
+  if (job.phase === "swapping") return "正在执行受控旧库备份与副本替换"
+  if (job.phase === "reopening") return "正在重开数据库并执行 WAL checkpoint/quick_check"
   if (job.phase === "completed") return "任务已完成"
   return "任务失败"
 }
@@ -1027,11 +1088,13 @@ function formatSpaceReleaseStatus(status: NonNullable<LogsCleanupResponse["space
   if (status === "partial") return "部分完成"
   if (status === "skipped_no_changes") return "未检测到可测量缩减"
   if (status === "deferred_busy") return "因数据库忙而延期"
+  if (status === "requires_runtime_restart") return "需重启 Runtime 后离线释放"
+  if (status === "requires_more_space") return "紧凑目标空间不足"
   return "失败"
 }
 
 function formatStoreReleaseStatus(status: NonNullable<LogsCleanupResponse["space_release"]>["stores"][number]["status"]): string {
-  if (status === "released") return "已释放"
+  if (status === "released" || status === "completed") return "已释放"
   if (status === "skipped_no_changes") return "未检测到缩减"
   if (status === "not_available") return "不可用"
   if (status === "busy") return "SQLite 忙"
@@ -1040,6 +1103,8 @@ function formatStoreReleaseStatus(status: NonNullable<LogsCleanupResponse["space
   if (status === "permission_denied") return "权限不足"
   if (status === "io_error") return "I/O 错误"
   if (status === "preview_only") return "仅预览"
+  if (status === "requires_runtime_restart") return "需重启 Runtime"
+  if (status === "requires_more_space") return "目标空间不足"
   return "失败"
 }
 

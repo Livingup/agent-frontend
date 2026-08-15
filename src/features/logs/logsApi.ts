@@ -151,9 +151,26 @@ export type LogsCleanupRequest = {
   release_only?: boolean
 }
 
+export type LogsPendingCompactionSummary = {
+  store_id: LogsCleanupCategory | string
+  status: string
+  error_code: string | null
+  message: string | null
+  epoch: string | null
+  compact_target_size_bytes: number | null
+  available_bytes: number | null
+  freelist_potential_bytes: number | null
+  auto_vacuum_mode: string | null
+  page_size_bytes: number | null
+  page_count: number | null
+  freelist_count: number | null
+}
+
 export type LogsCapabilities = {
   supported_space_release_modes: LogsSpaceReleaseMode[]
   release_only_retry_supported: boolean
+  pending_compaction_count: number
+  pending_compactions: LogsPendingCompactionSummary[]
 }
 
 export type LogsCleanupCategoryResult = {
@@ -167,13 +184,21 @@ export type LogsCleanupCategoryResult = {
 export type LogsCleanupStoreSpaceRelease = {
   store_id: LogsCleanupCategory
   eligible: boolean
-  status: "released" | "skipped_no_changes" | "not_available" | "busy" | "timeout" | "insufficient_disk_space" | "permission_denied" | "io_error" | "failed" | "preview_only"
+  status: "released" | "completed" | "skipped_no_changes" | "not_available" | "busy" | "timeout" | "insufficient_disk_space" | "permission_denied" | "io_error" | "failed" | "preview_only" | "requires_runtime_restart" | "requires_more_space"
   vacuum_started: boolean
+  compaction_pending: boolean
+  compact_copy_started: boolean
+  compact_output_size_bytes: number | null
+  compact_target_size_bytes: number | null
+  required_compact_target_size_bytes: number | null
+  pending_manifest_epoch: string | null
   required_working_bytes: number | null
   available_bytes: number | null
   page_size_bytes: number | null
   page_count: number | null
   freelist_count: number | null
+  auto_vacuum_mode: string | null
+  freelist_potential_bytes: number | null
   before_size_bytes: number | null
   after_size_bytes: number | null
   reclaimed_size_bytes: number
@@ -190,12 +215,18 @@ export type LogsCleanupStoreSpaceRelease = {
 
 export type LogsCleanupSpaceRelease = {
   requested_mode: LogsSpaceReleaseMode
-  status: "not_requested" | "preview_only" | "completed" | "partial" | "skipped_no_changes" | "deferred_busy" | "failed"
+  status: "not_requested" | "preview_only" | "completed" | "partial" | "skipped_no_changes" | "deferred_busy" | "failed" | "requires_runtime_restart" | "requires_more_space"
   eligible_store_count: number
   before_total_size_bytes: number | null
   after_total_size_bytes: number | null
   reclaimed_size_bytes: number
   net_size_change_bytes: number
+  freelist_potential_bytes: number
+  compact_target_size_bytes: number | null
+  required_compact_target_size_bytes: number | null
+  compact_output_size_bytes: number | null
+  compaction_pending: boolean
+  pending_compaction_count: number
   stores: LogsCleanupStoreSpaceRelease[]
   warnings: string[]
 }
@@ -215,6 +246,8 @@ export type LogsCleanupResponse = {
   category_results: LogsCleanupCategoryResult[]
   total_matched_count: number
   total_deleted_count: number
+  logical_delete_committed: boolean
+  cleanup_outcome: string
   space_release: LogsCleanupSpaceRelease | null
 }
 
@@ -225,7 +258,7 @@ export type LogsCleanupJob = {
   mode: LogsCleanupMode
   status: LogsCleanupJobStatus
   space_release_mode: LogsSpaceReleaseMode
-  phase: "resolving_scope" | "deleting_data" | "releasing_space" | "completed" | "failed"
+  phase: "resolving_scope" | "deleting_data" | "releasing_space" | "compact_copying" | "swapping" | "reopening" | "completed" | "failed"
   active_store_id: LogsCleanupCategory | null
   release_only: boolean
   lifecycle_filters: LogsLifecycleFilter[]
@@ -343,6 +376,8 @@ function normalizeLogsCleanupResponse(payload: unknown): LogsCleanupResponse {
     category_results: categoryResults,
     total_matched_count: numberValue(record.total_matched_count),
     total_deleted_count: numberValue(record.total_deleted_count),
+    logical_delete_committed: record.logical_delete_committed === true || (mode === "execute" && record.release_only !== true),
+    cleanup_outcome: stringValue(record.cleanup_outcome) ?? (mode === "execute" && record.release_only !== true ? "completed" : "preview"),
     space_release: spaceRelease,
   }
 }
@@ -358,6 +393,12 @@ function normalizeLogsCleanupSpaceRelease(payload: unknown, mode: LogsSpaceRelea
       after_total_size_bytes: mode === "logical_only" ? 0 : null,
       reclaimed_size_bytes: 0,
       net_size_change_bytes: 0,
+      freelist_potential_bytes: 0,
+      compact_target_size_bytes: null,
+      required_compact_target_size_bytes: null,
+      compact_output_size_bytes: null,
+      compaction_pending: false,
+      pending_compaction_count: 0,
       stores: [],
       warnings: mode === "logical_only" ? ["SQLite 文件未压缩；空闲页可供后续写入复用。"] : [],
     }
@@ -369,11 +410,19 @@ function normalizeLogsCleanupSpaceRelease(payload: unknown, mode: LogsSpaceRelea
       eligible: store.eligible === true,
       status: storeStatusValue(store.status),
       vacuum_started: store.vacuum_started === true,
+      compaction_pending: store.compaction_pending === true,
+      compact_copy_started: store.compact_copy_started === true,
+      compact_output_size_bytes: nullableNumber(store.compact_output_size_bytes),
+      compact_target_size_bytes: nullableNumber(store.compact_target_size_bytes),
+      required_compact_target_size_bytes: nullableNumber(store.required_compact_target_size_bytes),
+      pending_manifest_epoch: stringValue(store.pending_manifest_epoch),
       required_working_bytes: nullableNumber(store.required_working_bytes),
       available_bytes: nullableNumber(store.available_bytes),
       page_size_bytes: nullableNumber(store.page_size_bytes),
       page_count: nullableNumber(store.page_count),
       freelist_count: nullableNumber(store.freelist_count),
+      auto_vacuum_mode: stringValue(store.auto_vacuum_mode),
+      freelist_potential_bytes: nullableNumber(store.freelist_potential_bytes),
       before_size_bytes: nullableNumber(store.before_size_bytes),
       after_size_bytes: nullableNumber(store.after_size_bytes),
       reclaimed_size_bytes: numberValue(store.reclaimed_size_bytes),
@@ -396,6 +445,12 @@ function normalizeLogsCleanupSpaceRelease(payload: unknown, mode: LogsSpaceRelea
     after_total_size_bytes: nullableNumber(record.after_total_size_bytes),
     reclaimed_size_bytes: numberValue(record.reclaimed_size_bytes),
     net_size_change_bytes: numberValue(record.net_size_change_bytes),
+    freelist_potential_bytes: numberValue(record.freelist_potential_bytes),
+    compact_target_size_bytes: nullableNumber(record.compact_target_size_bytes),
+    required_compact_target_size_bytes: nullableNumber(record.required_compact_target_size_bytes),
+    compact_output_size_bytes: nullableNumber(record.compact_output_size_bytes),
+    compaction_pending: record.compaction_pending === true,
+    pending_compaction_count: numberValue(record.pending_compaction_count),
     stores,
     warnings: Array.isArray(record.warnings) ? record.warnings.filter((item): item is string => typeof item === "string") : [],
   }
@@ -430,7 +485,7 @@ function cleanupJobStatusValue(value: unknown): LogsCleanupJobStatus {
 }
 
 function phaseValue(value: unknown, status: LogsCleanupJobStatus): LogsCleanupJob["phase"] {
-  if (value === "resolving_scope" || value === "deleting_data" || value === "releasing_space" || value === "completed" || value === "failed") return value
+  if (value === "resolving_scope" || value === "deleting_data" || value === "releasing_space" || value === "compact_copying" || value === "swapping" || value === "reopening" || value === "completed" || value === "failed") return value
   return status === "succeeded" ? "completed" : status === "failed" ? "failed" : "resolving_scope"
 }
 
@@ -447,9 +502,9 @@ function lifecycleFiltersValue(value: unknown): LogsLifecycleFilter[] {
 }
 
 function storeStatusValue(value: unknown): LogsCleanupStoreSpaceRelease["status"] {
-  return value === "released" || value === "skipped_no_changes" || value === "not_available" || value === "busy" || value === "timeout" || value === "insufficient_disk_space" || value === "permission_denied" || value === "io_error" || value === "failed" ? value : "preview_only"
+  return value === "released" || value === "completed" || value === "skipped_no_changes" || value === "not_available" || value === "busy" || value === "timeout" || value === "insufficient_disk_space" || value === "permission_denied" || value === "io_error" || value === "failed" || value === "requires_runtime_restart" || value === "requires_more_space" ? value : "preview_only"
 }
 
 function spaceReleaseStatusValue(value: unknown): LogsCleanupSpaceRelease["status"] {
-  return value === "completed" || value === "partial" || value === "skipped_no_changes" || value === "deferred_busy" || value === "failed" ? value : value === "not_requested" ? "not_requested" : "preview_only"
+  return value === "completed" || value === "partial" || value === "skipped_no_changes" || value === "deferred_busy" || value === "failed" || value === "requires_runtime_restart" || value === "requires_more_space" ? value : value === "not_requested" ? "not_requested" : "preview_only"
 }
