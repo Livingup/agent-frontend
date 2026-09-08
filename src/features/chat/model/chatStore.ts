@@ -1908,7 +1908,7 @@ function mergeHydratedMessageSnapshot(current: ChatMessage, incoming: ChatMessag
   }
 }
 
-function compareDurableBubbleBaselineOrder(left: ChatMessage, right: ChatMessage): number {
+export function compareDurableBubbleBaselineOrder(left: ChatMessage, right: ChatMessage): number {
   const leftSortOrder = durableBubbleSortOrder(left)
   const rightSortOrder = durableBubbleSortOrder(right)
   if (leftSortOrder > 0 && rightSortOrder > 0) return leftSortOrder - rightSortOrder
@@ -1917,7 +1917,7 @@ function compareDurableBubbleBaselineOrder(left: ChatMessage, right: ChatMessage
   return 0
 }
 
-function durableBubbleSortOrder(message: ChatMessage): number {
+export function durableBubbleSortOrder(message: ChatMessage): number {
   const sortOrder = message.content.metadata?.chat_bubble_sort_order
   return typeof sortOrder === "number" && Number.isFinite(sortOrder) && sortOrder > 0 ? sortOrder : 0
 }
@@ -2031,7 +2031,7 @@ function applyComposerDraft(state: SceneSlice, agentInstanceId: string | null | 
   }
 }
 
-function chatBubbleToMessage(bubble: ChatBubbleMessageDto): ChatMessage {
+export function chatBubbleToMessage(bubble: ChatBubbleMessageDto): ChatMessage {
   const role = normalizeMessageRole(bubble.role, bubble.metadata, bubble.channel)
   return {
     id: bubble.bubble_id,

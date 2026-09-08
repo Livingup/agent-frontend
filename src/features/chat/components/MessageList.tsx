@@ -85,7 +85,7 @@ type ToolCallDisplay = {
   source?: string | null
 }
 
-type MessageListPresentation = "desktop" | "mobile"
+export type MessageListPresentation = "desktop" | "mobile"
 
 type HiddenConversationNoticeProps = {
   hiddenConversationMessageCount: number

@@ -115,7 +115,7 @@ export function buildAgentTerminalProjection(
 
 export { conversationProjectionMessageIdentity } from "@/features/chat/model/conversationProjection"
 
-function buildInteractionProjection(
+export function buildInteractionProjection(
   allVisibleMessages: ChatMessage[],
 ): { resolutions: Record<string, InteractionResolution>; selectedOptionIds: Record<string, string> } {
   const resolutions: Record<string, InteractionResolution> = {}

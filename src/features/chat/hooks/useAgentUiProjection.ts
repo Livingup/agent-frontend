@@ -11,7 +11,13 @@ import {
   buildAgentConversationProjection,
   buildAgentTerminalProjection,
   buildAgentTimelineProjection,
+  type AgentConversationProjection,
 } from "@/features/chat/model/agentUiProjection"
+import { useConversationUiStore } from "@/features/chat/model/conversationUiStore"
+import {
+  useTimelineUiStore,
+  type ExecutionMonitorBlock,
+} from "@/features/chat/model/timelineUiStore"
 
 type AgentScopeProjectionSnapshot = {
   sceneId: string
@@ -32,7 +38,6 @@ function selectAgentScopeSnapshot(
     sceneId: slice.sceneId,
     rootAgentInstanceId: slice.rootAgentInstanceId,
     scopeId,
-    // Only subscribe current agent scope so other agents do not re-render this hook.
     runtimeState: slice.agentRuntimeStates[scopeId] ?? null,
   }
 }
@@ -48,28 +53,100 @@ function toProjectionSource(snapshot: AgentScopeProjectionSnapshot) {
   }
 }
 
+const EMPTY_RECORD = Object.freeze({}) as Record<string, never>
+
 export function useAgentConversationProjection(
   sceneId: string,
   agentInstanceId: string | null | undefined,
-) {
-  const snapshot = useChatStore(useShallow((state) => selectAgentScopeSnapshot(state, sceneId, agentInstanceId)))
+): AgentConversationProjection {
+  const rootAgentInstanceId = useChatStore((state) => state.scenes[sceneId]?.rootAgentInstanceId ?? null)
+  const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
 
-  return useMemo(
-    () => buildAgentConversationProjection(toProjectionSource(snapshot), sceneId, agentInstanceId),
-    [agentInstanceId, sceneId, snapshot],
+  // 1. 优先订阅独立的 conversationUiStore（实现与右侧时间线完全解耦）
+  const uiScope = useConversationUiStore((state) => state.scopes[scopeId])
+
+  // 2. 备选：如果 UI Store 尚未包含该 scope，回退到 canonical chatStore（兼容历史测试）
+  const canonicalSnapshot = useChatStore(
+    useShallow((state) => (uiScope ? null : selectAgentScopeSnapshot(state, sceneId, agentInstanceId))),
   )
+
+  return useMemo(() => {
+    if (uiScope) {
+      return {
+        scopeId,
+        rootAgentInstanceId,
+        messages: uiScope.messages,
+        allVisibleMessages: uiScope.allVisibleMessages,
+        visibleMessages: uiScope.visibleMessages,
+        hiddenConversationMessageCount: uiScope.hiddenConversationMessageCount,
+        queuedUserMessages: uiScope.queuedUserMessages,
+        pendingInteraction: uiScope.pendingInteraction,
+        interactionResolutionByIdentity: uiScope.interactionResolutionByIdentity,
+        interactionSelectedOptionIdByIdentity: uiScope.interactionSelectedOptionIdByIdentity,
+        visibleIdentityKey: uiScope.visibleIdentityKey,
+      }
+    }
+    return buildAgentConversationProjection(toProjectionSource(canonicalSnapshot), sceneId, agentInstanceId)
+  }, [canonicalSnapshot, rootAgentInstanceId, sceneId, agentInstanceId, scopeId, uiScope])
+}
+
+export type AgentTimelineProjectionResult = {
+  scopeId: string
+  rootAgentInstanceId: string | null
+  blocks: ExecutionMonitorBlock[]
+  allBlocks: ExecutionMonitorBlock[]
+  hiddenBlockCount: number
+  totalToolCallCount: number
+  visibleToolCallCount: number
+  latestFingerprint: string
+  // 保持向后兼容
+  messages?: unknown[]
+  timelineIdentityKey: string
 }
 
 export function useAgentTimelineProjection(
   sceneId: string,
   agentInstanceId: string | null | undefined,
-) {
-  const snapshot = useChatStore(useShallow((state) => selectAgentScopeSnapshot(state, sceneId, agentInstanceId)))
+): AgentTimelineProjectionResult {
+  const rootAgentInstanceId = useChatStore((state) => state.scenes[sceneId]?.rootAgentInstanceId ?? null)
+  const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
 
-  return useMemo(
-    () => buildAgentTimelineProjection(toProjectionSource(snapshot), sceneId, agentInstanceId),
-    [agentInstanceId, sceneId, snapshot],
+  // 1. 优先订阅独立的 timelineUiStore（实现与左侧会话完全解耦）
+  const timelineScope = useTimelineUiStore((state) => state.scopes[scopeId])
+
+  // 2. 备选：如果 timelineUiStore 尚未包含该 scope，回退到 canonical chatStore
+  const canonicalSnapshot = useChatStore(
+    useShallow((state) => (timelineScope ? null : selectAgentScopeSnapshot(state, sceneId, agentInstanceId))),
   )
+
+  return useMemo(() => {
+    if (timelineScope) {
+      return {
+        scopeId,
+        rootAgentInstanceId,
+        blocks: timelineScope.blocks,
+        allBlocks: timelineScope.allBlocks,
+        hiddenBlockCount: timelineScope.hiddenBlockCount,
+        totalToolCallCount: timelineScope.totalToolCallCount,
+        visibleToolCallCount: timelineScope.visibleToolCallCount,
+        latestFingerprint: timelineScope.latestFingerprint,
+        timelineIdentityKey: timelineScope.latestFingerprint,
+      }
+    }
+    const legacyProjection = buildAgentTimelineProjection(toProjectionSource(canonicalSnapshot), sceneId, agentInstanceId)
+    return {
+      scopeId,
+      rootAgentInstanceId,
+      blocks: [],
+      allBlocks: [],
+      hiddenBlockCount: 0,
+      totalToolCallCount: 0,
+      visibleToolCallCount: 0,
+      latestFingerprint: legacyProjection.timelineIdentityKey,
+      timelineIdentityKey: legacyProjection.timelineIdentityKey,
+      messages: legacyProjection.messages,
+    }
+  }, [canonicalSnapshot, rootAgentInstanceId, scopeId, timelineScope, sceneId, agentInstanceId])
 }
 
 export function useAgentTerminalProjection(
@@ -88,10 +165,16 @@ export function useAgentConversationVisibleIdentity(
   sceneId: string,
   agentInstanceId: string | null | undefined,
 ): string {
-  const snapshot = useChatStore(useShallow((state) => selectAgentScopeSnapshot(state, sceneId, agentInstanceId)))
-  return useMemo(() => {
-    const projection = buildAgentConversationProjection(toProjectionSource(snapshot), sceneId, agentInstanceId)
-    return projection.visibleIdentityKey
-  }, [agentInstanceId, sceneId, snapshot])
-}
+  const rootAgentInstanceId = useChatStore((state) => state.scenes[sceneId]?.rootAgentInstanceId ?? null)
+  const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+  const identityFromUi = useConversationUiStore((state) => state.scopes[scopeId]?.visibleIdentityKey)
+  const canonicalSnapshot = useChatStore(
+    useShallow((state) => (identityFromUi ? null : selectAgentScopeSnapshot(state, sceneId, agentInstanceId))),
+  )
 
+  return useMemo(() => {
+    if (identityFromUi) return identityFromUi
+    const projection = buildAgentConversationProjection(toProjectionSource(canonicalSnapshot), sceneId, agentInstanceId)
+    return projection.visibleIdentityKey
+  }, [canonicalSnapshot, identityFromUi, sceneId, agentInstanceId])
+}

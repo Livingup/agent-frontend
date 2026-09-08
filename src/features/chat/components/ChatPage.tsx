@@ -53,11 +53,15 @@ import {
 } from "@/features/chat/components/ChatPlaceholders"
 import { CommunicationStatusOverlay } from "@/features/chat/components/CommunicationStatusOverlay"
 import { Composer } from "@/features/chat/components/Composer"
+import { ConversationPane } from "@/features/chat/components/ConversationPane"
 import { ExecutionMonitorPanel } from "@/features/chat/components/ExecutionMonitorPanel"
 import { LacpInstanceRegistrationToggle } from "@/features/chat/components/LacpInstanceRegistrationToggle"
 import { LacpStatusOverlay } from "@/features/chat/components/LacpStatusOverlay"
 import { MessageList } from "@/features/chat/components/MessageList"
+import { TimelinePane } from "@/features/chat/components/TimelinePane"
 import { RuntimePolicySwitcher } from "@/features/chat/components/RuntimePolicySwitcher"
+import { chatAgentRuntimeScopeId } from "@/features/chat/model/chatAgentScope"
+import { chatEventCoordinator } from "@/features/chat/runtime/chatEventCoordinator"
 import { SceneSelector, type SceneFallbackLlm } from "@/features/chat/components/SceneSelector"
 import { SceneTabsBar, type SceneTabViewModel } from "@/features/chat/components/SceneTabsBar"
 import { TerminalPanelContainer } from "@/features/chat/components/TerminalPanelContainer"
@@ -968,7 +972,10 @@ export function ChatPage() {
   // 该 hook 提供稳定的 manager 引用；unmount 时自动释放所有 SseClient / setInterval / setTimeout / buffer / cursor / workspace 映射。
   // 注意：persistEvent / requestReattach 通过 *Ref.current 延迟绑定，因为对应函数定义在文件下方。
   const sceneCommunication = useSceneCommunication({
-    appendEvents: (sceneId, events) => appendEvents(sceneId, events),
+    appendEvents: (sceneId, events) => {
+      const rootAgentId = useChatStore.getState().scenes[sceneId]?.rootAgentInstanceId ?? null
+      chatEventCoordinator.dispatchLiveEvents(sceneId, events, rootAgentId)
+    },
     persistEvent: (sceneId, event) => persistChatBubbleFromEventRef.current(sceneId, event),
     requestReattach: (sceneId, reason) => restoreSceneCommunicationRef.current(sceneId, reason),
     updateCommunicationHealth: (sceneId, updater) => updateCommunicationHealthState(sceneId, updater),
@@ -1276,7 +1283,16 @@ export function ChatPage() {
           : []
       ))
       if (fulfilledChatBubbleBatches.length > 0) {
-        hydrateSceneFromAgentBubbles(sceneId, fulfilledChatBubbleBatches, { mode: "baseline" })
+        for (const batch of fulfilledChatBubbleBatches) {
+          const scopeId = chatAgentRuntimeScopeId(sceneId, batch.agentInstanceId, response.root_agent_instance.instance_id)
+          const gen = chatEventCoordinator.beginHydration(scopeId)
+          chatEventCoordinator.dispatchBaselineHydration(
+            sceneId,
+            [batch],
+            gen,
+            response.root_agent_instance.instance_id,
+          )
+        }
       }
       const failedAgentInstanceIds = chatBubbleLoads.flatMap((result) => (
         result.status === "rejected" ? [result.agentInstanceId] : []
@@ -1457,13 +1473,14 @@ export function ChatPage() {
       if (variables.interactionSelection) {
         enqueueInteractionAnsweredPatch(variables.sceneId, variables.instanceId, variables.interactionSelection)
       }
-      appendUserMessage(
+      chatEventCoordinator.dispatchOptimisticUserMessage(
         variables.sceneId,
         variables.instanceId,
         variables.message,
         data.client_message_id ?? variables.clientMessageId,
-        variables.interactionSelection,
+        rootAgentInstanceId,
         variables.attachments,
+        variables.interactionSelection,
       )
     },
     onError: (error, variables) => {
@@ -1765,17 +1782,33 @@ export function ChatPage() {
     closeSceneInChatStore(sceneId)
   }
 
-  const recallQueuedUserMessage = (message: QueuedUserMessage) => {
-    if (!activeSceneId) return
+  const activeSceneIdRef = useRef(activeSceneId)
+  activeSceneIdRef.current = activeSceneId
+  const agentInstanceRef = useRef(agentInstance)
+  agentInstanceRef.current = agentInstance
+  const streamIdRef = useRef(streamId)
+  streamIdRef.current = streamId
+
+  const recallQueuedUserMessage = useCallback((message: QueuedUserMessage) => {
+    const sceneId = activeSceneIdRef.current
+    if (!sceneId) return
     const instanceId = message.agentInstanceId
     if (!instanceId) return
     recallQueuedMessageMutation.mutate({
-      sceneId: activeSceneId,
+      sceneId,
       instanceId,
       pendingMessageId: message.pendingMessageId,
     })
-  }
-  const submitUserMessage = (message: string, attachmentsOrSelection?: UserMessageAttachment[] | InteractionSelection, maybeSelection?: InteractionSelection) => {
+  }, [recallQueuedMessageMutation])
+
+  const submitUserMessage = useCallback((
+    message: string,
+    attachmentsOrSelection?: UserMessageAttachment[] | InteractionSelection,
+    maybeSelection?: InteractionSelection,
+  ) => {
+    const activeSceneId = activeSceneIdRef.current
+    const agentInstance = agentInstanceRef.current
+    const streamId = streamIdRef.current
     const trimmed = message.trim()
     const attachments = Array.isArray(attachmentsOrSelection) ? attachmentsOrSelection : []
     let interactionSelection = Array.isArray(attachmentsOrSelection) ? maybeSelection : attachmentsOrSelection
@@ -1824,7 +1857,7 @@ export function ChatPage() {
       clientMessageId,
       interactionSelection,
     })
-  }
+  }, [sendMessageMutation])
 
 
   const openWorkspace = async (directoryPath: string) => {
@@ -1998,10 +2031,10 @@ export function ChatPage() {
       return
     }
     if (!shouldHydratePersistedBubble(sceneId, bubble)) return
-    hydrateSceneFromAgentBubbles(sceneId, [{
+    chatEventCoordinator.dispatchIncrementalBubbles(sceneId, [{
       agentInstanceId,
       bubbles: [bubble],
-    }])
+    }], rootAgentInstanceId)
   }
 
   function hydrateLocalChatBubbleSnapshot(
@@ -2016,10 +2049,10 @@ export function ChatPage() {
     }
     const localBubble = localChatBubbleFromRequest(sceneId, { ...body, agent_instance_id: agentInstanceId }, createdAt)
     if (!shouldHydratePersistedBubble(sceneId, localBubble)) return
-    hydrateSceneFromAgentBubbles(sceneId, [{
+    chatEventCoordinator.dispatchIncrementalBubbles(sceneId, [{
       agentInstanceId,
       bubbles: [localBubble],
-    }])
+    }], rootAgentInstanceId)
   }
 
   function persistChatBubblePersistenceSnapshot(
@@ -2858,16 +2891,14 @@ export function ChatPage() {
                       <LacpStatusOverlay status={lacpStatusQuery.data} presentation="rail" />
                       <AgentInteractionSoundToggle agentInstanceId={agentInstance.instance_id} presentation="rail" />
                     </div>
-                    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-                      <MessageList
-                        sceneId={activeSceneId}
-                        agentInstanceId={agentInstance.instance_id}
-                        onSubmitUserMessage={submitUserMessage}
-                        onRecallQueuedUserMessage={recallQueuedUserMessage}
-                        submitDisabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations)}
-                        presentation="mobile"
-                      />
-                    </div>
+                    <ConversationPane
+                      sceneId={activeSceneId}
+                      agentInstanceId={agentInstance.instance_id}
+                      onSubmitUserMessage={submitUserMessage}
+                      onRecallQueuedUserMessage={recallQueuedUserMessage}
+                      submitDisabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations)}
+                      presentation="mobile"
+                    />
                   </div>
                 ) : mobilePanel === "workspace" && workspace ? (
                   <div className="h-full min-h-0 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
@@ -2929,22 +2960,19 @@ export function ChatPage() {
               <LacpStatusOverlay status={lacpStatusQuery.data} />
               <AgentInteractionSoundToggle agentInstanceId={agentInstance.instance_id} />
               <div className="flex min-h-0 flex-1 overflow-hidden gap-3">
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                  <MessageList
-                    sceneId={activeSceneId}
-                    agentInstanceId={agentInstance.instance_id}
-                    onSubmitUserMessage={submitUserMessage}
-                    onRecallQueuedUserMessage={recallQueuedUserMessage}
-                    submitDisabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations)}
-                  />
-                </div>
+                <ConversationPane
+                  sceneId={activeSceneId}
+                  agentInstanceId={agentInstance.instance_id}
+                  onSubmitUserMessage={submitUserMessage}
+                  onRecallQueuedUserMessage={recallQueuedUserMessage}
+                  submitDisabled={isActiveAgentSendPending || isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations)}
+                />
                 {executionMonitorSceneId ? (
-                  <aside
-                    className="flex h-full min-h-0 shrink-0 flex-col overflow-hidden rounded-2xl border border-app-border/80 bg-app-bg shadow-[0_12px_34px_rgba(15,23,42,0.08)]"
-                    aria-label="工具流水"
-                  >
-                    <ExecutionMonitorPanel sceneId={executionMonitorSceneId} agentInstanceId={agentInstance.instance_id} hasTerminalPanel={false} />
-                  </aside>
+                  <TimelinePane
+                    sceneId={executionMonitorSceneId}
+                    agentInstanceId={agentInstance.instance_id}
+                    hasTerminalPanel={false}
+                  />
                 ) : null}
               </div>
               <Composer

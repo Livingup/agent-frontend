@@ -1,0 +1,425 @@
+/**
+ * chatEventCoordinator - 全入口接入与水位协调中心
+ *
+ * 核心职责：
+ * 1. 唯一全入口协调：接入 SSE 实时流、Gap replay、乐观消息、Accepted ACK、REST baseline 水合、增量水合、助手注入与场景恢复；
+ * 2. 四层 Seq / Generation 水位控制：
+ *    - Scene Transport Received Cursor: 传输层收到的最大 seq，严格单调递增，不随 scope 回退；
+ *    - Scene Canonical Applied Cursor: 提交到 canonical 的最大 seq (chatStore lastSeq)；
+ *    - Scope Projection Watermark: 各 Agent scope 独立的投影水位 { lastAppliedSceneSeq, lastSortOrder }；
+ *    - Transport / Hydration Generation: 水合请求代数，拦截陈旧响应与跨代事件；
+ * 3. 水合屏障与缓冲区排空：水合期间缓存 live SSE 事件，水合落库后依序排空未处理事件，杜绝旧快照覆盖新事件；
+ * 4. 单批次闭环：在同一协调批次内完成 canonical 提交和 Router 分流派发，消除状态漂移。
+ */
+
+import type { AgentEvent } from "@/features/chat/model/agentEvents"
+import { chatAgentRuntimeScopeId } from "@/features/chat/model/chatAgentScope"
+import {
+  useChatStore,
+  type AgentScopedChatBubbleHydration,
+  type SceneCacheTier,
+  durableBubbleSortOrder,
+} from "@/features/chat/model/chatStore"
+import type { ChatBubbleMessageDto } from "@/features/chat/api/agentRuntimeApi"
+import type { UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
+import type {
+  ChatMessage,
+  InteractionSelection,
+} from "@/features/chat/model/chatTypes"
+import { chatEventRouter } from "@/features/chat/runtime/chatEventRouter"
+
+export type ScopeWatermark = {
+  lastAppliedSceneSeq: number
+  lastSortOrder: number
+}
+
+class ChatEventCoordinator {
+  // 1. Scene Transport Received Cursor: Map<sceneId, number>
+  private sceneTransportReceivedCursors = new Map<string, number>()
+
+  // 2. Scope Projection Watermark: Map<scopeId, ScopeWatermark>
+  private scopeProjectionWatermarks = new Map<string, ScopeWatermark>()
+
+  // 3. Hydration Generation Token: Map<scopeId, number>
+  private hydrationGenerations = new Map<string, number>()
+
+  // 4. Hydration Barrier Lock: Map<scopeId, boolean>
+  private scopeHydrationBarriers = new Map<string, boolean>()
+
+  // 5. Hydration Buffer: Map<scopeId, AgentEvent[]>
+  private scopeHydrationBuffers = new Map<string, AgentEvent[]>()
+
+  public getSceneTransportReceivedCursor(sceneId: string): number {
+    return this.sceneTransportReceivedCursors.get(sceneId) ?? 0
+  }
+
+  public getScopeWatermark(scopeId: string): ScopeWatermark {
+    return this.scopeProjectionWatermarks.get(scopeId) ?? { lastAppliedSceneSeq: 0, lastSortOrder: 0 }
+  }
+
+  public getHydrationGeneration(scopeId: string): number {
+    return this.hydrationGenerations.get(scopeId) ?? 0
+  }
+
+  public isScopeHydrating(scopeId: string): boolean {
+    return this.scopeHydrationBarriers.get(scopeId) ?? false
+  }
+
+  /**
+   * 启动某个 Agent scope 的 baseline 水合屏障，并自增 generation 代数。
+   */
+  public beginHydration(scopeId: string): number {
+    const nextGen = (this.hydrationGenerations.get(scopeId) ?? 0) + 1
+    this.hydrationGenerations.set(scopeId, nextGen)
+    this.scopeHydrationBarriers.set(scopeId, true)
+    this.scopeHydrationBuffers.set(scopeId, [])
+    return nextGen
+  }
+
+  /**
+   * 取消或中断水合屏障。
+   */
+  public cancelHydration(scopeId: string): void {
+    this.scopeHydrationBarriers.set(scopeId, false)
+    this.scopeHydrationBuffers.delete(scopeId)
+  }
+
+  /**
+   * 派发 REST Baseline 水合批次。
+   */
+  public dispatchBaselineHydration(
+    sceneId: string,
+    batches: AgentScopedChatBubbleHydration[],
+    requestGeneration: number,
+    rootAgentInstanceId: string | null,
+    tier: SceneCacheTier = "hot",
+  ): boolean {
+    for (const batch of batches) {
+      const agentInstanceId = batch.agentInstanceId?.trim()
+      if (!agentInstanceId) continue
+      const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+      const currentGen = this.getHydrationGeneration(scopeId)
+
+      // 代数校验：若请求代数过期，整批拒绝丢弃
+      if (requestGeneration !== currentGen) {
+        console.warn("[chatEventCoordinator] drop stale baseline hydration: generation mismatch", {
+          scopeId,
+          requestGeneration,
+          currentGen,
+        })
+        return false
+      }
+
+      // 1. 提交 canonical SSOT
+      useChatStore.getState().hydrateSceneFromAgentBubbles(sceneId, [batch], { mode: "baseline" })
+
+      // 2. 更新 scope watermark
+      let maxSortOrder = 0
+      let maxSeq = 0
+      for (const bubble of batch.bubbles) {
+        if (typeof bubble.sort_order === "number") {
+          maxSortOrder = Math.max(maxSortOrder, bubble.sort_order)
+        }
+        const commSeq = bubble.metadata?.communication_seq
+        if (typeof commSeq === "number") {
+          maxSeq = Math.max(maxSeq, commSeq)
+        }
+      }
+      this.scopeProjectionWatermarks.set(scopeId, {
+        lastAppliedSceneSeq: maxSeq,
+        lastSortOrder: maxSortOrder,
+      })
+
+      // 3. Router 分流重建两个 UI Store
+      chatEventRouter.routeHydratedBatches(sceneId, [batch], "baseline", rootAgentInstanceId, tier)
+
+      // 4. 排空水合期间缓冲的 live 事件
+      const bufferedEvents = this.scopeHydrationBuffers.get(scopeId) ?? []
+      this.scopeHydrationBuffers.delete(scopeId)
+      this.scopeHydrationBarriers.set(scopeId, false)
+
+      if (bufferedEvents.length > 0) {
+        // 过滤掉低于或等于 watermark 的旧/重复事件
+        const freshEvents = bufferedEvents.filter((e) => e.seq > maxSeq)
+        if (freshEvents.length > 0) {
+          this.dispatchLiveEvents(sceneId, freshEvents, rootAgentInstanceId, tier)
+        }
+      }
+    }
+    return true
+  }
+
+  /**
+   * 派发增量水合批次（如本地快照生成）。
+   */
+  public dispatchIncrementalBubbles(
+    sceneId: string,
+    batches: AgentScopedChatBubbleHydration[],
+    rootAgentInstanceId: string | null,
+    tier: SceneCacheTier = "hot",
+  ): void {
+    // 1. 提交 canonical SSOT
+    useChatStore.getState().hydrateSceneFromAgentBubbles(sceneId, batches, { mode: "incremental" })
+
+    // 2. 分流至对应 UI Store
+    chatEventRouter.routeHydratedBatches(sceneId, batches, "incremental", rootAgentInstanceId, tier)
+  }
+
+  /**
+   * 派发实时 SSE 事件流。
+   */
+  public dispatchLiveEvents(
+    sceneId: string,
+    events: AgentEvent[],
+    rootAgentInstanceId: string | null,
+    tier: SceneCacheTier = "hot",
+  ): void {
+    if (events.length === 0) return
+
+    const receivedCursor = this.getSceneTransportReceivedCursor(sceneId)
+    // 过滤低于 transport received cursor 的乱序/重复接收项
+    const freshEvents = events.filter((e) => e.seq > receivedCursor)
+    if (freshEvents.length === 0) return
+
+    // 更新 transport cursor（严格单调递增，不可回退）
+    let maxNewSeq = receivedCursor
+    for (const e of freshEvents) {
+      if (e.seq > maxNewSeq) maxNewSeq = e.seq
+    }
+    this.sceneTransportReceivedCursors.set(sceneId, maxNewSeq)
+
+    // 检查是否有事件属于正在水合中的 scope
+    const readyEvents: AgentEvent[] = []
+    for (const event of freshEvents) {
+      const agentInstanceId = (event.payload as { agent_instance_id?: string })?.agent_instance_id
+        ?? (event.metadata as { agent_instance_id?: string })?.agent_instance_id
+      if (agentInstanceId) {
+        const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+        if (this.isScopeHydrating(scopeId)) {
+          // 放入该 scope 的水合缓冲区
+          const buf = this.scopeHydrationBuffers.get(scopeId) ?? []
+          buf.push(event)
+          this.scopeHydrationBuffers.set(scopeId, buf)
+          continue
+        }
+      }
+      readyEvents.push(event)
+    }
+
+    if (readyEvents.length === 0) return
+
+    // 1. 提交 canonical chatStore (SSOT)
+    useChatStore.getState().appendEvents(sceneId, readyEvents)
+
+    // 2. 单批次原子联动：将可投影事件由 Router 分发到各 UI Store
+    for (const event of readyEvents) {
+      this.projectSingleLiveEvent(sceneId, event, rootAgentInstanceId, tier)
+    }
+  }
+
+  /**
+   * 派发 Gap Replay / 重连补洞事件。
+   */
+  public dispatchReplayEvents(
+    sceneId: string,
+    events: AgentEvent[],
+    rootAgentInstanceId: string | null,
+    tier: SceneCacheTier = "hot",
+  ): void {
+    if (events.length === 0) return
+    // 按 Scene transport 游标排序去重
+    const sorted = [...events].sort((a, b) => a.seq - b.seq)
+    this.dispatchLiveEvents(sceneId, sorted, rootAgentInstanceId, tier)
+  }
+
+  /**
+   * 派发用户乐观消息。
+   */
+  public dispatchOptimisticUserMessage(
+    sceneId: string,
+    agentInstanceId: string,
+    text: string,
+    clientMessageId: string,
+    rootAgentInstanceId: string | null,
+    attachments?: UserMessageAttachment[],
+    interactionSelection?: InteractionSelection,
+    tier: SceneCacheTier = "hot",
+  ): void {
+    // 1. 提交 canonical
+    useChatStore.getState().appendUserMessage(
+      sceneId,
+      agentInstanceId,
+      text,
+      clientMessageId,
+      interactionSelection,
+      attachments,
+    )
+
+    // 2. 分流派发至左侧会话 UI Store
+    const optimisticMessage: ChatMessage = {
+      id: clientMessageId,
+      role: "user",
+      createdAt: new Date().toISOString(),
+      status: "completed",
+      content: { text, text_format: "plain_text", channel: "web" },
+      clientMessageId,
+      attachments,
+      agentInstanceId,
+    }
+    chatEventRouter.routeOptimisticUserMessage(
+      sceneId,
+      agentInstanceId,
+      rootAgentInstanceId,
+      optimisticMessage,
+      tier,
+    )
+  }
+
+  /**
+   * 派发助手文本注入消息。
+   */
+  public dispatchAssistantMessage(
+    sceneId: string,
+    agentInstanceId: string,
+    text: string,
+    rootAgentInstanceId: string | null,
+    tier: SceneCacheTier = "hot",
+  ): void {
+    useChatStore.getState().appendAssistantMessage(sceneId, agentInstanceId, text)
+    const assistantMessage: ChatMessage = {
+      id: `asst-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      role: "agent",
+      createdAt: new Date().toISOString(),
+      status: "completed",
+      content: { text, text_format: "markdown", channel: "web" },
+      agentInstanceId,
+    }
+    chatEventRouter.routeAssistantMessage(
+      sceneId,
+      agentInstanceId,
+      rootAgentInstanceId,
+      assistantMessage,
+      tier,
+    )
+  }
+
+  /**
+   * 派发场景全量恢复。
+   */
+  public dispatchSceneRestore(
+    sceneId: string,
+    events: AgentEvent[],
+    rootAgentInstanceId: string | null,
+    tier: SceneCacheTier = "hot",
+  ): void {
+    // 1. 重置并提交 canonical
+    useChatStore.getState().hydrateScene(sceneId, events)
+    this.sceneTransportReceivedCursors.set(
+      sceneId,
+      events.reduce((max, e) => Math.max(max, e.seq), 0),
+    )
+
+    // 2. 从 canonical 重建 UI Store 投影
+    const sceneSlice = useChatStore.getState().scenes[sceneId]
+    if (!sceneSlice) return
+
+    for (const [scopeId, agentState] of Object.entries(sceneSlice.agentRuntimeStates)) {
+      const messages = agentState.messages ?? []
+      const agentInstanceId = agentState.agentInstanceId
+      this.scopeProjectionWatermarks.set(scopeId, {
+        lastAppliedSceneSeq: sceneSlice.lastSeq,
+        lastSortOrder: messages.reduce((max, m) => Math.max(max, durableBubbleSortOrder(m)), 0),
+      })
+      // 左右两侧从 canonical 分流重建
+      const batches: AgentScopedChatBubbleHydration[] = [{
+        agentInstanceId,
+        bubbles: messages.map((m) => ({
+          bubble_id: m.id,
+          scene_id: sceneId,
+          agent_instance_id: agentInstanceId,
+          task_id: null,
+          conversation_id: null,
+          role: m.role,
+          status: m.status,
+          text: m.content.text,
+          text_format: m.content.text_format ?? "plain_text",
+          channel: m.content.channel ?? "web",
+          client_message_id: m.clientMessageId ?? null,
+          backend_message_id: m.backendMessageId ?? null,
+          pending_message_id: m.content.metadata?.chat_bubble_pending_message_id as string ?? null,
+          interaction_options: m.interactionOptions ?? [],
+          interaction_state: m.interactionState ?? "none",
+          selected_option_id: m.selectedOptionId ?? null,
+          sort_order: durableBubbleSortOrder(m),
+          created_at: m.createdAt,
+          updated_at: m.createdAt,
+          metadata: m.content.metadata ?? {},
+        })),
+      }]
+      chatEventRouter.routeHydratedBatches(sceneId, batches, "baseline", rootAgentInstanceId, tier)
+    }
+  }
+
+  /**
+   * 将单条确认后的 live 事件投射到目标 UI Store。
+   */
+  private projectSingleLiveEvent(
+    sceneId: string,
+    event: AgentEvent,
+    rootAgentInstanceId: string | null,
+    tier: SceneCacheTier,
+  ): void {
+    const payload = event.payload as Record<string, unknown> | undefined
+    const agentInstanceId = (payload?.agent_instance_id as string | undefined)
+      ?? ((event.metadata as Record<string, unknown>)?.agent_instance_id as string | undefined)
+    if (!agentInstanceId) return
+
+    const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+
+    // 双消费边界：task.completed / task.failed
+    if (event.type === "agent.task.completed" || event.type === "agent.task.failed" || event.type === "agent.task.cancelled") {
+      const isFailed = event.type === "agent.task.failed"
+      const boundaryBubble: ChatBubbleMessageDto = {
+        bubble_id: `task-boundary-${event.message_id}`,
+        scene_id: sceneId,
+        agent_instance_id: agentInstanceId,
+        task_id: (event.metadata.task_id as string) ?? null,
+        conversation_id: null,
+        role: "agent",
+        status: isFailed ? "failed" : "completed",
+        text: isFailed ? "任务失败" : "任务完成",
+        text_format: "plain_text",
+        channel: "web",
+        client_message_id: null,
+        backend_message_id: event.message_id,
+        pending_message_id: null,
+        interaction_options: [],
+        interaction_state: "none",
+        selected_option_id: null,
+        sort_order: event.seq,
+        created_at: event.created_at,
+        updated_at: event.created_at,
+        metadata: {
+          bubble_kind: "task_boundary",
+          task_status: isFailed ? "failed" : "completed",
+          completed_at: event.created_at,
+          label: isFailed ? "任务失败" : "任务完成",
+          failure_message: isFailed ? (payload?.error_message as string | undefined) : undefined,
+          communication_message_id: event.message_id,
+          communication_seq: event.seq,
+        },
+      }
+      chatEventRouter.routeChatBubble(sceneId, agentInstanceId, rootAgentInstanceId, boundaryBubble, tier)
+      return
+    }
+
+    // 更新 scope watermark
+    const currentWm = this.getScopeWatermark(scopeId)
+    this.scopeProjectionWatermarks.set(scopeId, {
+      ...currentWm,
+      lastAppliedSceneSeq: Math.max(currentWm.lastAppliedSceneSeq, event.seq),
+    })
+  }
+}
+
+export const chatEventCoordinator = new ChatEventCoordinator()

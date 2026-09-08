@@ -1,4 +1,4 @@
-﻿# Spread AI Web Frontend
+# Spread AI Web Frontend
 
 独立 Web 前端项目，作为 AgentRuntime 的浏览器端用户界面。该目录是独立 Git 项目，不与后端仓库共享提交历史。
 
@@ -28,6 +28,11 @@
 - 大 diff、大工具输出、大命令输出只展示 preview，完整内容后续通过 artifact/cursor 接口读取。
 - 生命周期消息通过 `agent_lifecycle` 派生的 `lifecycle_frontend_message` 和 `ask_user_requested` 进入主对话区。
 - 同一 Chat scene 内多个 Agent 实例共享一条 scene 级 SSE/communication stream；不要按 Agent 实例拆分 transport。实例隔离必须在业务 reducer/projection 层基于 `metadata.agent_instance_id` 完成，状态展示不得把 scene 级 `runStatus` 当作各 Agent tab 的兜底状态。
+- **左右 UI 独立性与更新链路隔离**：
+  - 单 SSE 事件源统筹：所有网络实时事件、水合数据、重放与乐观消息统一通过 `chatEventCoordinator` 进行有序接入、去重与分流，禁止业务代码跳过 Coordinator 直接写入 UI Store。
+  - 权威存储与 UI 投影隔离：`chatStore` 继续作为全场景业务持久化、恢复、ACK 与水合的唯一权威（SSOT）；左侧对话消费 `conversationUiStore`，右侧监控消费 `timelineUiStore`；两侧通过 `ConversationPane` / `TimelinePane` 独立订阅各自切片，任何一侧的高频更新（如右侧 LLM/Tool 执行增量、左侧文本流）不得引起另一侧 store 或 UI 树重新计算与渲染。
+  - 执行聚合唯一权威：`executionProcess.ts` 集中作为 LLM/Tool 执行状态聚合的唯一权威，前端禁止跨层或重复多处聚合。
+  - 双消费边界：`task_boundary` 作为跨域事件由 Router 派发专用 DTO 分别进入两侧。
 - LLM token streaming 仅作为兼容非工具化 Agent 或 debug/fallback 能力预留，不作为第一版主链路。
 
 ## 前端运行时性能目标
