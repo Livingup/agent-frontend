@@ -31,7 +31,9 @@
 - **左右 UI 独立性与更新链路隔离**：
   - 单 SSE 事件源统筹：所有网络实时事件、水合数据、重放与乐观消息统一通过 `chatEventCoordinator` 进行有序接入、去重与分流，禁止业务代码跳过 Coordinator 直接写入 UI Store。
   - 权威存储与 UI 投影隔离：`chatStore` 继续作为全场景业务持久化、恢复、ACK 与水合的唯一权威（SSOT）；左侧对话消费 `conversationUiStore`，右侧监控消费 `timelineUiStore`；两侧通过 `ConversationPane` / `TimelinePane` 独立订阅各自切片，任何一侧的高频更新（如右侧 LLM/Tool 执行增量、左侧文本流）不得引起另一侧 store 或 UI 树重新计算与渲染。
-  - 执行聚合唯一权威：`executionProcess.ts` 集中作为 LLM/Tool 执行状态聚合的唯一权威，前端禁止跨层或重复多处聚合。
+  - 严禁 Projection 回退订阅：UI projection hook（`useAgentConversationProjection`、`useAgentTimelineProjection`）严禁回退订阅或全量扫描 canonical `chatStore.messages`；scope 未就绪时必须返回不可变的稳定空对象。
+  - 执行聚合唯一权威：`chatEventCoordinator` + `executionProcess.ts` 集中作为 LLM/Tool 执行状态聚合与气泡生成的唯一权威；ChatPage 严禁重复聚合执行气泡或保留本地增量水合旁路，统一通过 `bubblePersistenceSink` 接入持久化 Outbox。
+  - 容器边界隔离：`ConversationPane` 与 `TimelinePane` 仅接收基础标识（`sceneId`, `agentInstanceId`）与稳定回调函数（配合 `React.memo`），禁止向子树直接传递共享 runtime 对象，确保父层 control-plane 重绘时子树能够完全 Bailout。
   - 双消费边界：`task_boundary` 作为跨域事件由 Router 派发专用 DTO 分别进入两侧。
 - LLM token streaming 仅作为兼容非工具化 Agent 或 debug/fallback 能力预留，不作为第一版主链路。
 

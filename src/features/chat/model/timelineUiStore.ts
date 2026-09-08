@@ -36,12 +36,17 @@ export type TimelineScopeUiState = {
   totalToolCallCount: number
   visibleToolCallCount: number
   latestFingerprint: string
+  blockIndexByMessageId?: Map<string, number>
 }
 
+export const TIMELINE_HOT_RETAINED_BLOCKS = 50
+export const TIMELINE_WARM_RETAINED_BLOCKS = 20
+export const TIMELINE_COLD_RETAINED_BLOCKS = 0
+
 function blockQuotaForTier(tier: SceneCacheTier): number {
-  if (tier === "cold") return 0
-  if (tier === "warm") return 20
-  return 50 // Hot default confirmed by user
+  if (tier === "cold") return TIMELINE_COLD_RETAINED_BLOCKS
+  if (tier === "warm") return TIMELINE_WARM_RETAINED_BLOCKS
+  return TIMELINE_HOT_RETAINED_BLOCKS
 }
 
 function isBlockRunning(block: ExecutionMonitorBlock): boolean {
@@ -112,6 +117,11 @@ function computeTimelineDerivations(
   const hiddenBlockCount = Math.max(0, allBlocks.length - MAX_EXECUTION_MONITOR_BLOCKS)
   const blocks = hiddenBlockCount <= 0 ? allBlocks : allBlocks.slice(-MAX_EXECUTION_MONITOR_BLOCKS)
 
+  const blockIndexByMessageId = new Map<string, number>()
+  for (let i = 0; i < allBlocks.length; i++) {
+    blockIndexByMessageId.set(allBlocks[i].messageId, i)
+  }
+
   return {
     scopeId,
     sceneId,
@@ -122,6 +132,7 @@ function computeTimelineDerivations(
     totalToolCallCount: countToolCalls(allBlocks),
     visibleToolCallCount: countToolCalls(blocks),
     latestFingerprint: latestTimelineFingerprint(blocks),
+    blockIndexByMessageId,
   }
 }
 
@@ -220,34 +231,73 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
   ) =>
     set((state) => {
       const existing = state.scopes[scopeId]
-      const currentBlocks = existing?.allBlocks ? [...existing.allBlocks] : []
-
-      // 计算当前已有的最大 round
-      let previousExecutionRound = 0
-      for (const block of currentBlocks) {
-        if (block.kind === "task_boundary") {
-          previousExecutionRound = 0
-        } else {
-          previousExecutionRound = Math.max(previousExecutionRound, block.round)
+      if (!existing) {
+        // 首次初始化
+        const newBlocks: ExecutionMonitorBlock[] = []
+        let round = persistedRound ?? 1
+        for (const iter of iterations) {
+          newBlocks.push({
+            kind: "execution",
+            messageId: `${sourceMessageId}:${iter.id}`,
+            sourceMessageId,
+            createdAt,
+            round,
+            iteration: iter,
+          })
+          round++
+        }
+        return {
+          scopes: {
+            ...state.scopes,
+            [scopeId]: computeTimelineDerivations(scopeId, sceneId, agentInstanceId, newBlocks, tier),
+          },
         }
       }
 
-      // 对每个 iteration 进行稳定定位或追加
+      const indexMap = existing.blockIndexByMessageId ?? new Map<string, number>()
+      let allBlocks = existing.allBlocks
+      let blocks = existing.blocks
+      let hiddenBlockCount = existing.hiddenBlockCount
+      let totalToolCallCount = existing.totalToolCallCount
+      let visibleToolCallCount = existing.visibleToolCallCount
+      let modifiedAllBlocks: ExecutionMonitorBlock[] | null = null
+      let modifiedBlocks: ExecutionMonitorBlock[] | null = null
+      let mapModified = false
+
       for (let i = 0; i < iterations.length; i++) {
         const iteration = iterations[i]
         const blockMessageId = `${sourceMessageId}:${iteration.id}`
-        const existingIndex = currentBlocks.findIndex((b) => b.messageId === blockMessageId)
+        const existingIdx = indexMap.get(blockMessageId)
 
-        if (existingIndex >= 0) {
-          // 原位增量更新
-          const oldBlock = currentBlocks[existingIndex] as ExecutionMonitorExecutionBlock
-          currentBlocks[existingIndex] = {
+        if (existingIdx !== undefined && existingIdx < allBlocks.length && allBlocks[existingIdx].messageId === blockMessageId) {
+          // O(1) 原位增量更新已存在 block（流式输出主路径）
+          const oldBlock = allBlocks[existingIdx] as ExecutionMonitorExecutionBlock
+          const newBlock: ExecutionMonitorExecutionBlock = {
             ...oldBlock,
             iteration,
           }
+          if (!modifiedAllBlocks) modifiedAllBlocks = [...allBlocks]
+          modifiedAllBlocks[existingIdx] = newBlock
+
+          const toolDelta = iteration.tools.length - (oldBlock.iteration?.tools?.length ?? 0)
+          totalToolCallCount += toolDelta
+
+          const visibleIdx = existingIdx - hiddenBlockCount
+          if (visibleIdx >= 0 && visibleIdx < blocks.length) {
+            if (!modifiedBlocks) modifiedBlocks = [...blocks]
+            modifiedBlocks[visibleIdx] = newBlock
+            visibleToolCallCount += toolDelta
+          }
         } else {
           // 追加新 iteration block
-          const round = i === 0 && persistedRound !== undefined
+          if (!modifiedAllBlocks) modifiedAllBlocks = [...allBlocks]
+          const quota = blockQuotaForTier(tier)
+          let previousExecutionRound = 0
+          const lastB = modifiedAllBlocks[modifiedAllBlocks.length - 1]
+          if (lastB) {
+            previousExecutionRound = lastB.kind === "execution" ? lastB.round : 0
+          }
+          const round = (i === 0 && persistedRound !== undefined)
             ? persistedRound
             : previousExecutionRound + 1
           const newBlock: ExecutionMonitorExecutionBlock = {
@@ -258,22 +308,61 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
             round,
             iteration,
           }
-          currentBlocks.push(newBlock)
-          previousExecutionRound = round
+          modifiedAllBlocks.push(newBlock)
+          totalToolCallCount += iteration.tools.length
+
+          // 检查是否超出 quota 导致需要 trim
+          if (quota > 0 && modifiedAllBlocks.length > quota) {
+            const nextScope = computeTimelineDerivations(scopeId, sceneId, agentInstanceId, modifiedAllBlocks, tier)
+            return {
+              scopes: {
+                ...state.scopes,
+                [scopeId]: nextScope,
+              },
+            }
+          }
+
+          if (!mapModified) {
+            const nextIndexMap = new Map(indexMap)
+            nextIndexMap.set(blockMessageId, modifiedAllBlocks.length - 1)
+            indexMap.clear()
+            for (const [k, v] of nextIndexMap) indexMap.set(k, v)
+          } else {
+            indexMap.set(blockMessageId, modifiedAllBlocks.length - 1)
+          }
+          mapModified = true
+
+          if (modifiedAllBlocks.length > MAX_EXECUTION_MONITOR_BLOCKS) {
+            hiddenBlockCount = modifiedAllBlocks.length - MAX_EXECUTION_MONITOR_BLOCKS
+            modifiedBlocks = modifiedAllBlocks.slice(-MAX_EXECUTION_MONITOR_BLOCKS)
+            visibleToolCallCount = countToolCalls(modifiedBlocks)
+          } else {
+            if (!modifiedBlocks) modifiedBlocks = [...blocks]
+            modifiedBlocks.push(newBlock)
+            visibleToolCallCount += iteration.tools.length
+          }
         }
       }
 
-      const nextScope = computeTimelineDerivations(
-        scopeId,
-        sceneId,
-        agentInstanceId,
-        currentBlocks,
-        tier,
-      )
+      const finalAllBlocks = modifiedAllBlocks ?? allBlocks
+      const finalBlocks = modifiedBlocks ?? blocks
+      const latestFingerprint = latestTimelineFingerprint(finalBlocks)
+
       return {
         scopes: {
           ...state.scopes,
-          [scopeId]: nextScope,
+          [scopeId]: {
+            scopeId,
+            sceneId,
+            agentInstanceId,
+            allBlocks: finalAllBlocks,
+            blocks: finalBlocks,
+            hiddenBlockCount,
+            totalToolCallCount,
+            visibleToolCallCount,
+            latestFingerprint,
+            blockIndexByMessageId: indexMap,
+          },
         },
       }
     }),

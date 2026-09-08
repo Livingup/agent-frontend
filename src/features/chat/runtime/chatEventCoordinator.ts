@@ -20,13 +20,25 @@ import {
   type SceneCacheTier,
   durableBubbleSortOrder,
 } from "@/features/chat/model/chatStore"
-import type { ChatBubbleMessageDto } from "@/features/chat/api/agentRuntimeApi"
+import type {
+  ChatBubbleMessageDto,
+  CreateChatBubbleMessageRequest,
+} from "@/features/chat/api/agentRuntimeApi"
 import type { UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 import type {
   ChatMessage,
   InteractionSelection,
 } from "@/features/chat/model/chatTypes"
 import { chatEventRouter } from "@/features/chat/runtime/chatEventRouter"
+import {
+  isExecutionProcessEvent,
+  isTaskBoundaryEvent,
+  normalizeExecutionProcessMetadata,
+  reduceExecutionProcessMetadata,
+  executionProcessStatus,
+  executionProcessText,
+  type ExecutionProcessMetadata,
+} from "@/features/chat/runtime/executionProcess"
 
 export type ScopeWatermark = {
   lastAppliedSceneSeq: number
@@ -36,6 +48,12 @@ export type ScopeWatermark = {
 class ChatEventCoordinator {
   // 1. Scene Transport Received Cursor: Map<sceneId, number>
   private sceneTransportReceivedCursors = new Map<string, number>()
+
+  // 1b. Scene Canonical Applied Cursor: Map<sceneId, number>
+  private sceneAppliedCursors = new Map<string, number>()
+
+  // 1c. Scene Transport Generations: Map<sceneId, { streamId?: string; bootId?: string }>
+  private sceneTransportGenerations = new Map<string, { streamId?: string; bootId?: string }>()
 
   // 2. Scope Projection Watermark: Map<scopeId, ScopeWatermark>
   private scopeProjectionWatermarks = new Map<string, ScopeWatermark>()
@@ -49,8 +67,44 @@ class ChatEventCoordinator {
   // 5. Hydration Buffer: Map<scopeId, AgentEvent[]>
   private scopeHydrationBuffers = new Map<string, AgentEvent[]>()
 
+  // 6. Active Execution Metadata per Scope (唯一生产路径)
+  private activeExecutionMetadataByScope = new Map<string, ExecutionProcessMetadata>()
+
+  // 7. Bubble Persistence Sink (统一向 Outbox 提交气泡)
+  private bubblePersistenceSink: ((
+    sceneId: string,
+    body: CreateChatBubbleMessageRequest,
+    createdAt: string,
+    label: string,
+    messageId: string,
+  ) => void) | null = null
+
   public getSceneTransportReceivedCursor(sceneId: string): number {
     return this.sceneTransportReceivedCursors.get(sceneId) ?? 0
+  }
+
+  public getSceneAppliedCursor(sceneId: string): number {
+    return this.sceneAppliedCursors.get(sceneId) ?? 0
+  }
+
+  public setSceneTransportGeneration(sceneId: string, generation: { streamId?: string; bootId?: string }): void {
+    this.sceneTransportGenerations.set(sceneId, generation)
+  }
+
+  public getSceneTransportGeneration(sceneId: string): { streamId?: string; bootId?: string } | undefined {
+    return this.sceneTransportGenerations.get(sceneId)
+  }
+
+  public setBubblePersistenceSink(
+    sink: ((
+      sceneId: string,
+      body: CreateChatBubbleMessageRequest,
+      createdAt: string,
+      label: string,
+      messageId: string,
+    ) => void) | null,
+  ): void {
+    this.bubblePersistenceSink = sink
   }
 
   public getScopeWatermark(scopeId: string): ScopeWatermark {
@@ -63,6 +117,33 @@ class ChatEventCoordinator {
 
   public isScopeHydrating(scopeId: string): boolean {
     return this.scopeHydrationBarriers.get(scopeId) ?? false
+  }
+
+  public clearScene(sceneId: string): void {
+    this.sceneTransportReceivedCursors.delete(sceneId)
+    this.sceneAppliedCursors.delete(sceneId)
+    this.sceneTransportGenerations.delete(sceneId)
+    for (const scopeId of Array.from(this.scopeProjectionWatermarks.keys())) {
+      if (scopeId.startsWith(`${sceneId}:`)) {
+        this.scopeProjectionWatermarks.delete(scopeId)
+        this.hydrationGenerations.delete(scopeId)
+        this.scopeHydrationBarriers.delete(scopeId)
+        this.scopeHydrationBuffers.delete(scopeId)
+        this.activeExecutionMetadataByScope.delete(scopeId)
+      }
+    }
+  }
+
+  public clearAll(): void {
+    this.sceneTransportReceivedCursors.clear()
+    this.sceneAppliedCursors.clear()
+    this.sceneTransportGenerations.clear()
+    this.scopeProjectionWatermarks.clear()
+    this.hydrationGenerations.clear()
+    this.scopeHydrationBarriers.clear()
+    this.scopeHydrationBuffers.clear()
+    this.activeExecutionMetadataByScope.clear()
+    this.bubblePersistenceSink = null
   }
 
   /**
@@ -93,6 +174,7 @@ class ChatEventCoordinator {
     requestGeneration: number,
     rootAgentInstanceId: string | null,
     tier: SceneCacheTier = "hot",
+    snapshotWatermark?: { maxSeq?: number; maxSortOrder?: number },
   ): boolean {
     for (const batch of batches) {
       const agentInstanceId = batch.agentInstanceId?.trim()
@@ -114,15 +196,17 @@ class ChatEventCoordinator {
       useChatStore.getState().hydrateSceneFromAgentBubbles(sceneId, [batch], { mode: "baseline" })
 
       // 2. 更新 scope watermark
-      let maxSortOrder = 0
-      let maxSeq = 0
-      for (const bubble of batch.bubbles) {
-        if (typeof bubble.sort_order === "number") {
-          maxSortOrder = Math.max(maxSortOrder, bubble.sort_order)
-        }
-        const commSeq = bubble.metadata?.communication_seq
-        if (typeof commSeq === "number") {
-          maxSeq = Math.max(maxSeq, commSeq)
+      let maxSortOrder = snapshotWatermark?.maxSortOrder ?? 0
+      let maxSeq = snapshotWatermark?.maxSeq ?? 0
+      if (!snapshotWatermark) {
+        for (const bubble of batch.bubbles) {
+          if (typeof bubble.sort_order === "number") {
+            maxSortOrder = Math.max(maxSortOrder, bubble.sort_order)
+          }
+          const commSeq = bubble.metadata?.communication_seq
+          if (typeof commSeq === "number") {
+            maxSeq = Math.max(maxSeq, commSeq)
+          }
         }
       }
       this.scopeProjectionWatermarks.set(scopeId, {
@@ -181,7 +265,10 @@ class ChatEventCoordinator {
     const freshEvents = events.filter((e) => e.seq > receivedCursor)
     if (freshEvents.length === 0) return
 
-    // 更新 transport cursor（严格单调递增，不可回退）
+    // 严格按 seq 升序排序，保证单调提交
+    freshEvents.sort((a, b) => a.seq - b.seq)
+
+    // 更新 transport received cursor（严格单调递增，不可回退）
     let maxNewSeq = receivedCursor
     for (const e of freshEvents) {
       if (e.seq > maxNewSeq) maxNewSeq = e.seq
@@ -210,6 +297,13 @@ class ChatEventCoordinator {
 
     // 1. 提交 canonical chatStore (SSOT)
     useChatStore.getState().appendEvents(sceneId, readyEvents)
+
+    // 推进 scene canonical applied cursor
+    let maxApplied = this.getSceneAppliedCursor(sceneId)
+    for (const e of readyEvents) {
+      if (e.seq > maxApplied) maxApplied = e.seq
+    }
+    this.sceneAppliedCursors.set(sceneId, maxApplied)
 
     // 2. 单批次原子联动：将可投影事件由 Router 分发到各 UI Store
     for (const event of readyEvents) {
@@ -377,7 +471,7 @@ class ChatEventCoordinator {
     const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
 
     // 双消费边界：task.completed / task.failed
-    if (event.type === "agent.task.completed" || event.type === "agent.task.failed" || event.type === "agent.task.cancelled") {
+    if (isTaskBoundaryEvent(event) || event.type === "agent.task.completed" || event.type === "agent.task.failed" || event.type === "agent.task.cancelled") {
       const isFailed = event.type === "agent.task.failed"
       const boundaryBubble: ChatBubbleMessageDto = {
         bubble_id: `task-boundary-${event.message_id}`,
@@ -409,7 +503,89 @@ class ChatEventCoordinator {
           communication_seq: event.seq,
         },
       }
+      this.activeExecutionMetadataByScope.delete(scopeId)
       chatEventRouter.routeChatBubble(sceneId, agentInstanceId, rootAgentInstanceId, boundaryBubble, tier)
+
+      if (this.bubblePersistenceSink) {
+        this.bubblePersistenceSink(sceneId, {
+          bubble_id: boundaryBubble.bubble_id,
+          agent_instance_id: agentInstanceId,
+          task_id: boundaryBubble.task_id,
+          conversation_id: null,
+          role: "agent",
+          status: isFailed ? "failed" : "completed",
+          text: boundaryBubble.text,
+          text_format: "plain_text",
+          channel: "web",
+          backend_message_id: event.message_id,
+          metadata: boundaryBubble.metadata,
+        }, event.created_at, "task boundary bubble", event.message_id)
+      }
+      return
+    }
+
+    // 2. 实时执行过程事件（llm.*, tool.call.*, agent.tool.*）
+    if (isExecutionProcessEvent(event)) {
+      const active = this.activeExecutionMetadataByScope.get(scopeId)
+      const seed = normalizeExecutionProcessMetadata(active)
+      const reduced = reduceExecutionProcessMetadata(seed, event)
+      this.activeExecutionMetadataByScope.set(scopeId, reduced)
+
+      const status = executionProcessStatus(reduced)
+      reduced.process_status = status
+      reduced.communication_message_id = event.message_id
+      reduced.communication_seq = event.seq
+      reduced.updated_at = event.created_at
+      reduced.agent_instance_id = agentInstanceId
+
+      const bubbleId = (reduced as Record<string, unknown>).bubble_id as string | undefined
+        ?? `execution-process-${event.message_id}`
+      ;(reduced as Record<string, unknown>).bubble_id = bubbleId
+
+      const execBubble: ChatBubbleMessageDto = {
+        bubble_id: bubbleId,
+        scene_id: sceneId,
+        agent_instance_id: agentInstanceId,
+        task_id: (event.metadata.task_id as string) ?? null,
+        conversation_id: (event.metadata.conversation_id as string) ?? null,
+        role: "agent",
+        status,
+        text: executionProcessText(reduced),
+        text_format: "plain_text",
+        channel: "tool",
+        client_message_id: null,
+        backend_message_id: event.message_id,
+        pending_message_id: null,
+        interaction_options: [],
+        interaction_state: "none",
+        selected_option_id: null,
+        sort_order: event.seq,
+        created_at: event.created_at,
+        updated_at: event.created_at,
+        metadata: reduced as unknown as Record<string, unknown>,
+      }
+
+      chatEventRouter.routeChatBubble(sceneId, agentInstanceId, rootAgentInstanceId, execBubble, tier)
+
+      if (this.bubblePersistenceSink) {
+        this.bubblePersistenceSink(sceneId, {
+          bubble_id: bubbleId,
+          agent_instance_id: agentInstanceId,
+          task_id: execBubble.task_id,
+          conversation_id: execBubble.conversation_id,
+          role: "agent",
+          status,
+          text: execBubble.text,
+          text_format: "plain_text",
+          channel: "tool",
+          backend_message_id: event.message_id,
+          metadata: reduced as unknown as Record<string, unknown>,
+        }, event.created_at, event.type === "llm.content.delta" ? "execution process delta" : "execution process bubble", event.message_id)
+      }
+
+      if (status === "completed" || status === "failed") {
+        this.activeExecutionMetadataByScope.delete(scopeId)
+      }
       return
     }
 

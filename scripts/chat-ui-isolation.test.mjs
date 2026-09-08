@@ -17,6 +17,7 @@ let timelineStoreModule
 let coordinatorModule
 let routerModule
 let scopeModule
+let projectionModule
 
 before(async () => {
   viteServer = await createServer({
@@ -31,12 +32,14 @@ before(async () => {
   coordinatorModule = await viteServer.ssrLoadModule("/src/features/chat/runtime/chatEventCoordinator.ts")
   routerModule = await viteServer.ssrLoadModule("/src/features/chat/runtime/chatEventRouter.ts")
   scopeModule = await viteServer.ssrLoadModule("/src/features/chat/model/chatAgentScope.ts")
+  projectionModule = await viteServer.ssrLoadModule("/src/features/chat/hooks/useAgentUiProjection.ts")
 })
 
 beforeEach(() => {
   storeModule.useChatStore.getState().clearAllScenes()
   conversationStoreModule.useConversationUiStore.getState().clearAll()
   timelineStoreModule.useTimelineUiStore.getState().clearAll()
+  coordinatorModule.chatEventCoordinator.clearAll()
 })
 
 after(async () => {
@@ -466,4 +469,156 @@ test("Per-Scope Quota & Pinning: Pending interaction and running executions are 
     timeScope.allBlocks.some((b) => b.messageId === "running-block"),
     "running execution block must be pinned even when quota is exceeded",
   )
+})
+
+test("P0-1: Empty projection objects are frozen, stable, and completely decouple timeline from messages", () => {
+  const { EMPTY_CONVERSATION_PROJECTION, EMPTY_TIMELINE_PROJECTION } = projectionModule
+  assert.ok(Object.isFrozen(EMPTY_CONVERSATION_PROJECTION))
+  assert.ok(Object.isFrozen(EMPTY_TIMELINE_PROJECTION))
+  assert.equal(EMPTY_CONVERSATION_PROJECTION.messages.length, 0)
+  assert.equal(EMPTY_TIMELINE_PROJECTION.blocks.length, 0)
+  assert.equal(EMPTY_TIMELINE_PROJECTION.allBlocks.length, 0)
+  // 确保时间线 projection 不再具有 messages 字段（消除泄漏与订阅回退）
+  assert.equal("messages" in EMPTY_TIMELINE_PROJECTION, false, "timeline projection must not contain messages")
+})
+
+test("P1-1: TimelineStore amortized O(1) in-place incremental updates and fast blockIndex lookup", () => {
+  setupScene()
+  const scopeId = scopeModule.chatAgentRuntimeScopeId(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, FIXTURE_ROOT_AGENT_ID)
+  const store = timelineStoreModule.useTimelineUiStore.getState()
+
+  // 初始写入一个包含 1 个 tool 的 iteration
+  store.upsertExecutionIterations(
+    scopeId,
+    FIXTURE_SCENE_ID,
+    FIXTURE_ROOT_AGENT_ID,
+    "exec-fast-1",
+    "2026-07-20T10:00:00.000Z",
+    [{
+      id: "iter-1",
+      index: 1,
+      llm: { status: "thinking", request_id: "req-1" },
+      tools: [{
+        id: "tool-1",
+        tool_call_id: "tool-1",
+        tool_name: "test_tool",
+        status: "running",
+      }],
+    }],
+    1,
+    "hot",
+  )
+
+  let scope = timelineStoreModule.useTimelineUiStore.getState().scopes[scopeId]
+  assert.ok(scope)
+  assert.equal(scope.blockIndexByMessageId.get("exec-fast-1:iter-1"), 0)
+  assert.equal(scope.totalToolCallCount, 1)
+
+  // 连续进行 300 次原位高频流式增量更新，验证 O(1) 性能与工具计数差量维护
+  const start = performance.now()
+  for (let i = 1; i <= 300; i++) {
+    timelineStoreModule.useTimelineUiStore.getState().upsertExecutionIterations(
+      scopeId,
+      FIXTURE_SCENE_ID,
+      FIXTURE_ROOT_AGENT_ID,
+      "exec-fast-1",
+      "2026-07-20T10:00:00.000Z",
+      [{
+        id: "iter-1",
+        index: 1,
+        llm: { status: "completed", request_id: "req-1", content: `Delta text ${i}` },
+        tools: [{
+          id: "tool-1",
+          tool_call_id: "tool-1",
+          tool_name: "test_tool",
+          status: i === 300 ? "completed" : "running",
+        }],
+      }],
+      1,
+      "hot",
+    )
+  }
+  const duration = performance.now() - start
+  assert.ok(duration < 250, `300 incremental updates should be fast (took ${duration.toFixed(2)}ms)`)
+
+  scope = timelineStoreModule.useTimelineUiStore.getState().scopes[scopeId]
+  assert.equal(scope.allBlocks.length, 1)
+  assert.equal(scope.blockIndexByMessageId.get("exec-fast-1:iter-1"), 0)
+  assert.equal(scope.totalToolCallCount, 1)
+  assert.equal(scope.allBlocks[0].iteration.llm.content, "Delta text 300")
+})
+
+test("P0-3 & P1-5: Coordinator single authoritative production path & bubble persistence sink", () => {
+  setupScene()
+  const scopeId = scopeModule.chatAgentRuntimeScopeId(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, FIXTURE_ROOT_AGENT_ID)
+  const coordinator = coordinatorModule.chatEventCoordinator
+
+  const sinkCalls = []
+  coordinator.setBubblePersistenceSink((sceneId, body, createdAt, label, messageId) => {
+    sinkCalls.push({ sceneId, body, createdAt, label, messageId })
+  })
+
+  try {
+    // 1. 发送 llm.request.started 启动执行过程
+    coordinator.dispatchLiveEvents(FIXTURE_SCENE_ID, [{
+      seq: 101,
+      type: "llm.request.started",
+      message_id: "msg-llm-1",
+      stream_id: "stream-1",
+      created_at: "2026-07-20T11:00:00.000Z",
+      payload: { agent_instance_id: FIXTURE_ROOT_AGENT_ID, llm_request_id: "req-1" },
+      metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+    }], FIXTURE_ROOT_AGENT_ID)
+
+    // 2. 发送 llm.content.delta 流式事件
+    coordinator.dispatchLiveEvents(FIXTURE_SCENE_ID, [{
+      seq: 102,
+      type: "llm.content.delta",
+      message_id: "msg-delta-1",
+      stream_id: "stream-1",
+      created_at: "2026-07-20T11:00:01.000Z",
+      payload: { agent_instance_id: FIXTURE_ROOT_AGENT_ID, llm_request_id: "req-1", delta: "Hello world" },
+      metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+    }], FIXTURE_ROOT_AGENT_ID)
+
+    // 校验：TimelineStore 收到 execution block
+    const timelineScope = timelineStoreModule.useTimelineUiStore.getState().scopes[scopeId]
+    assert.ok(timelineScope)
+    assert.equal(timelineScope.allBlocks.length, 1)
+    assert.equal(timelineScope.allBlocks[0].kind, "execution")
+
+    // 校验：ConversationStore 没收到任何执行过程消息（完全隔离）
+    const convScope = conversationStoreModule.useConversationUiStore.getState().scopes[scopeId]
+    assert.equal(convScope?.visibleMessages?.length ?? 0, 0)
+
+    // 校验：bubblePersistenceSink 被触发，且 delta 事件标签正确
+    assert.ok(sinkCalls.length >= 2)
+    const deltaCall = sinkCalls.find((c) => c.label === "execution process delta")
+    assert.ok(deltaCall, "must have dispatched execution process delta to persistence sink")
+    assert.equal(deltaCall.sceneId, FIXTURE_SCENE_ID)
+    assert.equal(deltaCall.body.role, "agent")
+
+    // 3. 发送 agent.task.completed 任务终态边界事件
+    coordinator.dispatchLiveEvents(FIXTURE_SCENE_ID, [{
+      seq: 103,
+      type: "agent.task.completed",
+      message_id: "msg-task-end",
+      stream_id: "stream-1",
+      created_at: "2026-07-20T11:00:05.000Z",
+      payload: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+      metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+    }], FIXTURE_ROOT_AGENT_ID)
+
+    // 校验：Task boundary 触发 sink 标签为 "task boundary bubble"
+    const boundaryCall = sinkCalls.find((c) => c.label === "task boundary bubble")
+    assert.ok(boundaryCall, "must have dispatched task boundary bubble to persistence sink")
+
+    // 校验：ConversationStore 现在接收到了任务终态消息，而此前并未接收任何纯执行事件
+    const convScopeAfter = conversationStoreModule.useConversationUiStore.getState().scopes[scopeId]
+    assert.ok(convScopeAfter)
+    assert.equal(convScopeAfter.visibleMessages.length, 1)
+    assert.equal(convScopeAfter.visibleMessages[0].role, "agent")
+  } finally {
+    coordinator.setBubblePersistenceSink(null)
+  }
 })

@@ -2,11 +2,16 @@ import { memo } from "react"
 
 import { MessageList, type MessageListPresentation } from "@/features/chat/components/MessageList"
 import type { InteractionSelection, QueuedUserMessage } from "@/features/chat/model/chatTypes"
+import type { UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 
 export type ConversationPaneProps = {
   sceneId: string
   agentInstanceId: string
-  onSubmitUserMessage: (text: string, interactionSelection?: InteractionSelection) => void
+  onSubmitUserMessage: (
+    text: string,
+    attachmentsOrSelection?: UserMessageAttachment[] | InteractionSelection,
+    maybeSelection?: InteractionSelection,
+  ) => void
   onRecallQueuedUserMessage: (message: QueuedUserMessage) => void
   submitDisabled: boolean
   presentation?: MessageListPresentation

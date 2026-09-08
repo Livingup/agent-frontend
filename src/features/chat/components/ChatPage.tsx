@@ -813,7 +813,6 @@ export function ChatPage() {
   const enqueueUserMessage = useChatStore((state) => state.enqueueUserMessage)
   const markQueuedUserMessageFailed = useChatStore((state) => state.markQueuedUserMessageFailed)
   const removeQueuedUserMessage = useChatStore((state) => state.removeQueuedUserMessage)
-  const appendAssistantMessage = useChatStore((state) => state.appendAssistantMessage)
   const appendEvents = useChatStore((state) => state.appendEvents)
   const hydrateSceneFromAgentBubbles = useChatStore((state) => state.hydrateSceneFromAgentBubbles)
   const hydrateTerminalSessions = useChatStore((state) => state.hydrateTerminalSessions)
@@ -1507,10 +1506,11 @@ export function ChatPage() {
       removeQueuedUserMessage(variables.sceneId, variables.instanceId, variables.pendingMessageId)
     },
     onError: (error, variables) => {
-      appendAssistantMessage(
+      chatEventCoordinator.dispatchAssistantMessage(
         variables.sceneId,
         variables.instanceId,
         error instanceof Error ? error.message : "Recall queued message failed.",
+        activeSceneSummary?.rootAgentInstanceId ?? null,
       )
     },
   })
@@ -1519,10 +1519,11 @@ export function ChatPage() {
       switchAgentInstanceLlmPolicy(args.instanceId, { llm_policy_group_id: args.llmPolicyGroupId }),
     onSuccess: (instance, variables) => setAgentInstance(variables.sceneId, instance),
     onError: (error, variables) => {
-      appendAssistantMessage(
+      chatEventCoordinator.dispatchAssistantMessage(
         variables.sceneId,
         variables.instanceId,
         error instanceof Error ? error.message : "Switch execution policy failed.",
+        activeSceneSummary?.rootAgentInstanceId ?? null,
       )
     },
   })
@@ -1537,10 +1538,11 @@ export function ChatPage() {
       setInterruptPendingCountsByAgentInstanceId((current) => decrementPendingOperationCount(current, variables.instanceId))
     },
     onError: (error, variables) => {
-      appendAssistantMessage(
+      chatEventCoordinator.dispatchAssistantMessage(
         variables.sceneId,
         variables.instanceId,
         error instanceof Error ? error.message : "Interrupt failed.",
+        activeSceneSummary?.rootAgentInstanceId ?? null,
       )
     },
   })
@@ -2275,24 +2277,15 @@ export function ChatPage() {
       }
     }
 
-    if (isTaskBoundaryEvent(event)) {
-      label = "task boundary bubble"
-      hydrateLocalBubble = true
-      body = buildTaskBoundaryBubbleBody(event, agentInstanceId, taskId, conversationId)
-    } else if (isContextCompressionEvent(event)) {
+    if (isExecutionProcessEvent(event) || isTaskBoundaryEvent(event)) {
+      // 统一由 chatEventCoordinator 唯一生产路径处理，避免 ChatPage 重复聚合与旁路更新
+      return
+    }
+
+    if (isContextCompressionEvent(event)) {
       label = "context compression bubble"
       hydrateLocalBubble = true
       body = buildContextCompressionBubbleBody(sceneId, event, agentInstanceId, taskId, conversationId)
-    } else if (isExecutionProcessEvent(event)) {
-      label = "execution process bubble"
-      hydrateLocalBubble = true
-      body = buildExecutionProcessBubbleBody(
-        sceneId,
-        event,
-        agentInstanceId,
-        taskId,
-        conversationId,
-      )
     }
 
     if (!label || !body) return
@@ -2512,6 +2505,32 @@ export function ChatPage() {
     persistChatBubbleFromEventRef.current = persistChatBubbleFromEvent
     restoreSceneCommunicationRef.current = restoreSceneCommunication
   })
+
+  // 统一连接 Coordinator 权威气泡持久化 sink 至持久化 Outbox
+  useEffect(() => {
+    chatEventCoordinator.setBubblePersistenceSink((sceneId, body, createdAt, label, messageId) => {
+      if (label === "execution process delta") {
+        enqueueContentDeltaChatBubblePersistenceSnapshot(
+          sceneId,
+          label,
+          body,
+          createdAt,
+          messageId,
+        )
+        return
+      }
+      const snapshot = saveChatBubblePersistenceSnapshot(
+        sceneId,
+        label,
+        body,
+        createdAt,
+      )
+      enqueueChatBubblePersistenceSnapshot(snapshot, { force: true })
+    })
+    return () => {
+      chatEventCoordinator.setBubblePersistenceSink(null)
+    }
+  }, [])
 
   useEffect(() => {
     if (!activeSceneId || !activeAgentInstanceId) return

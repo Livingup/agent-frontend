@@ -57,33 +57,14 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
   hasTerminalPanel: boolean
   presentation?: "sidebar" | "full"
 }) {
-  const projection = useAgentTimelineProjection(sceneId, agentInstanceId)
+  const {
+    blocks,
+    hiddenBlockCount,
+    totalToolCallCount,
+    visibleToolCallCount,
+    latestFingerprint,
+  } = useAgentTimelineProjection(sceneId, agentInstanceId)
   const scrollRef = useRef<HTMLDivElement | null>(null)
-  const allBlocks = useMemo(() => {
-    if (projection.allBlocks.length > 0) return projection.allBlocks
-    if (Array.isArray(projection.messages) && projection.messages.length > 0) {
-      return buildExecutionMonitorBlocks(projection.messages as ChatMessage[])
-    }
-    return []
-  }, [projection.allBlocks, projection.messages])
-
-  const hiddenBlockCount = projection.allBlocks.length > 0
-    ? projection.hiddenBlockCount
-    : Math.max(0, allBlocks.length - MAX_EXECUTION_MONITOR_BLOCKS)
-
-  const blocks = projection.allBlocks.length > 0
-    ? projection.blocks
-    : (hiddenBlockCount <= 0 ? allBlocks : allBlocks.slice(-MAX_EXECUTION_MONITOR_BLOCKS))
-
-  const totalToolCallCount = projection.allBlocks.length > 0
-    ? projection.totalToolCallCount
-    : countToolCalls(allBlocks)
-
-  const visibleToolCallCount = projection.allBlocks.length > 0
-    ? projection.visibleToolCallCount
-    : countToolCalls(blocks)
-
-  const latestFingerprint = projection.latestFingerprint || latestTimelineFingerprint(blocks)
   const panelStyle: CSSProperties | undefined = hasTerminalPanel || presentation === "full"
     ? undefined
     : {

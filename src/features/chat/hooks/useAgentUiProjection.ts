@@ -8,9 +8,7 @@ import {
 } from "@/features/chat/model/chatStore"
 import { chatAgentRuntimeScopeId } from "@/features/chat/model/chatAgentScope"
 import {
-  buildAgentConversationProjection,
   buildAgentTerminalProjection,
-  buildAgentTimelineProjection,
   type AgentConversationProjection,
 } from "@/features/chat/model/agentUiProjection"
 import { useConversationUiStore } from "@/features/chat/model/conversationUiStore"
@@ -53,7 +51,19 @@ function toProjectionSource(snapshot: AgentScopeProjectionSnapshot) {
   }
 }
 
-const EMPTY_RECORD = Object.freeze({}) as Record<string, never>
+export const EMPTY_CONVERSATION_PROJECTION: AgentConversationProjection = Object.freeze({
+  scopeId: "",
+  rootAgentInstanceId: null,
+  messages: Object.freeze([]) as any,
+  allVisibleMessages: Object.freeze([]) as any,
+  visibleMessages: Object.freeze([]) as any,
+  hiddenConversationMessageCount: 0,
+  queuedUserMessages: Object.freeze([]) as any,
+  pendingInteraction: null,
+  interactionResolutionByIdentity: Object.freeze({}),
+  interactionSelectedOptionIdByIdentity: Object.freeze({}),
+  visibleIdentityKey: "",
+})
 
 export function useAgentConversationProjection(
   sceneId: string,
@@ -62,32 +72,25 @@ export function useAgentConversationProjection(
   const rootAgentInstanceId = useChatStore((state) => state.scenes[sceneId]?.rootAgentInstanceId ?? null)
   const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
 
-  // 1. 优先订阅独立的 conversationUiStore（实现与右侧时间线完全解耦）
+  // 纯粹且唯一地订阅独立的 conversationUiStore（与右侧时间线完全解耦，不回退订阅 canonical messages）
   const uiScope = useConversationUiStore((state) => state.scopes[scopeId])
 
-  // 2. 备选：如果 UI Store 尚未包含该 scope，回退到 canonical chatStore（兼容历史测试）
-  const canonicalSnapshot = useChatStore(
-    useShallow((state) => (uiScope ? null : selectAgentScopeSnapshot(state, sceneId, agentInstanceId))),
-  )
-
   return useMemo(() => {
-    if (uiScope) {
-      return {
-        scopeId,
-        rootAgentInstanceId,
-        messages: uiScope.messages,
-        allVisibleMessages: uiScope.allVisibleMessages,
-        visibleMessages: uiScope.visibleMessages,
-        hiddenConversationMessageCount: uiScope.hiddenConversationMessageCount,
-        queuedUserMessages: uiScope.queuedUserMessages,
-        pendingInteraction: uiScope.pendingInteraction,
-        interactionResolutionByIdentity: uiScope.interactionResolutionByIdentity,
-        interactionSelectedOptionIdByIdentity: uiScope.interactionSelectedOptionIdByIdentity,
-        visibleIdentityKey: uiScope.visibleIdentityKey,
-      }
+    if (!uiScope) return EMPTY_CONVERSATION_PROJECTION
+    return {
+      scopeId,
+      rootAgentInstanceId,
+      messages: uiScope.messages,
+      allVisibleMessages: uiScope.allVisibleMessages,
+      visibleMessages: uiScope.visibleMessages,
+      hiddenConversationMessageCount: uiScope.hiddenConversationMessageCount,
+      queuedUserMessages: uiScope.queuedUserMessages,
+      pendingInteraction: uiScope.pendingInteraction,
+      interactionResolutionByIdentity: uiScope.interactionResolutionByIdentity,
+      interactionSelectedOptionIdByIdentity: uiScope.interactionSelectedOptionIdByIdentity,
+      visibleIdentityKey: uiScope.visibleIdentityKey,
     }
-    return buildAgentConversationProjection(toProjectionSource(canonicalSnapshot), sceneId, agentInstanceId)
-  }, [canonicalSnapshot, rootAgentInstanceId, sceneId, agentInstanceId, scopeId, uiScope])
+  }, [rootAgentInstanceId, scopeId, uiScope])
 }
 
 export type AgentTimelineProjectionResult = {
@@ -99,10 +102,20 @@ export type AgentTimelineProjectionResult = {
   totalToolCallCount: number
   visibleToolCallCount: number
   latestFingerprint: string
-  // 保持向后兼容
-  messages?: unknown[]
   timelineIdentityKey: string
 }
+
+export const EMPTY_TIMELINE_PROJECTION: AgentTimelineProjectionResult = Object.freeze({
+  scopeId: "",
+  rootAgentInstanceId: null,
+  blocks: Object.freeze([]) as any,
+  allBlocks: Object.freeze([]) as any,
+  hiddenBlockCount: 0,
+  totalToolCallCount: 0,
+  visibleToolCallCount: 0,
+  latestFingerprint: "",
+  timelineIdentityKey: "",
+})
 
 export function useAgentTimelineProjection(
   sceneId: string,
@@ -111,42 +124,23 @@ export function useAgentTimelineProjection(
   const rootAgentInstanceId = useChatStore((state) => state.scenes[sceneId]?.rootAgentInstanceId ?? null)
   const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
 
-  // 1. 优先订阅独立的 timelineUiStore（实现与左侧会话完全解耦）
+  // 纯粹且唯一地订阅独立的 timelineUiStore（与左侧会话完全解耦，不回退订阅 canonical messages）
   const timelineScope = useTimelineUiStore((state) => state.scopes[scopeId])
 
-  // 2. 备选：如果 timelineUiStore 尚未包含该 scope，回退到 canonical chatStore
-  const canonicalSnapshot = useChatStore(
-    useShallow((state) => (timelineScope ? null : selectAgentScopeSnapshot(state, sceneId, agentInstanceId))),
-  )
-
   return useMemo(() => {
-    if (timelineScope) {
-      return {
-        scopeId,
-        rootAgentInstanceId,
-        blocks: timelineScope.blocks,
-        allBlocks: timelineScope.allBlocks,
-        hiddenBlockCount: timelineScope.hiddenBlockCount,
-        totalToolCallCount: timelineScope.totalToolCallCount,
-        visibleToolCallCount: timelineScope.visibleToolCallCount,
-        latestFingerprint: timelineScope.latestFingerprint,
-        timelineIdentityKey: timelineScope.latestFingerprint,
-      }
-    }
-    const legacyProjection = buildAgentTimelineProjection(toProjectionSource(canonicalSnapshot), sceneId, agentInstanceId)
+    if (!timelineScope) return EMPTY_TIMELINE_PROJECTION
     return {
       scopeId,
       rootAgentInstanceId,
-      blocks: [],
-      allBlocks: [],
-      hiddenBlockCount: 0,
-      totalToolCallCount: 0,
-      visibleToolCallCount: 0,
-      latestFingerprint: legacyProjection.timelineIdentityKey,
-      timelineIdentityKey: legacyProjection.timelineIdentityKey,
-      messages: legacyProjection.messages,
+      blocks: timelineScope.blocks,
+      allBlocks: timelineScope.allBlocks,
+      hiddenBlockCount: timelineScope.hiddenBlockCount,
+      totalToolCallCount: timelineScope.totalToolCallCount,
+      visibleToolCallCount: timelineScope.visibleToolCallCount,
+      latestFingerprint: timelineScope.latestFingerprint,
+      timelineIdentityKey: timelineScope.latestFingerprint,
     }
-  }, [canonicalSnapshot, rootAgentInstanceId, scopeId, timelineScope, sceneId, agentInstanceId])
+  }, [rootAgentInstanceId, scopeId, timelineScope])
 }
 
 export function useAgentTerminalProjection(
@@ -167,14 +161,5 @@ export function useAgentConversationVisibleIdentity(
 ): string {
   const rootAgentInstanceId = useChatStore((state) => state.scenes[sceneId]?.rootAgentInstanceId ?? null)
   const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
-  const identityFromUi = useConversationUiStore((state) => state.scopes[scopeId]?.visibleIdentityKey)
-  const canonicalSnapshot = useChatStore(
-    useShallow((state) => (identityFromUi ? null : selectAgentScopeSnapshot(state, sceneId, agentInstanceId))),
-  )
-
-  return useMemo(() => {
-    if (identityFromUi) return identityFromUi
-    const projection = buildAgentConversationProjection(toProjectionSource(canonicalSnapshot), sceneId, agentInstanceId)
-    return projection.visibleIdentityKey
-  }, [canonicalSnapshot, identityFromUi, sceneId, agentInstanceId])
+  return useConversationUiStore((state) => state.scopes[scopeId]?.visibleIdentityKey ?? "")
 }
