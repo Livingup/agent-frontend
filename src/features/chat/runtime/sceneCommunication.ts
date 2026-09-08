@@ -110,6 +110,8 @@ export type SceneCommunicationCallbacks = {
   detectStaleScene: (state: CommunicationHealthState, nowMs: number) => boolean
   /** 调试日志钩子。 */
   chatDebug: (label: string, payload?: unknown) => void
+  /** 后端通讯代数重置（boot_id 变更等）时的回调，用于通知 Coordinator 同步 transport 代数。 */
+  onGenerationReset?: (sceneId: string, generation: { bootId?: string | null }) => void
 }
 
 /**
@@ -313,6 +315,7 @@ export function createSceneCommunicationManager(
       const nextSeq = typeof lastSeq === "number" && Number.isFinite(lastSeq) ? Math.max(0, lastSeq) : 0
       communicationSeqCursor.set(sceneId, nextSeq)
       if (bootId) communicationBootId.set(sceneId, bootId)
+      callbacks.onGenerationReset?.(sceneId, { bootId: bootId ?? null })
       bufferedCommunicationEvents.delete(sceneId)
       replayingScenes.delete(sceneId)
       callbacks.markSceneDirty(sceneId, true)

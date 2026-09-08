@@ -389,6 +389,14 @@ test("Three-tier Watermark & Hydration Race: Stale hydration response is rejecte
   const conversationScope = conversationStoreModule.useConversationUiStore.getState().scopes[scopeId]
   assert.ok(conversationScope)
   assert.equal(conversationScope.visibleMessages[0].id, "fresh-bubble")
+
+  // P0 核心断言：水合期间缓冲的 live 事件 (seq 15) 在 baseline 完成后必须被成功 drain 落地，绝不能被 transport receivedCursor 误丢弃
+  assert.equal(coordinator.getSceneAppliedCursor(FIXTURE_SCENE_ID), 15, "coordinator sceneAppliedCursor must advance to 15 after draining")
+  const canonicalScene = storeModule.useChatStore.getState().scenes[FIXTURE_SCENE_ID]
+  assert.ok(canonicalScene)
+  assert.equal(canonicalScene.lastSeq, 15, "canonical chatStore lastSeq must advance to 15")
+  const watermark = coordinator.getScopeWatermark(scopeId)
+  assert.equal(watermark.lastAppliedSceneSeq, 15, "scope projection watermark must advance to 15")
 })
 
 test("Per-Scope Quota & Pinning: Pending interaction and running executions are pinned and never evicted", () => {
@@ -621,4 +629,176 @@ test("P0-3 & P1-5: Coordinator single authoritative production path & bubble per
   } finally {
     coordinator.setBubblePersistenceSink(null)
   }
+})
+
+test("P1-2: Transport Generation streamId isolation rejects mismatched stream events", () => {
+  setupScene()
+  const coordinator = coordinatorModule.chatEventCoordinator
+  coordinator.setSceneTransportGeneration(FIXTURE_SCENE_ID, { streamId: "valid-stream-100" })
+
+  // 1. 发送 streamId 不匹配的陈旧流事件
+  coordinator.dispatchLiveEvents(FIXTURE_SCENE_ID, [{
+    seq: 1,
+    type: "agent.task.started",
+    message_id: "evt-stale-stream",
+    stream_id: "old-stream-99",
+    created_at: "2026-07-20T12:00:00.000Z",
+    payload: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+    metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+  }], FIXTURE_ROOT_AGENT_ID)
+
+  // 校验：被丢弃，transport received cursor 未推进，chatStore lastSeq 为 0
+  assert.equal(coordinator.getSceneTransportReceivedCursor(FIXTURE_SCENE_ID), 0)
+  assert.equal(storeModule.useChatStore.getState().scenes[FIXTURE_SCENE_ID]?.lastSeq ?? 0, 0)
+
+  // 2. 发送 streamId 匹配的当前流事件
+  coordinator.dispatchLiveEvents(FIXTURE_SCENE_ID, [{
+    seq: 1,
+    type: "agent.task.started",
+    message_id: "evt-valid-stream",
+    stream_id: "valid-stream-100",
+    created_at: "2026-07-20T12:00:01.000Z",
+    payload: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+    metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+  }], FIXTURE_ROOT_AGENT_ID)
+
+  // 校验：被接受，received cursor 与 applied cursor 均推进至 1
+  assert.equal(coordinator.getSceneTransportReceivedCursor(FIXTURE_SCENE_ID), 1)
+  assert.equal(coordinator.getSceneAppliedCursor(FIXTURE_SCENE_ID), 1)
+  assert.equal(storeModule.useChatStore.getState().scenes[FIXTURE_SCENE_ID]?.lastSeq ?? 0, 1)
+})
+
+test("P1-3: Scope watermark rejects duplicate or lower seq events at projection entry", () => {
+  setupScene()
+  const scopeId = scopeModule.chatAgentRuntimeScopeId(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, FIXTURE_ROOT_AGENT_ID)
+  const coordinator = coordinatorModule.chatEventCoordinator
+
+  // 1. 发送 seq=50 事件并成功投影
+  coordinator.dispatchLiveEvents(FIXTURE_SCENE_ID, [{
+    seq: 50,
+    type: "agent.task.started",
+    message_id: "evt-seq-50",
+    stream_id: "stream-1",
+    created_at: "2026-07-20T12:00:00.000Z",
+    payload: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+    metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+  }], FIXTURE_ROOT_AGENT_ID)
+
+  const wm1 = coordinator.getScopeWatermark(scopeId)
+  assert.equal(wm1.lastAppliedSceneSeq, 50)
+
+  // 2. 模拟 replay 重发相同 seq=50 或更低 seq=45
+  let sinkCalled = false
+  coordinator.setBubblePersistenceSink(() => {
+    sinkCalled = true
+  })
+  try {
+    coordinator.dispatchReplayEvents(FIXTURE_SCENE_ID, [{
+      seq: 45,
+      type: "agent.task.completed",
+      message_id: "evt-seq-45",
+      stream_id: "stream-1",
+      created_at: "2026-07-20T11:59:00.000Z",
+      payload: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+      metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+    }], FIXTURE_ROOT_AGENT_ID)
+
+    assert.equal(sinkCalled, false, "duplicate or lower seq event must not trigger projection or sink")
+  } finally {
+    coordinator.setBubblePersistenceSink(null)
+  }
+})
+
+test("P1-4: TimelineStore blockIndexByMessageId maintains strict Map immutability and fast capacity eviction", () => {
+  setupScene()
+  const scopeId = scopeModule.chatAgentRuntimeScopeId(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, FIXTURE_ROOT_AGENT_ID)
+  const timelineStore = timelineStoreModule.useTimelineUiStore
+
+  // 1. 插入第 1 个 block
+  timelineStore.getState().upsertExecutionIterations(
+    scopeId,
+    FIXTURE_SCENE_ID,
+    FIXTURE_ROOT_AGENT_ID,
+    "exec-imm-1",
+    "2026-07-20T10:00:00.000Z",
+    [{
+      id: "iter-1",
+      index: 1,
+      llm: { status: "completed", request_id: "req-1" },
+      tools: [],
+    }],
+    1,
+    "hot",
+  )
+
+  const scopeAfterFirst = timelineStore.getState().scopes[scopeId]
+  const mapV1 = scopeAfterFirst.blockIndexByMessageId
+  assert.ok(mapV1 instanceof Map)
+  assert.equal(mapV1.size, 1)
+  assert.equal(mapV1.get("exec-imm-1:iter-1"), 0)
+
+  // 2. 插入第 2 个 block
+  timelineStore.getState().upsertExecutionIterations(
+    scopeId,
+    FIXTURE_SCENE_ID,
+    FIXTURE_ROOT_AGENT_ID,
+    "exec-imm-2",
+    "2026-07-20T10:00:01.000Z",
+    [{
+      id: "iter-1",
+      index: 1,
+      llm: { status: "completed", request_id: "req-2" },
+      tools: [],
+    }],
+    2,
+    "hot",
+  )
+
+  const scopeAfterSecond = timelineStore.getState().scopes[scopeId]
+  const mapV2 = scopeAfterSecond.blockIndexByMessageId
+  assert.ok(mapV2 instanceof Map)
+  assert.equal(mapV2.size, 2)
+  // 严格不可变性断言：旧 Map 引用不能被原地修改！
+  assert.notEqual(mapV1, mapV2, "new block insertion must allocate a new Map reference")
+  assert.equal(mapV1.size, 1, "previous Map reference must not be mutated or cleared")
+  assert.equal(mapV1.has("exec-imm-2:iter-1"), false, "previous Map must not contain new keys")
+
+  // 3. 超过配额淘汰测试：插入超出 hot 配额（50）的 blocks，测试快速淘汰最旧非 running block
+  for (let i = 3; i <= 52; i++) {
+    timelineStore.getState().upsertExecutionIterations(
+      scopeId,
+      FIXTURE_SCENE_ID,
+      FIXTURE_ROOT_AGENT_ID,
+      `exec-imm-${i}`,
+      new Date(1700000000000 + i * 1000).toISOString(),
+      [{
+        id: "iter-1",
+        index: 1,
+        llm: { status: "completed", request_id: `req-${i}` },
+        tools: [],
+      }],
+      i,
+      "hot",
+    )
+  }
+
+  const scopeAfterEviction = timelineStore.getState().scopes[scopeId]
+  // hot 配额为 50
+  assert.equal(scopeAfterEviction.allBlocks.length, 50, "allBlocks should be capped at quota (50)")
+  assert.equal(scopeAfterEviction.blockIndexByMessageId.size, 50, "index map should also be capped at 50")
+  // 最旧的 exec-imm-1 应该已经被淘汰
+  assert.equal(scopeAfterEviction.blockIndexByMessageId.has("exec-imm-1:iter-1"), false, "oldest block must be evicted")
+  // 最新加入的 exec-imm-52 必须存在且 index 正确
+  assert.equal(scopeAfterEviction.blockIndexByMessageId.get("exec-imm-52:iter-1"), 49)
+})
+
+test("P1-5: Component isolation: ConversationPane & TimelinePane pure props boundaries", async () => {
+  const conversationPaneModule = await viteServer.ssrLoadModule("/src/features/chat/components/ConversationPane.tsx")
+  const timelinePaneModule = await viteServer.ssrLoadModule("/src/features/chat/components/TimelinePane.tsx")
+
+  assert.ok(conversationPaneModule.ConversationPane, "ConversationPane must be exported")
+  assert.ok(timelinePaneModule.TimelinePane, "TimelinePane must be exported")
+  // 验证两者皆使用 React.memo 进行纯属性隔离
+  assert.equal(typeof conversationPaneModule.ConversationPane, "object")
+  assert.equal(typeof timelinePaneModule.TimelinePane, "object")
 })

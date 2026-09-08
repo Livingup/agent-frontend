@@ -987,6 +987,12 @@ export function ChatPage() {
     fetchCommunicationGap: (streamId, options) => listCommunicationMessages(streamId, options),
     detectStaleScene: (state, nowMs) => shouldRecoverStaleHeartbeat(state, nowMs),
     chatDebug: (label, payload) => chatDebug(label, payload),
+    onGenerationReset: (sceneId, generation) => {
+      chatEventCoordinator.setSceneTransportGeneration(sceneId, {
+        bootId: generation.bootId ?? undefined,
+        streamId: undefined,
+      })
+    },
   })
 
   const detachScenePresence = useCallback(
@@ -1276,6 +1282,7 @@ export function ChatPage() {
         response.root_agent_instance.instance_id,
       )
       setStreamId(sceneId, response.communication_stream_id)
+      chatEventCoordinator.setSceneTransportGeneration(sceneId, { streamId: response.communication_stream_id })
       const fulfilledChatBubbleBatches = chatBubbleLoads.flatMap((result) => (
         result.status === "fulfilled"
           ? [{ agentInstanceId: result.agentInstanceId, bubbles: result.bubbles } satisfies AgentScopedChatBubbleHydration]
@@ -1455,6 +1462,7 @@ export function ChatPage() {
         setAgentInstance(variables.sceneId, data.root_agent_instance, { syncRunStatus: false })
       }
       setStreamId(variables.sceneId, data.communication_stream_id)
+      chatEventCoordinator.setSceneTransportGeneration(variables.sceneId, { streamId: data.communication_stream_id })
       if (data.queued_for_later) {
         const queuedMessage: QueuedUserMessage = {
           id: data.pending_message_id,
@@ -1781,6 +1789,7 @@ export function ChatPage() {
     sceneCommunication.unmarkReattaching(sceneId)
     sceneCommunication.clearCursor(sceneId)
     removeCommunicationHealthState(sceneId)
+    chatEventCoordinator.clearScene(sceneId)
     closeSceneInChatStore(sceneId)
   }
 

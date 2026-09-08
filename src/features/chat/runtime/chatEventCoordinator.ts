@@ -153,7 +153,9 @@ class ChatEventCoordinator {
     const nextGen = (this.hydrationGenerations.get(scopeId) ?? 0) + 1
     this.hydrationGenerations.set(scopeId, nextGen)
     this.scopeHydrationBarriers.set(scopeId, true)
-    this.scopeHydrationBuffers.set(scopeId, [])
+    if (!this.scopeHydrationBuffers.has(scopeId)) {
+      this.scopeHydrationBuffers.set(scopeId, [])
+    }
     return nextGen
   }
 
@@ -223,10 +225,11 @@ class ChatEventCoordinator {
       this.scopeHydrationBarriers.set(scopeId, false)
 
       if (bufferedEvents.length > 0) {
-        // 过滤掉低于或等于 watermark 的旧/重复事件
+        // 过滤掉低于或等于 baseline 水位的旧/重复事件
         const freshEvents = bufferedEvents.filter((e) => e.seq > maxSeq)
         if (freshEvents.length > 0) {
-          this.dispatchLiveEvents(sceneId, freshEvents, rootAgentInstanceId, tier)
+          // P0 修复：直接通过 applyLiveEvents 应用，绝不通过 transport receivedCursor 拦截！
+          this.applyLiveEvents(sceneId, freshEvents, rootAgentInstanceId, tier)
         }
       }
     }
@@ -260,9 +263,25 @@ class ChatEventCoordinator {
   ): void {
     if (events.length === 0) return
 
+    // 0. Transport Generation 校验：过滤 streamId 不匹配的陈旧流事件
+    const generation = this.getSceneTransportGeneration(sceneId)
+    const matchingEvents = events.filter((e) => {
+      if (generation?.streamId && e.stream_id && e.stream_id !== generation.streamId) {
+        console.warn("[chatEventCoordinator] drop live event: stream_id mismatch with current transport generation", {
+          sceneId,
+          eventStreamId: e.stream_id,
+          expectedStreamId: generation.streamId,
+          seq: e.seq,
+        })
+        return false
+      }
+      return true
+    })
+    if (matchingEvents.length === 0) return
+
     const receivedCursor = this.getSceneTransportReceivedCursor(sceneId)
     // 过滤低于 transport received cursor 的乱序/重复接收项
-    const freshEvents = events.filter((e) => e.seq > receivedCursor)
+    const freshEvents = matchingEvents.filter((e) => e.seq > receivedCursor)
     if (freshEvents.length === 0) return
 
     // 严格按 seq 升序排序，保证单调提交
@@ -293,20 +312,42 @@ class ChatEventCoordinator {
       readyEvents.push(event)
     }
 
-    if (readyEvents.length === 0) return
+    if (readyEvents.length > 0) {
+      this.applyLiveEvents(sceneId, readyEvents, rootAgentInstanceId, tier)
+    }
+  }
+
+  /**
+   * 提交并投影已就绪事件至全局权威仓库及目标 UI Store。
+   * 仅依据 sceneAppliedCursor 判断是否已应用，绝不经过 transport receivedCursor 过滤。
+   */
+  private applyLiveEvents(
+    sceneId: string,
+    events: AgentEvent[],
+    rootAgentInstanceId: string | null,
+    tier: SceneCacheTier,
+  ): void {
+    if (events.length === 0) return
+
+    const appliedCursor = this.getSceneAppliedCursor(sceneId)
+    // 严格按 seq 升序排序
+    const sorted = [...events].sort((a, b) => a.seq - b.seq)
+    // 过滤低于或等于 scene applied cursor 的项
+    const unappliedEvents = sorted.filter((e) => e.seq > appliedCursor)
+    if (unappliedEvents.length === 0) return
 
     // 1. 提交 canonical chatStore (SSOT)
-    useChatStore.getState().appendEvents(sceneId, readyEvents)
+    useChatStore.getState().appendEvents(sceneId, unappliedEvents)
 
-    // 推进 scene canonical applied cursor
-    let maxApplied = this.getSceneAppliedCursor(sceneId)
-    for (const e of readyEvents) {
+    // 2. 推进 scene canonical applied cursor
+    let maxApplied = appliedCursor
+    for (const e of unappliedEvents) {
       if (e.seq > maxApplied) maxApplied = e.seq
     }
     this.sceneAppliedCursors.set(sceneId, maxApplied)
 
-    // 2. 单批次原子联动：将可投影事件由 Router 分发到各 UI Store
-    for (const event of readyEvents) {
+    // 3. 逐条投影至目标 UI Store（内含 scope watermark 校验）
+    for (const event of unappliedEvents) {
       this.projectSingleLiveEvent(sceneId, event, rootAgentInstanceId, tier)
     }
   }
@@ -321,9 +362,7 @@ class ChatEventCoordinator {
     tier: SceneCacheTier = "hot",
   ): void {
     if (events.length === 0) return
-    // 按 Scene transport 游标排序去重
-    const sorted = [...events].sort((a, b) => a.seq - b.seq)
-    this.dispatchLiveEvents(sceneId, sorted, rootAgentInstanceId, tier)
+    this.applyLiveEvents(sceneId, events, rootAgentInstanceId, tier)
   }
 
   /**
@@ -469,132 +508,139 @@ class ChatEventCoordinator {
     if (!agentInstanceId) return
 
     const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+    const watermark = this.getScopeWatermark(scopeId)
 
-    // 双消费边界：task.completed / task.failed
-    if (isTaskBoundaryEvent(event) || event.type === "agent.task.completed" || event.type === "agent.task.failed" || event.type === "agent.task.cancelled") {
-      const isFailed = event.type === "agent.task.failed"
-      const boundaryBubble: ChatBubbleMessageDto = {
-        bubble_id: `task-boundary-${event.message_id}`,
-        scene_id: sceneId,
-        agent_instance_id: agentInstanceId,
-        task_id: (event.metadata.task_id as string) ?? null,
-        conversation_id: null,
-        role: "agent",
-        status: isFailed ? "failed" : "completed",
-        text: isFailed ? "任务失败" : "任务完成",
-        text_format: "plain_text",
-        channel: "web",
-        client_message_id: null,
-        backend_message_id: event.message_id,
-        pending_message_id: null,
-        interaction_options: [],
-        interaction_state: "none",
-        selected_option_id: null,
-        sort_order: event.seq,
-        created_at: event.created_at,
-        updated_at: event.created_at,
-        metadata: {
-          bubble_kind: "task_boundary",
-          task_status: isFailed ? "failed" : "completed",
-          completed_at: event.created_at,
-          label: isFailed ? "任务失败" : "任务完成",
-          failure_message: isFailed ? (payload?.error_message as string | undefined) : undefined,
-          communication_message_id: event.message_id,
-          communication_seq: event.seq,
-        },
-      }
-      this.activeExecutionMetadataByScope.delete(scopeId)
-      chatEventRouter.routeChatBubble(sceneId, agentInstanceId, rootAgentInstanceId, boundaryBubble, tier)
+    // Scope 水位去重与防回退校验：若事件 seq 已被该 scope 应用过，直接跳过投影
+    if (event.seq <= watermark.lastAppliedSceneSeq) {
+      return
+    }
 
-      if (this.bubblePersistenceSink) {
-        this.bubblePersistenceSink(sceneId, {
-          bubble_id: boundaryBubble.bubble_id,
+    try {
+      // 双消费边界：task.completed / task.failed
+      if (isTaskBoundaryEvent(event) || event.type === "agent.task.completed" || event.type === "agent.task.failed" || event.type === "agent.task.cancelled") {
+        const isFailed = event.type === "agent.task.failed"
+        const boundaryBubble: ChatBubbleMessageDto = {
+          bubble_id: `task-boundary-${event.message_id}`,
+          scene_id: sceneId,
           agent_instance_id: agentInstanceId,
-          task_id: boundaryBubble.task_id,
+          task_id: (event.metadata.task_id as string) ?? null,
           conversation_id: null,
           role: "agent",
           status: isFailed ? "failed" : "completed",
-          text: boundaryBubble.text,
+          text: isFailed ? "任务失败" : "任务完成",
           text_format: "plain_text",
           channel: "web",
+          client_message_id: null,
           backend_message_id: event.message_id,
-          metadata: boundaryBubble.metadata,
-        }, event.created_at, "task boundary bubble", event.message_id)
-      }
-      return
-    }
+          pending_message_id: null,
+          interaction_options: [],
+          interaction_state: "none",
+          selected_option_id: null,
+          sort_order: event.seq,
+          created_at: event.created_at,
+          updated_at: event.created_at,
+          metadata: {
+            bubble_kind: "task_boundary",
+            task_status: isFailed ? "failed" : "completed",
+            completed_at: event.created_at,
+            label: isFailed ? "任务失败" : "任务完成",
+            failure_message: isFailed ? (payload?.error_message as string | undefined) : undefined,
+            communication_message_id: event.message_id,
+            communication_seq: event.seq,
+          },
+        }
+        this.activeExecutionMetadataByScope.delete(scopeId)
+        chatEventRouter.routeChatBubble(sceneId, agentInstanceId, rootAgentInstanceId, boundaryBubble, tier)
 
-    // 2. 实时执行过程事件（llm.*, tool.call.*, agent.tool.*）
-    if (isExecutionProcessEvent(event)) {
-      const active = this.activeExecutionMetadataByScope.get(scopeId)
-      const seed = normalizeExecutionProcessMetadata(active)
-      const reduced = reduceExecutionProcessMetadata(seed, event)
-      this.activeExecutionMetadataByScope.set(scopeId, reduced)
-
-      const status = executionProcessStatus(reduced)
-      reduced.process_status = status
-      reduced.communication_message_id = event.message_id
-      reduced.communication_seq = event.seq
-      reduced.updated_at = event.created_at
-      reduced.agent_instance_id = agentInstanceId
-
-      const bubbleId = (reduced as Record<string, unknown>).bubble_id as string | undefined
-        ?? `execution-process-${event.message_id}`
-      ;(reduced as Record<string, unknown>).bubble_id = bubbleId
-
-      const execBubble: ChatBubbleMessageDto = {
-        bubble_id: bubbleId,
-        scene_id: sceneId,
-        agent_instance_id: agentInstanceId,
-        task_id: (event.metadata.task_id as string) ?? null,
-        conversation_id: (event.metadata.conversation_id as string) ?? null,
-        role: "agent",
-        status,
-        text: executionProcessText(reduced),
-        text_format: "plain_text",
-        channel: "tool",
-        client_message_id: null,
-        backend_message_id: event.message_id,
-        pending_message_id: null,
-        interaction_options: [],
-        interaction_state: "none",
-        selected_option_id: null,
-        sort_order: event.seq,
-        created_at: event.created_at,
-        updated_at: event.created_at,
-        metadata: reduced as unknown as Record<string, unknown>,
+        if (this.bubblePersistenceSink) {
+          this.bubblePersistenceSink(sceneId, {
+            bubble_id: boundaryBubble.bubble_id,
+            agent_instance_id: agentInstanceId,
+            task_id: boundaryBubble.task_id,
+            conversation_id: null,
+            role: "agent",
+            status: isFailed ? "failed" : "completed",
+            text: boundaryBubble.text,
+            text_format: "plain_text",
+            channel: "web",
+            backend_message_id: event.message_id,
+            metadata: boundaryBubble.metadata,
+          }, event.created_at, "task boundary bubble", event.message_id)
+        }
+        return
       }
 
-      chatEventRouter.routeChatBubble(sceneId, agentInstanceId, rootAgentInstanceId, execBubble, tier)
+      // 2. 实时执行过程事件（llm.*, tool.call.*, agent.tool.*）
+      if (isExecutionProcessEvent(event)) {
+        const active = this.activeExecutionMetadataByScope.get(scopeId)
+        const seed = normalizeExecutionProcessMetadata(active)
+        const reduced = reduceExecutionProcessMetadata(seed, event)
+        this.activeExecutionMetadataByScope.set(scopeId, reduced)
 
-      if (this.bubblePersistenceSink) {
-        this.bubblePersistenceSink(sceneId, {
+        const status = executionProcessStatus(reduced)
+        reduced.process_status = status
+        reduced.communication_message_id = event.message_id
+        reduced.communication_seq = event.seq
+        reduced.updated_at = event.created_at
+        reduced.agent_instance_id = agentInstanceId
+
+        const bubbleId = (reduced as Record<string, unknown>).bubble_id as string | undefined
+          ?? `execution-process-${event.message_id}`
+        ;(reduced as Record<string, unknown>).bubble_id = bubbleId
+
+        const execBubble: ChatBubbleMessageDto = {
           bubble_id: bubbleId,
+          scene_id: sceneId,
           agent_instance_id: agentInstanceId,
-          task_id: execBubble.task_id,
-          conversation_id: execBubble.conversation_id,
+          task_id: (event.metadata.task_id as string) ?? null,
+          conversation_id: (event.metadata.conversation_id as string) ?? null,
           role: "agent",
           status,
-          text: execBubble.text,
+          text: executionProcessText(reduced),
           text_format: "plain_text",
           channel: "tool",
+          client_message_id: null,
           backend_message_id: event.message_id,
+          pending_message_id: null,
+          interaction_options: [],
+          interaction_state: "none",
+          selected_option_id: null,
+          sort_order: event.seq,
+          created_at: event.created_at,
+          updated_at: event.created_at,
           metadata: reduced as unknown as Record<string, unknown>,
-        }, event.created_at, event.type === "llm.content.delta" ? "execution process delta" : "execution process bubble", event.message_id)
-      }
+        }
 
-      if (status === "completed" || status === "failed") {
-        this.activeExecutionMetadataByScope.delete(scopeId)
+        chatEventRouter.routeChatBubble(sceneId, agentInstanceId, rootAgentInstanceId, execBubble, tier)
+
+        if (this.bubblePersistenceSink) {
+          this.bubblePersistenceSink(sceneId, {
+            bubble_id: bubbleId,
+            agent_instance_id: agentInstanceId,
+            task_id: execBubble.task_id,
+            conversation_id: execBubble.conversation_id,
+            role: "agent",
+            status,
+            text: execBubble.text,
+            text_format: "plain_text",
+            channel: "tool",
+            backend_message_id: event.message_id,
+            metadata: reduced as unknown as Record<string, unknown>,
+          }, event.created_at, event.type === "llm.content.delta" ? "execution process delta" : "execution process bubble", event.message_id)
+        }
+
+        if (status === "completed" || status === "failed") {
+          this.activeExecutionMetadataByScope.delete(scopeId)
+        }
+        return
       }
-      return
+    } finally {
+      // 保证不论是 task_boundary、execution_process 还是其他事件，作用域水位都得到准确推进
+      this.scopeProjectionWatermarks.set(scopeId, {
+        lastAppliedSceneSeq: Math.max(watermark.lastAppliedSceneSeq, event.seq),
+        lastSortOrder: Math.max(watermark.lastSortOrder, event.seq),
+      })
     }
-
-    // 更新 scope watermark
-    const currentWm = this.getScopeWatermark(scopeId)
-    this.scopeProjectionWatermarks.set(scopeId, {
-      ...currentWm,
-      lastAppliedSceneSeq: Math.max(currentWm.lastAppliedSceneSeq, event.seq),
-    })
   }
 }
 

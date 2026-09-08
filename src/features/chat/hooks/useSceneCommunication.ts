@@ -44,6 +44,7 @@ export function useSceneCommunication(callbacks: SceneCommunicationCallbacks): S
         callbacksRef.current.fetchCommunicationGap(streamId, options),
       detectStaleScene: (state, nowMs) => callbacksRef.current.detectStaleScene(state, nowMs),
       chatDebug: (label, payload) => callbacksRef.current.chatDebug(label, payload),
+      onGenerationReset: (sceneId, gen) => callbacksRef.current.onGenerationReset?.(sceneId, gen),
     }),
     [],
   )

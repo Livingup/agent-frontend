@@ -254,7 +254,8 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
         }
       }
 
-      const indexMap = existing.blockIndexByMessageId ?? new Map<string, number>()
+      const existingMap = existing.blockIndexByMessageId ?? new Map<string, number>()
+      let nextIndexMap: Map<string, number> | null = null
       let allBlocks = existing.allBlocks
       let blocks = existing.blocks
       let hiddenBlockCount = existing.hiddenBlockCount
@@ -262,12 +263,12 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
       let visibleToolCallCount = existing.visibleToolCallCount
       let modifiedAllBlocks: ExecutionMonitorBlock[] | null = null
       let modifiedBlocks: ExecutionMonitorBlock[] | null = null
-      let mapModified = false
 
       for (let i = 0; i < iterations.length; i++) {
         const iteration = iterations[i]
         const blockMessageId = `${sourceMessageId}:${iteration.id}`
-        const existingIdx = indexMap.get(blockMessageId)
+        const currentIndexMap = nextIndexMap ?? existingMap
+        const existingIdx = currentIndexMap.get(blockMessageId)
 
         if (existingIdx !== undefined && existingIdx < allBlocks.length && allBlocks[existingIdx].messageId === blockMessageId) {
           // O(1) 原位增量更新已存在 block（流式输出主路径）
@@ -311,26 +312,25 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
           modifiedAllBlocks.push(newBlock)
           totalToolCallCount += iteration.tools.length
 
-          // 检查是否超出 quota 导致需要 trim
+          // 保持 Map 严格不可变：绝不原地修改 existing.blockIndexByMessageId
+          if (!nextIndexMap) {
+            nextIndexMap = new Map(existingMap)
+          }
+          nextIndexMap.set(blockMessageId, modifiedAllBlocks.length - 1)
+
+          // 检查是否超出 quota 导致需要 trim（快速原位淘汰最旧已完成块，保护 running 块）
           if (quota > 0 && modifiedAllBlocks.length > quota) {
-            const nextScope = computeTimelineDerivations(scopeId, sceneId, agentInstanceId, modifiedAllBlocks, tier)
-            return {
-              scopes: {
-                ...state.scopes,
-                [scopeId]: nextScope,
-              },
+            const evictIdx = modifiedAllBlocks.findIndex((b) => !isBlockRunning(b))
+            if (evictIdx >= 0) {
+              const [evicted] = modifiedAllBlocks.splice(evictIdx, 1)
+              const evictedTools = evicted.kind === "execution" ? evicted.iteration.tools.length : 0
+              totalToolCallCount = Math.max(0, totalToolCallCount - evictedTools)
+              nextIndexMap.delete(evicted.messageId)
+              for (let j = evictIdx; j < modifiedAllBlocks.length; j++) {
+                nextIndexMap.set(modifiedAllBlocks[j].messageId, j)
+              }
             }
           }
-
-          if (!mapModified) {
-            const nextIndexMap = new Map(indexMap)
-            nextIndexMap.set(blockMessageId, modifiedAllBlocks.length - 1)
-            indexMap.clear()
-            for (const [k, v] of nextIndexMap) indexMap.set(k, v)
-          } else {
-            indexMap.set(blockMessageId, modifiedAllBlocks.length - 1)
-          }
-          mapModified = true
 
           if (modifiedAllBlocks.length > MAX_EXECUTION_MONITOR_BLOCKS) {
             hiddenBlockCount = modifiedAllBlocks.length - MAX_EXECUTION_MONITOR_BLOCKS
@@ -347,6 +347,7 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
       const finalAllBlocks = modifiedAllBlocks ?? allBlocks
       const finalBlocks = modifiedBlocks ?? blocks
       const latestFingerprint = latestTimelineFingerprint(finalBlocks)
+      const finalIndexMap = nextIndexMap ?? existingMap
 
       return {
         scopes: {
@@ -361,7 +362,7 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
             totalToolCallCount,
             visibleToolCallCount,
             latestFingerprint,
-            blockIndexByMessageId: indexMap,
+            blockIndexByMessageId: finalIndexMap,
           },
         },
       }
