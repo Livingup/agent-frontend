@@ -1245,6 +1245,23 @@ export const selectOpenedScenes = (state: ChatStore): SceneSlice[] =>
 export const useOpenedScenes = (): SceneSlice[] =>
   useChatStore(useShallow(selectOpenedScenes))
 
+/** Returns the canonical accepted message produced for a user.message.accepted event. */
+export function findAcceptedMessageForEvent(
+  scene: Pick<SceneSlice, "sceneId" | "rootAgentInstanceId" | "agentRuntimeStates"> | null | undefined,
+  event: Pick<AgentEvent, "message_id" | "payload">,
+  agentInstanceId: string,
+): ChatMessage | null {
+  const agentState = resolveAgentRuntimeState(scene, agentInstanceId)
+  if (!agentState) return null
+  const payload = event.payload as { pending_message_id?: string | null; client_message_id?: string | null; user_message_id?: string | null }
+  return agentState.messages.find((message) =>
+    message.id === event.message_id
+    || (payload.client_message_id && message.clientMessageId === payload.client_message_id)
+    || (payload.user_message_id && message.backendMessageId === payload.user_message_id)
+    || (payload.pending_message_id && message.content.metadata?.chat_bubble_pending_message_id === payload.pending_message_id),
+  ) ?? null
+}
+
 function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
   if (event.seq <= state.lastSeq) return state
   const rawLimit = rawEventLimitForTier(state.cacheTier)

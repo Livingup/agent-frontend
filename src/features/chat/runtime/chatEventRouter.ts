@@ -14,7 +14,7 @@
 
 import { chatBubbleToMessage, type AgentScopedChatBubbleHydration, type SceneCacheTier } from "@/features/chat/model/chatStore"
 import type { ChatBubbleMessageDto } from "@/features/chat/api/agentRuntimeApi"
-import type { ChatMessage } from "@/features/chat/model/chatTypes"
+import type { ChatMessage, PendingInteraction, QueuedUserMessage } from "@/features/chat/model/chatTypes"
 import { chatAgentRuntimeScopeId } from "@/features/chat/model/chatAgentScope"
 import { isConversationRenderableMessage } from "@/features/chat/model/conversationProjection"
 import { useConversationUiStore } from "@/features/chat/model/conversationUiStore"
@@ -260,12 +260,84 @@ export const chatEventRouter = {
     tier: SceneCacheTier = "hot",
   ): void {
     const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
-    useConversationUiStore.getState().appendMessages(
+    useConversationUiStore.getState().appendMessages(scopeId, sceneId, agentInstanceId, [message], tier)
+  },
+  routeQueuedUserMessage(
+    sceneId: string,
+    agentInstanceId: string,
+    rootAgentInstanceId: string | null,
+    message: QueuedUserMessage,
+    tier: SceneCacheTier = "hot",
+  ): void {
+    const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+    useConversationUiStore.getState().enqueueQueuedUserMessage(scopeId, sceneId, agentInstanceId, message, tier)
+  },
+  routeQueuedUserMessageFailed(
+    sceneId: string,
+    agentInstanceId: string,
+    rootAgentInstanceId: string | null,
+    clientMessageId: string,
+    errorMessage: string,
+  ): void {
+    const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+    useConversationUiStore.getState().markQueuedUserMessageFailed(scopeId, clientMessageId, errorMessage)
+  },
+  routeRemovedQueuedUserMessage(
+    sceneId: string,
+    agentInstanceId: string,
+    rootAgentInstanceId: string | null,
+    pendingMessageId: string,
+  ): void {
+    const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+    useConversationUiStore.getState().removeQueuedUserMessage(scopeId, pendingMessageId, undefined)
+  },
+  routeAcceptedUserMessage(
+    sceneId: string,
+    agentInstanceId: string,
+    rootAgentInstanceId: string | null,
+    message: ChatMessage,
+    pendingMessageId?: string | null,
+    clientMessageId?: string | null,
+    tier: SceneCacheTier = "hot",
+  ): void {
+    const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+    const store = useConversationUiStore.getState()
+    store.appendMessages(scopeId, sceneId, agentInstanceId, [message], tier)
+    store.removeQueuedUserMessage(
       scopeId,
-      sceneId,
-      agentInstanceId,
-      [message],
-      tier,
+      pendingMessageId ?? undefined,
+      clientMessageId ?? message.clientMessageId ?? undefined,
     )
+  },
+  routeInteractionRequested(
+    sceneId: string,
+    agentInstanceId: string,
+    rootAgentInstanceId: string | null,
+    message: ChatMessage,
+    pendingInteraction: PendingInteraction,
+    tier: SceneCacheTier = "hot",
+  ): void {
+    const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+    const store = useConversationUiStore.getState()
+    store.appendMessages(scopeId, sceneId, agentInstanceId, [message], tier)
+    store.updatePendingInteraction(scopeId, pendingInteraction)
+  },
+  routeConversationMessage(
+    sceneId: string,
+    agentInstanceId: string,
+    rootAgentInstanceId: string | null,
+    message: ChatMessage,
+    tier: SceneCacheTier = "hot",
+  ): void {
+    this.routeAssistantMessage(sceneId, agentInstanceId, rootAgentInstanceId, message, tier)
+  },
+  routeUserVisibleToolResult(
+    sceneId: string,
+    agentInstanceId: string,
+    rootAgentInstanceId: string | null,
+    message: ChatMessage,
+    tier: SceneCacheTier = "hot",
+  ): void {
+    this.routeConversationMessage(sceneId, agentInstanceId, rootAgentInstanceId, message, tier)
   },
 }

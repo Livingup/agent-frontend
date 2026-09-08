@@ -16,6 +16,7 @@ import type { AgentEvent } from "@/features/chat/model/agentEvents"
 import { chatAgentRuntimeScopeId } from "@/features/chat/model/chatAgentScope"
 import {
   useChatStore,
+  findAcceptedMessageForEvent,
   type AgentScopedChatBubbleHydration,
   type SceneCacheTier,
   durableBubbleSortOrder,
@@ -31,6 +32,18 @@ import type {
 } from "@/features/chat/model/chatTypes"
 import { chatEventRouter } from "@/features/chat/runtime/chatEventRouter"
 import {
+  buildAcceptedConversationMessage,
+  buildAssistantConversationMessage,
+  buildContextCompressionConversationMessage,
+  buildInteractionConversationMessage,
+  buildInterruptedConversationMessage,
+  buildLifecycleConversationMessage,
+  buildUserVisibleToolConversationMessage,
+  findOpenProjectedMessage,
+} from "@/features/chat/runtime/conversationEventProjector"
+import {
+  contextCompressionEventJobId,
+  isContextCompressionEvent,
   isExecutionProcessEvent,
   isTaskBoundaryEvent,
   normalizeExecutionProcessMetadata,
@@ -610,6 +623,10 @@ class ChatEventCoordinator {
             metadata: boundaryBubble.metadata,
           }, event.created_at, "task boundary bubble", event.message_id)
         }
+        this.scopeProjectionWatermarks.set(scopeId, {
+          lastAppliedSceneSeq: Math.max(watermark.lastAppliedSceneSeq, event.seq),
+          lastSortOrder: Math.max(watermark.lastSortOrder, event.seq),
+        })
         return
       }
 
@@ -655,6 +672,12 @@ class ChatEventCoordinator {
         }
 
         chatEventRouter.routeChatBubble(sceneId, agentInstanceId, rootAgentInstanceId, execBubble, tier)
+        if (event.type === "tool.call.completed") {
+          const userVisibleMessage = buildUserVisibleToolConversationMessage(event)
+          if (userVisibleMessage) {
+            chatEventRouter.routeUserVisibleToolResult(sceneId, agentInstanceId, rootAgentInstanceId, userVisibleMessage, tier)
+          }
+        }
 
         if (this.bubblePersistenceSink) {
           this.bubblePersistenceSink(sceneId, {
@@ -675,8 +698,54 @@ class ChatEventCoordinator {
         if (status === "completed" || status === "failed") {
           this.activeExecutionMetadataByScope.delete(scopeId)
         }
+        this.scopeProjectionWatermarks.set(scopeId, {
+          lastAppliedSceneSeq: Math.max(watermark.lastAppliedSceneSeq, event.seq),
+          lastSortOrder: Math.max(watermark.lastSortOrder, event.seq),
+        })
         return
       }
+
+      if (event.type === "user.message.accepted") {
+        const accepted = findAcceptedMessageForEvent(useChatStore.getState().scenes[sceneId], event, agentInstanceId)
+        const message = buildAcceptedConversationMessage(event, accepted)
+        if (!message) return
+        const acceptedPayload = event.payload as { pending_message_id?: string | null; client_message_id?: string | null }
+        chatEventRouter.routeAcceptedUserMessage(sceneId, agentInstanceId, rootAgentInstanceId, message, acceptedPayload.pending_message_id ?? undefined, acceptedPayload.client_message_id ?? undefined, tier)
+      } else if (event.type === "agent.assistant.message.received") {
+        const message = buildAssistantConversationMessage(event)
+        if (!message) return
+        chatEventRouter.routeConversationMessage(sceneId, agentInstanceId, rootAgentInstanceId, message, tier)
+      } else if (event.type === "agent.lifecycle.message") {
+        const message = buildLifecycleConversationMessage(event)
+        if (!message) return
+        chatEventRouter.routeConversationMessage(sceneId, agentInstanceId, rootAgentInstanceId, message, tier)
+      } else if (event.type === "agent.interaction.requested") {
+        const projected = buildInteractionConversationMessage(event)
+        if (!projected) return
+        chatEventRouter.routeInteractionRequested(sceneId, agentInstanceId, rootAgentInstanceId, projected.message, projected.pendingInteraction, tier)
+      } else if (isContextCompressionEvent(event)) {
+        const current = findOpenProjectedMessage(useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scopeId]?.messages ?? [], "context_compression", contextCompressionEventJobId(event))
+        const message = buildContextCompressionConversationMessage(event, current)
+        if (!message) return
+        chatEventRouter.routeConversationMessage(sceneId, agentInstanceId, rootAgentInstanceId, message, tier)
+      } else if (event.type === "agent.execution.interrupted") {
+        const message = buildInterruptedConversationMessage(event)
+        if (!message) return
+        chatEventRouter.routeConversationMessage(sceneId, agentInstanceId, rootAgentInstanceId, message, tier)
+      } else if (event.type === "tool.call.completed") {
+        const message = buildUserVisibleToolConversationMessage(event)
+        if (message) chatEventRouter.routeUserVisibleToolResult(sceneId, agentInstanceId, rootAgentInstanceId, message, tier)
+      } else {
+        this.scopeProjectionWatermarks.set(scopeId, {
+          lastAppliedSceneSeq: Math.max(watermark.lastAppliedSceneSeq, event.seq),
+          lastSortOrder: Math.max(watermark.lastSortOrder, event.seq),
+        })
+        return
+      }
+      this.scopeProjectionWatermarks.set(scopeId, {
+        lastAppliedSceneSeq: Math.max(watermark.lastAppliedSceneSeq, event.seq),
+        lastSortOrder: Math.max(watermark.lastSortOrder, event.seq),
+      })
     } catch (error) {
       console.error("[chatEventCoordinator] project live event failed; keeping watermark retryable", {
         sceneId,

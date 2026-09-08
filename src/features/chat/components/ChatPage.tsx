@@ -62,6 +62,7 @@ import { TimelinePane } from "@/features/chat/components/TimelinePane"
 import { RuntimePolicySwitcher } from "@/features/chat/components/RuntimePolicySwitcher"
 import { chatAgentRuntimeScopeId } from "@/features/chat/model/chatAgentScope"
 import { chatEventCoordinator } from "@/features/chat/runtime/chatEventCoordinator"
+import { chatEventRouter } from "@/features/chat/runtime/chatEventRouter"
 import { SceneSelector, type SceneFallbackLlm } from "@/features/chat/components/SceneSelector"
 import { SceneTabsBar, type SceneTabViewModel } from "@/features/chat/components/SceneTabsBar"
 import { TerminalPanelContainer } from "@/features/chat/components/TerminalPanelContainer"
@@ -1331,6 +1332,16 @@ export function ChatPage() {
           restoredInstance.pending_user_messages ?? [],
           restoredInstance.instance_id,
         )
+        const restoredScopeId = chatAgentRuntimeScopeId(sceneId, restoredInstance.instance_id, rootAgentInstanceId)
+        const restoredQueued = useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[restoredScopeId]?.queuedUserMessages ?? []
+        for (const queuedMessage of restoredQueued) {
+          chatEventRouter.routeQueuedUserMessage(
+            sceneId,
+            restoredInstance.instance_id,
+            rootAgentInstanceId,
+            queuedMessage,
+          )
+        }
       }
       sceneCommunication.connectEventStream(sceneId, response.event_stream_url)
       // 启动心跳定时器，维持后端按 client_session_id 区分的 scene presence 活跃。
@@ -1475,6 +1486,14 @@ export function ChatPage() {
           agentInstanceId: data.agent_instance_id ?? variables.instanceId,
         }
         enqueueUserMessage(variables.sceneId, queuedMessage, variables.interactionSelection)
+        const queuedAgentInstanceId = queuedMessage.agentInstanceId ?? variables.instanceId
+        const queuedScopeId = chatAgentRuntimeScopeId(variables.sceneId, queuedAgentInstanceId, rootAgentInstanceId)
+        chatEventRouter.routeQueuedUserMessage(
+          variables.sceneId,
+          queuedAgentInstanceId,
+          rootAgentInstanceId,
+          { ...queuedMessage, interactionSelection: variables.interactionSelection },
+        )
         return
       }
       if (variables.interactionSelection) {
@@ -1503,6 +1522,14 @@ export function ChatPage() {
       })
       showMobileSendDiagnostic(`发送失败：${errorMessage}`)
       markQueuedUserMessageFailed(variables.sceneId, variables.instanceId, variables.clientMessageId, errorMessage)
+      const failedScopeId = chatAgentRuntimeScopeId(variables.sceneId, variables.instanceId, rootAgentInstanceId)
+      chatEventRouter.routeQueuedUserMessageFailed(
+        variables.sceneId,
+        variables.instanceId,
+        rootAgentInstanceId,
+        variables.clientMessageId,
+        errorMessage,
+      )
     },
   })
 
@@ -1512,6 +1539,13 @@ export function ChatPage() {
     onSuccess: (data, variables) => {
       setAgentInstance(variables.sceneId, data.agent_instance, { syncRunStatus: false })
       removeQueuedUserMessage(variables.sceneId, variables.instanceId, variables.pendingMessageId)
+      const recalledScopeId = chatAgentRuntimeScopeId(variables.sceneId, variables.instanceId, rootAgentInstanceId)
+      chatEventRouter.routeRemovedQueuedUserMessage(
+        variables.sceneId,
+        variables.instanceId,
+        rootAgentInstanceId,
+        variables.pendingMessageId,
+      )
     },
     onError: (error, variables) => {
       chatEventCoordinator.dispatchAssistantMessage(
@@ -2314,10 +2348,8 @@ export function ChatPage() {
       })
     }
     for (const item of bodiesToPersist) {
-      if (item.hydrateLocalBubble) {
-        // 不再为 Bubble projection 强制 flush SSE pending events；chatStore 保持 16ms/250ms 批处理。
-        hydrateLocalChatBubbleSnapshot(sceneId, item.body, event.created_at)
-      }
+      // Coordinator is the sole realtime UI projection entry. This callback only persists snapshots;
+      // replay/restore may still hydrate durable outbox entries through restoreChatBubblePersistenceOutbox.
       const isContentDeltaSnapshot = (
         isExecutionProcessBubbleSnapshot(item.body) &&
         event.type === "llm.content.delta"

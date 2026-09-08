@@ -907,3 +907,63 @@ test("P1-6: resetSceneTransportGeneration and resetSceneTransportState cleanly r
   assert.equal(coordinator.getScopeWatermark(scopeId).lastAppliedSceneSeq, 0, "scope watermark must reset to 0")
   assert.equal(storeModule.useChatStore.getState().scenes[FIXTURE_SCENE_ID].lastSeq, 0, "chatStore lastSeq must reset to 0")
 })
+
+
+test("Frozen plan: queued dual-write keeps TimelineStore unchanged", () => {
+  setupScene()
+  const scopeId = scopeModule.chatAgentRuntimeScopeId(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, FIXTURE_ROOT_AGENT_ID)
+  const timelineBefore = timelineStoreModule.useTimelineUiStore.getState()
+  const queued = { id: "queued-1", pendingMessageId: "pending-1", clientMessageId: "client-1", text: "queued", createdAt: "2026-07-20T12:00:00.000Z", status: "queued", agentInstanceId: FIXTURE_ROOT_AGENT_ID }
+  routerModule.chatEventRouter.routeQueuedUserMessage(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, FIXTURE_ROOT_AGENT_ID, queued)
+  const conversation = conversationStoreModule.useConversationUiStore.getState().scopes[scopeId]
+  assert.equal(conversation.queuedUserMessages[0].pendingMessageId, "pending-1")
+  assert.equal(timelineStoreModule.useTimelineUiStore.getState(), timelineBefore)
+})
+
+test("Frozen plan: interaction requested projects left message and pending state only", () => {
+  setupScene()
+  const coordinator = coordinatorModule.chatEventCoordinator
+  coordinator.dispatchLiveEvents(FIXTURE_SCENE_ID, [{
+    seq: 301, type: "agent.interaction.requested", message_id: "interaction-1", stream_id: "stream-1", created_at: "2026-07-20T12:00:00.000Z",
+    payload: { agent_instance_id: FIXTURE_ROOT_AGENT_ID, interaction_id: "ask-1", question: { text: "Choose", text_format: "plain_text" }, options: [{ id: "yes", label: "Yes" }], allow_free_text: false, requires_user_response: true, interaction_state: "pending", loop_control: { decision: "pause" } },
+    metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+  }], FIXTURE_ROOT_AGENT_ID)
+  const scopeId = scopeModule.chatAgentRuntimeScopeId(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, FIXTURE_ROOT_AGENT_ID)
+  const conversation = conversationStoreModule.useConversationUiStore.getState().scopes[scopeId]
+  assert.ok(conversation.messages.some((message) => message.id === "interaction-1"))
+  assert.equal(conversation.pendingInteraction.interaction_id, "ask-1")
+  assert.equal(timelineStoreModule.useTimelineUiStore.getState().scopes[scopeId], undefined)
+})
+
+test("Frozen plan: assistant payload without正文 does not fabricate Conversation message", () => {
+  setupScene()
+  const coordinator = coordinatorModule.chatEventCoordinator
+  coordinator.dispatchLiveEvents(FIXTURE_SCENE_ID, [{ seq: 302, type: "agent.assistant.message.received", message_id: "assistant-no-body", stream_id: "stream-1", created_at: "2026-07-20T12:00:00.000Z", payload: { agent_instance_id: FIXTURE_ROOT_AGENT_ID, part_count: 1, tool_use_count: 0 }, metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID } }], FIXTURE_ROOT_AGENT_ID)
+  const scopeId = scopeModule.chatAgentRuntimeScopeId(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, FIXTURE_ROOT_AGENT_ID)
+  assert.equal(conversationStoreModule.useConversationUiStore.getState().scopes[scopeId], undefined)
+})
+
+test("Frozen plan: lifecycle, interrupted and visible tool results are Conversation-only", () => {
+  setupScene()
+  const coordinator = coordinatorModule.chatEventCoordinator
+  coordinator.dispatchLiveEvents(FIXTURE_SCENE_ID, [
+    { seq: 303, type: "agent.lifecycle.message", message_id: "life-1", stream_id: "stream-1", created_at: "2026-07-20T12:00:00.000Z", payload: { agent_instance_id: FIXTURE_ROOT_AGENT_ID, frontend_message: { text: "Lifecycle", text_format: "plain_text", channel: "web" }, requires_user_response: false, interaction_state: "none", loop_control: { decision: "continue" } }, metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID } },
+    { seq: 304, type: "agent.execution.interrupted", message_id: "interrupt-1", stream_id: "stream-1", created_at: "2026-07-20T12:00:01.000Z", payload: { agent_instance_id: FIXTURE_ROOT_AGENT_ID, task_id: "task-1", error_type: "cancelled", error_message: "stop", resumable: false, retryable: false }, metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID } },
+    { seq: 305, type: "tool.call.completed", message_id: "tool-result-1", stream_id: "stream-1", created_at: "2026-07-20T12:00:02.000Z", payload: { agent_instance_id: FIXTURE_ROOT_AGENT_ID, tool_call_id: "tool-1", tool_name: "web_search", success: true, execution_status: "completed", loop_decision: "continue", result_preview: "<article>result</article>", ui_preview: { html_content: "<article>result</article>" } }, metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID } },
+  ], FIXTURE_ROOT_AGENT_ID)
+  const scopeId = scopeModule.chatAgentRuntimeScopeId(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, FIXTURE_ROOT_AGENT_ID)
+  const messages = conversationStoreModule.useConversationUiStore.getState().scopes[scopeId].messages
+  assert.ok(messages.some((message) => message.id === "life-1"))
+  assert.ok(messages.some((message) => message.id === "interrupt-1"))
+  assert.ok(messages.some((message) => message.id === "user-visible-tool-result-tool-1"))
+  assert.equal(timelineStoreModule.useTimelineUiStore.getState().scopes[scopeId], undefined)
+})
+
+test("Frozen plan: terminal event does not enter either chat UI store", () => {
+  setupScene()
+  const coordinator = coordinatorModule.chatEventCoordinator
+  coordinator.dispatchLiveEvents(FIXTURE_SCENE_ID, [{ seq: 306, type: "terminal.created", message_id: "terminal-1", stream_id: "stream-1", created_at: "2026-07-20T12:00:00.000Z", payload: { agent_instance_id: FIXTURE_ROOT_AGENT_ID, terminal_id: "term-1", tool_call_id: "tool-1", command_line: "echo hi", cwd: ".", shell: "powershell" }, metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID } }], FIXTURE_ROOT_AGENT_ID)
+  const scopeId = scopeModule.chatAgentRuntimeScopeId(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, FIXTURE_ROOT_AGENT_ID)
+  assert.equal(conversationStoreModule.useConversationUiStore.getState().scopes[scopeId], undefined)
+  assert.equal(timelineStoreModule.useTimelineUiStore.getState().scopes[scopeId], undefined)
+})

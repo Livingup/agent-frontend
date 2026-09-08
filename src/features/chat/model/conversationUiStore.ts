@@ -142,6 +142,23 @@ export type ConversationUiStore = {
     scopeId: string,
     queuedUserMessages: QueuedUserMessage[],
   ) => void
+  enqueueQueuedUserMessage: (
+    scopeId: string,
+    sceneId: string,
+    agentInstanceId: string,
+    queuedUserMessage: QueuedUserMessage,
+    tier?: SceneCacheTier,
+  ) => void
+  removeQueuedUserMessage: (
+    scopeId: string,
+    pendingMessageId?: string,
+    clientMessageId?: string,
+  ) => void
+  markQueuedUserMessageFailed: (
+    scopeId: string,
+    clientMessageId: string,
+    errorMessage: string,
+  ) => void
   clearScope: (scopeId: string) => void
   clearScene: (sceneId: string) => void
   clearAll: () => void
@@ -234,6 +251,57 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
             queuedUserMessages,
           },
         },
+      }
+    }),
+  enqueueQueuedUserMessage: (scopeId, sceneId, agentInstanceId, queuedUserMessage, tier = "hot") =>
+    set((state) => {
+      const existing = state.scopes[scopeId]
+      const current = existing?.queuedUserMessages ?? []
+      const matches = (message: QueuedUserMessage) =>
+        message.pendingMessageId === queuedUserMessage.pendingMessageId
+        || message.clientMessageId === queuedUserMessage.clientMessageId
+      const nextQueued = current.some(matches)
+        ? current.map((message) => matches(message)
+          ? { ...message, ...queuedUserMessage, interactionSelection: queuedUserMessage.interactionSelection ?? message.interactionSelection }
+          : message)
+        : [...current, queuedUserMessage]
+      const nextScope = computeScopeDerivations(
+        scopeId,
+        sceneId,
+        agentInstanceId,
+        existing?.messages ?? [],
+        nextQueued,
+        existing?.pendingInteraction ?? null,
+        tier,
+      )
+      return { scopes: { ...state.scopes, [scopeId]: nextScope } }
+    }),
+  removeQueuedUserMessage: (scopeId, pendingMessageId, clientMessageId) =>
+    set((state) => {
+      const existing = state.scopes[scopeId]
+      if (!existing) return state
+      const nextQueued = existing.queuedUserMessages.filter((message) =>
+        !((pendingMessageId && message.pendingMessageId === pendingMessageId)
+          || (clientMessageId && message.clientMessageId === clientMessageId)),
+      )
+      if (nextQueued.length === existing.queuedUserMessages.length) return state
+      return {
+        scopes: { ...state.scopes, [scopeId]: computeScopeDerivations(
+          existing.scopeId, existing.sceneId, existing.agentInstanceId, existing.messages, nextQueued, existing.pendingInteraction,
+        ) },
+      }
+    }),
+  markQueuedUserMessageFailed: (scopeId, clientMessageId, errorMessage) =>
+    set((state) => {
+      const existing = state.scopes[scopeId]
+      if (!existing) return state
+      const nextQueued = existing.queuedUserMessages.map((message) =>
+        message.clientMessageId === clientMessageId ? { ...message, status: "failed" as const, errorMessage } : message,
+      )
+      return {
+        scopes: { ...state.scopes, [scopeId]: computeScopeDerivations(
+          existing.scopeId, existing.sceneId, existing.agentInstanceId, existing.messages, nextQueued, existing.pendingInteraction,
+        ) },
       }
     }),
 
