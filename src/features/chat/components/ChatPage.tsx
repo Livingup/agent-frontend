@@ -988,10 +988,10 @@ export function ChatPage() {
     detectStaleScene: (state, nowMs) => shouldRecoverStaleHeartbeat(state, nowMs),
     chatDebug: (label, payload) => chatDebug(label, payload),
     onGenerationReset: (sceneId, generation) => {
-      chatEventCoordinator.setSceneTransportGeneration(sceneId, {
+      chatEventCoordinator.resetSceneTransportGeneration(sceneId, {
         bootId: generation.bootId ?? undefined,
-        streamId: undefined,
       })
+      useChatStore.getState().resetSceneTransportState(sceneId)
     },
   })
 
@@ -1674,8 +1674,8 @@ export function ChatPage() {
       return
     }
     sceneCommunication.clearRecoveryRetry(sceneId)
-    // 不在新 attach 成功前关闭现有 SSE / heartbeat：它们可能仍能维持消息与 watchdog 覆盖。
-    // attach 成功后复用同 URL 的健康 SSE，只替换失效或 URL 变化的资源；关闭 tab 才显式清理。
+    // 重新绑定期间关闭旧 SSE，避免 generation reset 到新 attach 成功之间继续接收陈旧事件。
+    sceneCommunication.closeEventClient(sceneId)
     // 通信链路不可信（心跳过期/SSE gap）→ 标脏 scene，避免 re-attach 中途失败时
     // UI 仍认为它是 clean。manual（用户主动 retry）和 cold（首次唤起）不标脏。
     if (reason === "heartbeat_expired" || reason === "sse_gap") {

@@ -67,6 +67,9 @@ class ChatEventCoordinator {
   // 5. Hydration Buffer: Map<scopeId, AgentEvent[]>
   private scopeHydrationBuffers = new Map<string, AgentEvent[]>()
 
+  // 5b. Scene-level deferred events held behind an earlier hydrating scope event
+  private sceneDeferredEvents = new Map<string, AgentEvent[]>()
+
   // 6. Active Execution Metadata per Scope (唯一生产路径)
   private activeExecutionMetadataByScope = new Map<string, ExecutionProcessMetadata>()
 
@@ -88,7 +91,18 @@ class ChatEventCoordinator {
   }
 
   public setSceneTransportGeneration(sceneId: string, generation: { streamId?: string; bootId?: string }): void {
-    this.sceneTransportGenerations.set(sceneId, generation)
+    const previous = this.sceneTransportGenerations.get(sceneId)
+    this.sceneTransportGenerations.set(sceneId, { ...previous, ...generation })
+  }
+
+  public resetSceneTransportGeneration(sceneId: string, generation: { streamId?: string; bootId?: string } = {}): void {
+    this.sceneTransportReceivedCursors.delete(sceneId)
+    this.sceneAppliedCursors.delete(sceneId)
+    this.sceneDeferredEvents.delete(sceneId)
+    for (const scopeId of Array.from(this.scopeProjectionWatermarks.keys())) {
+      if (scopeId.startsWith(`${sceneId}:`)) this.scopeProjectionWatermarks.delete(scopeId)
+    }
+    this.sceneTransportGenerations.set(sceneId, { ...generation })
   }
 
   public getSceneTransportGeneration(sceneId: string): { streamId?: string; bootId?: string } | undefined {
@@ -132,6 +146,7 @@ class ChatEventCoordinator {
         this.activeExecutionMetadataByScope.delete(scopeId)
       }
     }
+    this.sceneDeferredEvents.delete(sceneId)
   }
 
   public clearAll(): void {
@@ -142,6 +157,7 @@ class ChatEventCoordinator {
     this.hydrationGenerations.clear()
     this.scopeHydrationBarriers.clear()
     this.scopeHydrationBuffers.clear()
+    this.sceneDeferredEvents.clear()
     this.activeExecutionMetadataByScope.clear()
     this.bubblePersistenceSink = null
   }
@@ -327,29 +343,56 @@ class ChatEventCoordinator {
     rootAgentInstanceId: string | null,
     tier: SceneCacheTier,
   ): void {
-    if (events.length === 0) return
+    const deferred = this.sceneDeferredEvents.get(sceneId) ?? []
+    const candidates = [...deferred, ...events]
+    this.sceneDeferredEvents.delete(sceneId)
+    if (candidates.length === 0) return
 
     const appliedCursor = this.getSceneAppliedCursor(sceneId)
-    // 严格按 seq 升序排序
-    const sorted = [...events].sort((a, b) => a.seq - b.seq)
+    // 严格按 seq 升序排序并按 seq 去重
+    const sorted = Array.from(new Map(candidates.map((event) => [event.seq, event])).values())
+      .sort((a, b) => a.seq - b.seq)
     // 过滤低于或等于 scene applied cursor 的项
     const unappliedEvents = sorted.filter((e) => e.seq > appliedCursor)
     if (unappliedEvents.length === 0) return
 
+    // 不能让 ready scope 越过另一个正在 hydrate scope 中更早的事件。
+    const blockedSeq = this.minimumHydrationBufferedSeq(sceneId)
+    const readyEvents = blockedSeq === null
+      ? unappliedEvents
+      : unappliedEvents.filter((event) => event.seq < blockedSeq)
+    const deferredEvents = blockedSeq === null
+      ? []
+      : unappliedEvents.filter((event) => event.seq >= blockedSeq)
+    if (deferredEvents.length > 0) {
+      this.sceneDeferredEvents.set(sceneId, deferredEvents)
+    }
+    if (readyEvents.length === 0) return
+
     // 1. 提交 canonical chatStore (SSOT)
-    useChatStore.getState().appendEvents(sceneId, unappliedEvents)
+    useChatStore.getState().appendEvents(sceneId, readyEvents)
 
     // 2. 推进 scene canonical applied cursor
     let maxApplied = appliedCursor
-    for (const e of unappliedEvents) {
+    for (const e of readyEvents) {
       if (e.seq > maxApplied) maxApplied = e.seq
     }
     this.sceneAppliedCursors.set(sceneId, maxApplied)
 
     // 3. 逐条投影至目标 UI Store（内含 scope watermark 校验）
-    for (const event of unappliedEvents) {
+    for (const event of readyEvents) {
       this.projectSingleLiveEvent(sceneId, event, rootAgentInstanceId, tier)
     }
+  }
+
+  private minimumHydrationBufferedSeq(sceneId: string): number | null {
+    let minimum = Number.POSITIVE_INFINITY
+    const prefix = `${sceneId}:`
+    for (const [scopeId, events] of this.scopeHydrationBuffers) {
+      if (!scopeId.startsWith(prefix)) continue
+      for (const event of events) minimum = Math.min(minimum, event.seq)
+    }
+    return Number.isFinite(minimum) ? minimum : null
   }
 
   /**
@@ -634,13 +677,19 @@ class ChatEventCoordinator {
         }
         return
       }
-    } finally {
-      // 保证不论是 task_boundary、execution_process 还是其他事件，作用域水位都得到准确推进
-      this.scopeProjectionWatermarks.set(scopeId, {
-        lastAppliedSceneSeq: Math.max(watermark.lastAppliedSceneSeq, event.seq),
-        lastSortOrder: Math.max(watermark.lastSortOrder, event.seq),
+    } catch (error) {
+      console.error("[chatEventCoordinator] project live event failed; keeping watermark retryable", {
+        sceneId,
+        scopeId,
+        seq: event.seq,
+        error,
       })
+      return
     }
+    this.scopeProjectionWatermarks.set(scopeId, {
+      lastAppliedSceneSeq: Math.max(watermark.lastAppliedSceneSeq, event.seq),
+      lastSortOrder: Math.max(watermark.lastSortOrder, event.seq),
+    })
   }
 }
 

@@ -159,6 +159,7 @@ export type ChatStore = {
   appendAssistantMessage: (sceneId: string, agentInstanceId: string, text: string) => void
   appendEvent: (sceneId: string, event: AgentEvent) => void
   appendEvents: (sceneId: string, events: AgentEvent[]) => void
+  resetSceneTransportState: (sceneId: string, streamId?: string) => void
   hydrateScene: (sceneId: string, events: AgentEvent[]) => void
   hydrateSceneFromBubbles: (sceneId: string, bubbles: ChatBubbleMessageDto[], options?: ChatBubbleHydrationOptions) => void
   hydrateSceneFromAgentBubbles: (sceneId: string, batches: AgentScopedChatBubbleHydration[], options?: ChatBubbleHydrationOptions) => void
@@ -535,6 +536,13 @@ export const useChatStore = create<ChatStore>((set) => ({
     if (events.length === 0) return
     set((state) => patchSlice(state, sceneId, (slice) => normalizeSceneSlice(reduceAgentEvents(slice, events))))
   },
+  resetSceneTransportState: (sceneId, streamId) =>
+    set((state) => patchSlice(state, sceneId, (slice) => ({
+      ...slice,
+      lastSeq: 0,
+      rawEvents: [],
+      streamId: streamId ?? slice.streamId,
+    }))),
   hydrateScene: (sceneId, events) =>
     set((state) => {
       const existing = state.scenes[sceneId]

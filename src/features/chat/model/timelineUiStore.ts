@@ -337,9 +337,10 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
             modifiedBlocks = modifiedAllBlocks.slice(-MAX_EXECUTION_MONITOR_BLOCKS)
             visibleToolCallCount = countToolCalls(modifiedBlocks)
           } else {
-            if (!modifiedBlocks) modifiedBlocks = [...blocks]
-            modifiedBlocks.push(newBlock)
-            visibleToolCallCount += iteration.tools.length
+            // modifiedAllBlocks may have evicted an old item at quota boundary; derive the window from it.
+            modifiedBlocks = [...modifiedAllBlocks]
+            visibleToolCallCount = countToolCalls(modifiedBlocks)
+            hiddenBlockCount = 0
           }
         }
       }

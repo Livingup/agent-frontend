@@ -783,8 +783,10 @@ test("P1-4: TimelineStore blockIndexByMessageId maintains strict Map immutabilit
   }
 
   const scopeAfterEviction = timelineStore.getState().scopes[scopeId]
-  // hot 配额为 50
+  // hot 配额为 50，可见窗口为 MAX_EXECUTION_MONITOR_BLOCKS (20)
   assert.equal(scopeAfterEviction.allBlocks.length, 50, "allBlocks should be capped at quota (50)")
+  assert.equal(scopeAfterEviction.blocks.length, 20, "visible blocks array should be capped at MAX_EXECUTION_MONITOR_BLOCKS (20)")
+  assert.equal(scopeAfterEviction.hiddenBlockCount, 30, "hiddenBlockCount should be allBlocks.length - 20 = 30")
   assert.equal(scopeAfterEviction.blockIndexByMessageId.size, 50, "index map should also be capped at 50")
   // 最旧的 exec-imm-1 应该已经被淘汰
   assert.equal(scopeAfterEviction.blockIndexByMessageId.has("exec-imm-1:iter-1"), false, "oldest block must be evicted")
@@ -801,4 +803,107 @@ test("P1-5: Component isolation: ConversationPane & TimelinePane pure props boun
   // 验证两者皆使用 React.memo 进行纯属性隔离
   assert.equal(typeof conversationPaneModule.ConversationPane, "object")
   assert.equal(typeof timelinePaneModule.TimelinePane, "object")
+})
+
+test("P0-Multi-Scope: Multi-Agent Scope Hydration Race does NOT drop earlier hydrating events", () => {
+  setupScene()
+  const agentA = "agent-instance-a"
+  const agentB = "agent-instance-b"
+  const scopeA = scopeModule.chatAgentRuntimeScopeId(FIXTURE_SCENE_ID, agentA, FIXTURE_ROOT_AGENT_ID)
+  const scopeB = scopeModule.chatAgentRuntimeScopeId(FIXTURE_SCENE_ID, agentB, FIXTURE_ROOT_AGENT_ID)
+  const coordinator = coordinatorModule.chatEventCoordinator
+
+  // 1. Agent A 进入水合状态
+  const genA = coordinator.beginHydration(scopeA)
+  assert.equal(coordinator.isScopeHydrating(scopeA), true)
+  assert.equal(coordinator.isScopeHydrating(scopeB), false)
+
+  // 2. 依次到来事件：seq 1 属于 Agent A（应缓冲），seq 2 属于就绪的 Agent B（应因前面有水合中的未应用事件而暂缓，不可直接跃进）
+  coordinator.dispatchLiveEvents(FIXTURE_SCENE_ID, [{
+    seq: 1,
+    type: "agent.task.started",
+    message_id: "evt-a-1",
+    stream_id: "stream-1",
+    created_at: "2026-07-20T12:00:00.000Z",
+    payload: { agent_instance_id: agentA },
+    metadata: { agent_instance_id: agentA },
+  }], FIXTURE_ROOT_AGENT_ID)
+
+  coordinator.dispatchLiveEvents(FIXTURE_SCENE_ID, [{
+    seq: 2,
+    type: "agent.task.started",
+    message_id: "evt-b-2",
+    stream_id: "stream-1",
+    created_at: "2026-07-20T12:00:01.000Z",
+    payload: { agent_instance_id: agentB },
+    metadata: { agent_instance_id: agentB },
+  }], FIXTURE_ROOT_AGENT_ID)
+
+  // 关键断言：sceneAppliedCursor 不能被 Agent B 的 seq 2 提前推进至 2，否则 Agent A 的 seq 1 将被永远误丢弃！
+  assert.equal(coordinator.getSceneAppliedCursor(FIXTURE_SCENE_ID), 0, "sceneAppliedCursor must NOT skip ahead of hydrating Scope A event")
+
+  // 3. Agent A 基线水合返回并提交
+  const baselineAccepted = coordinator.dispatchBaselineHydration(FIXTURE_SCENE_ID, [{
+    agentInstanceId: agentA,
+    bubbles: [{
+      bubble_id: "bubble-a-base",
+      scene_id: FIXTURE_SCENE_ID,
+      agent_instance_id: agentA,
+      task_id: null,
+      conversation_id: null,
+      role: "agent",
+      status: "completed",
+      text: "Agent A Baseline",
+      text_format: "plain_text",
+      channel: "web",
+      client_message_id: null,
+      backend_message_id: "msg-a-0",
+      pending_message_id: null,
+      interaction_options: [],
+      interaction_state: "none",
+      selected_option_id: null,
+      sort_order: 0,
+      created_at: "2026-07-20T11:00:00.000Z",
+      updated_at: "2026-07-20T11:00:00.000Z",
+      metadata: {},
+    }],
+  }], genA, FIXTURE_ROOT_AGENT_ID)
+  assert.equal(baselineAccepted, true)
+
+  // 4. 水合完成后排空，seq 1 与 seq 2 均按序成功落地！
+  assert.equal(coordinator.getSceneAppliedCursor(FIXTURE_SCENE_ID), 2, "both events must be applied in order up to seq 2")
+  const watermarkA = coordinator.getScopeWatermark(scopeA)
+  const watermarkB = coordinator.getScopeWatermark(scopeB)
+  assert.equal(watermarkA.lastAppliedSceneSeq, 1, "Agent A watermark must advance to 1")
+  assert.equal(watermarkB.lastAppliedSceneSeq, 2, "Agent B watermark must advance to 2")
+})
+
+test("P1-6: resetSceneTransportGeneration and resetSceneTransportState cleanly reset cursors and state", () => {
+  setupScene()
+  const scopeId = scopeModule.chatAgentRuntimeScopeId(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, FIXTURE_ROOT_AGENT_ID)
+  const coordinator = coordinatorModule.chatEventCoordinator
+  const chatStore = storeModule.useChatStore.getState()
+
+  // 推进水位
+  coordinator.dispatchLiveEvents(FIXTURE_SCENE_ID, [{
+    seq: 100,
+    type: "agent.task.started",
+    message_id: "evt-reset-1",
+    stream_id: "stream-old",
+    created_at: "2026-07-20T12:00:00.000Z",
+    payload: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+    metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+  }], FIXTURE_ROOT_AGENT_ID)
+
+  assert.equal(coordinator.getSceneTransportReceivedCursor(FIXTURE_SCENE_ID), 100)
+  assert.equal(coordinator.getSceneAppliedCursor(FIXTURE_SCENE_ID), 100)
+
+  // 模拟进程重启 generation reset
+  coordinator.resetSceneTransportGeneration(FIXTURE_SCENE_ID, { bootId: "new-boot-id" })
+  chatStore.resetSceneTransportState(FIXTURE_SCENE_ID, "new-stream-id")
+
+  assert.equal(coordinator.getSceneTransportReceivedCursor(FIXTURE_SCENE_ID), 0, "receivedCursor must reset to 0")
+  assert.equal(coordinator.getSceneAppliedCursor(FIXTURE_SCENE_ID), 0, "appliedCursor must reset to 0")
+  assert.equal(coordinator.getScopeWatermark(scopeId).lastAppliedSceneSeq, 0, "scope watermark must reset to 0")
+  assert.equal(storeModule.useChatStore.getState().scenes[FIXTURE_SCENE_ID].lastSeq, 0, "chatStore lastSeq must reset to 0")
 })
