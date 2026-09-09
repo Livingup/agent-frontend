@@ -85,7 +85,7 @@ function contextCompressionLabel(status: ExecutionProcessContextCompressionMetad
 }
 
 function taskBoundaryLabel(status: TaskBoundaryStatus): string {
-  return status === "failed" ? "任务失败" : "任务完成"
+  return status === "cancelled" ? "任务已取消" : status === "failed" ? "任务失败" : "任务完成"
 }
 
 function contextCompressionStageLabel(stage: string): string {
@@ -417,7 +417,7 @@ export type ContextCompressionBubbleMetadata = Record<string, unknown> & {
   compression: ExecutionProcessContextCompressionMetadata
 }
 
-export type TaskBoundaryStatus = "completed" | "failed"
+export type TaskBoundaryStatus = "completed" | "failed" | "cancelled"
 
 /**
  * 任务终态边界气泡 metadata。
@@ -598,7 +598,7 @@ export function findContextCompressionMessageByJob(
 
 /** 判断 AgentEvent 是否为任务终态事件，属于则进入独立 task_boundary bubble。 */
 export function isTaskBoundaryEvent(event: AgentEvent): boolean {
-  return event.type === "agent.task.completed" || event.type === "agent.task.failed"
+  return event.type === "agent.task.completed" || event.type === "agent.task.failed" || event.type === "agent.task.cancelled"
 }
 
 /** 判断 ChatMessage 的 metadata.bubble_kind 是否为任务终态边界气泡。 */
@@ -676,6 +676,7 @@ export function normalizeContextCompressionBubbleMetadata(metadata: unknown): Co
 function taskBoundaryStatusFromEvent(eventType: string): TaskBoundaryStatus | null {
   if (eventType === "agent.task.completed") return "completed"
   if (eventType === "agent.task.failed") return "failed"
+  if (eventType === "agent.task.cancelled") return "cancelled"
   return null
 }
 
@@ -1988,7 +1989,7 @@ export function parseContextCompressionBubble(metadata: Record<string, unknown>)
 }
 
 export function parseTaskBoundary(metadata: Record<string, unknown>): TaskBoundaryView | null {
-  const status = metadata.task_status === "failed" ? "failed" : metadata.task_status === "completed" ? "completed" : null
+  const status = metadata.task_status === "cancelled" ? "cancelled" : metadata.task_status === "failed" ? "failed" : metadata.task_status === "completed" ? "completed" : null
   if (!status) return null
   const completedAt = textValue(metadata.completed_at)
   if (!completedAt) return null

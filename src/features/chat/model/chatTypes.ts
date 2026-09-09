@@ -18,7 +18,7 @@ export type ChatMessage = {
   id: string
   role: ChatMessageRole
   createdAt: string
-  status: "sending" | "accepted" | "completed" | "streaming" | "failed"
+  status: "sending" | "accepted" | "completed" | "streaming" | "failed" | "cancelled"
   content: FrontendMessage
   attachments?: UserMessageAttachment[]
   clientMessageId?: string

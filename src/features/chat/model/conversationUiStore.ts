@@ -8,7 +8,9 @@ import type {
 import {
   type SceneCacheTier,
   compareDurableBubbleBaselineOrder,
-  durableBubbleSortOrder,
+  mergeHydratedMessages,
+  reconcileQueuedUserMessages,
+  restorePendingInteractionFromMessages,
 } from "@/features/chat/model/chatStore"
 import {
   buildConversationRenderableMessages,
@@ -53,14 +55,14 @@ function messageQuotaForTier(tier: SceneCacheTier): number {
 function trimRetainedMessages(messages: ChatMessage[], quota: number): ChatMessage[] {
   if (quota <= 0) {
     // Cold 模式：如果存在未决交互相关的消息，仍需将其 Pin 住
-    return messages.filter((m) => Boolean(m.interactionOptions?.length && m.interactionState === "pending"))
+    return messages.filter((m) => m.interactionState === "pending")
   }
   if (messages.length <= quota) return messages
 
   // 识别需要 pin 住的交互消息
   const pinnedIds = new Set<string>()
   for (const m of messages) {
-    if (m.interactionOptions?.length && m.interactionState === "pending") {
+    if (m.interactionState === "pending") {
       pinnedIds.add(m.id)
     }
   }
@@ -107,7 +109,7 @@ function computeScopeDerivations(
     allVisibleMessages,
     visibleMessages,
     hiddenConversationMessageCount,
-    queuedUserMessages,
+    queuedUserMessages: reconcileQueuedUserMessages(queuedUserMessages, rawMessages),
     pendingInteraction,
     interactionResolutionByIdentity: interactionProjection.resolutions,
     interactionSelectedOptionIdByIdentity: interactionProjection.selectedOptionIds,
@@ -141,6 +143,9 @@ export type ConversationUiStore = {
   updateQueuedUserMessages: (
     scopeId: string,
     queuedUserMessages: QueuedUserMessage[],
+    sceneId?: string,
+    agentInstanceId?: string,
+    tier?: SceneCacheTier,
   ) => void
   enqueueQueuedUserMessage: (
     scopeId: string,
@@ -153,11 +158,17 @@ export type ConversationUiStore = {
     scopeId: string,
     pendingMessageId?: string,
     clientMessageId?: string,
+    sceneId?: string,
+    agentInstanceId?: string,
+    tier?: SceneCacheTier,
   ) => void
   markQueuedUserMessageFailed: (
     scopeId: string,
     clientMessageId: string,
     errorMessage: string,
+    sceneId?: string,
+    agentInstanceId?: string,
+    tier?: SceneCacheTier,
   ) => void
   clearScope: (scopeId: string) => void
   clearScene: (sceneId: string) => void
@@ -175,15 +186,16 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
       },
     })),
 
-  hydrateScope: (scopeId, sceneId, agentInstanceId, messages, queuedUserMessages, pendingInteraction, tier = "hot") =>
+  hydrateScope: (scopeId, sceneId, agentInstanceId, messages, queuedUserMessages, _pendingInteraction, tier = "hot") =>
     set((state) => {
+      const merged = mergeHydratedMessages(state.scopes[scopeId]?.messages ?? [], messages, "baseline")
       const nextScope = computeScopeDerivations(
         scopeId,
         sceneId,
         agentInstanceId,
-        messages,
+        merged,
         queuedUserMessages,
-        pendingInteraction,
+        restorePendingInteractionFromMessages(merged),
         tier,
       )
       return {
@@ -199,21 +211,14 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
       if (!newMessages || newMessages.length === 0) return state
       const existing = state.scopes[scopeId]
       const currentMessages = existing?.messages ?? []
-      const mergedMap = new Map<string, ChatMessage>()
-      for (const m of currentMessages) {
-        mergedMap.set(m.id, m)
-      }
-      for (const m of newMessages) {
-        mergedMap.set(m.id, m)
-      }
-      const combinedMessages = Array.from(mergedMap.values()).sort(compareDurableBubbleBaselineOrder)
+      const combinedMessages = mergeHydratedMessages(currentMessages, newMessages, "incremental")
       const nextScope = computeScopeDerivations(
         scopeId,
         sceneId,
         agentInstanceId,
         combinedMessages,
         existing?.queuedUserMessages ?? [],
-        existing?.pendingInteraction ?? null,
+        restorePendingInteractionFromMessages(combinedMessages),
         tier,
       )
       return {
@@ -239,19 +244,22 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
       }
     }),
 
-  updateQueuedUserMessages: (scopeId, queuedUserMessages) =>
+  updateQueuedUserMessages: (scopeId, queuedUserMessages, sceneId, agentInstanceId, tier = "hot") =>
     set((state) => {
       const existing = state.scopes[scopeId]
-      if (!existing) return state
-      return {
-        scopes: {
-          ...state.scopes,
-          [scopeId]: {
-            ...existing,
-            queuedUserMessages,
-          },
-        },
-      }
+      if (!existing && (!sceneId || !agentInstanceId)) return state
+      const resolvedSceneId = existing?.sceneId ?? sceneId!
+      const resolvedAgentInstanceId = existing?.agentInstanceId ?? agentInstanceId!
+      const nextScope = computeScopeDerivations(
+        scopeId,
+        resolvedSceneId,
+        resolvedAgentInstanceId,
+        existing?.messages ?? [],
+        queuedUserMessages,
+        existing?.pendingInteraction ?? null,
+        tier,
+      )
+      return { scopes: { ...state.scopes, [scopeId]: nextScope } }
     }),
   enqueueQueuedUserMessage: (scopeId, sceneId, agentInstanceId, queuedUserMessage, tier = "hot") =>
     set((state) => {
@@ -276,33 +284,37 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
       )
       return { scopes: { ...state.scopes, [scopeId]: nextScope } }
     }),
-  removeQueuedUserMessage: (scopeId, pendingMessageId, clientMessageId) =>
+  removeQueuedUserMessage: (scopeId, pendingMessageId, clientMessageId, sceneId, agentInstanceId, tier = "hot") =>
     set((state) => {
       const existing = state.scopes[scopeId]
-      if (!existing) return state
-      const nextQueued = existing.queuedUserMessages.filter((message) =>
+      if (!existing && (!sceneId || !agentInstanceId)) return state
+      const resolvedSceneId = existing?.sceneId ?? sceneId!
+      const resolvedAgentInstanceId = existing?.agentInstanceId ?? agentInstanceId!
+      const currentQueued = existing?.queuedUserMessages ?? []
+      const nextQueued = currentQueued.filter((message) =>
         !((pendingMessageId && message.pendingMessageId === pendingMessageId)
           || (clientMessageId && message.clientMessageId === clientMessageId)),
       )
-      if (nextQueued.length === existing.queuedUserMessages.length) return state
-      return {
-        scopes: { ...state.scopes, [scopeId]: computeScopeDerivations(
-          existing.scopeId, existing.sceneId, existing.agentInstanceId, existing.messages, nextQueued, existing.pendingInteraction,
-        ) },
-      }
+      if (existing && nextQueued.length === currentQueued.length) return state
+      const nextScope = computeScopeDerivations(
+        scopeId, resolvedSceneId, resolvedAgentInstanceId, existing?.messages ?? [], nextQueued, existing?.pendingInteraction ?? null, tier,
+      )
+      return { scopes: { ...state.scopes, [scopeId]: nextScope } }
     }),
-  markQueuedUserMessageFailed: (scopeId, clientMessageId, errorMessage) =>
+  markQueuedUserMessageFailed: (scopeId, clientMessageId, errorMessage, sceneId, agentInstanceId, tier = "hot") =>
     set((state) => {
       const existing = state.scopes[scopeId]
-      if (!existing) return state
-      const nextQueued = existing.queuedUserMessages.map((message) =>
+      if (!existing && (!sceneId || !agentInstanceId)) return state
+      const resolvedSceneId = existing?.sceneId ?? sceneId!
+      const resolvedAgentInstanceId = existing?.agentInstanceId ?? agentInstanceId!
+      const currentQueued = existing?.queuedUserMessages ?? []
+      const nextQueued = currentQueued.map((message) =>
         message.clientMessageId === clientMessageId ? { ...message, status: "failed" as const, errorMessage } : message,
       )
-      return {
-        scopes: { ...state.scopes, [scopeId]: computeScopeDerivations(
-          existing.scopeId, existing.sceneId, existing.agentInstanceId, existing.messages, nextQueued, existing.pendingInteraction,
-        ) },
-      }
+      const nextScope = computeScopeDerivations(
+        scopeId, resolvedSceneId, resolvedAgentInstanceId, existing?.messages ?? [], nextQueued, existing?.pendingInteraction ?? null, tier,
+      )
+      return { scopes: { ...state.scopes, [scopeId]: nextScope } }
     }),
 
   clearScope: (scopeId) =>

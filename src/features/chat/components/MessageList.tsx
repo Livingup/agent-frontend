@@ -813,16 +813,24 @@ function TaskBoundaryBubble({ message }: { message: ChatMessage }) {
   const boundary = parseTaskBoundary(message.content.metadata ?? {})
   if (!boundary) return null
   const failed = boundary.status === "failed"
+  const cancelled = boundary.status === "cancelled"
+  const boundaryTone = failed
+    ? "danger"
+    : cancelled
+      ? "cancelled"
+      : "success"
   return (
     <div className="px-6 py-3" role="separator" aria-label={boundary.label}>
       <div className="flex items-center gap-3 text-xs text-app-muted">
-        <div className={`h-px flex-1 ${failed ? "bg-app-danger-border" : "bg-app-success-border"}`} />
+        <div className={`h-px flex-1 ${boundaryTone === "danger" ? "bg-app-danger-border" : boundaryTone === "cancelled" ? "bg-app-border" : "bg-app-success-border"}`} />
         <div className={`inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1.5 shadow-sm ${
-          failed
+          boundaryTone === "danger"
             ? "border-app-danger-border bg-app-danger-surface text-app-danger"
-            : "border-app-success-border bg-app-success-surface text-app-success"
+            : boundaryTone === "cancelled"
+              ? "border-app-border bg-app-surface text-app-muted"
+              : "border-app-success-border bg-app-success-surface text-app-success"
         }`}>
-          {failed ? <XCircle size={14} className="shrink-0" /> : <CheckCircle2 size={14} className="shrink-0" />}
+          {failed ? <XCircle size={14} className="shrink-0" /> : cancelled ? <XCircle size={14} className="shrink-0" /> : <CheckCircle2 size={14} className="shrink-0" />}
           <span className="font-medium">{boundary.label}</span>
           <span className="text-app-subtle">{new Date(boundary.completedAt).toLocaleTimeString()}</span>
           {boundary.taskId ? <span className="hidden font-mono text-[11px] text-app-subtle sm:inline">{shortRequestId(boundary.taskId)}</span> : null}

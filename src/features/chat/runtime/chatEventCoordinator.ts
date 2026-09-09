@@ -14,12 +14,15 @@
 
 import type { AgentEvent } from "@/features/chat/model/agentEvents"
 import { chatAgentRuntimeScopeId } from "@/features/chat/model/chatAgentScope"
+import { chatTimelineDebug } from "@/features/chat/runtime/chatTimelineDebug"
 import {
   useChatStore,
+  chatBubbleToMessage,
   findAcceptedMessageForEvent,
   type AgentScopedChatBubbleHydration,
   type SceneCacheTier,
   durableBubbleSortOrder,
+  mergeHydratedMessages,
 } from "@/features/chat/model/chatStore"
 import type {
   ChatBubbleMessageDto,
@@ -34,6 +37,9 @@ import { chatEventRouter } from "@/features/chat/runtime/chatEventRouter"
 import {
   buildAcceptedConversationMessage,
   buildAssistantConversationMessage,
+  conversationMessageToCreateRequest,
+  conversationMessageToBubble,
+  conversationEventOwner,
   buildContextCompressionConversationMessage,
   buildInteractionConversationMessage,
   buildInterruptedConversationMessage,
@@ -43,6 +49,11 @@ import {
 } from "@/features/chat/runtime/conversationEventProjector"
 import {
   contextCompressionEventJobId,
+  buildTaskBoundaryMetadata,
+  taskBoundaryBubbleText,
+  findExecutionProcessMessageForEvent,
+  isExecutionProcessMessage,
+  nextExecutionRound,
   isContextCompressionEvent,
   isExecutionProcessEvent,
   isTaskBoundaryEvent,
@@ -79,6 +90,7 @@ class ChatEventCoordinator {
 
   // 5. Hydration Buffer: Map<scopeId, AgentEvent[]>
   private scopeHydrationBuffers = new Map<string, AgentEvent[]>()
+  private scopeIncrementalBuffers = new Map<string, AgentScopedChatBubbleHydration>()
 
   // 5b. Scene-level deferred events held behind an earlier hydrating scope event
   private sceneDeferredEvents = new Map<string, AgentEvent[]>()
@@ -112,8 +124,15 @@ class ChatEventCoordinator {
     this.sceneTransportReceivedCursors.delete(sceneId)
     this.sceneAppliedCursors.delete(sceneId)
     this.sceneDeferredEvents.delete(sceneId)
-    for (const scopeId of Array.from(this.scopeProjectionWatermarks.keys())) {
-      if (scopeId.startsWith(`${sceneId}:`)) this.scopeProjectionWatermarks.delete(scopeId)
+    const scopeIds = this.sceneScopeIds(sceneId)
+    for (const scopeId of scopeIds) {
+      // Keep a bumped generation tombstone so an in-flight baseline cannot become current again.
+      this.hydrationGenerations.set(scopeId, this.getHydrationGeneration(scopeId) + 1)
+      this.scopeProjectionWatermarks.delete(scopeId)
+      this.scopeHydrationBarriers.delete(scopeId)
+      this.scopeHydrationBuffers.delete(scopeId)
+      this.scopeIncrementalBuffers.delete(scopeId)
+      this.activeExecutionMetadataByScope.delete(scopeId)
     }
     this.sceneTransportGenerations.set(sceneId, { ...generation })
   }
@@ -134,6 +153,17 @@ class ChatEventCoordinator {
     this.bubblePersistenceSink = sink
   }
 
+  private sceneScopeIds(sceneId: string): Set<string> {
+    const prefix = `${sceneId}:`
+    const scopeIds = new Set<string>()
+    for (const scopeId of this.scopeProjectionWatermarks.keys()) if (scopeId.startsWith(prefix)) scopeIds.add(scopeId)
+    for (const scopeId of this.hydrationGenerations.keys()) if (scopeId.startsWith(prefix)) scopeIds.add(scopeId)
+    for (const scopeId of this.scopeHydrationBarriers.keys()) if (scopeId.startsWith(prefix)) scopeIds.add(scopeId)
+    for (const scopeId of this.scopeHydrationBuffers.keys()) if (scopeId.startsWith(prefix)) scopeIds.add(scopeId)
+    for (const scopeId of this.scopeIncrementalBuffers.keys()) if (scopeId.startsWith(prefix)) scopeIds.add(scopeId)
+    for (const scopeId of this.activeExecutionMetadataByScope.keys()) if (scopeId.startsWith(prefix)) scopeIds.add(scopeId)
+    return scopeIds
+  }
   public getScopeWatermark(scopeId: string): ScopeWatermark {
     return this.scopeProjectionWatermarks.get(scopeId) ?? { lastAppliedSceneSeq: 0, lastSortOrder: 0 }
   }
@@ -150,14 +180,14 @@ class ChatEventCoordinator {
     this.sceneTransportReceivedCursors.delete(sceneId)
     this.sceneAppliedCursors.delete(sceneId)
     this.sceneTransportGenerations.delete(sceneId)
-    for (const scopeId of Array.from(this.scopeProjectionWatermarks.keys())) {
-      if (scopeId.startsWith(`${sceneId}:`)) {
-        this.scopeProjectionWatermarks.delete(scopeId)
-        this.hydrationGenerations.delete(scopeId)
-        this.scopeHydrationBarriers.delete(scopeId)
-        this.scopeHydrationBuffers.delete(scopeId)
-        this.activeExecutionMetadataByScope.delete(scopeId)
-      }
+    for (const scopeId of this.sceneScopeIds(sceneId)) {
+      // Preserve an invalidated generation tombstone for late REST responses.
+      this.hydrationGenerations.set(scopeId, this.getHydrationGeneration(scopeId) + 1)
+      this.scopeProjectionWatermarks.delete(scopeId)
+      this.scopeHydrationBarriers.delete(scopeId)
+      this.scopeHydrationBuffers.delete(scopeId)
+      this.scopeIncrementalBuffers.delete(scopeId)
+      this.activeExecutionMetadataByScope.delete(scopeId)
     }
     this.sceneDeferredEvents.delete(sceneId)
   }
@@ -170,6 +200,7 @@ class ChatEventCoordinator {
     this.hydrationGenerations.clear()
     this.scopeHydrationBarriers.clear()
     this.scopeHydrationBuffers.clear()
+    this.scopeIncrementalBuffers.clear()
     this.sceneDeferredEvents.clear()
     this.activeExecutionMetadataByScope.clear()
     this.bubblePersistenceSink = null
@@ -191,9 +222,29 @@ class ChatEventCoordinator {
   /**
    * 取消或中断水合屏障。
    */
-  public cancelHydration(scopeId: string): void {
+  public cancelHydration(scopeId: string, expectedGeneration?: number): boolean {
+    const currentGeneration = this.getHydrationGeneration(scopeId)
+    if (expectedGeneration !== undefined && expectedGeneration !== currentGeneration) return false
+    this.hydrationGenerations.set(scopeId, currentGeneration + 1)
     this.scopeHydrationBarriers.set(scopeId, false)
+    const scene = Object.values(useChatStore.getState().scenes).find((item) => scopeId.startsWith(`${item.sceneId}:`))
+    const events = this.scopeHydrationBuffers.get(scopeId) ?? []
+    const incremental = this.scopeIncrementalBuffers.get(scopeId)
     this.scopeHydrationBuffers.delete(scopeId)
+    this.scopeIncrementalBuffers.delete(scopeId)
+    if (!scene) return true
+    if (incremental) this.dispatchIncrementalBubbles(scene.sceneId, [incremental], scene.rootAgentInstanceId)
+    this.applyLiveEvents(scene.sceneId, events, scene.rootAgentInstanceId, "hot")
+    return true
+  }
+
+  /** Cancel every active hydration barrier owned by a scene. */
+  public cancelSceneHydrations(sceneId: string): void {
+    const scopeIds = new Set<string>()
+    for (const scopeId of this.scopeHydrationBarriers.keys()) {
+      if (scopeId.startsWith(`${sceneId}:`)) scopeIds.add(scopeId)
+    }
+    for (const scopeId of scopeIds) this.cancelHydration(scopeId)
   }
 
   /**
@@ -209,7 +260,7 @@ class ChatEventCoordinator {
   ): boolean {
     for (const batch of batches) {
       const agentInstanceId = batch.agentInstanceId?.trim()
-      if (!agentInstanceId) continue
+      if (!agentInstanceId || !this.validHydrationBatch(sceneId, batch)) return false
       const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
       const currentGen = this.getHydrationGeneration(scopeId)
 
@@ -220,49 +271,77 @@ class ChatEventCoordinator {
           requestGeneration,
           currentGen,
         })
+        chatTimelineDebug("coordinator.baseline_stale", { sceneId, scopeId, requestGeneration, currentGeneration: currentGen })
         return false
       }
 
-      // 1. 提交 canonical SSOT
-      useChatStore.getState().hydrateSceneFromAgentBubbles(sceneId, [batch], { mode: "baseline" })
-
-      // 2. 更新 scope watermark
-      let maxSortOrder = snapshotWatermark?.maxSortOrder ?? 0
-      let maxSeq = snapshotWatermark?.maxSeq ?? 0
-      if (!snapshotWatermark) {
+      try {
+        chatTimelineDebug("coordinator.baseline_start", { sceneId, scopeId, agentInstanceId, requestGeneration, currentGeneration: currentGen })
+        // Resolve durable bounds before merging newer local snapshots.
+        let maxSortOrder = snapshotWatermark?.maxSortOrder ?? 0
+        let maxBubbleCommSeq = 0
         for (const bubble of batch.bubbles) {
           if (typeof bubble.sort_order === "number") {
             maxSortOrder = Math.max(maxSortOrder, bubble.sort_order)
           }
           const commSeq = bubble.metadata?.communication_seq
           if (typeof commSeq === "number") {
-            maxSeq = Math.max(maxSeq, commSeq)
+            maxBubbleCommSeq = Math.max(maxBubbleCommSeq, commSeq)
           }
         }
-      }
-      this.scopeProjectionWatermarks.set(scopeId, {
-        lastAppliedSceneSeq: maxSeq,
-        lastSortOrder: maxSortOrder,
-      })
-
-      // 3. Router 分流重建两个 UI Store
-      chatEventRouter.routeHydratedBatches(sceneId, [batch], "baseline", rootAgentInstanceId, tier)
-
-      // 4. 排空水合期间缓冲的 live 事件
-      const bufferedEvents = this.scopeHydrationBuffers.get(scopeId) ?? []
-      this.scopeHydrationBuffers.delete(scopeId)
-      this.scopeHydrationBarriers.set(scopeId, false)
-
-      if (bufferedEvents.length > 0) {
-        // 过滤掉低于或等于 baseline 水位的旧/重复事件
-        const freshEvents = bufferedEvents.filter((e) => e.seq > maxSeq)
-        if (freshEvents.length > 0) {
-          // P0 修复：直接通过 applyLiveEvents 应用，绝不通过 transport receivedCursor 拦截！
-          this.applyLiveEvents(sceneId, freshEvents, rootAgentInstanceId, tier)
-        }
+        const before = useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scopeId]?.messages ?? []
+        const local = before.filter((message) => durableBubbleSortOrder(message) === 0
+          || Number(message.content.metadata?.communication_seq ?? 0) > maxBubbleCommSeq)
+        const merged = mergeHydratedMessages(mergeHydratedMessages(before, batch.bubbles.map(chatBubbleToMessage), "baseline"), local, "incremental")
+        useChatStore.getState().hydrateSceneFromAgentBubbles(sceneId, [{
+          agentInstanceId, bubbles: merged.map((message) => conversationMessageToBubble(sceneId, message)),
+        }], { mode: "baseline" })
+        chatEventRouter.routeHydratedBatches(sceneId, [this.canonicalBatch(sceneId, batch, true)], "baseline", rootAgentInstanceId, tier)
+        this.syncConversationControls(sceneId, agentInstanceId, rootAgentInstanceId, tier)
+        const streamSeq = typeof snapshotWatermark?.maxSeq === "number"
+          ? Math.max(this.getScopeWatermark(scopeId).lastAppliedSceneSeq, snapshotWatermark.maxSeq)
+          : this.getScopeWatermark(scopeId).lastAppliedSceneSeq
+        this.scopeProjectionWatermarks.set(scopeId, {
+          lastAppliedSceneSeq: streamSeq,
+          lastSortOrder: maxSortOrder,
+        })
+        this.activeExecutionMetadataByScope.delete(scopeId)
+        const bufferedEvents = this.scopeHydrationBuffers.get(scopeId) ?? []
+        const incremental = this.scopeIncrementalBuffers.get(scopeId)
+        this.scopeHydrationBuffers.delete(scopeId)
+        this.scopeIncrementalBuffers.delete(scopeId)
+        this.scopeHydrationBarriers.set(scopeId, false)
+        if (incremental) this.dispatchIncrementalBubbles(sceneId, [incremental], rootAgentInstanceId, tier)
+        this.applyLiveEvents(sceneId, bufferedEvents, rootAgentInstanceId, tier)
+        chatTimelineDebug("coordinator.baseline_complete", { sceneId, scopeId, agentInstanceId, requestGeneration, bufferedEventCount: bufferedEvents.length, hadIncrementalBuffer: Boolean(incremental), maxSeq: streamSeq, maxSortOrder })
+      } catch (error) {
+        console.error("[chatEventCoordinator] baseline hydration failed", { sceneId, scopeId, error })
+        chatTimelineDebug("coordinator.baseline_failed", { sceneId, scopeId, requestGeneration, error: error instanceof Error ? error.name : "unknown" })
+        this.cancelHydration(scopeId, requestGeneration)
+        return false
       }
     }
     return true
+  }
+
+  private validHydrationBatch(sceneId: string, batch: AgentScopedChatBubbleHydration): boolean {
+    const owner = batch.agentInstanceId?.trim()
+    return Boolean(owner && useChatStore.getState().scenes[sceneId])
+      && batch.bubbles.every((bubble) => bubble.scene_id === sceneId && bubble.agent_instance_id?.trim() === owner)
+  }
+
+  private canonicalBatch(sceneId: string, batch: AgentScopedChatBubbleHydration, baseline: boolean): AgentScopedChatBubbleHydration {
+    const scene = useChatStore.getState().scenes[sceneId]
+    const scopeId = chatAgentRuntimeScopeId(sceneId, batch.agentInstanceId, scene?.rootAgentInstanceId ?? null)
+    const messages = scene?.agentRuntimeStates[scopeId]?.messages ?? []
+    const selected = baseline ? messages : messages.filter((message) => batch.bubbles.some((bubble) =>
+      message.content.metadata?.bubble_kind === bubble.metadata?.bubble_kind
+      && (message.id === bubble.bubble_id
+        || (bubble.client_message_id && message.clientMessageId === bubble.client_message_id)
+        || (bubble.pending_message_id && message.content.metadata?.chat_bubble_pending_message_id === bubble.pending_message_id)
+        || (bubble.backend_message_id && message.backendMessageId === bubble.backend_message_id)),
+    ))
+    return { agentInstanceId: batch.agentInstanceId, bubbles: selected.map((message) => conversationMessageToBubble(sceneId, message)) }
   }
 
   /**
@@ -274,11 +353,25 @@ class ChatEventCoordinator {
     rootAgentInstanceId: string | null,
     tier: SceneCacheTier = "hot",
   ): void {
-    // 1. 提交 canonical SSOT
-    useChatStore.getState().hydrateSceneFromAgentBubbles(sceneId, batches, { mode: "incremental" })
-
-    // 2. 分流至对应 UI Store
-    chatEventRouter.routeHydratedBatches(sceneId, batches, "incremental", rootAgentInstanceId, tier)
+    for (const batch of batches) {
+      if (!this.validHydrationBatch(sceneId, batch)) continue
+      const scopeId = chatAgentRuntimeScopeId(sceneId, batch.agentInstanceId, rootAgentInstanceId)
+      if (this.isScopeHydrating(scopeId)) {
+        const buffered = this.scopeIncrementalBuffers.get(scopeId)
+        const messages = mergeHydratedMessages((buffered?.bubbles ?? []).map(chatBubbleToMessage), batch.bubbles.map(chatBubbleToMessage), "incremental")
+        this.scopeIncrementalBuffers.set(scopeId, {
+          agentInstanceId: batch.agentInstanceId,
+          bubbles: messages.map((message) => conversationMessageToBubble(sceneId, message)),
+        })
+        continue
+      }
+      useChatStore.getState().hydrateSceneFromAgentBubbles(sceneId, [batch], { mode: "incremental" })
+      const canonical = this.canonicalBatch(sceneId, batch, false)
+      chatEventRouter.routeHydratedBatches(sceneId, [canonical], "incremental", rootAgentInstanceId, tier)
+      if (canonical.bubbles.some((bubble) => bubble.metadata?.bubble_kind !== "execution_process")) {
+        this.syncConversationControls(sceneId, batch.agentInstanceId, rootAgentInstanceId, tier)
+      }
+    }
   }
 
   /**
@@ -291,6 +384,7 @@ class ChatEventCoordinator {
     tier: SceneCacheTier = "hot",
   ): void {
     if (events.length === 0) return
+    chatTimelineDebug("coordinator.live_batch", { sceneId, eventCount: events.length, receivedCursor: this.getSceneTransportReceivedCursor(sceneId), appliedCursor: this.getSceneAppliedCursor(sceneId), rootAgentInstanceId })
 
     // 0. Transport Generation 校验：过滤 streamId 不匹配的陈旧流事件
     const generation = this.getSceneTransportGeneration(sceneId)
@@ -302,6 +396,7 @@ class ChatEventCoordinator {
           expectedStreamId: generation.streamId,
           seq: e.seq,
         })
+        chatTimelineDebug("coordinator.drop_stream_mismatch", { sceneId, seq: e.seq, eventType: e.type, eventStreamId: e.stream_id ?? "", expectedStreamId: generation.streamId })
         return false
       }
       return true
@@ -310,7 +405,8 @@ class ChatEventCoordinator {
 
     const receivedCursor = this.getSceneTransportReceivedCursor(sceneId)
     // 过滤低于 transport received cursor 的乱序/重复接收项
-    const freshEvents = matchingEvents.filter((e) => e.seq > receivedCursor)
+    const deferredSeqs = new Set((this.sceneDeferredEvents.get(sceneId) ?? []).map((event) => event.seq))
+    const freshEvents = matchingEvents.filter((e) => e.seq > receivedCursor || deferredSeqs.has(e.seq))
     if (freshEvents.length === 0) return
 
     // 严格按 seq 升序排序，保证单调提交
@@ -326,8 +422,8 @@ class ChatEventCoordinator {
     // 检查是否有事件属于正在水合中的 scope
     const readyEvents: AgentEvent[] = []
     for (const event of freshEvents) {
-      const agentInstanceId = (event.payload as { agent_instance_id?: string })?.agent_instance_id
-        ?? (event.metadata as { agent_instance_id?: string })?.agent_instance_id
+      const agentInstanceId = conversationEventOwner(event)
+      chatTimelineDebug("coordinator.event_owner", { sceneId, seq: event.seq, eventType: event.type, agentInstanceId: agentInstanceId ?? "", hasPayloadOwner: Boolean((event.payload as Record<string, unknown> | undefined)?.agent_instance_id), hasMetadataOwner: Boolean(event.metadata?.agent_instance_id) })
       if (agentInstanceId) {
         const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
         if (this.isScopeHydrating(scopeId)) {
@@ -335,6 +431,7 @@ class ChatEventCoordinator {
           const buf = this.scopeHydrationBuffers.get(scopeId) ?? []
           buf.push(event)
           this.scopeHydrationBuffers.set(scopeId, buf)
+          chatTimelineDebug("coordinator.scope_buffer", { sceneId, scopeId, agentInstanceId, seq: event.seq, eventType: event.type, bufferCount: buf.length })
           continue
         }
       }
@@ -366,7 +463,8 @@ class ChatEventCoordinator {
     const sorted = Array.from(new Map(candidates.map((event) => [event.seq, event])).values())
       .sort((a, b) => a.seq - b.seq)
     // 过滤低于或等于 scene applied cursor 的项
-    const unappliedEvents = sorted.filter((e) => e.seq > appliedCursor)
+    const deferredSeqs = new Set(deferred.map((event) => event.seq))
+    const unappliedEvents = sorted.filter((e) => e.seq > appliedCursor || deferredSeqs.has(e.seq))
     if (unappliedEvents.length === 0) return
 
     // 不能让 ready scope 越过另一个正在 hydrate scope 中更早的事件。
@@ -379,22 +477,36 @@ class ChatEventCoordinator {
       : unappliedEvents.filter((event) => event.seq >= blockedSeq)
     if (deferredEvents.length > 0) {
       this.sceneDeferredEvents.set(sceneId, deferredEvents)
+      chatTimelineDebug("coordinator.scene_deferred", { sceneId, blockedSeq: blockedSeq ?? null, deferredCount: deferredEvents.length, readyCount: readyEvents.length })
     }
-    if (readyEvents.length === 0) return
-
-    // 1. 提交 canonical chatStore (SSOT)
-    useChatStore.getState().appendEvents(sceneId, readyEvents)
-
-    // 2. 推进 scene canonical applied cursor
-    let maxApplied = appliedCursor
-    for (const e of readyEvents) {
-      if (e.seq > maxApplied) maxApplied = e.seq
+    if (readyEvents.length === 0) {
+      chatTimelineDebug("coordinator.batch_fully_deferred", { sceneId, blockedSeq: blockedSeq ?? null, deferredCount: deferredEvents.length })
+      return
     }
-    this.sceneAppliedCursors.set(sceneId, maxApplied)
 
-    // 3. 逐条投影至目标 UI Store（内含 scope watermark 校验）
-    for (const event of readyEvents) {
-      this.projectSingleLiveEvent(sceneId, event, rootAgentInstanceId, tier)
+    for (let index = 0; index < readyEvents.length; index += 1) {
+      const event = readyEvents[index]
+      // Keep the dedicated terminal reducer's existing batch path.
+      if (event.type.startsWith("terminal.")) {
+        const terminalBatch = [event]
+        while (readyEvents[index + 1]?.type.startsWith("terminal.")) terminalBatch.push(readyEvents[++index])
+        useChatStore.getState().appendEvents(sceneId, terminalBatch)
+        this.sceneAppliedCursors.set(sceneId, Math.max(this.getSceneAppliedCursor(sceneId), terminalBatch[terminalBatch.length - 1].seq))
+        continue
+      }
+      if (event.seq > this.getSceneAppliedCursor(sceneId)) {
+        useChatStore.getState().appendEvents(sceneId, [event])
+        this.sceneAppliedCursors.set(sceneId, event.seq)
+      }
+      const projected = this.projectSingleLiveEvent(sceneId, event, rootAgentInstanceId, tier)
+      if (!projected) {
+        chatTimelineDebug("coordinator.projection_failed", { sceneId, scopeId: chatAgentRuntimeScopeId(sceneId, conversationEventOwner(event), rootAgentInstanceId), seq: event.seq, eventType: event.type, retryReadyCount: readyEvents.length - index, deferredCount: deferredEvents.length })
+        const retryEvents = Array.from(new Map(
+          [...readyEvents.slice(index), ...deferredEvents].map((candidate) => [candidate.seq, candidate]),
+        ).values()).sort((left, right) => left.seq - right.seq)
+        this.sceneDeferredEvents.set(sceneId, retryEvents)
+        break
+      }
     }
   }
 
@@ -417,8 +529,27 @@ class ChatEventCoordinator {
     rootAgentInstanceId: string | null,
     tier: SceneCacheTier = "hot",
   ): void {
-    if (events.length === 0) return
-    this.applyLiveEvents(sceneId, events, rootAgentInstanceId, tier)
+    this.dispatchLiveEvents(sceneId, events, rootAgentInstanceId, tier)
+  }
+
+  /** Synchronize canonical queued messages and pending interaction into the left Conversation working set. */
+  public syncConversationControls(
+    sceneId: string,
+    agentInstanceId: string,
+    rootAgentInstanceId?: string | null,
+    tier: SceneCacheTier = "hot",
+  ): void {
+    const scene = useChatStore.getState().scenes[sceneId]
+    const agentState = scene?.agentRuntimeStates[chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId ?? scene?.rootAgentInstanceId ?? null)]
+    if (!agentState) return
+    chatEventRouter.routeConversationControls(
+      sceneId,
+      agentInstanceId,
+      rootAgentInstanceId ?? scene.rootAgentInstanceId ?? null,
+      agentState.queuedUserMessages,
+      agentState.pendingInteraction,
+      tier,
+    )
   }
 
   /**
@@ -445,16 +576,10 @@ class ChatEventCoordinator {
     )
 
     // 2. 分流派发至左侧会话 UI Store
-    const optimisticMessage: ChatMessage = {
-      id: clientMessageId,
-      role: "user",
-      createdAt: new Date().toISOString(),
-      status: "completed",
-      content: { text, text_format: "plain_text", channel: "web" },
-      clientMessageId,
-      attachments,
-      agentInstanceId,
-    }
+    const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+    const optimisticMessage = useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scopeId]?.messages
+      .find((message) => message.clientMessageId === clientMessageId)
+    if (!optimisticMessage) return
     chatEventRouter.routeOptimisticUserMessage(
       sceneId,
       agentInstanceId,
@@ -462,6 +587,8 @@ class ChatEventCoordinator {
       optimisticMessage,
       tier,
     )
+    this.syncAnsweredInteraction(sceneId, agentInstanceId, interactionSelection?.interactionMessageId, tier)
+    this.syncConversationControls(sceneId, agentInstanceId, rootAgentInstanceId, tier)
   }
 
   /**
@@ -475,14 +602,10 @@ class ChatEventCoordinator {
     tier: SceneCacheTier = "hot",
   ): void {
     useChatStore.getState().appendAssistantMessage(sceneId, agentInstanceId, text)
-    const assistantMessage: ChatMessage = {
-      id: `asst-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      role: "agent",
-      createdAt: new Date().toISOString(),
-      status: "completed",
-      content: { text, text_format: "markdown", channel: "web" },
-      agentInstanceId,
-    }
+    const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+    const messages = useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scopeId]?.messages ?? []
+    const assistantMessage = messages[messages.length - 1]
+    if (!assistantMessage) return
     chatEventRouter.routeAssistantMessage(
       sceneId,
       agentInstanceId,
@@ -549,6 +672,34 @@ class ChatEventCoordinator {
     }
   }
 
+  private syncAnsweredInteraction(
+    sceneId: string,
+    agentInstanceId: string,
+    interactionMessageId: unknown,
+    tier: SceneCacheTier,
+  ): void {
+    if (typeof interactionMessageId !== "string") return
+    const scene = useChatStore.getState().scenes[sceneId]
+    if (!scene) return
+    const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, scene.rootAgentInstanceId)
+    const message = scene.agentRuntimeStates[scopeId]?.messages.find((item) => item.id === interactionMessageId)
+    if (!message || message.interactionState !== "answered") return
+    chatEventRouter.routeConversationMessage(sceneId, agentInstanceId, scene.rootAgentInstanceId, message, tier)
+    this.bubblePersistenceSink?.(sceneId, conversationMessageToCreateRequest(sceneId, message),
+      message.createdAt, "answered interaction bubble", message.id)
+  }
+
+  private persistConversationMessage(
+    sceneId: string,
+    message: ChatMessage,
+    event: AgentEvent,
+    label: string,
+  ): void {
+    if (!this.bubblePersistenceSink) return
+    const body = conversationMessageToCreateRequest(sceneId, message)
+    this.bubblePersistenceSink(sceneId, body, event.created_at, label, event.message_id)
+  }
+
   /**
    * 将单条确认后的 live 事件投射到目标 UI Store。
    */
@@ -557,33 +708,44 @@ class ChatEventCoordinator {
     event: AgentEvent,
     rootAgentInstanceId: string | null,
     tier: SceneCacheTier,
-  ): void {
+  ): boolean {
     const payload = event.payload as Record<string, unknown> | undefined
-    const agentInstanceId = (payload?.agent_instance_id as string | undefined)
-      ?? ((event.metadata as Record<string, unknown>)?.agent_instance_id as string | undefined)
-    if (!agentInstanceId) return
+    const agentInstanceId = conversationEventOwner(event)
+    if (!agentInstanceId || event.type.startsWith("terminal.")) {
+      if (!event.type.startsWith("terminal.")) chatTimelineDebug("coordinator.drop_ownerless", { sceneId, seq: event.seq, eventType: event.type })
+      return true
+    }
 
     const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
     const watermark = this.getScopeWatermark(scopeId)
 
     // Scope 水位去重与防回退校验：若事件 seq 已被该 scope 应用过，直接跳过投影
     if (event.seq <= watermark.lastAppliedSceneSeq) {
-      return
+      return true
     }
 
     try {
       // 双消费边界：task.completed / task.failed
       if (isTaskBoundaryEvent(event) || event.type === "agent.task.completed" || event.type === "agent.task.failed" || event.type === "agent.task.cancelled") {
         const isFailed = event.type === "agent.task.failed"
+        const isCancelled = event.type === "agent.task.cancelled"
+        const boundaryStatus = isFailed ? "failed" : isCancelled ? "cancelled" : "completed"
+        const boundaryMetadata = buildTaskBoundaryMetadata(
+          event,
+          agentInstanceId,
+          typeof event.metadata.task_id === "string" ? event.metadata.task_id : null,
+          typeof event.metadata.conversation_id === "string" ? event.metadata.conversation_id : null,
+        )
+        if (!boundaryMetadata) return true
         const boundaryBubble: ChatBubbleMessageDto = {
           bubble_id: `task-boundary-${event.message_id}`,
           scene_id: sceneId,
           agent_instance_id: agentInstanceId,
-          task_id: (event.metadata.task_id as string) ?? null,
-          conversation_id: null,
+          task_id: boundaryMetadata.task_id,
+          conversation_id: boundaryMetadata.conversation_id,
           role: "agent",
-          status: isFailed ? "failed" : "completed",
-          text: isFailed ? "任务失败" : "任务完成",
+          status: boundaryStatus,
+          text: taskBoundaryBubbleText(boundaryMetadata),
           text_format: "plain_text",
           channel: "web",
           client_message_id: null,
@@ -595,17 +757,10 @@ class ChatEventCoordinator {
           sort_order: event.seq,
           created_at: event.created_at,
           updated_at: event.created_at,
-          metadata: {
-            bubble_kind: "task_boundary",
-            task_status: isFailed ? "failed" : "completed",
-            completed_at: event.created_at,
-            label: isFailed ? "任务失败" : "任务完成",
-            failure_message: isFailed ? (payload?.error_message as string | undefined) : undefined,
-            communication_message_id: event.message_id,
-            communication_seq: event.seq,
-          },
+          metadata: boundaryMetadata,
         }
         this.activeExecutionMetadataByScope.delete(scopeId)
+        useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, chatBubbleToMessage(boundaryBubble))
         chatEventRouter.routeChatBubble(sceneId, agentInstanceId, rootAgentInstanceId, boundaryBubble, tier)
 
         if (this.bubblePersistenceSink) {
@@ -613,9 +768,9 @@ class ChatEventCoordinator {
             bubble_id: boundaryBubble.bubble_id,
             agent_instance_id: agentInstanceId,
             task_id: boundaryBubble.task_id,
-            conversation_id: null,
+            conversation_id: boundaryBubble.conversation_id,
             role: "agent",
-            status: isFailed ? "failed" : "completed",
+            status: boundaryStatus,
             text: boundaryBubble.text,
             text_format: "plain_text",
             channel: "web",
@@ -627,14 +782,31 @@ class ChatEventCoordinator {
           lastAppliedSceneSeq: Math.max(watermark.lastAppliedSceneSeq, event.seq),
           lastSortOrder: Math.max(watermark.lastSortOrder, event.seq),
         })
-        return
+        return true
       }
 
       // 2. 实时执行过程事件（llm.*, tool.call.*, agent.tool.*）
       if (isExecutionProcessEvent(event)) {
         const active = this.activeExecutionMetadataByScope.get(scopeId)
-        const seed = normalizeExecutionProcessMetadata(active)
+        const canonicalMessages = useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scopeId]?.messages ?? []
+        const previousExecutionMessage = findExecutionProcessMessageForEvent(canonicalMessages, event)
+        chatTimelineDebug("coordinator.execution_match", { sceneId, scopeId, agentInstanceId, seq: event.seq, eventType: event.type, hasActiveAggregation: Boolean(active), hasHistoricalBubble: Boolean(previousExecutionMessage), historicalBubbleId: previousExecutionMessage?.id ?? "", canonicalMessageCount: canonicalMessages.length })
+        const seed = active
+          ?? (previousExecutionMessage ? normalizeExecutionProcessMetadata(previousExecutionMessage.content.metadata) : normalizeExecutionProcessMetadata({}))
         const reduced = reduceExecutionProcessMetadata(seed, event)
+        if (previousExecutionMessage) {
+          const previousMetadata = previousExecutionMessage.content.metadata ?? {}
+          const previousRound = previousMetadata.execution_round
+          if (typeof previousRound === "number" && previousRound > 0 && reduced.execution_round === undefined) {
+            reduced.execution_round = previousRound
+          }
+          ;(reduced as Record<string, unknown>).bubble_id = previousExecutionMessage.id
+        } else if (!(reduced as Record<string, unknown>).bubble_id) {
+          const previousTimeline = [...canonicalMessages].reverse().find((message) =>
+            isExecutionProcessMessage(message) || message.content.metadata?.bubble_kind === "task_boundary",
+          )
+          reduced.execution_round = reduced.execution_round ?? nextExecutionRound(previousTimeline)
+        }
         this.activeExecutionMetadataByScope.set(scopeId, reduced)
 
         const status = executionProcessStatus(reduced)
@@ -671,11 +843,17 @@ class ChatEventCoordinator {
           metadata: reduced as unknown as Record<string, unknown>,
         }
 
+        useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, chatBubbleToMessage(execBubble))
+        chatTimelineDebug("coordinator.execution_bubble", { sceneId, scopeId, agentInstanceId, seq: event.seq, eventType: event.type, bubbleId, status, executionRound: (reduced as Record<string, unknown>).execution_round ?? null, iterationCount: reduced.iterations.length })
         chatEventRouter.routeChatBubble(sceneId, agentInstanceId, rootAgentInstanceId, execBubble, tier)
         if (event.type === "tool.call.completed") {
-          const userVisibleMessage = buildUserVisibleToolConversationMessage(event)
+          const userVisibleMessage = buildUserVisibleToolConversationMessage(event,
+            useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scopeId]?.messages ?? [],
+          )
           if (userVisibleMessage) {
+            useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, userVisibleMessage)
             chatEventRouter.routeUserVisibleToolResult(sceneId, agentInstanceId, rootAgentInstanceId, userVisibleMessage, tier)
+            this.persistConversationMessage(sceneId, userVisibleMessage, event, "user-visible tool result bubble")
           }
         }
 
@@ -702,45 +880,67 @@ class ChatEventCoordinator {
           lastAppliedSceneSeq: Math.max(watermark.lastAppliedSceneSeq, event.seq),
           lastSortOrder: Math.max(watermark.lastSortOrder, event.seq),
         })
-        return
+        return true
       }
 
       if (event.type === "user.message.accepted") {
         const accepted = findAcceptedMessageForEvent(useChatStore.getState().scenes[sceneId], event, agentInstanceId)
         const message = buildAcceptedConversationMessage(event, accepted)
-        if (!message) return
+        if (!message) return false
         const acceptedPayload = event.payload as { pending_message_id?: string | null; client_message_id?: string | null }
         chatEventRouter.routeAcceptedUserMessage(sceneId, agentInstanceId, rootAgentInstanceId, message, acceptedPayload.pending_message_id ?? undefined, acceptedPayload.client_message_id ?? undefined, tier)
+        this.syncAnsweredInteraction(sceneId, agentInstanceId, message.content.metadata?.interaction_message_id, tier)
+        this.syncConversationControls(sceneId, agentInstanceId, rootAgentInstanceId, tier)
+        this.persistConversationMessage(sceneId, message, event, "accepted user bubble")
       } else if (event.type === "agent.assistant.message.received") {
         const message = buildAssistantConversationMessage(event)
-        if (!message) return
+        if (!message) return true
+        useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, message)
         chatEventRouter.routeConversationMessage(sceneId, agentInstanceId, rootAgentInstanceId, message, tier)
+        this.persistConversationMessage(sceneId, message, event, "assistant bubble")
       } else if (event.type === "agent.lifecycle.message") {
         const message = buildLifecycleConversationMessage(event)
-        if (!message) return
+        if (!message) return true
+        useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, message)
         chatEventRouter.routeConversationMessage(sceneId, agentInstanceId, rootAgentInstanceId, message, tier)
+        this.persistConversationMessage(sceneId, message, event, "lifecycle bubble")
       } else if (event.type === "agent.interaction.requested") {
         const projected = buildInteractionConversationMessage(event)
-        if (!projected) return
-        chatEventRouter.routeInteractionRequested(sceneId, agentInstanceId, rootAgentInstanceId, projected.message, projected.pendingInteraction, tier)
+        if (!projected) return true
+        useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, projected.message)
+        const ledger = useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scopeId]
+        const message = ledger?.messages.find((item) => item.id === projected.message.id)
+        if (!message) return false
+        chatEventRouter.routeInteractionRequested(sceneId, agentInstanceId, rootAgentInstanceId, message, ledger?.pendingInteraction ?? null, tier)
+        this.persistConversationMessage(sceneId, message, event, "interaction bubble")
       } else if (isContextCompressionEvent(event)) {
         const current = findOpenProjectedMessage(useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scopeId]?.messages ?? [], "context_compression", contextCompressionEventJobId(event))
         const message = buildContextCompressionConversationMessage(event, current)
-        if (!message) return
+        if (!message) return true
+        useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, message)
         chatEventRouter.routeConversationMessage(sceneId, agentInstanceId, rootAgentInstanceId, message, tier)
+        this.persistConversationMessage(sceneId, message, event, "context compression bubble")
       } else if (event.type === "agent.execution.interrupted") {
         const message = buildInterruptedConversationMessage(event)
-        if (!message) return
+        if (!message) return true
+        useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, message)
         chatEventRouter.routeConversationMessage(sceneId, agentInstanceId, rootAgentInstanceId, message, tier)
+        this.persistConversationMessage(sceneId, message, event, "execution interrupted bubble")
       } else if (event.type === "tool.call.completed") {
-        const message = buildUserVisibleToolConversationMessage(event)
-        if (message) chatEventRouter.routeUserVisibleToolResult(sceneId, agentInstanceId, rootAgentInstanceId, message, tier)
+        const message = buildUserVisibleToolConversationMessage(
+          event,
+          useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scopeId]?.messages ?? [],
+        )
+        if (message) {
+          useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, message)
+          chatEventRouter.routeUserVisibleToolResult(sceneId, agentInstanceId, rootAgentInstanceId, message, tier)
+        }
       } else {
         this.scopeProjectionWatermarks.set(scopeId, {
           lastAppliedSceneSeq: Math.max(watermark.lastAppliedSceneSeq, event.seq),
           lastSortOrder: Math.max(watermark.lastSortOrder, event.seq),
         })
-        return
+        return true
       }
       this.scopeProjectionWatermarks.set(scopeId, {
         lastAppliedSceneSeq: Math.max(watermark.lastAppliedSceneSeq, event.seq),
@@ -753,12 +953,13 @@ class ChatEventCoordinator {
         seq: event.seq,
         error,
       })
-      return
+      return false
     }
     this.scopeProjectionWatermarks.set(scopeId, {
       lastAppliedSceneSeq: Math.max(watermark.lastAppliedSceneSeq, event.seq),
       lastSortOrder: Math.max(watermark.lastSortOrder, event.seq),
     })
+    return true
   }
 }
 

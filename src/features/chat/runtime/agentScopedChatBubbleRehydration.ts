@@ -5,6 +5,7 @@ import {
   type AgentScopedChatBubbleHydration,
   type ChatBubbleHydrationOptions,
 } from "@/features/chat/model/chatStore"
+import { chatTimelineDebug } from "@/features/chat/runtime/chatTimelineDebug"
 
 type AgentHydrationSceneSnapshot = {
   agentInstance: AgentRuntimeInstance | null
@@ -16,11 +17,14 @@ export type AgentChatBubbleRehydrationDependencies = {
   getScene: (sceneId: string) => AgentHydrationSceneSnapshot | null | undefined
   listChatBubbles: (sceneId: string, agentInstanceId: string) => Promise<{ messages: ChatBubbleMessageDto[] }>
   markHydrating: (sceneId: string, agentInstanceIds: string[]) => void
+  beginHydration: (sceneId: string, agentInstanceId: string) => number
   hydrate: (
     sceneId: string,
     batches: AgentScopedChatBubbleHydration[],
     options: ChatBubbleHydrationOptions,
-  ) => void
+    requestGeneration: number,
+  ) => boolean
+  cancelHydration: (sceneId: string, agentInstanceId: string, requestGeneration: number) => void
   markFailed: (sceneId: string, agentInstanceIds: string[]) => void
   onError?: (sceneId: string, agentInstanceId: string, error: unknown) => void
 }
@@ -48,6 +52,8 @@ export async function rehydrateAgentChatBubbles(
   if (!targetState) return "skipped"
 
   dependencies.markHydrating(sceneId, [targetAgentInstanceId])
+  const requestGeneration = dependencies.beginHydration(sceneId, targetAgentInstanceId)
+  chatTimelineDebug("targeted_hydration.start", { sceneId, agentInstanceId: targetAgentInstanceId, requestGeneration })
   try {
     const result = await dependencies.listChatBubbles(sceneId, targetAgentInstanceId)
     const invalidBubble = result.messages.find((bubble) => {
@@ -63,13 +69,18 @@ export async function rehydrateAgentChatBubbles(
       )
     }
 
-    dependencies.hydrate(
+    const hydrated = dependencies.hydrate(
       sceneId,
       [{ agentInstanceId: targetAgentInstanceId, bubbles: result.messages }],
       { mode: "baseline" },
+      requestGeneration,
     )
+    if (!hydrated) throw new Error("Coordinator rejected targeted ChatBubble hydration")
+    chatTimelineDebug("targeted_hydration.complete", { sceneId, agentInstanceId: targetAgentInstanceId, requestGeneration, bubbleCount: result.messages.length })
     return "hydrated"
   } catch (error) {
+    chatTimelineDebug("targeted_hydration.failed", { sceneId, agentInstanceId: targetAgentInstanceId, requestGeneration, error: error instanceof Error ? error.name : "unknown" })
+    dependencies.cancelHydration(sceneId, targetAgentInstanceId, requestGeneration)
     dependencies.markFailed(sceneId, [targetAgentInstanceId])
     dependencies.onError?.(sceneId, targetAgentInstanceId, error)
     return "failed"

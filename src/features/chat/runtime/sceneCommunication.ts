@@ -5,7 +5,7 @@
  * - 每个 ChatPage instance 持有一个 manager，按 sceneId 隔离所有底层资源：
  *   SSE client、heartbeat 定时器、批处理 flush 定时器、retry 退避定时器、
  *   pending event buffer、gap replay buffer、cursor 等。
- * - 业务侧通过回调注入（appendEvents / persistEvent / requestReattach 等），
+ * - 业务侧通过回调注入（appendEvents / requestReattach 等），
  *   manager 不直接依赖 chatStore / React。
  * - 单测面：只 mock 注入的回调 + sceneHeartbeat / createAgentCommunicationClient /
  *   listCommunicationMessages 即可覆盖核心状态机。
@@ -35,6 +35,7 @@ import {
 } from "@/features/chat/api/communicationApi"
 import type { AgentEvent } from "@/features/chat/model/agentEvents"
 import type { SceneRestoreReason } from "@/features/chat/model/chatStore"
+import { chatTimelineDebug } from "@/features/chat/runtime/chatTimelineDebug"
 import {
   hasRecentSseActivity,
   hasUsableSseTransport,
@@ -82,8 +83,6 @@ const FRONTEND_LLM_STREAM_LOG_EVENT_TYPES = new Set([
 export type SceneCommunicationCallbacks = {
   /** flush 时把批量事件喂给 chatStore（appendEvents）。 */
   appendEvents: (sceneId: string, events: AgentEvent[]) => void
-  /** 单个 event apply 时触发 ChatBubble 持久化（含 hydrate local bubble、enqueue 持久化等）。 */
-  persistEvent: (sceneId: string, event: AgentEvent) => void
   /** 需要 re-attach 时调用：heartbeat expired / quick retry escalation / stale watchdog / replay failure。 */
   requestReattach: (sceneId: string, reason: Exclude<SceneRestoreReason, null>) => void
   /** 更新通信健康 FSM 状态。 */
@@ -372,6 +371,7 @@ export function createSceneCommunicationManager(
   // -------------------------------------------------------------------
 
   function connectEventStream(sceneId: string, eventStreamUrl: string): void {
+    chatTimelineDebug("sse.connect_start", { sceneId, afterSeq: communicationSeqCursor.get(sceneId) ?? 0 })
     const existing = eventClients.get(sceneId)
     const existingUrl = eventClientUrls.get(sceneId)
     const existingState = eventClientStates.get(sceneId)
@@ -417,6 +417,7 @@ export function createSceneCommunicationManager(
             hasSeqGap,
           })
         }
+        chatTimelineDebug("sse.event", { sceneId, seq: event.seq, eventType: event.type, streamId: event.stream_id ?? "", previousSeq, hasSeqGap })
         handleCommunicationEvent(sceneId, event)
       },
       {
@@ -424,6 +425,7 @@ export function createSceneCommunicationManager(
         onOpen: () => {
           if (eventClients.get(sceneId) !== client) return
           eventClientStates.set(sceneId, "open")
+          chatTimelineDebug("sse.open", { sceneId, afterSeq: communicationSeqCursor.get(sceneId) ?? 0 })
           settleRecoveredCommunication(sceneId, { markClean: true })
           callbacks.updateCommunicationHealth(sceneId, (current) => ({
             ...current,
@@ -446,6 +448,7 @@ export function createSceneCommunicationManager(
         onError: () => {
           if (eventClients.get(sceneId) !== client) return
           eventClientStates.set(sceneId, "failed")
+          chatTimelineDebug("sse.error", { sceneId, afterSeq: communicationSeqCursor.get(sceneId) ?? 0 })
           callbacks.updateCommunicationHealth(sceneId, (current) => ({
             ...current,
             sseStatus: keepUsableSseStatus(current, "reconnecting"),
@@ -635,12 +638,9 @@ export function createSceneCommunicationManager(
     const lastAppliedSeq = communicationSeqCursor.get(sceneId) ?? 0
     if (event.seq <= lastAppliedSeq) return
     logLlmStreamEvent(sceneId, event)
-    // 同 SSE：terminal 走 terminal applicator（只入 store terminalSessions），
-    // main 事件才触发 ChatBubble 投影/持久化。
+    // 同 SSE：terminal 走 terminal applicator（只入 store terminalSessions）；
+    // main 事件统一由 Coordinator 在 canonical append 后完成 UI 投影与持久化。
     enqueueAgentEvent(sceneId, event)
-    if (!isTerminalEvent(event)) {
-      callbacks.persistEvent(sceneId, event)
-    }
     communicationSeqCursor.set(sceneId, event.seq)
   }
 

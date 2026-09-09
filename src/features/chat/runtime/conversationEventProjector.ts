@@ -1,146 +1,205 @@
-import type { AgentEvent, AgentExecutionInterruptedPayload, AskUserRequestedPayload } from "@/features/chat/model/agentEvents"
-import type { ChatMessage } from "@/features/chat/model/chatTypes"
+import type { AgentEvent, AskUserRequestedPayload, FrontendMessage, TextFormat } from "@/features/chat/model/agentEvents"
+import type { ChatMessage, PendingInteraction } from "@/features/chat/model/chatTypes"
+import { attachmentToRequest } from "@/features/chat/api/fileResourceApi"
+import type { ChatBubbleMessageDto, CreateChatBubbleMessageRequest } from "@/features/chat/api/agentRuntimeApi"
 import {
   buildInitialContextCompressionBubbleMetadata,
   contextCompressionBubbleStatus,
   contextCompressionBubbleText,
   contextCompressionEventJobId,
+  findContextCompressionMessageByJob,
+  isContextCompressionEvent,
+  normalizeContextCompressionBubbleMetadata,
+  normalizeExecutionProcessMetadata,
   reduceContextCompressionBubbleMetadata,
-  type ContextCompressionBubbleMetadata,
 } from "@/features/chat/runtime/executionProcess"
-import { buildUserVisibleToolResultMetadata, userVisibleToolResultText } from "@/features/chat/runtime/userVisibleToolResults"
-import type { UserMessageAcceptedPayload } from "@/features/chat/model/agentEvents"
-import type { AgentRuntimeState } from "@/features/chat/model/chatStore"
+import {
+  buildImageGenerationRequestPreview,
+  buildUserVisibleToolResultMetadata,
+  userVisibleToolResultText,
+} from "@/features/chat/runtime/userVisibleToolResults"
 
-type RecordValue = Record<string, unknown>
-
-function recordValue(value: unknown): RecordValue {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as RecordValue : {}
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
 
-function stringValue(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null
+function text(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined
 }
 
-function eventOwner(event: AgentEvent): string | null {
-  return stringValue(recordValue(event.payload).agent_instance_id) ?? stringValue(event.metadata?.agent_instance_id)
+function textFormat(value: unknown, fallback: TextFormat = "markdown"): TextFormat {
+  return value === "html" || value === "plain_text" || value === "markdown" || value === "json" || value === "diff" ? value : fallback
 }
 
-function messageBase(event: AgentEvent, agentInstanceId: string, text: string, textFormat: ChatMessage["content"]["text_format"], metadata: RecordValue = {}): ChatMessage {
-  return {
-    id: event.message_id,
-    role: "agent",
-    createdAt: event.created_at,
-    status: "completed",
-    content: { text, text_format: textFormat, channel: "web", metadata: {
-      ...metadata,
-      communication_message_id: event.message_id,
-      communication_seq: event.seq,
-      agent_instance_id: agentInstanceId,
-    } },
-    backendMessageId: event.message_id,
-    agentInstanceId,
-  }
+/** Only explicit payload/metadata owners are legal; never infer ownership from the selected panel. */
+export function conversationEventOwner(event: AgentEvent): string | null {
+  return text(record(event.payload).agent_instance_id)?.trim() || text(event.metadata?.agent_instance_id)?.trim() || null
 }
 
-export function buildAcceptedConversationMessage(event: AgentEvent, message: ChatMessage | null): ChatMessage | null {
-  return message && message.agentInstanceId ? message : null
-}
-
-export function buildLifecycleConversationMessage(event: AgentEvent): ChatMessage | null {
-  const owner = eventOwner(event)
+function messageBase(event: AgentEvent, content: FrontendMessage): ChatMessage | null {
+  const owner = conversationEventOwner(event)
   if (!owner) return null
-  const payload = recordValue(event.payload)
-  const frontend = recordValue(payload.frontend_message)
-  const text = stringValue(frontend.text)
-  if (!text) return null
-  const textFormat = (stringValue(frontend.text_format) ?? "markdown") as ChatMessage["content"]["text_format"]
-  const interactionState = stringValue(payload.interaction_state) ?? (payload.requires_user_response === true ? "pending" : "none")
   return {
-    ...messageBase(event, owner, text, textFormat, {
-      ...recordValue(frontend.metadata),
-      lifecycle_action: payload.lifecycle_action ?? null,
-      requires_user_response: payload.requires_user_response ?? false,
-      interaction_state: interactionState,
-      loop_decision: recordValue(payload.loop_control).decision ?? null,
-    }),
-    interactionState: interactionState === "pending" || interactionState === "answered" ? interactionState : "none",
+    id: event.message_id, role: "agent", createdAt: event.created_at, status: "completed",
+    backendMessageId: event.message_id, agentInstanceId: owner,
+    content: { ...content, channel: content.channel ?? "web", metadata: {
+      ...event.metadata, ...content.metadata, agent_instance_id: owner,
+      communication_message_id: event.message_id, communication_seq: event.seq,
+    } },
   }
+}
+
+export function buildAcceptedConversationMessage(_event: AgentEvent, message: ChatMessage | null): ChatMessage | null {
+  return message?.agentInstanceId ? message : null
 }
 
 export function buildAssistantConversationMessage(event: AgentEvent): ChatMessage | null {
-  const owner = eventOwner(event)
-  if (!owner) return null
-  const payload = recordValue(event.payload)
-  const frontend = recordValue(payload.frontend_message)
-  const text = stringValue(payload.text) ?? stringValue(payload.message) ?? stringValue(frontend.text)
-  if (!text) return null
-  const textFormat = (stringValue(payload.text_format) ?? stringValue(frontend.text_format) ?? "markdown") as ChatMessage["content"]["text_format"]
-  return { ...messageBase(event, owner, text, textFormat, { projection_identity: `assistant:${event.correlation_id ?? event.message_id}` }), status: "completed" }
+  const payload = record(event.payload)
+  const frontend = record(payload.frontend_message)
+  // Current Runtime emits only counts here; absence of a body is not an empty chat reply.
+  const body = text(frontend.text) ?? text(payload.text) ?? text(payload.message)
+  if (!body) return null
+  const message = messageBase(event, {
+    text: body, text_format: textFormat(frontend.text_format ?? payload.text_format),
+    channel: text(frontend.channel) ?? text(payload.channel),
+    metadata: { ...record(payload.metadata), ...record(frontend.metadata) },
+  })
+  if (!message) return null
+  const sourceId = text(payload.assistant_message_id) ?? text(payload.message_id)
+  return sourceId ? { ...message, id: sourceId, backendMessageId: sourceId } : message
 }
 
-export function buildInteractionConversationMessage(event: AgentEvent): { message: ChatMessage; pendingInteraction: AskUserRequestedPayload & { eventId: string } } | null {
-  const owner = eventOwner(event)
-  if (!owner) return null
+export function buildLifecycleConversationMessage(event: AgentEvent): ChatMessage | null {
+  const payload = record(event.payload)
+  const frontend = record(payload.frontend_message)
+  if (typeof frontend.text !== "string") return null
+  const interactionState = payload.interaction_state === "answered" ? "answered"
+    : payload.interaction_state === "pending" || payload.requires_user_response === true ? "pending" : "none"
+  const decision = record(payload.loop_control).decision
+  const message = messageBase(event, {
+    text: frontend.text, text_format: textFormat(frontend.text_format), channel: text(frontend.channel),
+    metadata: { ...record(frontend.metadata), lifecycle_action: payload.lifecycle_action ?? null,
+      requires_user_response: payload.requires_user_response ?? false, interaction_state: interactionState, loop_decision: decision },
+  })
+  return message ? { ...message, status: decision === "fail" ? "failed" : "completed", interactionState } : null
+}
+
+export function buildInteractionConversationMessage(event: AgentEvent): { message: ChatMessage; pendingInteraction: PendingInteraction | null } | null {
   const payload = event.payload as AskUserRequestedPayload
-  if (!payload?.question?.text) return null
-  const message = {
-    ...messageBase(event, owner, payload.question.text, payload.question.text_format, {
-      interaction_id: payload.interaction_id,
-      requires_user_response: payload.requires_user_response ?? true,
-      interaction_state: payload.interaction_state ?? "pending",
-    }),
-    interactionOptions: payload.options,
-    interactionState: "pending" as const,
+  if (!payload?.question || typeof payload.question.text !== "string") return null
+  const interactionState = payload.interaction_state ?? "pending"
+  const message = messageBase(event, {
+    text: payload.question.text, text_format: textFormat(payload.question.text_format), channel: "web",
+    metadata: { interaction_id: payload.interaction_id, allow_free_text: payload.allow_free_text,
+      requires_user_response: payload.requires_user_response ?? true, interaction_state: interactionState },
+  })
+  if (!message) return null
+  return {
+    message: { ...message, interactionOptions: payload.options ?? [], interactionState },
+    pendingInteraction: interactionState === "pending"
+      ? { ...payload, requires_user_response: payload.requires_user_response ?? true, interaction_state: interactionState, eventId: message.id }
+      : null,
   }
-  return { message, pendingInteraction: { ...payload, requires_user_response: payload.requires_user_response ?? true, interaction_state: payload.interaction_state ?? "pending", eventId: event.message_id } }
 }
 
 export function buildInterruptedConversationMessage(event: AgentEvent): ChatMessage | null {
-  const owner = eventOwner(event)
-  if (!owner) return null
-  const payload = event.payload as AgentExecutionInterruptedPayload
-  return messageBase(event, owner, `Agent 执行中断：${payload.error_message || "未知错误"}`, "markdown", { error_type: payload.error_type, resumable: payload.resumable, retryable: payload.retryable, bubble_kind: "execution_interrupted" })
+  const payload = record(event.payload)
+  const message = messageBase(event, {
+    text: `Agent 执行中断：${text(payload.error_message) ?? "未知错误"}`, text_format: "markdown", channel: "web",
+    metadata: { error_type: payload.error_type, resumable: payload.resumable, retryable: payload.retryable },
+  })
+  return message ? { ...message, status: "failed" } : null
 }
 
 export function buildContextCompressionConversationMessage(event: AgentEvent, current?: ChatMessage | null): ChatMessage | null {
-  const owner = eventOwner(event)
-  if (!owner) return null
-  const currentMetadata = current?.content.metadata as ContextCompressionBubbleMetadata | undefined
-  const seed = currentMetadata?.bubble_kind === "context_compression" ? currentMetadata : buildInitialContextCompressionBubbleMetadata(event)
-  const metadata = reduceContextCompressionBubbleMetadata(seed, event)
+  const previous = normalizeContextCompressionBubbleMetadata(current?.content.metadata)
+  if (previous && event.seq < previous.compression.communication_seq) return null
+  const metadata = reduceContextCompressionBubbleMetadata(previous ?? buildInitialContextCompressionBubbleMetadata(event), event)
   metadata.process_status = contextCompressionBubbleStatus(metadata)
   metadata.communication_message_id = event.message_id
   metadata.communication_seq = event.seq
   metadata.updated_at = event.created_at
-  metadata.agent_instance_id = owner
-  return {
-    ...messageBase(event, owner, contextCompressionBubbleText(metadata), "plain_text", metadata),
-    id: current?.id ?? `context-compression-${contextCompressionEventJobId(event)}`,
-    status: contextCompressionBubbleStatus(metadata),
-  }
+  const message = messageBase(event, { text: contextCompressionBubbleText(metadata), text_format: "plain_text", channel: "tool", metadata })
+  return message ? { ...message, id: current?.id ?? `context-compression-${contextCompressionEventJobId(event)}`,
+    createdAt: current?.createdAt ?? event.created_at, status: contextCompressionBubbleStatus(metadata) } : null
 }
 
-export function buildUserVisibleToolConversationMessage(event: AgentEvent): ChatMessage | null {
-  const owner = eventOwner(event)
+export function buildUserVisibleToolConversationMessage(event: AgentEvent, messages: ChatMessage[] = []): ChatMessage | null {
   const metadata = buildUserVisibleToolResultMetadata(event)
-  if (!owner || !metadata) return null
-  metadata.agent_instance_id = owner
-  return {
-    ...messageBase(event, owner, userVisibleToolResultText(metadata), "plain_text", metadata),
-    id: `user-visible-tool-result-${metadata.tool_call_id}`,
+  if (!metadata) return null
+  if (metadata.result_kind === "image_generation") {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const source = messages[index]
+      if (source.agentInstanceId !== conversationEventOwner(event) || source.content.metadata?.bubble_kind !== "execution_process") continue
+      const tool = normalizeExecutionProcessMetadata(source.content.metadata).iterations.flatMap((iteration) => iteration.tools)
+        .find((candidate) => candidate.tool_call_id === metadata.tool_call_id)
+      if (!tool) continue
+      metadata.image_request = buildImageGenerationRequestPreview(tool.arguments_preview)
+      break
+    }
   }
+  const message = messageBase(event, { text: userVisibleToolResultText(metadata), text_format: "plain_text", channel: "web", metadata })
+  return message ? { ...message, id: `user-visible-tool-result-${metadata.tool_call_id}`, backendMessageId: null } : null
 }
 
-export function canonicalAcceptedPayload(event: AgentEvent): UserMessageAcceptedPayload {
-  return event.payload as UserMessageAcceptedPayload
-}
-
-export function findOpenProjectedMessage(messages: AgentRuntimeState["messages"], kind: string, jobId?: string): ChatMessage | null {
+export function findOpenProjectedMessage(messages: ChatMessage[], kind: string, jobId?: string): ChatMessage | null {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]
     if (message.content.metadata?.bubble_kind !== kind) continue
-    if (!jobId || message.content.metadata?.compression && recordValue(message.content.metadata.compression).job_id === jobId) return message
+    if (!jobId) return message
+    const compression = record(message.content.metadata?.compression)
+    if (compression.job_id === jobId) return message
   }
   return null
+}
+
+/** A pure event-to-conversation snapshot. Execution aggregation and accepted mapping live elsewhere. */
+export function projectConversationEvent(event: AgentEvent, messages: ChatMessage[]): ChatMessage | null {
+  if (event.type === "agent.assistant.message.received") return buildAssistantConversationMessage(event)
+  if (event.type === "agent.lifecycle.message") return buildLifecycleConversationMessage(event)
+  if (event.type === "agent.interaction.requested") return buildInteractionConversationMessage(event)?.message ?? null
+  if (event.type === "agent.execution.interrupted") return buildInterruptedConversationMessage(event)
+  if (isContextCompressionEvent(event)) return buildContextCompressionConversationMessage(event,
+    findContextCompressionMessageByJob(messages, contextCompressionEventJobId(event), conversationEventOwner(event)))
+  if (event.type === "tool.call.completed") return buildUserVisibleToolConversationMessage(event, messages)
+  return null
+}
+
+/** Serialize an already canonical message; never duplicate accepted-message business field mapping. */
+export function conversationMessageToBubble(sceneId: string, message: ChatMessage): ChatBubbleMessageDto {
+  const metadata = message.content.metadata ?? {}
+  return {
+    bubble_id: message.id, scene_id: sceneId, agent_instance_id: message.agentInstanceId ?? "",
+    task_id: text(metadata.task_id) ?? null, conversation_id: text(metadata.conversation_id) ?? null,
+    role: message.role, status: message.status, text: message.content.text, text_format: message.content.text_format,
+    channel: message.content.channel ?? "web", client_message_id: message.clientMessageId ?? null,
+    backend_message_id: message.backendMessageId ?? null, pending_message_id: text(metadata.chat_bubble_pending_message_id) ?? null,
+    interaction_options: message.interactionOptions ?? [], interaction_state: message.interactionState ?? "none",
+    selected_option_id: message.selectedOptionId ?? null, sort_order: typeof metadata.chat_bubble_sort_order === "number" ? metadata.chat_bubble_sort_order : 0,
+    created_at: message.createdAt, updated_at: text(metadata.updated_at) ?? message.createdAt,
+    metadata: { ...metadata, ...(message.attachments ? { attachments: message.attachments.map(attachmentToRequest) } : {}) },
+  }
+}
+
+export function conversationMessageToCreateRequest(sceneId: string, message: ChatMessage): CreateChatBubbleMessageRequest {
+  const bubble = conversationMessageToBubble(sceneId, message)
+  return {
+    bubble_id: bubble.bubble_id,
+    agent_instance_id: bubble.agent_instance_id,
+    task_id: bubble.task_id,
+    conversation_id: bubble.conversation_id,
+    role: bubble.role,
+    status: bubble.status,
+    text: bubble.text,
+    text_format: bubble.text_format,
+    channel: bubble.channel,
+    client_message_id: bubble.client_message_id,
+    backend_message_id: bubble.backend_message_id,
+    pending_message_id: bubble.pending_message_id,
+    interaction_options: bubble.interaction_options,
+    interaction_state: bubble.interaction_state,
+    selected_option_id: bubble.selected_option_id,
+    ...(bubble.sort_order > 0 ? { sort_order: bubble.sort_order } : {}),
+    metadata: bubble.metadata,
+  }
 }

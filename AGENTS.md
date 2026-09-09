@@ -35,6 +35,7 @@
   - 执行聚合唯一权威：`chatEventCoordinator` + `executionProcess.ts` 集中作为 LLM/Tool 执行状态聚合与气泡生成的唯一权威；ChatPage 严禁重复聚合执行气泡或保留本地增量水合旁路，统一通过 `bubblePersistenceSink` 接入持久化 Outbox。
   - 容器边界隔离：`ConversationPane` 与 `TimelinePane` 仅接收基础标识（`sceneId`, `agentInstanceId`）与稳定回调函数（配合 `React.memo`），禁止向子树直接传递共享 runtime 对象，确保父层 control-plane 重绘时子树能够完全 Bailout。
   - 双消费边界：`task_boundary` 作为跨域事件由 Router 派发专用 DTO 分别进入两侧。
+  - 传输流水印与持久化气泡隔离：历史会话水合时，持久化气泡中的 `bubble.metadata.communication_seq` 仅用于前端消息排序/去重，严禁用其初始化活动 SSE 传输流水印（重启或重连后通信流 seq 会从当前传输层的游标重新开始）。`chatEventCoordinator` 的 `watermark.lastAppliedSceneSeq` 必须严格来源于当前传输流的游标（`snapshotWatermark.maxSeq`），防止历史旧 seq 污染流水印导致重启后新一轮实时事件被误判丢弃。
 - LLM token streaming 仅作为兼容非工具化 Agent 或 debug/fallback 能力预留，不作为第一版主链路。
 
 ## 前端运行时性能目标

@@ -22,10 +22,22 @@ import { useTimelineUiStore, type ExecutionMonitorBlock } from "@/features/chat/
 import {
   isExecutionProcessMessage,
   isTaskBoundaryMessage,
-  parseExecutionProcessIterations,
+  parseExecutionProcessIterations as parseStoredExecutionIterations,
   parseTaskBoundary,
-  type TaskBoundaryView,
 } from "@/features/chat/runtime/executionProcess"
+import { userVisibleToolResultKindFromPreview } from "@/features/chat/runtime/userVisibleToolResults"
+import { chatTimelineDebug } from "@/features/chat/runtime/chatTimelineDebug"
+
+function parseExecutionProcessIterations(metadata: Record<string, unknown>) {
+  return parseStoredExecutionIterations(metadata).map((iteration) => ({
+    ...iteration,
+    tools: iteration.tools.map((tool) => {
+      if (!userVisibleToolResultKindFromPreview(tool.uiPreview, tool.resultPreview, tool.toolName)) return tool
+      const { resultPreview: _result, uiPreview: _ui, ...process } = tool
+      return process
+    }),
+  }))
+}
 
 export function executionRoundFromMetadata(metadata: Record<string, unknown> | undefined): number | undefined {
   const value = metadata?.execution_round
@@ -87,6 +99,7 @@ export const chatEventRouter = {
     if (bubbleKind === "execution_process") {
       // 纯右侧时间线消费
       const iterations = parseExecutionProcessIterations(bubble.metadata ?? {})
+      chatTimelineDebug("router.execution_route", { sceneId, scopeId, agentInstanceId, bubbleId: bubble.bubble_id, iterationCount: iterations.length, executionRound: executionRoundFromMetadata(bubble.metadata) ?? null })
       if (iterations.length > 0) {
         const persistedRound = executionRoundFromMetadata(bubble.metadata)
         useTimelineUiStore.getState().upsertExecutionIterations(
@@ -161,13 +174,14 @@ export const chatEventRouter = {
       // 1. 左侧会话分流
       const conversationMessages = allMessages.filter(isConversationRenderableMessage)
       if (mode === "baseline") {
+        const existingConversationScope = useConversationUiStore.getState().scopes[scopeId]
         useConversationUiStore.getState().hydrateScope(
           scopeId,
           sceneId,
           agentInstanceId,
           conversationMessages,
-          [],
-          null,
+          existingConversationScope?.queuedUserMessages ?? [],
+          existingConversationScope?.pendingInteraction ?? null,
           tier,
         )
       } else if (conversationMessages.length > 0) {
@@ -184,6 +198,7 @@ export const chatEventRouter = {
       if (mode === "baseline") {
         // baseline 允许一次性 O(N) 构建
         const timelineBlocks = buildExecutionMonitorBlocksFromMessages(allMessages)
+        chatTimelineDebug("router.timeline_baseline", { sceneId, scopeId, agentInstanceId, blockCount: timelineBlocks.length })
         useTimelineUiStore.getState().hydrateBlocks(
           scopeId,
           sceneId,
@@ -272,6 +287,19 @@ export const chatEventRouter = {
     const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
     useConversationUiStore.getState().enqueueQueuedUserMessage(scopeId, sceneId, agentInstanceId, message, tier)
   },
+  routeConversationControls(
+    sceneId: string,
+    agentInstanceId: string,
+    rootAgentInstanceId: string | null,
+    queuedUserMessages: QueuedUserMessage[],
+    pendingInteraction: PendingInteraction | null,
+    tier: SceneCacheTier = "hot",
+  ): void {
+    const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+    const store = useConversationUiStore.getState()
+    store.updateQueuedUserMessages(scopeId, queuedUserMessages, sceneId, agentInstanceId, tier)
+    store.updatePendingInteraction(scopeId, pendingInteraction)
+  },
   routeQueuedUserMessageFailed(
     sceneId: string,
     agentInstanceId: string,
@@ -280,7 +308,9 @@ export const chatEventRouter = {
     errorMessage: string,
   ): void {
     const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
-    useConversationUiStore.getState().markQueuedUserMessageFailed(scopeId, clientMessageId, errorMessage)
+    useConversationUiStore.getState().markQueuedUserMessageFailed(
+      scopeId, clientMessageId, errorMessage, sceneId, agentInstanceId,
+    )
   },
   routeRemovedQueuedUserMessage(
     sceneId: string,
@@ -289,7 +319,9 @@ export const chatEventRouter = {
     pendingMessageId: string,
   ): void {
     const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
-    useConversationUiStore.getState().removeQueuedUserMessage(scopeId, pendingMessageId, undefined)
+    useConversationUiStore.getState().removeQueuedUserMessage(
+      scopeId, pendingMessageId, undefined, sceneId, agentInstanceId,
+    )
   },
   routeAcceptedUserMessage(
     sceneId: string,
@@ -307,6 +339,7 @@ export const chatEventRouter = {
       scopeId,
       pendingMessageId ?? undefined,
       clientMessageId ?? message.clientMessageId ?? undefined,
+      sceneId, agentInstanceId, tier,
     )
   },
   routeInteractionRequested(
@@ -314,7 +347,7 @@ export const chatEventRouter = {
     agentInstanceId: string,
     rootAgentInstanceId: string | null,
     message: ChatMessage,
-    pendingInteraction: PendingInteraction,
+    pendingInteraction: PendingInteraction | null,
     tier: SceneCacheTier = "hot",
   ): void {
     const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)

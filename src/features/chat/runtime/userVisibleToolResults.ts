@@ -175,17 +175,24 @@ export function userVisibleToolResultHtmlContent(
 export function userVisibleToolResultKindFromPreview(
   uiPreview: Record<string, unknown> | null | undefined,
   resultPreview: unknown,
+  toolName?: string | null,
 ): UserVisibleToolResultKind | null {
-  if (parseGeneratedImageResources(uiPreview).length > 0) return "image_generation"
-  if (userVisibleToolResultHtmlContent(uiPreview, resultPreview)) return "web_document"
+  const normalizedToolName = textValue(toolName)?.toLowerCase() ?? null
+  const uiKind = textValue(uiPreview?.ui_kind)
+  if (normalizedToolName === "generate_image") {
+    return (uiKind === "image_generation" || uiKind === null) && parseGeneratedImageResources(uiPreview).length > 0 ? "image_generation" : null
+  }
+  if (normalizedToolName === "web_search" || normalizedToolName === "read_url_context") {
+    return (uiKind === "web_tools" || uiKind === null) && userVisibleToolResultHtmlContent(uiPreview, resultPreview) ? "web_document" : null
+  }
   return null
 }
 
 export function buildUserVisibleToolResultMetadata(event: AgentEvent): UserVisibleToolResultMetadata | null {
   if (event.type !== "tool.call.completed") return null
   const payload = event.payload as ToolCallCompletedPayload
-  if (payload.tool_name === "message_user") return null
-  const resultKind = userVisibleToolResultKindFromPreview(payload.ui_preview ?? null, payload.result_preview)
+  if (!textValue(payload.tool_call_id)) return null
+  const resultKind = userVisibleToolResultKindFromPreview(payload.ui_preview ?? null, payload.result_preview, payload.tool_name)
   if (!resultKind) return null
   return {
     bubble_kind: "user_visible_tool_result",

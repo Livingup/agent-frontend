@@ -5,6 +5,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSPr
 
 import type { ChatMessage } from "@/features/chat/model/chatTypes"
 import { useAgentTimelineProjection } from "@/features/chat/hooks/useAgentUiProjection"
+import { chatTimelineDebug } from "@/features/chat/runtime/chatTimelineDebug"
 import { MAX_EXECUTION_MONITOR_BLOCKS } from "@/features/chat/runtime/runtimeConfig"
 import {
   isExecutionProcessMessage,
@@ -73,6 +74,7 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
       }
 
   useLayoutEffect(() => {
+    chatTimelineDebug("timeline_panel.snapshot", { sceneId, agentInstanceId: agentInstanceId ?? "", blockCount: blocks.length, hiddenBlockCount, visibleToolCallCount })
     const element = scrollRef.current
     if (!element) return
     element.scrollTop = element.scrollHeight
@@ -138,12 +140,15 @@ function ExecutionMonitorBlockView({ block }: { block: ExecutionMonitorExecution
 
 function ExecutionMonitorTaskBoundaryView({ block }: { block: ExecutionMonitorTaskBoundaryBlock }) {
   const failed = block.boundary.status === "failed"
+  const cancelled = block.boundary.status === "cancelled"
   return (
     <div className="border-b border-app-border/70 py-2 last:border-b-0" role="separator" aria-label={block.boundary.label}>
       <div className={`flex items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-[11px] ${
         failed
           ? "border-app-danger-border bg-app-danger-surface text-app-danger"
-          : "border-app-success-border bg-app-success-surface text-app-success"
+          : cancelled
+            ? "border-app-border bg-app-surface text-app-muted"
+            : "border-app-success-border bg-app-success-surface text-app-success"
       }`}>
         <span className="font-medium">{block.boundary.label}</span>
         <span className="shrink-0 text-app-subtle">{formatTime(block.createdAt)}</span>

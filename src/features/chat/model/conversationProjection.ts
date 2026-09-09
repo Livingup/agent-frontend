@@ -18,7 +18,7 @@ export function isConversationRenderableMessage(message: ChatMessage): boolean {
   if (message.content.metadata?.bubble_kind === "tool_call") {
     const metadata = message.content.metadata
     const uiPreview = recordValue(metadata.ui_preview) ?? null
-    return userVisibleToolResultKindFromPreview(uiPreview, metadata.result_preview) !== null
+    return userVisibleToolResultKindFromPreview(uiPreview, metadata.result_preview, typeof metadata.tool_name === "string" ? metadata.tool_name : null) !== null
   }
   return true
 }

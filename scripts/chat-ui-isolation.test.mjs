@@ -967,3 +967,78 @@ test("Frozen plan: terminal event does not enter either chat UI store", () => {
   assert.equal(conversationStoreModule.useConversationUiStore.getState().scopes[scopeId], undefined)
   assert.equal(timelineStoreModule.useTimelineUiStore.getState().scopes[scopeId], undefined)
 })
+
+test("Regression: historical conversation baseline hydration with old communication_seq does not poison stream watermark", () => {
+  setupScene()
+  const coordinator = coordinatorModule.chatEventCoordinator
+  const scopeId = scopeModule.chatAgentRuntimeScopeId(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, FIXTURE_ROOT_AGENT_ID)
+
+  // 1. 模拟重启：resetSceneTransportGeneration 将流状态置为初始态
+  coordinator.resetSceneTransportGeneration(FIXTURE_SCENE_ID, { streamId: "stream-restarted-1" })
+
+  // 2. 水合历史气泡：历史气泡中包含上一代会话累积的高位 communication_seq（如 264）
+  const gen = coordinator.beginHydration(scopeId)
+  coordinator.dispatchBaselineHydration(FIXTURE_SCENE_ID, [{
+    agentInstanceId: FIXTURE_ROOT_AGENT_ID,
+    bubbles: [{
+      bubble_id: "historical-bubble-1",
+      scene_id: FIXTURE_SCENE_ID,
+      agent_instance_id: FIXTURE_ROOT_AGENT_ID,
+      task_id: "historical-task-1",
+      conversation_id: "historical-conv-1",
+      role: "agent",
+      status: "completed",
+      text: "Historical response",
+      text_format: "plain_text",
+      channel: "web",
+      client_message_id: null,
+      backend_message_id: "msg-old-1",
+      pending_message_id: null,
+      interaction_options: [],
+      interaction_state: "none",
+      selected_option_id: null,
+      sort_order: 48,
+      created_at: "2026-07-20T10:00:00.000Z",
+      updated_at: "2026-07-20T10:00:00.000Z",
+      metadata: {
+        communication_seq: 264,
+      },
+    }],
+  }], gen, FIXTURE_ROOT_AGENT_ID, "hot", { maxSeq: 0 })
+
+  // 核心断言 1：历史气泡的 264 绝不能将作用域流水位设为 264，它必须保持当前流的水位 0！
+  const watermark = coordinator.getScopeWatermark(scopeId)
+  assert.equal(watermark.lastAppliedSceneSeq, 0, "scope watermark must remain 0 from current stream cursor, not 264")
+  assert.equal(watermark.lastSortOrder, 48, "sort order must still be tracked from bubbles")
+
+  // 3. 重启后后端新一轮任务的流事件到达（seq 从 1 开始）
+  coordinator.dispatchLiveEvents(FIXTURE_SCENE_ID, [
+    {
+      seq: 1,
+      type: "llm.request.started",
+      message_id: "llm-req-1",
+      stream_id: "stream-restarted-1",
+      created_at: "2026-07-20T10:05:00.000Z",
+      payload: { agent_instance_id: FIXTURE_ROOT_AGENT_ID, round: 2 },
+      metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+    },
+    {
+      seq: 2,
+      type: "agent.assistant.message.received",
+      message_id: "asst-msg-new-1",
+      stream_id: "stream-restarted-1",
+      created_at: "2026-07-20T10:05:01.000Z",
+      payload: { agent_instance_id: FIXTURE_ROOT_AGENT_ID, text: "New answer after restart", frontend_message: { text: "New answer after restart", text_format: "markdown" } },
+      metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+    },
+  ], FIXTURE_ROOT_AGENT_ID)
+
+  // 核心断言 2：右侧时间线与左侧会话均成功接收并投影新流的 seq 1 和 seq 2！
+  assert.equal(coordinator.getScopeWatermark(scopeId).lastAppliedSceneSeq, 2, "watermark must advance to 2")
+  const convState = conversationStoreModule.useConversationUiStore.getState().scopes[scopeId]
+  assert.ok(convState, "conversation scope must exist")
+  assert.ok(convState.messages.some((m) => m.id === "asst-msg-new-1"), "left-side new assistant message must be displayed")
+  const timelineState = timelineStoreModule.useTimelineUiStore.getState().scopes[scopeId]
+  assert.ok(timelineState, "timeline scope must exist")
+  assert.ok(timelineState.allBlocks.length > 0, "right-side timeline blocks must be updated with new execution")
+})

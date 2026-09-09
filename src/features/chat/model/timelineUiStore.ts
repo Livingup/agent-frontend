@@ -7,6 +7,7 @@ import {
   type TaskBoundaryView,
 } from "@/features/chat/runtime/executionProcess"
 import { MAX_EXECUTION_MONITOR_BLOCKS } from "@/features/chat/runtime/runtimeConfig"
+import { chatTimelineDebug } from "@/features/chat/runtime/chatTimelineDebug"
 
 export type ExecutionMonitorExecutionBlock = {
   kind: "execution"
@@ -183,6 +184,7 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
 
   hydrateBlocks: (scopeId, sceneId, agentInstanceId, blocks, tier = "hot") =>
     set((state) => {
+      chatTimelineDebug("timeline_store.hydrate", { sceneId, scopeId, agentInstanceId, blockCount: blocks.length, tier })
       const nextScope = computeTimelineDerivations(scopeId, sceneId, agentInstanceId, blocks, tier)
       return {
         scopes: {
@@ -232,6 +234,7 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
     set((state) => {
       const existing = state.scopes[scopeId]
       if (!existing) {
+        chatTimelineDebug("timeline_store.upsert_initial", { sceneId, scopeId, agentInstanceId, sourceMessageId, iterationCount: iterations.length, persistedRound: persistedRound ?? null })
         // 首次初始化
         const newBlocks: ExecutionMonitorBlock[] = []
         let round = persistedRound ?? 1
@@ -348,6 +351,7 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
       const finalAllBlocks = modifiedAllBlocks ?? allBlocks
       const finalBlocks = modifiedBlocks ?? blocks
       const latestFingerprint = latestTimelineFingerprint(finalBlocks)
+      chatTimelineDebug("timeline_store.upsert_complete", { sceneId, scopeId, agentInstanceId, sourceMessageId, iterationCount: iterations.length, allBlockCount: finalAllBlocks.length, visibleBlockCount: finalBlocks.length })
       const finalIndexMap = nextIndexMap ?? existingMap
 
       return {

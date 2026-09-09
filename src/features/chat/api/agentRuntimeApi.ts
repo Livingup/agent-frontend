@@ -211,7 +211,7 @@ export type ChatBubbleMessageDto = {
   task_id?: string | null
   conversation_id?: string | null
   role: "user" | "agent" | "local_agent" | "remote_agent" | "system" | "assistant"
-  status: "sending" | "accepted" | "completed" | "streaming" | "failed"
+  status: "sending" | "accepted" | "completed" | "streaming" | "failed" | "cancelled"
   text: string
   text_format: "plain_text" | "markdown" | "json" | "html" | "diff"
   channel?: string | null

@@ -31,7 +31,6 @@ export function useSceneCommunication(callbacks: SceneCommunicationCallbacks): S
   const manager = useMemo(
     () => createSceneCommunicationManager({
       appendEvents: (sceneId, events) => callbacksRef.current.appendEvents(sceneId, events),
-      persistEvent: (sceneId, event) => callbacksRef.current.persistEvent(sceneId, event),
       requestReattach: (sceneId, reason) => callbacksRef.current.requestReattach(sceneId, reason),
       updateCommunicationHealth: (sceneId, updater) =>
         callbacksRef.current.updateCommunicationHealth(sceneId, updater),
