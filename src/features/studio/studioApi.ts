@@ -58,6 +58,14 @@ export type PromptSnippet = {
   category: string
 }
 
+export type PromptBuiltinVariable = {
+  placeholder: string
+  name: string
+  description: string
+  value_logic: string
+  category: string
+}
+
 export type ToolSummary = {
   tool_name: string
   description: string
@@ -230,6 +238,10 @@ export function updatePromptSnippet(
 
 export function deletePromptSnippet(name: string) {
   return requestJson<null>(`/api/prompt-snippets/${encodeURIComponent(name)}`, { method: "DELETE" })
+}
+
+export function listPromptBuiltinVariables() {
+  return requestJson<PromptBuiltinVariable[]>("/api/prompt-snippets/builtin-variables")
 }
 
 export type ToolDetail = {

@@ -4,6 +4,7 @@ import {
   AppWindow,
   Bot,
   BookOpen,
+  Braces,
   ChevronDown,
   Brain,
   Cpu,
@@ -91,6 +92,7 @@ const mainNavItems = [
     children: [
       { to: "/agents/definitions", label: "Agent Definitions", icon: Sparkles },
       { to: "/agents/prompts", label: "Prompt Templates", icon: FileText },
+      { to: "/agents/variables", label: "系统变量", icon: Braces },
     ],
   },
   { to: "/mcp", label: "MCP", icon: Plug },

@@ -8,6 +8,7 @@ import { LogsPage } from "@/features/logs/LogsPage"
 import { McpPage } from "@/features/mcp/McpPage"
 import { MemoryPage } from "@/features/memory/MemoryPage"
 import { PromptsPage } from "@/features/prompts/PromptsPage"
+import { PromptVariablesPage } from "@/features/prompts/PromptVariablesPage"
 import { PdfViewerPage } from "@/features/chat/components/PdfViewerPage"
 
 import { SettingsPage } from "@/features/settings/SettingsPage"
@@ -30,6 +31,7 @@ export const router = createBrowserRouter([
       { path: "agents", element: <Navigate to="/agents/definitions" replace /> },
       { path: "agents/definitions", element: <AgentsPage /> },
       { path: "agents/prompts", element: <PromptsPage /> },
+      { path: "agents/variables", element: <PromptVariablesPage /> },
       { path: "mcp", element: <McpPage /> },
       { path: "skills", element: <SkillsPage /> },
       { path: "memory", element: <MemoryPage /> },

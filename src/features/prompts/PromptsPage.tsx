@@ -1,12 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Plus, Trash2 } from "lucide-react"
+import { Braces, ChevronDown, Plus, Search, Trash2 } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import {
   createPromptSnippet,
   deletePromptSnippet,
+  listPromptBuiltinVariables,
   listPromptSnippets,
   updatePromptSnippet,
+  type PromptBuiltinVariable,
   type PromptSnippet,
 } from "@/features/studio/studioApi"
 import {
@@ -177,6 +179,16 @@ export function PromptsPage() {
   )
 }
 
+const VARIABLE_CATEGORY_MAP: Record<string, string> = {
+  identity: "身份标识",
+  environment: "运行环境",
+  tools: "本地工具",
+  learning_files: "专属文件",
+  mcp: "MCP服务",
+  subagent: "子Agent",
+  lifecycle: "生命周期",
+}
+
 function SnippetEditor({ editing, onClose }: { editing: EditingSnippet; onClose: () => void }) {
   const qc = useQueryClient()
   const isCreate = editing.mode === "create"
@@ -184,6 +196,67 @@ function SnippetEditor({ editing, onClose }: { editing: EditingSnippet; onClose:
   const [name, setName] = useState(original?.name ?? "")
   const [text, setText] = useState(original?.text ?? "")
   const [category, setCategory] = useState(original?.category ?? "default")
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const variableMenuRef = useRef<HTMLDivElement>(null)
+  const [variableMenuOpen, setVariableMenuOpen] = useState(false)
+  const [variableSearch, setVariableSearch] = useState("")
+
+  const { data: builtinVariables = [] } = useQuery({
+    queryKey: ["prompt-builtin-variables"],
+    queryFn: listPromptBuiltinVariables,
+  })
+
+  useEffect(() => {
+    if (!variableMenuOpen) return
+    function handleClickOutside(e: MouseEvent) {
+      if (variableMenuRef.current && !variableMenuRef.current.contains(e.target as Node)) {
+        setVariableMenuOpen(false)
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside)
+    return () => document.removeEventListener("mousedown", handleClickOutside)
+  }, [variableMenuOpen])
+
+  const filteredVariables = useMemo(() => {
+    if (!variableSearch.trim()) return builtinVariables
+    const q = variableSearch.toLowerCase()
+    return builtinVariables.filter(
+      (v) =>
+        v.placeholder.toLowerCase().includes(q) ||
+        v.name.toLowerCase().includes(q) ||
+        v.description.toLowerCase().includes(q) ||
+        (VARIABLE_CATEGORY_MAP[v.category] || v.category).toLowerCase().includes(q),
+    )
+  }, [builtinVariables, variableSearch])
+
+  const groupedVariables = useMemo(() => {
+    const groups: Record<string, PromptBuiltinVariable[]> = {}
+    for (const v of filteredVariables) {
+      const cat = v.category || "other"
+      if (!groups[cat]) groups[cat] = []
+      groups[cat].push(v)
+    }
+    return groups
+  }, [filteredVariables])
+
+  function insertVariable(placeholder: string) {
+    const textarea = textareaRef.current
+    if (!textarea) {
+      setText((prev) => prev + placeholder)
+      setVariableMenuOpen(false)
+      return
+    }
+    const start = textarea.selectionStart ?? text.length
+    const end = textarea.selectionEnd ?? text.length
+    const next = text.slice(0, start) + placeholder + text.slice(end)
+    setText(next)
+    setVariableMenuOpen(false)
+    requestAnimationFrame(() => {
+      textarea.focus()
+      const newPos = start + placeholder.length
+      textarea.setSelectionRange(newPos, newPos)
+    })
+  }
 
   const createMut = useMutation({
     mutationFn: createPromptSnippet,
@@ -258,12 +331,81 @@ function SnippetEditor({ editing, onClose }: { editing: EditingSnippet; onClose:
           </div>
         </div>
         <div className="min-h-0 flex-1">
-          <label className="mb-1.5 block text-xs text-app-muted">提示词文本内容</label>
+          <div className="mb-1.5 flex items-center justify-between">
+            <label className="block text-xs text-app-muted">提示词文本内容</label>
+            <div ref={variableMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setVariableMenuOpen((open) => !open)
+                  setVariableSearch("")
+                }}
+                className="inline-flex items-center gap-1.5 rounded border border-app-border/80 bg-app-surface px-2.5 py-1 text-xs text-app-primary transition hover:border-app-accent-muted hover:bg-app-surface-hover"
+                title="在光标处插入系统环境变量占位符"
+              >
+                <Braces size={13} className="text-blue-600 dark:text-blue-400" />
+                <span>插入系统变量</span>
+                <ChevronDown size={12} className={["text-app-muted transition", variableMenuOpen ? "rotate-180" : ""].join(" ")} />
+              </button>
+              {variableMenuOpen && (
+                <div
+                  className="absolute right-0 top-7 z-30 flex max-h-96 w-80 flex-col overflow-hidden rounded-xl border border-app-border/80 bg-app-surface/95 p-2 shadow-card backdrop-blur"
+                  role="menu"
+                >
+                  <div className="relative mb-2 shrink-0">
+                    <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-app-muted" />
+                    <input
+                      value={variableSearch}
+                      onChange={(e) => setVariableSearch(e.target.value)}
+                      placeholder="搜索变量..."
+                      autoFocus
+                      className="h-7 w-full rounded-md border border-app-border bg-app-surface/90 py-1 pl-8 pr-2 text-xs text-app-primary outline-none placeholder:text-app-subtle focus:border-app-accent-muted"
+                    />
+                  </div>
+                  <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+                    {Object.keys(groupedVariables).length === 0 ? (
+                      <div className="py-4 text-center text-xs text-app-muted">未找到匹配变量</div>
+                    ) : (
+                      Object.entries(groupedVariables).map(([cat, items]) => (
+                        <div key={cat} className="mb-2.5 last:mb-0">
+                          <div className="mb-1 px-1.5 text-[10px] font-semibold uppercase tracking-wider text-app-subtle">
+                            {VARIABLE_CATEGORY_MAP[cat] || cat}
+                          </div>
+                          <div className="space-y-0.5">
+                            {items.map((v) => (
+                              <button
+                                key={v.placeholder}
+                                type="button"
+                                onClick={() => insertVariable(v.placeholder)}
+                                title={`${v.name}\n${v.description}\n\n取值：${v.value_logic}`}
+                                className="group flex w-full items-start justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-app-surface-hover"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate text-xs font-medium text-app-primary group-hover:text-blue-600 dark:group-hover:text-blue-400">
+                                    {v.name}
+                                  </div>
+                                  <div className="truncate text-[10px] text-app-muted">{v.description}</div>
+                                </div>
+                                <code className="shrink-0 rounded bg-app-bg px-1.5 py-0.5 font-mono text-[10px] text-blue-600 dark:text-blue-400">
+                                  {v.placeholder}
+                                </code>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
           <textarea
+            ref={textareaRef}
             value={text}
             onChange={(event) => setText(event.target.value)}
             placeholder="输入提示词文本内容"
-            className="h-[calc(100%-24px)] w-full resize-none rounded border border-app-border/80 bg-app-surface/70 px-4 py-3 font-mono text-sm leading-6 text-app-primary outline-none placeholder:text-app-subtle focus:border-app-border-strong"
+            className="h-[calc(100%-28px)] w-full resize-none rounded border border-app-border/80 bg-app-surface/70 px-4 py-3 font-mono text-sm leading-6 text-app-primary outline-none placeholder:text-app-subtle focus:border-app-border-strong"
           />
         </div>
       </div>
