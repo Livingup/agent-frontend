@@ -249,3 +249,58 @@ export async function fetchTaskNoteSnapshot(
     `/api/agent-runtime/tasks/${encodeURIComponent(taskId)}/agents/${encodeURIComponent(agentInstanceId)}/note${query}`,
   )
 }
+
+/**
+ * 判断当前 Task Note 快照中是否包含任何实质性的手记内容。
+ * 用于驱动巡检面板宽度自适应：有内容时使用宽视图 (2W)，无内容时保持与 timeline 一致的紧凑宽度 (1W)。
+ */
+export function hasTaskNoteContent(snapshot?: TaskNoteSnapshotData | null): boolean {
+  if (!snapshot) return false
+  const missions = snapshot.missions ?? []
+  const hasMission = missions.some(
+    (m) =>
+      Boolean(m.title) ||
+      Boolean(m.refined_requirement) ||
+      (Array.isArray(m.raw_prompts) && m.raw_prompts.length > 0),
+  )
+  const hasProgress = Boolean(
+    snapshot.progress &&
+      (snapshot.progress.current_work ||
+        snapshot.progress.completed_summary ||
+        snapshot.progress.current_blockers ||
+        snapshot.progress.recent_validation ||
+        snapshot.progress.handoff_notes),
+  )
+  const hasPlan = Boolean(
+    snapshot.solution?.solution_content ||
+      (snapshot.decisions && snapshot.decisions.length > 0) ||
+      (snapshot.todos && snapshot.todos.length > 0),
+  )
+  const hasFacts = Boolean(
+    (snapshot.workspace_context?.length ?? 0) +
+      (snapshot.discoveries?.length ?? 0) +
+      (snapshot.issues?.length ?? 0) >
+      0,
+  )
+  const hasDelivery = Boolean(
+    (snapshot.artifacts?.length ?? 0) +
+      (snapshot.validations?.length ?? 0) +
+      (snapshot.external_states?.length ?? 0) +
+      (snapshot.commands?.length ?? 0) >
+      0,
+  )
+  const hasCollaboration = Boolean(
+    (snapshot.agent_relationships?.length ?? 0) +
+      (snapshot.agent_messages?.length ?? 0) +
+      (snapshot.remote_agent_messages?.length ?? 0) >
+      0,
+  )
+  return (
+    hasMission ||
+    hasProgress ||
+    hasPlan ||
+    hasFacts ||
+    hasDelivery ||
+    hasCollaboration
+  )
+}

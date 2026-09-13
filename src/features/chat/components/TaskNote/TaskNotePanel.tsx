@@ -12,7 +12,7 @@ import {
 } from "lucide-react"
 import { memo, useMemo, useState, type ReactNode } from "react"
 
-import { fetchTaskNoteSnapshot, type TaskNoteResponse } from "@/features/chat/api/taskNoteApi"
+import { fetchTaskNoteSnapshot, hasTaskNoteContent, type TaskNoteResponse } from "@/features/chat/api/taskNoteApi"
 import { useTaskNoteUiStore } from "@/features/chat/model/taskNoteUiStore"
 import { TaskNoteCollaborationSection } from "./TaskNoteCollaborationSection"
 import { TaskNoteDeliverySection } from "./TaskNoteDeliverySection"
@@ -100,54 +100,10 @@ export const TaskNotePanel = memo(function TaskNotePanel({
   // 当前生效的 missionId
   const currentMissionId = activeMission?.mission_id ?? null
 
-  const hasAnySectionContent = useMemo(() => {
-    if (!snapshot) return false
-    const hasMission = Boolean(
-      activeMission &&
-        (activeMission.title ||
-          activeMission.refined_requirement ||
-          (activeMission.raw_prompts && activeMission.raw_prompts.length > 0))
-    )
-    const hasProgress = Boolean(
-      snapshot.progress &&
-        (snapshot.progress.current_work ||
-          snapshot.progress.completed_summary ||
-          snapshot.progress.current_blockers ||
-          snapshot.progress.recent_validation ||
-          snapshot.progress.handoff_notes)
-    )
-    const hasPlan = Boolean(
-      snapshot.solution?.solution_content ||
-        (snapshot.decisions && snapshot.decisions.length > 0) ||
-        (snapshot.todos && snapshot.todos.length > 0)
-    )
-    const hasFacts = Boolean(
-      (snapshot.workspace_context?.length ?? 0) +
-        (snapshot.discoveries?.length ?? 0) +
-        (snapshot.issues?.length ?? 0) >
-        0
-    )
-    const hasDelivery = Boolean(
-      (snapshot.artifacts?.length ?? 0) +
-        (snapshot.validations?.length ?? 0) +
-        (snapshot.external_states?.length ?? 0) >
-        0
-    )
-    const hasCollaboration = Boolean(
-      (snapshot.agent_relationships?.length ?? 0) +
-        (snapshot.agent_messages?.length ?? 0) +
-        (snapshot.remote_agent_messages?.length ?? 0) >
-        0
-    )
-    return (
-      hasMission ||
-      hasProgress ||
-      hasPlan ||
-      hasFacts ||
-      hasDelivery ||
-      hasCollaboration
-    )
-  }, [activeMission, snapshot])
+  const hasAnySectionContent = useMemo(
+    () => hasTaskNoteContent(snapshot),
+    [snapshot]
+  )
 
   // 复制完整 Markdown
   const handleCopyMarkdown = async () => {
@@ -249,16 +205,18 @@ export const TaskNotePanel = memo(function TaskNotePanel({
             </div>
           ) : null}
 
-          {/* Compact / Expanded 展开密度切换按钮 */}
-          <button
-            type="button"
-            onClick={toggleDensityMode}
-            className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[10px] font-medium text-app-muted transition hover:bg-app-surface hover:text-app-primary"
-            title={densityMode === "compact" ? "切换为 Expanded 展开视图" : "切换为 Compact 紧凑视图"}
-          >
-            {densityMode === "compact" ? <Maximize2 size={11} /> : <Minimize2 size={11} />}
-            <span>{densityMode === "compact" ? "紧凑" : "展开"}</span>
-          </button>
+          {/* Compact / Expanded 展开密度切换按钮 (仅在存在手记内容时展示) */}
+          {hasAnySectionContent ? (
+            <button
+              type="button"
+              onClick={toggleDensityMode}
+              className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[10px] font-medium text-app-muted transition hover:bg-app-surface hover:text-app-primary"
+              title={densityMode === "compact" ? "切换为 Expanded 展开视图" : "切换为 Compact 紧凑视图"}
+            >
+              {densityMode === "compact" ? <Maximize2 size={11} /> : <Minimize2 size={11} />}
+              <span>{densityMode === "compact" ? "紧凑" : "展开"}</span>
+            </button>
+          ) : null}
 
           {/* 复制 Markdown 按钮 */}
           <button
