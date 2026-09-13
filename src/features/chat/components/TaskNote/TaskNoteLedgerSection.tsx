@@ -37,7 +37,7 @@ export const TaskNoteLedgerSection = memo(function TaskNoteLedgerSection({
 
   return (
     <TaskNoteSectionCard
-      title="协作通信与命令账本 (Ledger & Topology)"
+      title="协作网络与执行审计 (Collaborations & Audit)"
       icon={<Network size={14} className="text-slate-500" />}
       count={totalCount}
       origin="runtime"
@@ -46,30 +46,30 @@ export const TaskNoteLedgerSection = memo(function TaskNoteLedgerSection({
       isEmpty={totalCount === 0}
       emptyText="暂无命令执行与协作通信记录"
     >
-      <div className="flex flex-col gap-3 text-xs text-slate-700 dark:text-slate-300">
+      <div className="flex flex-col gap-3 text-xs text-app-secondary">
         {/* 1. 子 Agent 协作拓扑关系 */}
         {relationships.length > 0 ? (
-          <div>
-            <div className="flex items-center gap-1.5 mb-1 font-medium text-slate-600 dark:text-slate-400">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5 font-semibold text-app-primary">
               <Network size={13} className="text-blue-500" />
-              <span>Agent 协作关系拓扑</span>
+              <span>子 Agent 协作拓扑 (Relationships)</span>
             </div>
 
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col gap-1 pl-1">
               {relationships.map((rel) => (
                 <div
                   key={rel.relationship_id}
-                  className="flex items-center justify-between rounded border border-slate-100 bg-slate-50/50 px-2 py-1 text-[11px] dark:border-slate-800 dark:bg-slate-800/30"
+                  className="flex items-center justify-between gap-2 py-0.5"
                 >
-                  <div className="flex items-center gap-1.5">
-                    <span className="rounded bg-blue-100 px-1 py-0.2 text-[9px] font-semibold text-blue-800 dark:bg-blue-950 dark:text-blue-300">
-                      {rel.target_agent_type === "child" ? "子 Agent" : "父 Agent"}
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-mono text-[9px] uppercase font-semibold text-app-muted">
+                      {rel.target_agent_type === "child" ? "Child" : "Parent"}
                     </span>
-                    <span className="font-mono text-slate-700 dark:text-slate-300">
+                    <code className="truncate font-mono text-[11px] text-app-primary">
                       {rel.target_agent_instance_id}
-                    </span>
+                    </code>
                   </div>
-                  <span className="text-[10px] text-slate-400">
+                  <span className="shrink-0 text-[10px] text-app-muted">
                     {rel.status === "released" ? "已释放" : "活跃中"}
                   </span>
                 </div>
@@ -79,36 +79,34 @@ export const TaskNoteLedgerSection = memo(function TaskNoteLedgerSection({
         ) : null}
 
         {/* 2. 专线通信消息流水 */}
-        {messages.length > 0 ? (
-          <div>
-            <div className="flex items-center justify-between mb-1 font-medium text-slate-600 dark:text-slate-400">
+        {messages.length > 0 || remoteMessages.length > 0 ? (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between font-semibold text-app-primary">
               <div className="flex items-center gap-1.5">
                 <MessageSquare size={13} className="text-purple-500" />
-                <span>专线消息流水 (最近记录)</span>
+                <span>协作通信流水 (Messages)</span>
               </div>
               {messages.length > 5 ? (
                 <button
                   type="button"
                   onClick={() => setShowAllMessages(!showAllMessages)}
-                  className="text-[10px] text-blue-600 hover:underline dark:text-blue-400"
+                  className="text-[10px] text-blue-600 hover:underline dark:text-blue-400 font-normal"
                 >
-                  {showAllMessages ? "收起" : `查看全部 (${messages.length})`}
+                  {showAllMessages ? "收起" : `全部 (${messages.length})`}
                 </button>
               ) : null}
             </div>
 
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col gap-1 pl-1">
               {visibleMessages.map((msg) => (
                 <div
                   key={msg.message_id}
-                  className="rounded border border-slate-100 bg-slate-50/40 p-1.5 text-[11px] dark:border-slate-800 dark:bg-slate-800/20"
+                  className="border-l-2 border-app-border/80 py-0.5 pl-2.5 leading-relaxed"
                 >
-                  <div className="flex items-center justify-between text-[10px] text-slate-400">
-                    <span>
-                      {msg.message_type === "send" ? "➔ 发送给" : "⬅ 收到来自"}: {msg.target_agent_instance_id}
-                    </span>
+                  <div className="text-[10px] text-app-muted font-mono">
+                    {msg.message_type === "send" ? "➔ 发送给" : "⬅ 接收自"}: {msg.target_agent_instance_id}
                   </div>
-                  <div className="mt-0.5 truncate text-slate-600 dark:text-slate-300">
+                  <div className="text-xs text-app-secondary truncate">
                     {msg.message}
                   </div>
                 </div>
@@ -119,32 +117,33 @@ export const TaskNoteLedgerSection = memo(function TaskNoteLedgerSection({
 
         {/* 3. 终端命令执行反查索引 */}
         {commands.length > 0 ? (
-          <div>
-            <div className="flex items-center justify-between mb-1 font-medium text-slate-600 dark:text-slate-400">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between font-semibold text-app-primary">
               <div className="flex items-center gap-1.5">
-                <Terminal size={13} className="text-slate-500" />
+                <Terminal size={13} className="text-app-muted" />
                 <span>终端执行命令索引 (Commands)</span>
               </div>
               {commands.length > 5 ? (
                 <button
                   type="button"
                   onClick={() => setShowAllCommands(!showAllCommands)}
-                  className="text-[10px] text-blue-600 hover:underline dark:text-blue-400"
+                  className="text-[10px] text-blue-600 hover:underline dark:text-blue-400 font-normal"
                 >
-                  {showAllCommands ? "收起" : `查看全部 (${commands.length})`}
+                  {showAllCommands ? "收起" : `全部 (${commands.length})`}
                 </button>
               ) : null}
             </div>
 
-            <div className="flex flex-col gap-1 font-mono text-[10px]">
+            <div className="flex flex-col gap-1 pl-1 font-mono text-[11px]">
               {visibleCommands.map((cmd) => (
                 <div
                   key={cmd.command_id}
-                  className="flex items-center gap-2 rounded bg-slate-900 px-2 py-1 text-slate-200 dark:bg-black/50"
+                  className="flex items-baseline gap-1.5 truncate text-app-secondary"
                   title={cmd.command_line}
                 >
-                  <span className="shrink-0 text-slate-500">[{cmd.command_id}]</span>
-                  <span className="truncate text-emerald-400">$ {cmd.command_line}</span>
+                  <span className="text-app-muted select-none">$</span>
+                  <span className="truncate text-app-primary">{cmd.command_line}</span>
+                  <span className="shrink-0 text-[10px] text-app-muted">[{cmd.command_id}]</span>
                 </div>
               ))}
             </div>

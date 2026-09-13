@@ -31,34 +31,27 @@ export function TaskNoteSectionCard({
   action,
 }: TaskNoteSectionCardProps) {
   return (
-    <div
+    <section
       className={[
-        "rounded-xl border border-slate-200/80 bg-white/80 shadow-sm transition-colors dark:border-slate-800 dark:bg-slate-900/80",
+        "border-b border-app-border/40 pb-4 pt-2 last:border-b-0",
         className,
       ].join(" ")}
     >
       <header
         onClick={onToggleCollapse}
-        className="flex cursor-pointer select-none items-center justify-between gap-2 px-3 py-2 hover:bg-slate-50/70 dark:hover:bg-slate-800/50"
+        className="flex cursor-pointer select-none items-center justify-between gap-2 py-1 hover:opacity-85"
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="text-slate-400 dark:text-slate-500">
-            {isCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="text-app-muted transition-transform">
+            {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
           </span>
-          {icon ? <span className="text-slate-600 dark:text-slate-400">{icon}</span> : null}
-          <span className="truncate text-xs font-semibold text-slate-800 dark:text-slate-200">
+          {icon ? <span className="text-app-muted">{icon}</span> : null}
+          <h3 className="truncate text-xs font-bold uppercase tracking-wider text-app-primary">
             {title}
-          </span>
-          {typeof count === "number" ? (
-            <span
-              className={[
-                "rounded-full px-1.5 py-0.2 text-[10px] font-medium",
-                count > 0
-                  ? "bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400"
-                  : "bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500",
-              ].join(" ")}
-            >
-              {count}
+          </h3>
+          {typeof count === "number" && count > 0 ? (
+            <span className="text-[11px] font-normal text-app-muted">
+              ({count})
             </span>
           ) : null}
         </div>
@@ -66,14 +59,7 @@ export function TaskNoteSectionCard({
         <div className="flex shrink-0 items-center gap-2">
           {origin ? (
             <span
-              className={[
-                "rounded px-1 py-0.5 text-[9px] font-medium uppercase tracking-wider",
-                origin === "agent"
-                  ? "bg-purple-50 text-purple-600 dark:bg-purple-950/60 dark:text-purple-300"
-                  : origin === "runtime"
-                  ? "bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
-                  : "bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300",
-              ].join(" ")}
+              className="text-[9px] font-medium uppercase tracking-widest text-app-muted/80"
               title={
                 origin === "agent"
                   ? "Agent 语义提炼维护"
@@ -94,9 +80,9 @@ export function TaskNoteSectionCard({
       </header>
 
       {!isCollapsed ? (
-        <div className="border-t border-slate-100 px-3 py-2.5 dark:border-slate-800/80">
+        <div className="pt-2">
           {isEmpty ? (
-            <div className="py-2 text-center text-xs text-slate-400 dark:text-slate-500">
+            <div className="py-2 text-xs italic text-app-muted">
               {emptyText}
             </div>
           ) : (
@@ -104,6 +90,6 @@ export function TaskNoteSectionCard({
           )}
         </div>
       ) : null}
-    </div>
+    </section>
   )
 }

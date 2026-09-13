@@ -208,24 +208,26 @@ export const TaskNotePanel = memo(function TaskNotePanel({
         </div>
       </header>
 
-      {/* 滚动内容区 */}
-      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
+      {/* 滚动内容区 (文档流式排版) */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-2 text-app-primary">
         {isLoading && !snapshot ? (
-          <div className="flex flex-col gap-2.5 animate-pulse">
-            <div className="h-20 rounded-xl bg-slate-200/60 dark:bg-slate-800/60" />
-            <div className="h-24 rounded-xl bg-slate-200/60 dark:bg-slate-800/60" />
-            <div className="h-20 rounded-xl bg-slate-200/60 dark:bg-slate-800/60" />
+          <div className="flex flex-col gap-4 py-4 animate-pulse">
+            <div className="h-4 w-1/3 rounded bg-app-shell/60" />
+            <div className="h-3 w-3/4 rounded bg-app-shell/40" />
+            <div className="h-3 w-1/2 rounded bg-app-shell/40" />
+            <div className="h-4 w-1/4 rounded bg-app-shell/60 mt-4" />
+            <div className="h-3 w-4/5 rounded bg-app-shell/40" />
           </div>
         ) : error ? (
-          <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3 text-xs text-rose-900 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+          <div className="border-l-2 border-rose-500 pl-3 py-2 text-xs text-rose-600 dark:text-rose-400">
             <div className="font-semibold">无法加载 Task Note</div>
-            <div className="mt-1 text-[11px] opacity-90">
+            <div className="mt-0.5 text-[11px] opacity-90">
               {error instanceof Error ? error.message : "请求失败"}
             </div>
             <button
               type="button"
               onClick={() => refetch()}
-              className="mt-2 rounded bg-rose-200/80 px-2 py-0.5 text-[10px] font-medium hover:bg-rose-300 dark:bg-rose-900 dark:hover:bg-rose-800"
+              className="mt-2 rounded bg-app-shell/80 px-2 py-0.5 text-[10px] font-medium text-app-primary hover:bg-app-surface"
             >
               重试
             </button>

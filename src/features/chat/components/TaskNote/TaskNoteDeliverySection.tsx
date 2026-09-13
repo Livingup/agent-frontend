@@ -25,7 +25,7 @@ export const TaskNoteDeliverySection = memo(function TaskNoteDeliverySection({
 
   return (
     <TaskNoteSectionCard
-      title="交付产物与验证结论 (Delivery & Validation)"
+      title="交付产物与验证保障 (Deliverables & Validation)"
       icon={<Package size={14} className="text-emerald-500" />}
       count={totalCount}
       origin="mixed"
@@ -34,16 +34,16 @@ export const TaskNoteDeliverySection = memo(function TaskNoteDeliverySection({
       isEmpty={totalCount === 0}
       emptyText="暂无交付产物、验证结论与外部环境变更（按需发生）"
     >
-      <div className="flex flex-col gap-3 text-xs text-slate-700 dark:text-slate-300">
+      <div className="flex flex-col gap-3 text-xs text-app-secondary">
         {/* 1. 验证检查结论 (Validations) */}
         {validations.length > 0 ? (
-          <div>
-            <div className="flex items-center gap-1.5 mb-1.5 font-medium text-slate-600 dark:text-slate-400">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5 font-semibold text-app-primary">
               <FileCheck size={13} className="text-emerald-500" />
-              <span>验证与检查结论 (Validations)</span>
+              <span>质量验证结论 (Verification & Testing)</span>
             </div>
 
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-2 pl-1">
               {validations.map((val) => {
                 const isPassed = val.conclusion === "passed"
                 const isFailed = val.conclusion === "failed"
@@ -51,43 +51,43 @@ export const TaskNoteDeliverySection = memo(function TaskNoteDeliverySection({
                   <div
                     key={val.validation_id}
                     className={[
-                      "rounded-lg border p-2",
+                      "border-l-2 py-0.5 pl-2.5 leading-relaxed",
                       isPassed
-                        ? "border-emerald-200/80 bg-emerald-50/50 text-emerald-950 dark:border-emerald-950/80 dark:bg-emerald-950/20 dark:text-emerald-200"
+                        ? "border-emerald-500/60 dark:border-emerald-600/60"
                         : isFailed
-                        ? "border-rose-200/80 bg-rose-50/60 text-rose-950 dark:border-rose-950/80 dark:bg-rose-950/20 dark:text-rose-200"
-                        : "border-slate-200/80 bg-slate-50/50 text-slate-800 dark:border-slate-800 dark:bg-slate-800/30 dark:text-slate-200",
+                        ? "border-rose-500 dark:border-rose-600"
+                        : "border-app-border",
                     ].join(" ")}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 font-semibold">
+                      <div className="flex items-center gap-1.5 font-semibold text-app-primary">
                         {isPassed ? (
-                          <CheckCircle2 size={13} className="text-emerald-600" />
+                          <CheckCircle2 size={13} className="shrink-0 text-emerald-600" />
                         ) : isFailed ? (
-                          <XCircle size={13} className="text-rose-600" />
+                          <XCircle size={13} className="shrink-0 text-rose-600" />
                         ) : null}
                         <span>{val.validation_scope}</span>
                       </div>
                       <span
                         className={[
-                          "rounded px-1.5 py-0.2 text-[9px] font-semibold uppercase",
+                          "font-mono text-[9px] uppercase font-semibold",
                           isPassed
-                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300"
+                            ? "text-emerald-600 dark:text-emerald-400"
                             : isFailed
-                            ? "bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-300"
-                            : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400",
+                            ? "text-rose-600 dark:text-rose-400"
+                            : "text-app-muted",
                         ].join(" ")}
                       >
                         {val.conclusion}
                       </span>
                     </div>
 
-                    <div className="mt-1 text-[11px] leading-relaxed opacity-90">
+                    <div className="mt-0.5 text-xs text-app-secondary">
                       {val.validation_content}
                     </div>
 
                     {val.uncovered_scope ? (
-                      <div className="mt-0.5 text-[10px] text-amber-700 dark:text-amber-300">
+                      <div className="mt-0.5 text-[11px] text-amber-700 dark:text-amber-300">
                         未覆盖范围：{val.uncovered_scope}
                       </div>
                     ) : null}
@@ -100,39 +100,39 @@ export const TaskNoteDeliverySection = memo(function TaskNoteDeliverySection({
 
         {/* 2. 交付产物账本 (Artifacts) */}
         {artifacts.length > 0 ? (
-          <div>
-            <div className="flex items-center gap-1.5 mb-1.5 font-medium text-slate-600 dark:text-slate-400">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5 font-semibold text-app-primary">
               <Package size={13} className="text-blue-500" />
-              <span>物理产物与变更账本 (Artifacts)</span>
+              <span>文件与代码产物账本 (Artifact Records)</span>
             </div>
 
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col gap-1 pl-1">
               {artifacts.map((art) => (
                 <div
                   key={art.artifact_id}
-                  className="flex items-center justify-between gap-2 rounded border border-slate-100 bg-slate-50/50 px-2 py-1 text-[11px] dark:border-slate-800 dark:bg-slate-800/30"
+                  className="flex items-center justify-between gap-2 py-0.5 text-xs"
                 >
                   <div className="flex min-w-0 items-center gap-1.5">
                     <span
                       className={[
-                        "rounded px-1 py-0.2 text-[9px] font-mono",
+                        "font-mono text-[9px] font-semibold uppercase",
                         art.type === "file_create"
-                          ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                          ? "text-emerald-600 dark:text-emerald-400"
                           : art.type === "file_modify"
-                          ? "bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
+                          ? "text-blue-600 dark:text-blue-400"
                           : art.type === "file_delete"
-                          ? "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
-                          : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400",
+                          ? "text-rose-600 dark:text-rose-400"
+                          : "text-app-muted",
                       ].join(" ")}
                     >
-                      {art.type}
+                      {art.type.replace("file_", "")}
                     </span>
-                    <span className="truncate font-mono text-slate-800 dark:text-slate-200">
+                    <code className="truncate rounded bg-app-shell/60 px-1 py-0.2 font-mono text-[11px] text-app-primary">
                       {art.file_path || art.content || "(无文件路径)"}
-                    </span>
+                    </code>
                   </div>
 
-                  <span className="shrink-0 text-[10px] text-slate-400">
+                  <span className="shrink-0 font-mono text-[10px] text-app-muted">
                     {art.type === "other" ? "Agent" : "Runtime"}
                   </span>
                 </div>
@@ -143,48 +143,40 @@ export const TaskNoteDeliverySection = memo(function TaskNoteDeliverySection({
 
         {/* 3. 外部持久状态变更 (External States) */}
         {externalStates.length > 0 ? (
-          <div>
-            <div className="flex items-center gap-1.5 mb-1.5 font-medium text-slate-600 dark:text-slate-400">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5 font-semibold text-app-primary">
               <Database size={13} className="text-purple-500" />
-              <span>外部持久化状态变更 (External States)</span>
+              <span>外部基础设施与持久状态 (External States)</span>
             </div>
 
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-2 pl-1">
               {externalStates.map((ext) => (
                 <div
                   key={ext.external_state_id}
-                  className="rounded-lg border border-slate-100 bg-slate-50/50 p-2 dark:border-slate-800 dark:bg-slate-800/30"
+                  className="border-l-2 border-purple-400/50 py-0.5 pl-2.5 leading-relaxed dark:border-purple-600/50"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-800 dark:text-slate-200">
+                    <span className="font-semibold text-app-primary">
                       {ext.target_identifier} ({ext.target_type})
                     </span>
-                    <span
-                      className={[
-                        "rounded px-1.5 py-0.2 text-[9px]",
-                        ext.reversibility === "reversible"
-                          ? "bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
-                          : "bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300",
-                      ].join(" ")}
-                    >
+                    <span className="text-[10px] font-mono text-app-muted">
                       {ext.reversibility}
                     </span>
                   </div>
 
-                  <div className="mt-1 text-slate-600 dark:text-slate-400">
-                    <span className="font-medium">变更内容：</span>
-                    {ext.change_content}
+                  <div className="mt-0.5 text-xs text-app-secondary">
+                    <span className="font-medium text-app-primary">变更：</span>
+                    <span>{ext.change_content}</span>
                   </div>
 
-                  <div className="mt-0.5 text-slate-500 dark:text-slate-400">
-                    <span className="font-medium">当前状态：</span>
-                    {ext.current_state}
+                  <div className="text-[11px] text-app-muted">
+                    <span className="font-medium text-app-secondary">当前状态：</span>
+                    <span>{ext.current_state}</span>
                   </div>
-
                   {ext.rollback_info ? (
-                    <div className="mt-1 flex items-start gap-1 rounded bg-amber-50/60 p-1 text-[10px] text-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
-                      <RotateCcw size={11} className="mt-0.5 shrink-0" />
-                      <span>回滚指引：{ext.rollback_info}</span>
+                    <div className="text-[11px] text-amber-700 dark:text-amber-300">
+                      <span className="font-medium">回滚方案：</span>
+                      <span>{ext.rollback_info}</span>
                     </div>
                   ) : null}
                 </div>

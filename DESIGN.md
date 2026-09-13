@@ -277,12 +277,21 @@ Chat 界面中右侧 `TimelinePane` 演进为 Agent 独立巡检容器（Inspect
 2. **宽度规范与离散切换**：
    - 设现有 Timeline 宽度为 $W$（`clamp(28ch, 32ch, min(42ch, 36vw))`）；
    - Task Note 宽度固定为同源两倍 $2W$（`clamp(56ch, 64ch, min(84ch, 72vw))`）；
-   - Task Note 内部提供的 Compact（紧凑）与 Expanded（展开）密度切换仅改变 Section 卡片的展开折叠密度，容器外层宽度固定为 $2W$ 不变；
+   - Task Note 内部提供的 Compact（紧凑）与 Expanded（展开）密度切换仅改变章节的展开折叠密度，容器外层宽度固定为 $2W$ 不变；
    - 切换 Tab 采用离散布局切换，禁止添加 CSS transition/animation 动画，避免连续 reflow 引起视觉重排抖动；左侧会话区域与滚动条必须保持绝对稳定。
-3. **视觉风格与 Section 卡片层级**：
-   - 卡片风格服从全局浅色主卡片规范：微透明白底、细边框、圆角卡片、低对比徽标与淡背景；
-   - 5 层级结构按重要性递减排列：第 1 层任务概览与即刻下一步（高亮呈现）-> 第 2 层执行方案与 Todo 清单 -> 第 3 层现场认知、背景与 Issue 根因 -> 第 4 层交付物与验证结论 -> 第 5 层物理底层账本（默认折叠）；
-   - 空态区分：Section 无数据时展示低对比幽灵态说明“暂无记录（按需发生）”，避免误导为异常。
+3. **技术文档流式排版与零卡片原则（Document-Style Task Note）**：
+   - **彻底废除嵌套卡片**：严禁在 Task Note 外层或内部条目使用圆角背景框卡片（如 `rounded-xl border bg-white shadow` 或 `rounded-lg border bg-slate-50` 框套框结构）。整体排版完全转向技术文档/手记章节流式排版；
+   - **章节容器与标题**：各章节使用底部分隔细线（`border-b border-app-border/40 pb-4 pt-2`）轻量隔离，章节标题呈现为文档二级标题（带微型折叠切换与来源标记）；
+   - **单边强调竖线替代卡片容器**：重点信息（如 Blocker、Issue 复盘、决策定型、外部状态变更）严禁使用闭合背景卡片，统一使用 GitHub/Antigravity Markdown Callout 风格的左侧单边强调竖线（`border-l-2 pl-2.5 py-0.5`）；
+   - **排版排布**：长文本段落统一使用无边框 Markdown Prose（`prose prose-xs max-w-none text-app-secondary dark:prose-invert`），文件路径与命令统一采用内联代码标签（`code` 样式），待办清单采用原生文档复选标记（`[✓] / [⏳] / [ ]`）；
+   - **不展示即刻下一步**：Task Note 聚焦于任务全貌、架构方案与事实依据，明确不展示“即刻下一步 (Next Action Pointer)”，防止冗余干扰；
+   - **冻结 5 大核心章节**：
+     - 章节 1：任务概述与当前进展 (Overview & Progress) - 包含正式任务、当前焦点、完成进度、阻塞项（左侧琥珀色强调线）；
+     - 章节 2：技术方案与计划待办 (Architecture, Decisions & Todos) - 包含技术方案 Prose、Todo 复选清单、核心设计决策（左侧靛蓝强调线）；
+     - 章节 3：关键发现与问题复盘 (Context, Discoveries & Issues) - 包含工作区坐标、认知突破/发现、Issue 问题复盘（左侧玫瑰色强调线与绿色结论线）；
+     - 章节 4：交付产物与验证保障 (Deliverables & Validation) - 包含代码产物账本、验证结论流、外部环境状态变更与回滚信息；
+     - 章节 5：协作网络与执行审计 (Collaborations & Audit)（默认收起）- 包含跨 Agent 协作关系、专线审计消息流、终端命令执行日志；
+   - **空态区分**：章节内无数据时展示低对比幽灵态说明“暂无记录（按需发生）”，避免误导为异常。
 4. **视窗感知更新与零红点规范**：
    - 坚决不使用任何未读小红点、小圆点或徽标提示，保持界面纯粹清爽与专业；
    - 仅当用户当前激活并停留在该 Agent 的 Task Note 面板时，接收到后端 `task_note.updated` SSE 通知后防抖 150ms 主动拉取最新快照；
