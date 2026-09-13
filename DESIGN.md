@@ -291,7 +291,7 @@ Chat 界面中右侧 `TimelinePane` 演进为 Agent 独立巡检容器（Inspect
      - 章节 1：任务意图与需求规格 (Mission & Requirements) - 对应 `agent_user_mission`，包含任务标题与执行状态、经 Agent 提炼的正式需求规格与验收边界（Markdown Prose）、用户原始意图指令流（可折叠审阅 `raw_prompts`）；
      - 章节 2：执行进展与当前状态 (Progress & Current State) - 对应 `task_progress_content`，包含当前微观断点指针（`current_work`）、阶段已完成总结（`completed_summary`）、阻塞与风险（单边琥珀色强调线 `current_blockers`）、最近验证结论（`recent_validation`）与交接避坑备忘（`handoff_notes`）；
      - 章节 3：技术方案与计划待办 (Architecture, Decisions & Todos) - 对应方案表、决策表与待办表，包含宏观技术方案 Prose、无划线清晰待办清单（矢量状态图标 `✓` / `⏳` / `○`）、关键架构技术决策与权衡（单边蓝紫强调线）；
-     - 章节 4：现场背景与避坑认知 (Context, Discoveries & Issues) - 对应素材表、发现表与问题表，包含工作区文件与行号坐标、客观认知突破与架构真相、问题复盘与伤疤记忆（重点突出已解决问题的 `resolution` 根因避坑）；
+     - 章节 4：现场背景与避坑认知 (Context, Discoveries & Issues) - 对应素材表、发现表与问题表，包含工作区文件与行号坐标、客观认知突破与架构真相、问题复盘与伤疤记忆（重点突出已解决问题的 `resolution` 根因避坑）；认知突破与调查证据（Discoveries）严禁采用混乱的圆点长文本列表（`•`），统一采用带序号的天蓝色单边强调竖线（`border-l-2 border-sky-400/60 pl-2.5 py-0.5`）流式排版，分立核心发现、业务影响与证据坐标；代码证据路径必须做智能相对化规约（去除绝对盘符），以带文件图标的内联标签展示，并在末尾精确定位代码行号区间（`:L...`）；
      - 章节 5：交付产物与验证保障 (Deliverables & Validation) - 对应产物表、验证表与外部状态表，包含代码落地修改账本、质量检验与验收结论、外部环境状态与回滚指引；对于关联的执行命令，作为验证或变更的具体佐证内联展示，彻底废除孤立的命令黑框章节；
      - 章节 6：协作网络与专线通信 (Collaborations & Network) - 对应关系表与父子/远程专线消息表，按 Agent 协作对象进行显式分组汇聚，展示各 Agent 角色/拓扑状态（子 Agent/父级调度/远程协同、活跃/已释放）以及彼此之间的双向专线往来通信流水（发送与接收区分单边强调线与方向标识）；
    - **空态区分**：章节内无数据时展示低对比幽灵态说明“暂无记录（按需发生）”，避免误导为异常。

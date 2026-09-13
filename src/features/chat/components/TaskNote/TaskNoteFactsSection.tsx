@@ -1,5 +1,5 @@
-import { AlertOctagon, CheckCircle, FileCode, HelpCircle, Link as LinkIcon, Search, ShieldAlert } from "lucide-react"
-import { memo } from "react"
+import { AlertOctagon, CheckCircle, FileCode, Link as LinkIcon, Search, ShieldAlert, Sparkles } from "lucide-react"
+import { memo, useState } from "react"
 
 import type { DiscoveryItem, IssueItem, WorkspaceContextItem } from "@/features/chat/api/taskNoteApi"
 import { TaskNoteSectionCard } from "./TaskNoteSectionCard"
@@ -13,6 +13,20 @@ export type TaskNoteFactsSectionProps = {
   densityMode: "compact" | "expanded"
 }
 
+function cleanSourcePath(fullPath: string): string {
+  if (!fullPath) return ""
+  const normalized = fullPath.replace(/\\/g, "/")
+  const match = normalized.match(/(?:agentruntime|agent-frontend|src|config|docs)\/.*$/i)
+  if (match) {
+    return match[0]
+  }
+  const parts = normalized.split("/")
+  if (parts.length > 3) {
+    return parts.slice(-3).join("/")
+  }
+  return normalized
+}
+
 export const TaskNoteFactsSection = memo(function TaskNoteFactsSection({
   workspaceContexts,
   discoveries,
@@ -21,9 +35,15 @@ export const TaskNoteFactsSection = memo(function TaskNoteFactsSection({
   onToggleCollapse,
   densityMode,
 }: TaskNoteFactsSectionProps) {
+  const [showAllDiscoveries, setShowAllDiscoveries] = useState(false)
   const totalCount = workspaceContexts.length + discoveries.length + issues.length
   const unresolvedIssues = issues.filter((i) => i.status !== "resolved" && i.status !== "wont_fix")
   const resolvedIssues = issues.filter((i) => i.status === "resolved" || i.status === "wont_fix")
+
+  const visibleDiscoveries =
+    densityMode === "expanded" || showAllDiscoveries
+      ? discoveries
+      : discoveries.slice(0, 4)
 
   return (
     <TaskNoteSectionCard
@@ -108,29 +128,69 @@ export const TaskNoteFactsSection = memo(function TaskNoteFactsSection({
         {/* 2. 客观认知发现 (Discoveries) */}
         {discoveries.length > 0 ? (
           <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5 font-semibold text-app-primary">
-              <HelpCircle size={13} className="text-sky-500" />
-              <span>认知突破与调查证据 (Discoveries)</span>
+            <div className="flex items-center justify-between font-semibold text-app-primary">
+              <div className="flex items-center gap-1.5">
+                <Sparkles size={13} className="text-sky-500" />
+                <span>认知突破与调查证据 (Discoveries)</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-normal text-app-muted">
+                  共 {discoveries.length} 项
+                </span>
+                {discoveries.length > 4 && densityMode === "compact" ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllDiscoveries(!showAllDiscoveries)}
+                    className="text-[10px] text-blue-600 hover:underline dark:text-blue-400"
+                  >
+                    {showAllDiscoveries ? "仅看前 4 项" : `展开全部 (${discoveries.length})`}
+                  </button>
+                ) : null}
+              </div>
             </div>
 
-            <div className="flex flex-col gap-1.5 pl-1">
-              {discoveries.map((disc) => (
-                <div key={disc.discovery_id} className="leading-relaxed">
-                  <div className="font-medium text-app-primary">
-                    • {disc.discovery_content}
+            <div className="flex flex-col gap-2.5 pl-1">
+              {visibleDiscoveries.map((disc, idx) => (
+                <div
+                  key={disc.discovery_id}
+                  className="border-l-2 border-sky-400/60 py-0.5 pl-2.5 leading-relaxed dark:border-sky-500/60"
+                >
+                  {/* 核心认知发现 */}
+                  <div className="text-xs leading-relaxed text-app-primary">
+                    <span className="mr-1.5 font-mono text-[10px] font-bold text-sky-600 dark:text-sky-400">
+                      #{idx + 1}
+                    </span>
+                    <span className="font-medium text-app-primary">
+                      {disc.discovery_content}
+                    </span>
                   </div>
+
+                  {/* 业务与架构影响 */}
                   {disc.impact ? (
-                    <div className="pl-3 text-xs text-app-secondary">
-                      <span className="font-medium text-app-primary">影响：</span>
-                      <span>{disc.impact}</span>
+                    <div className="mt-1 flex items-start gap-1.5 text-[11px] leading-relaxed text-app-secondary">
+                      <span className="shrink-0 font-medium text-app-primary">
+                        影响：
+                      </span>
+                      <span className="text-app-secondary">{disc.impact}</span>
                     </div>
                   ) : null}
+
+                  {/* 证据与代码坐标 */}
                   {disc.source_path ? (
-                    <div className="pl-3 font-mono text-[11px] text-app-muted">
-                      证据: {disc.source_path}
-                      {disc.line_ranges?.length
-                        ? ` (L${disc.line_ranges.map((r) => `${r.start_line}-${r.end_line}`).join(", ")})`
-                        : ""}
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
+                      <span className="font-medium text-app-muted">证据：</span>
+                      <code
+                        title={disc.source_path}
+                        className="inline-flex max-w-full items-center gap-1 overflow-hidden rounded bg-app-shell/80 px-1.5 py-0.5 font-mono text-[10px] text-app-secondary border border-app-border/40 hover:text-app-primary transition"
+                      >
+                        <FileCode size={11} className="shrink-0 text-app-muted" />
+                        <span className="truncate">{cleanSourcePath(disc.source_path)}</span>
+                        {disc.line_ranges?.length ? (
+                          <span className="shrink-0 font-semibold text-blue-600 dark:text-blue-400">
+                            :L{disc.line_ranges.map((r) => `${r.start_line}-${r.end_line}`).join(", ")}
+                          </span>
+                        ) : null}
+                      </code>
                     </div>
                   ) : null}
                 </div>
@@ -147,10 +207,10 @@ export const TaskNoteFactsSection = memo(function TaskNoteFactsSection({
               <span>工作区关键坐标 (Workspace Context)</span>
             </div>
 
-            <div className="flex flex-col gap-1 pl-1">
+            <div className="flex flex-col gap-1.5 pl-1">
               {workspaceContexts.map((ctx) => (
                 <div key={ctx.context_id} className="text-xs leading-relaxed">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {ctx.source_type === "file" || ctx.source_type === "directory" ? (
                       <FileCode size={12} className="shrink-0 text-app-muted" />
                     ) : ctx.source_type === "web_search" ? (
@@ -162,8 +222,16 @@ export const TaskNoteFactsSection = memo(function TaskNoteFactsSection({
                       {ctx.source_type}
                     </span>
                     {ctx.path ? (
-                      <code className="rounded bg-app-shell/60 px-1 py-0.2 font-mono text-[11px] text-app-primary">
-                        {ctx.path}
+                      <code
+                        title={ctx.path}
+                        className="inline-flex max-w-full items-center gap-1 overflow-hidden rounded bg-app-shell/60 px-1.5 py-0.5 font-mono text-[10px] text-app-primary border border-app-border/30 hover:text-blue-600 dark:hover:text-blue-400"
+                      >
+                        <span className="truncate">{cleanSourcePath(ctx.path)}</span>
+                        {ctx.line_ranges?.length ? (
+                          <span className="shrink-0 font-semibold text-blue-600 dark:text-blue-400">
+                            :L{ctx.line_ranges.map((r) => `${r.start_line}-${r.end_line}`).join(", ")}
+                          </span>
+                        ) : null}
                       </code>
                     ) : ctx.search_content ? (
                       <span className="font-medium text-app-primary">{ctx.search_content}</span>
@@ -171,13 +239,13 @@ export const TaskNoteFactsSection = memo(function TaskNoteFactsSection({
                   </div>
 
                   {ctx.description ? (
-                    <div className="pl-4 text-[11px] text-app-secondary">
+                    <div className="mt-0.5 pl-4 text-[11px] text-app-secondary">
                       {ctx.description}
                     </div>
                   ) : null}
 
-                  {ctx.line_ranges?.length ? (
-                    <div className="pl-4 font-mono text-[10px] text-blue-600 dark:text-blue-400">
+                  {ctx.line_ranges?.length && !ctx.path ? (
+                    <div className="mt-0.5 pl-4 font-mono text-[10px] text-blue-600 dark:text-blue-400">
                       行号: {ctx.line_ranges.map((r) => `${r.start_line}-${r.end_line}`).join(", ")}
                     </div>
                   ) : null}
