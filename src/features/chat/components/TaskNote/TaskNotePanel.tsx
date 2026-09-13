@@ -14,6 +14,7 @@ import { memo, useMemo, useState, type ReactNode } from "react"
 
 import { fetchTaskNoteSnapshot, type TaskNoteResponse } from "@/features/chat/api/taskNoteApi"
 import { useTaskNoteUiStore } from "@/features/chat/model/taskNoteUiStore"
+import { TaskNoteCollaborationSection } from "./TaskNoteCollaborationSection"
 import { TaskNoteDeliverySection } from "./TaskNoteDeliverySection"
 import { TaskNoteFactsSection } from "./TaskNoteFactsSection"
 import { TaskNoteLedgerSection } from "./TaskNoteLedgerSection"
@@ -273,12 +274,19 @@ export const TaskNotePanel = memo(function TaskNotePanel({
               densityMode={densityMode}
             />
 
-            {/* 第 5 层级：协作通信与命令账本 */}
-            <TaskNoteLedgerSection
-              commands={snapshot?.commands ?? []}
+            {/* 第 5 层级：协作网络与专线通信 (按 Agent 对象分组) */}
+            <TaskNoteCollaborationSection
               relationships={snapshot?.agent_relationships ?? []}
               messages={snapshot?.agent_messages ?? []}
               remoteMessages={snapshot?.remote_agent_messages ?? []}
+              isCollapsed={isSectionCollapsed("collaboration", false)}
+              onToggleCollapse={() => toggleSectionCollapsed("collaboration")}
+              densityMode={densityMode}
+            />
+
+            {/* 第 6 层级：执行审计与底层指令 (默认收起) */}
+            <TaskNoteLedgerSection
+              commands={snapshot?.commands ?? []}
               isCollapsed={isSectionCollapsed("ledger", true)}
               onToggleCollapse={() => toggleSectionCollapsed("ledger")}
               densityMode={densityMode}
