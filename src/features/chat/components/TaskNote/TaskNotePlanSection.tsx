@@ -1,4 +1,4 @@
-import { CheckSquare, GitCommit, Layers, Lightbulb } from "lucide-react"
+import { Check, CheckSquare, Circle, Clock, GitCommit, Layers, Lightbulb } from "lucide-react"
 import { memo } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
@@ -23,32 +23,26 @@ export const TaskNotePlanSection = memo(function TaskNotePlanSection({
   onToggleCollapse,
   densityMode,
 }: TaskNotePlanSectionProps) {
-  const totalCount = (solution ? 1 : 0) + decisions.length + todos.length
-  const sortedTodos = [...todos].sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99))
+  const hasContent = Boolean(solution || decisions.length > 0 || todos.length > 0)
+  const sortedTodos = [...todos].sort((a, b) => a.priority - b.priority)
 
   return (
     <TaskNoteSectionCard
       title="技术方案与计划待办 (Architecture, Decisions & Todos)"
-      icon={<Layers size={14} className="text-indigo-500" />}
-      count={totalCount}
+      icon={<Layers size={14} className="text-purple-500" />}
       origin="agent"
       isCollapsed={isCollapsed}
       onToggleCollapse={onToggleCollapse}
-      isEmpty={totalCount === 0}
-      emptyText="暂无方案设计、决策与待办（按需发生）"
+      isEmpty={!hasContent}
+      emptyText="暂无实施方案与计划记录"
     >
       <div className="flex flex-col gap-3 text-xs text-app-secondary">
-        {/* 1. 宏观技术方案 (Solution) */}
-        {solution ? (
+        {/* 1. 宏观架构方案 (Solution) */}
+        {solution?.solution_content ? (
           <div className="space-y-1">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-semibold text-app-primary">
-                <Lightbulb size={13} className="text-amber-500" />
-                <span>技术方案架构 (Solution Architecture)</span>
-              </div>
-              <span className="font-mono text-[10px] text-app-muted">
-                {solution.solution_status === "active" ? "active" : "superseded"}
-              </span>
+            <div className="flex items-center gap-1.5 font-semibold text-app-primary">
+              <Lightbulb size={13} className="text-amber-500" />
+              <span>宏观实施方案 (Solution)</span>
             </div>
             <div className="prose prose-xs max-w-none text-app-secondary dark:prose-invert">
               <ReactMarkdown remarkPlugins={[remarkGfm]}>
@@ -60,7 +54,7 @@ export const TaskNotePlanSection = memo(function TaskNotePlanSection({
           </div>
         ) : null}
 
-        {/* 2. 计划工作项列表 (Todos) */}
+        {/* 2. 计划与待办清单 (Todos) */}
         {sortedTodos.length > 0 ? (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between font-semibold text-app-primary">
@@ -79,13 +73,13 @@ export const TaskNotePlanSection = memo(function TaskNotePlanSection({
                 const isDoing = todo.status === "执行中"
                 return (
                   <div key={todo.todo_id} className="flex items-start gap-2 py-0.5 leading-snug">
-                    <span className="mt-0.5 inline-flex size-3.5 shrink-0 select-none items-center justify-center text-[10px]">
+                    <span className="mt-0.5 inline-flex size-3.5 shrink-0 select-none items-center justify-center">
                       {isDone ? (
-                        <span className="font-bold text-emerald-600 dark:text-emerald-400">☑</span>
+                        <Check size={13} strokeWidth={2.5} className="text-emerald-600 dark:text-emerald-400" />
                       ) : isDoing ? (
-                        <span className="animate-pulse font-bold text-blue-600 dark:text-blue-400">⏳</span>
+                        <Clock size={13} className="animate-pulse text-blue-600 dark:text-blue-400" />
                       ) : (
-                        <span className="text-app-muted">☐</span>
+                        <Circle size={11} className="text-app-muted/60" />
                       )}
                     </span>
 
@@ -93,12 +87,7 @@ export const TaskNotePlanSection = memo(function TaskNotePlanSection({
                       P{todo.priority}
                     </span>
 
-                    <span
-                      className={[
-                        "min-w-0 flex-1",
-                        isDone ? "text-app-muted line-through" : "text-app-secondary",
-                      ].join(" ")}
-                    >
+                    <span className="min-w-0 flex-1 text-app-secondary">
                       {todo.todo_content}
                     </span>
 
@@ -108,7 +97,7 @@ export const TaskNotePlanSection = memo(function TaskNotePlanSection({
                         isDone
                           ? "text-emerald-600 dark:text-emerald-400"
                           : isDoing
-                          ? "font-medium text-blue-600"
+                          ? "font-medium text-blue-600 dark:text-blue-400"
                           : "text-app-muted",
                       ].join(" ")}
                     >

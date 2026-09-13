@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Compass, FileText } from "lucide-react"
+import { Check, Compass, FileText, X } from "lucide-react"
 import { memo, useState } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
@@ -47,30 +47,32 @@ export const TaskNoteMissionSection = memo(function TaskNoteMissionSection({
       <div className="flex flex-col gap-3 text-xs text-app-secondary">
         {/* 1. 任务标题与生命周期状态 */}
         {mission?.title ? (
-          <div className="flex items-center gap-2">
-            <span
-              className={[
-                "rounded px-1.5 py-0.5 text-[10px] font-semibold",
-                mission.status === "in_progress"
-                  ? "bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
-                  : mission.status === "completed"
-                  ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                  : mission.status === "abandoned"
-                  ? "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"
-                  : "bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300",
-              ].join(" ")}
-            >
-              {mission.status === "in_progress"
-                ? "执行中"
-                : mission.status === "completed"
-                ? "已完成"
-                : mission.status === "abandoned"
-                ? "已废弃"
-                : "待处理"}
-            </span>
-            <span className="font-bold text-sm text-app-primary">
+          <div className="flex items-start justify-between gap-3">
+            <h4 className="text-sm font-bold leading-snug text-app-primary">
               {mission.title}
-            </span>
+            </h4>
+            {mission.status ? (
+              <div className="flex shrink-0 items-center gap-1.5 text-[11px]">
+                {mission.status === "completed" ? (
+                  <>
+                    <Check size={12} strokeWidth={2.5} className="text-emerald-600 dark:text-emerald-400" />
+                    <span className="text-emerald-600 dark:text-emerald-400">已完成</span>
+                  </>
+                ) : mission.status === "in_progress" ? (
+                  <>
+                    <span className="inline-block size-1.5 rounded-full bg-blue-500 animate-pulse" />
+                    <span className="text-blue-600 dark:text-blue-400">执行中</span>
+                  </>
+                ) : mission.status === "abandoned" ? (
+                  <>
+                    <X size={12} strokeWidth={2.5} className="text-app-muted" />
+                    <span className="text-app-muted">已废弃</span>
+                  </>
+                ) : (
+                  <span className="text-app-muted">待处理</span>
+                )}
+              </div>
+            ) : null}
           </div>
         ) : null}
 

@@ -283,12 +283,14 @@ Chat 界面中右侧 `TimelinePane` 演进为 Agent 独立巡检容器（Inspect
    - **彻底废除嵌套卡片**：严禁在 Task Note 外层或内部条目使用圆角背景框卡片（如 `rounded-xl border bg-white shadow` 或 `rounded-lg border bg-slate-50` 框套框结构）。整体排版完全转向技术文档/手记章节流式排版；
    - **章节容器与标题**：各章节使用底部分隔细线（`border-b border-app-border/40 pb-4 pt-2`）轻量隔离，章节标题呈现为文档二级标题（带微型折叠切换与来源标记）；
    - **单边强调竖线替代卡片容器**：重点信息（如 Blocker、Issue 复盘、决策定型、外部状态变更）严禁使用闭合背景卡片，统一使用 GitHub/Antigravity Markdown Callout 风格的左侧单边强调竖线（`border-l-2 pl-2.5 py-0.5`）；
-   - **排版排布**：长文本段落统一使用无边框 Markdown Prose（`prose prose-xs max-w-none text-app-secondary dark:prose-invert`），文件路径与命令统一采用内联代码标签（`code` 样式），待办清单采用原生文档复选标记（`[✓] / [⏳] / [ ]`）；
+   - **排版排布**：长文本段落统一使用无边框 Markdown Prose（`prose prose-xs max-w-none text-app-secondary dark:prose-invert`），文件路径与命令统一采用内联代码标签（`code` 样式）；
+   - **待办清单可读性保障与零划线原则**：待办清单严禁对已完成文本添加划线/删除线（`line-through`），必须保证所有任务描述 100% 完整清晰可读；状态使用精致微型矢量图标（如绿色 `✓`、蓝色 `⏳`、灰圈 `○` 或 `×`）及右侧状态标签表达，杜绝粗暴划掉文字；
+   - **标题与状态展示规范**：任务标题必须作为纯粹标题居左展示，严禁在标题正前方放置大块胶囊状态标签（如“执行中”等带底色圆角框），状态应以轻量微型图标与文本右对齐点缀，保持技术文档的优雅与纯粹；
    - **不展示即刻下一步**：Task Note 聚焦于任务全貌、架构方案与事实依据，明确不展示“即刻下一步 (Next Action Pointer)”，防止冗余干扰；
    - **冻结 6 大认知核心章节（严格对齐 Task Note 确定性状态机说明书）**：
      - 章节 1：任务意图与需求规格 (Mission & Requirements) - 对应 `agent_user_mission`，包含任务标题与执行状态、经 Agent 提炼的正式需求规格与验收边界（Markdown Prose）、用户原始意图指令流（可折叠审阅 `raw_prompts`）；
      - 章节 2：执行进展与当前状态 (Progress & Current State) - 对应 `task_progress_content`，包含当前微观断点指针（`current_work`）、阶段已完成总结（`completed_summary`）、阻塞与风险（单边琥珀色强调线 `current_blockers`）、最近验证结论（`recent_validation`）与交接避坑备忘（`handoff_notes`）；
-     - 章节 3：技术方案与计划待办 (Architecture, Decisions & Todos) - 对应方案表、决策表与待办表，包含宏观技术方案 Prose、原生文档复选待办清单（`[✓] / [⏳] / [ ]`）、关键架构技术决策与权衡（单边蓝紫强调线）；
+     - 章节 3：技术方案与计划待办 (Architecture, Decisions & Todos) - 对应方案表、决策表与待办表，包含宏观技术方案 Prose、无划线清晰待办清单（矢量状态图标 `✓` / `⏳` / `○`）、关键架构技术决策与权衡（单边蓝紫强调线）；
      - 章节 4：现场背景与避坑认知 (Context, Discoveries & Issues) - 对应素材表、发现表与问题表，包含工作区文件与行号坐标、客观认知突破与架构真相、问题复盘与伤疤记忆（重点突出已解决问题的 `resolution` 根因避坑）；
      - 章节 5：交付产物与验证保障 (Deliverables & Validation) - 对应产物表、验证表与外部状态表，包含代码落地修改账本、质量检验与验收结论、外部环境状态与回滚指引；对于关联的执行命令，作为验证或变更的具体佐证内联展示，彻底废除孤立的命令黑框章节；
      - 章节 6：协作网络与专线通信 (Collaborations & Network) - 对应关系表与父子/远程专线消息表，按 Agent 协作对象进行显式分组汇聚，展示各 Agent 角色/拓扑状态（子 Agent/父级调度/远程协同、活跃/已释放）以及彼此之间的双向专线往来通信流水（发送与接收区分单边强调线与方向标识）；
