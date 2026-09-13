@@ -110,14 +110,33 @@ export const TaskNoteMissionSection = memo(function TaskNoteMissionSection({
             </div>
 
             <div className="flex flex-col gap-1 pl-1">
-              {visiblePrompts.map((prompt, idx) => (
-                <div
-                  key={idx}
-                  className="border-l-2 border-app-border/70 py-0.5 pl-2.5 text-[11px] leading-relaxed text-app-secondary italic"
-                >
-                  "{prompt}"
-                </div>
-              ))}
+              {visiblePrompts.map((p, idx) => {
+                const promptText =
+                  typeof p === "string"
+                    ? p
+                    : typeof p === "object" && p !== null
+                    ? (p as { prompt?: string }).prompt || JSON.stringify(p)
+                    : String(p)
+
+                const promptTime =
+                  typeof p === "object" && p !== null
+                    ? (p as { timestamp?: string }).timestamp
+                    : null
+
+                return (
+                  <div
+                    key={idx}
+                    className="border-l-2 border-app-border/70 py-0.5 pl-2.5 text-[11px] leading-relaxed text-app-secondary"
+                  >
+                    <div className="italic text-app-primary">"{promptText}"</div>
+                    {promptTime ? (
+                      <div className="mt-0.5 font-mono text-[10px] text-app-muted">
+                        {promptTime}
+                      </div>
+                    ) : null}
+                  </div>
+                )
+              })}
             </div>
           </div>
         ) : null}

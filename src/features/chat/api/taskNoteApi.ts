@@ -5,13 +5,15 @@ export type LineRange = {
   end_line: number
 }
 
+export type RawPromptEntry = string | { prompt: string; timestamp?: string }
+
 export type MissionItem = {
   mission_id: string
   task_id: string
   scene_id?: string | null
   agent_instance_id: string
   title: string
-  raw_prompts?: string[] | null
+  raw_prompts?: RawPromptEntry[] | null
   refined_requirement?: string | null
   status: "pending" | "in_progress" | "completed" | "abandoned"
   sort_order?: number
