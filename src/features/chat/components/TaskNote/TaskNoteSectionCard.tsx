@@ -30,6 +30,10 @@ export function TaskNoteSectionCard({
   className = "",
   action,
 }: TaskNoteSectionCardProps) {
+  if (isEmpty) {
+    return null
+  }
+
   return (
     <section
       className={[
@@ -56,27 +60,11 @@ export function TaskNoteSectionCard({
           ) : null}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          {origin ? (
-            <span
-              className="text-[9px] font-medium uppercase tracking-widest text-app-muted/80"
-              title={
-                origin === "agent"
-                  ? "Agent 语义提炼维护"
-                  : origin === "runtime"
-                  ? "底层程序自动记录"
-                  : "混合模式"
-              }
-            >
-              {origin === "agent"
-                ? "Agent"
-                : origin === "runtime"
-                ? "Runtime"
-                : "Mixed"}
-            </span>
-          ) : null}
-          {action ? <div onClick={(e) => e.stopPropagation()}>{action}</div> : null}
-        </div>
+        {action ? (
+          <div className="flex shrink-0 items-center" onClick={(e) => e.stopPropagation()}>
+            {action}
+          </div>
+        ) : null}
       </header>
 
       {!isCollapsed ? (

@@ -13,7 +13,7 @@ type TaskNoteUiState = {
   toggleDensityMode: () => void
   setSelectedMissionId: (agentInstanceId: string, missionId: string | null) => void
   isSectionCollapsed: (key: string, defaultCollapsed?: boolean) => boolean
-  toggleSectionCollapsed: (key: string) => void
+  toggleSectionCollapsed: (key: string, defaultCollapsed?: boolean) => void
 }
 
 export const useTaskNoteUiStore = create<TaskNoteUiState>((set, get) => ({
@@ -42,11 +42,17 @@ export const useTaskNoteUiStore = create<TaskNoteUiState>((set, get) => ({
     return custom !== undefined ? custom : defaultCollapsed
   },
 
-  toggleSectionCollapsed: (key) =>
-    set((state) => ({
-      sectionCollapsed: {
-        ...state.sectionCollapsed,
-        [key]: !state.sectionCollapsed[key],
-      },
-    })),
+  toggleSectionCollapsed: (key, defaultCollapsed = false) =>
+    set((state) => {
+      const current =
+        state.sectionCollapsed[key] !== undefined
+          ? state.sectionCollapsed[key]
+          : defaultCollapsed
+      return {
+        sectionCollapsed: {
+          ...state.sectionCollapsed,
+          [key]: !current,
+        },
+      }
+    }),
 }))

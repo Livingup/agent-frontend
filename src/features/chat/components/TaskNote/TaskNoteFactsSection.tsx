@@ -45,16 +45,17 @@ export const TaskNoteFactsSection = memo(function TaskNoteFactsSection({
       ? discoveries
       : discoveries.slice(0, 4)
 
+  if (totalCount === 0) {
+    return null
+  }
+
   return (
     <TaskNoteSectionCard
       title="关键发现与问题复盘"
       icon={<ShieldAlert size={14} className="text-amber-500" />}
       count={totalCount}
-      origin="agent"
       isCollapsed={isCollapsed}
       onToggleCollapse={onToggleCollapse}
-      isEmpty={totalCount === 0}
-      emptyText="暂无背景素材、新发现与问题记录（按需发生）"
     >
       <div className="flex flex-col gap-3 text-xs text-app-secondary">
         {/* 1. 问题与阻塞跟踪 */}
@@ -199,56 +200,58 @@ export const TaskNoteFactsSection = memo(function TaskNoteFactsSection({
           </div>
         ) : null}
 
-        {/* 3. 背景材料素材 */}
+        {/* 3. 工作区核心相关上下文 */}
         {workspaceContexts.length > 0 ? (
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <div className="flex items-center gap-1.5 font-semibold text-app-primary">
               <FileCode size={13} className="text-app-muted" />
-              <span>工作区关键坐标</span>
+              <span>工作区核心相关上下文</span>
             </div>
 
-            <div className="flex flex-col gap-1.5 pl-1">
+            <div className="flex flex-col gap-2 pl-1">
               {workspaceContexts.map((ctx) => (
-                <div key={ctx.context_id} className="text-xs leading-relaxed">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {ctx.source_type === "file" || ctx.source_type === "directory" ? (
-                      <FileCode size={12} className="shrink-0 text-app-muted" />
-                    ) : ctx.source_type === "web_search" ? (
-                      <Search size={12} className="shrink-0 text-app-muted" />
-                    ) : (
-                      <LinkIcon size={12} className="shrink-0 text-app-muted" />
-                    )}
-                    <span className="font-mono text-[10px] uppercase text-app-muted">
-                      {ctx.source_type}
-                    </span>
-                    {ctx.path ? (
-                      <code
-                        title={ctx.path}
-                        className="inline-flex max-w-full items-center gap-1 overflow-hidden rounded bg-app-shell/60 px-1.5 py-0.5 font-mono text-[10px] text-app-primary border border-app-border/30 hover:text-blue-600 dark:hover:text-blue-400"
-                      >
-                        <span className="truncate">{cleanSourcePath(ctx.path)}</span>
-                        {ctx.line_ranges?.length ? (
-                          <span className="shrink-0 font-semibold text-blue-600 dark:text-blue-400">
-                            :L{ctx.line_ranges.map((r) => `${r.start_line}-${r.end_line}`).join(", ")}
-                          </span>
-                        ) : null}
-                      </code>
-                    ) : ctx.search_content ? (
-                      <span className="font-medium text-app-primary">{ctx.search_content}</span>
-                    ) : null}
-                  </div>
-
+                <div key={ctx.context_id} className="space-y-1 text-xs leading-relaxed">
+                  {/* 摘要在上面：核心信息摘要，不可用浅灰字，使用正常主色文字 */}
                   {ctx.description ? (
-                    <div className="mt-0.5 pl-4 text-[11px] text-app-secondary">
+                    <div className="font-medium text-app-primary leading-relaxed">
                       {ctx.description}
                     </div>
                   ) : null}
 
-                  {ctx.line_ranges?.length && !ctx.path ? (
-                    <div className="mt-0.5 pl-4 font-mono text-[10px] text-blue-600 dark:text-blue-400">
-                      行号: {ctx.line_ranges.map((r) => `${r.start_line}-${r.end_line}`).join(", ")}
-                    </div>
-                  ) : null}
+                  {/* 范围位置在下面 */}
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                    {ctx.source_type === "file" || ctx.source_type === "directory" ? (
+                      <FileCode size={11} className="shrink-0 text-app-muted" />
+                    ) : ctx.source_type === "web_search" ? (
+                      <Search size={11} className="shrink-0 text-app-muted" />
+                    ) : (
+                      <LinkIcon size={11} className="shrink-0 text-app-muted" />
+                    )}
+                    <span className="font-mono uppercase text-app-muted">
+                      {ctx.source_type || "file"}
+                    </span>
+                    {ctx.path ? (
+                      <code
+                        title={ctx.path}
+                        className="inline-flex max-w-full items-center gap-1 overflow-hidden rounded bg-app-shell/80 px-1.5 py-0.5 font-mono text-[10px] text-app-secondary border border-app-border/40 hover:text-app-primary transition"
+                      >
+                        <span className="truncate">{cleanSourcePath(ctx.path)}</span>
+                        {ctx.line_ranges?.length ? (
+                          <span className="shrink-0 font-semibold text-blue-600 dark:text-blue-400">
+                            L{ctx.line_ranges.map((r) => `${r.start_line}-${r.end_line}`).join(", ")}
+                          </span>
+                        ) : null}
+                      </code>
+                    ) : ctx.search_content ? (
+                      <span className="font-medium text-app-secondary">{ctx.search_content}</span>
+                    ) : null}
+
+                    {ctx.line_ranges?.length && !ctx.path ? (
+                      <span className="font-mono text-blue-600 dark:text-blue-400">
+                        L{ctx.line_ranges.map((r) => `${r.start_line}-${r.end_line}`).join(", ")}
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
               ))}
             </div>

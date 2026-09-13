@@ -23,18 +23,19 @@ export const TaskNotePlanSection = memo(function TaskNotePlanSection({
   onToggleCollapse,
   densityMode,
 }: TaskNotePlanSectionProps) {
-  const hasContent = Boolean(solution || decisions.length > 0 || todos.length > 0)
+  const hasContent = Boolean(solution?.solution_content || decisions.length > 0 || todos.length > 0)
   const sortedTodos = [...todos].sort((a, b) => a.priority - b.priority)
+
+  if (!hasContent) {
+    return null
+  }
 
   return (
     <TaskNoteSectionCard
       title="技术方案与计划待办"
       icon={<Layers size={14} className="text-purple-500" />}
-      origin="agent"
       isCollapsed={isCollapsed}
       onToggleCollapse={onToggleCollapse}
-      isEmpty={!hasContent}
-      emptyText="暂无实施方案与计划记录"
     >
       <div className="flex flex-col gap-3 text-xs text-app-secondary">
         {/* 1. 宏观架构方案 */}

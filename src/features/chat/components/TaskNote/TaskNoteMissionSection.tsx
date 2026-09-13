@@ -34,15 +34,16 @@ export const TaskNoteMissionSection = memo(function TaskNoteMissionSection({
       ? rawPrompts
       : rawPrompts.slice(-1)
 
+  if (!hasContent) {
+    return null
+  }
+
   return (
     <TaskNoteSectionCard
       title="任务意图与需求规格"
       icon={<Compass size={14} className="text-blue-500" />}
-      origin="agent"
       isCollapsed={isCollapsed}
       onToggleCollapse={onToggleCollapse}
-      isEmpty={!hasContent}
-      emptyText="暂无任务意图与需求记录"
     >
       <div className="flex flex-col gap-3 text-xs text-app-secondary">
         {/* 1. 任务标题与生命周期状态 */}

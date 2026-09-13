@@ -48,9 +48,21 @@ export const TaskNotePanel = memo(function TaskNotePanel({
   )
   const setSelectedMissionId = useTaskNoteUiStore((s) => s.setSelectedMissionId)
 
-  // 独立 Section 的展开/折叠状态
-  const isSectionCollapsed = useTaskNoteUiStore((s) => s.isSectionCollapsed)
+  // 独立 Section 的展开/折叠状态：直接订阅 sectionCollapsed 对象以确保点击立即触发重新渲染
+  const sectionCollapsed = useTaskNoteUiStore((s) => s.sectionCollapsed)
   const toggleSectionCollapsed = useTaskNoteUiStore((s) => s.toggleSectionCollapsed)
+
+  const isCollapsed = (key: string, defaultCollapsed = false) => {
+    const compositeKey = `${agentInstanceId}:${key}`
+    return sectionCollapsed[compositeKey] !== undefined
+      ? sectionCollapsed[compositeKey]
+      : defaultCollapsed
+  }
+
+  const handleToggleCollapse = (key: string, defaultCollapsed = false) => {
+    const compositeKey = `${agentInstanceId}:${key}`
+    toggleSectionCollapsed(compositeKey, defaultCollapsed)
+  }
 
   const hasValidTask = Boolean(taskId && taskId.trim().length > 0)
 
@@ -87,6 +99,55 @@ export const TaskNotePanel = memo(function TaskNotePanel({
 
   // 当前生效的 missionId
   const currentMissionId = activeMission?.mission_id ?? null
+
+  const hasAnySectionContent = useMemo(() => {
+    if (!snapshot) return false
+    const hasMission = Boolean(
+      activeMission &&
+        (activeMission.title ||
+          activeMission.refined_requirement ||
+          (activeMission.raw_prompts && activeMission.raw_prompts.length > 0))
+    )
+    const hasProgress = Boolean(
+      snapshot.progress &&
+        (snapshot.progress.current_work ||
+          snapshot.progress.completed_summary ||
+          snapshot.progress.current_blockers ||
+          snapshot.progress.recent_validation ||
+          snapshot.progress.handoff_notes)
+    )
+    const hasPlan = Boolean(
+      snapshot.solution?.solution_content ||
+        (snapshot.decisions && snapshot.decisions.length > 0) ||
+        (snapshot.todos && snapshot.todos.length > 0)
+    )
+    const hasFacts = Boolean(
+      (snapshot.workspace_context?.length ?? 0) +
+        (snapshot.discoveries?.length ?? 0) +
+        (snapshot.issues?.length ?? 0) >
+        0
+    )
+    const hasDelivery = Boolean(
+      (snapshot.artifacts?.length ?? 0) +
+        (snapshot.validations?.length ?? 0) +
+        (snapshot.external_states?.length ?? 0) >
+        0
+    )
+    const hasCollaboration = Boolean(
+      (snapshot.agent_relationships?.length ?? 0) +
+        (snapshot.agent_messages?.length ?? 0) +
+        (snapshot.remote_agent_messages?.length ?? 0) >
+        0
+    )
+    return (
+      hasMission ||
+      hasProgress ||
+      hasPlan ||
+      hasFacts ||
+      hasDelivery ||
+      hasCollaboration
+    )
+  }, [activeMission, snapshot])
 
   // 复制完整 Markdown
   const handleCopyMarkdown = async () => {
@@ -233,21 +294,33 @@ export const TaskNotePanel = memo(function TaskNotePanel({
               重试
             </button>
           </div>
+        ) : !hasAnySectionContent ? (
+          <div className="flex flex-1 min-h-0 flex-col items-center justify-center p-6 text-center text-slate-400 dark:text-slate-500">
+            <div className="rounded-full bg-slate-100 p-3 dark:bg-slate-800">
+              <Clock size={24} className="text-slate-400" />
+            </div>
+            <div className="mt-3 text-xs font-semibold text-slate-700 dark:text-slate-300">
+              暂无任务手记内容
+            </div>
+            <p className="mt-1 max-w-[280px] text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">
+              Agent 在该会期中尚未记录工作手记章节。
+            </p>
+          </div>
         ) : (
           <>
             {/* 章节 1：任务意图与需求规格 */}
             <TaskNoteMissionSection
               mission={activeMission}
-              isCollapsed={isSectionCollapsed("mission", false)}
-              onToggleCollapse={() => toggleSectionCollapsed("mission")}
+              isCollapsed={isCollapsed("mission", false)}
+              onToggleCollapse={() => handleToggleCollapse("mission", false)}
               densityMode={densityMode}
             />
 
             {/* 章节 2：执行进展与当前状态 */}
             <TaskNoteProgressSection
               progress={snapshot?.progress ?? null}
-              isCollapsed={isSectionCollapsed("progress", false)}
-              onToggleCollapse={() => toggleSectionCollapsed("progress")}
+              isCollapsed={isCollapsed("progress", false)}
+              onToggleCollapse={() => handleToggleCollapse("progress", false)}
               densityMode={densityMode}
             />
 
@@ -256,8 +329,8 @@ export const TaskNotePanel = memo(function TaskNotePanel({
               solution={snapshot?.solution ?? null}
               decisions={snapshot?.decisions ?? []}
               todos={snapshot?.todos ?? []}
-              isCollapsed={isSectionCollapsed("plan", false)}
-              onToggleCollapse={() => toggleSectionCollapsed("plan")}
+              isCollapsed={isCollapsed("plan", false)}
+              onToggleCollapse={() => handleToggleCollapse("plan", false)}
               densityMode={densityMode}
             />
 
@@ -266,8 +339,8 @@ export const TaskNotePanel = memo(function TaskNotePanel({
               workspaceContexts={snapshot?.workspace_context ?? []}
               discoveries={snapshot?.discoveries ?? []}
               issues={snapshot?.issues ?? []}
-              isCollapsed={isSectionCollapsed("facts", densityMode === "compact")}
-              onToggleCollapse={() => toggleSectionCollapsed("facts")}
+              isCollapsed={isCollapsed("facts", densityMode === "compact")}
+              onToggleCollapse={() => handleToggleCollapse("facts", densityMode === "compact")}
               densityMode={densityMode}
             />
 
@@ -277,8 +350,8 @@ export const TaskNotePanel = memo(function TaskNotePanel({
               validations={snapshot?.validations ?? []}
               externalStates={snapshot?.external_states ?? []}
               commands={snapshot?.commands ?? []}
-              isCollapsed={isSectionCollapsed("delivery", densityMode === "compact")}
-              onToggleCollapse={() => toggleSectionCollapsed("delivery")}
+              isCollapsed={isCollapsed("delivery", densityMode === "compact")}
+              onToggleCollapse={() => handleToggleCollapse("delivery", densityMode === "compact")}
               densityMode={densityMode}
             />
 
@@ -287,8 +360,8 @@ export const TaskNotePanel = memo(function TaskNotePanel({
               relationships={snapshot?.agent_relationships ?? []}
               messages={snapshot?.agent_messages ?? []}
               remoteMessages={snapshot?.remote_agent_messages ?? []}
-              isCollapsed={isSectionCollapsed("collaboration", false)}
-              onToggleCollapse={() => toggleSectionCollapsed("collaboration")}
+              isCollapsed={isCollapsed("collaboration", false)}
+              onToggleCollapse={() => handleToggleCollapse("collaboration", false)}
               densityMode={densityMode}
             />
           </>

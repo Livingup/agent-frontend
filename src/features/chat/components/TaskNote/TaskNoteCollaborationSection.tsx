@@ -124,16 +124,17 @@ export const TaskNoteCollaborationSection = memo(function TaskNoteCollaborationS
     }))
   }
 
+  if (totalAgents === 0) {
+    return null
+  }
+
   return (
     <TaskNoteSectionCard
       title="协作网络与专线通信"
       icon={<Network size={14} className="text-blue-500" />}
       count={totalAgents > 0 ? totalAgents : undefined}
-      origin="mixed"
       isCollapsed={isCollapsed}
       onToggleCollapse={onToggleCollapse}
-      isEmpty={totalAgents === 0}
-      emptyText="暂无跨 Agent 协作与通信记录"
     >
       <div className="flex flex-col gap-3.5 text-xs text-app-secondary">
         {groups.map((group) => {

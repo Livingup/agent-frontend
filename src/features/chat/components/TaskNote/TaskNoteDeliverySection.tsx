@@ -38,16 +38,17 @@ export const TaskNoteDeliverySection = memo(function TaskNoteDeliverySection({
     return map
   }, [commands])
 
+  if (totalCount === 0) {
+    return null
+  }
+
   return (
     <TaskNoteSectionCard
       title="交付产物与验证保障"
       icon={<Package size={14} className="text-emerald-500" />}
       count={totalCount}
-      origin="mixed"
       isCollapsed={isCollapsed}
       onToggleCollapse={onToggleCollapse}
-      isEmpty={totalCount === 0}
-      emptyText="暂无交付产物、验证结论与外部环境变更（按需发生）"
     >
       <div className="flex flex-col gap-3 text-xs text-app-secondary">
         {/* 1. 验证检查结论 */}
