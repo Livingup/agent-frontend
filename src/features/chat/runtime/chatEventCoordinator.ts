@@ -63,6 +63,8 @@ import {
   executionProcessText,
   type ExecutionProcessMetadata,
 } from "@/features/chat/runtime/executionProcess"
+import { queryClient } from "@/shared/api/queryClient"
+import { useTaskNoteUiStore } from "@/features/chat/model/taskNoteUiStore"
 
 export type ScopeWatermark = {
   lastAppliedSceneSeq: number
@@ -106,6 +108,9 @@ class ChatEventCoordinator {
     label: string,
     messageId: string,
   ) => void) | null = null
+
+  // 8. Task Note SSE 更新防抖定时器
+  private taskNoteDebounceTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
   public getSceneTransportReceivedCursor(sceneId: string): number {
     return this.sceneTransportReceivedCursors.get(sceneId) ?? 0
@@ -190,6 +195,8 @@ class ChatEventCoordinator {
       this.activeExecutionMetadataByScope.delete(scopeId)
     }
     this.sceneDeferredEvents.delete(sceneId)
+    for (const timer of this.taskNoteDebounceTimers.values()) clearTimeout(timer)
+    this.taskNoteDebounceTimers.clear()
   }
 
   public clearAll(): void {
@@ -204,6 +211,8 @@ class ChatEventCoordinator {
     this.sceneDeferredEvents.clear()
     this.activeExecutionMetadataByScope.clear()
     this.bubblePersistenceSink = null
+    for (const timer of this.taskNoteDebounceTimers.values()) clearTimeout(timer)
+    this.taskNoteDebounceTimers.clear()
   }
 
   /**
@@ -727,6 +736,7 @@ class ChatEventCoordinator {
     try {
       // 双消费边界：task.completed / task.failed
       if (isTaskBoundaryEvent(event) || event.type === "agent.task.completed" || event.type === "agent.task.failed" || event.type === "agent.task.cancelled") {
+        queryClient.removeQueries({ queryKey: ["task-note"] })
         const isFailed = event.type === "agent.task.failed"
         const isCancelled = event.type === "agent.task.cancelled"
         const boundaryStatus = isFailed ? "failed" : isCancelled ? "cancelled" : "completed"
@@ -934,6 +944,42 @@ class ChatEventCoordinator {
         if (message) {
           useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, message)
           chatEventRouter.routeUserVisibleToolResult(sceneId, agentInstanceId, rootAgentInstanceId, message, tier)
+        }
+      } else if (event.type === "task_note.updated") {
+        const eventPayload = event.payload as Record<string, unknown> | undefined
+        const eventTaskId = (eventPayload?.task_id as string) || (event.metadata?.task_id as string) || null
+        const activeInspectorTab = useTaskNoteUiStore.getState().activeTab
+        const scene = useChatStore.getState().scenes[sceneId]
+        const currentSelectedAgentInstanceId = scene
+          ? scene.selectedAgentInstanceId ?? scene.agentInstance?.instance_id ?? scene.rootAgentInstanceId
+          : null
+
+        const isCurrentlyViewingThisNote =
+          activeInspectorTab === "task_note" && currentSelectedAgentInstanceId === agentInstanceId
+
+        if (isCurrentlyViewingThisNote) {
+          // 当前处于手记 Tab 且正看着这个 Agent：防抖 150ms 重新拉取快照
+          const timerKey = `${eventTaskId ?? ""}:${agentInstanceId}`
+          const existingTimer = this.taskNoteDebounceTimers.get(timerKey)
+          if (existingTimer) {
+            clearTimeout(existingTimer)
+          }
+          this.taskNoteDebounceTimers.set(
+            timerKey,
+            setTimeout(() => {
+              this.taskNoteDebounceTimers.delete(timerKey)
+              void queryClient.invalidateQueries({
+                queryKey: ["task-note", eventTaskId, agentInstanceId],
+                refetchType: "active",
+              })
+            }, 150),
+          )
+        } else {
+          // 未在当前视野中（在 Timeline 或看着其他 Agent）：仅标记失效，坚决不发网络请求，坚决不加任何小圆点
+          void queryClient.invalidateQueries({
+            queryKey: ["task-note", eventTaskId, agentInstanceId],
+            refetchType: "none",
+          })
         }
       } else {
         this.scopeProjectionWatermarks.set(scopeId, {

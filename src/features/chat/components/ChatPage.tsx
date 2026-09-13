@@ -53,6 +53,7 @@ import { RuntimePolicySwitcher } from "@/features/chat/components/RuntimePolicyS
 import { chatAgentRuntimeScopeId } from "@/features/chat/model/chatAgentScope"
 import { chatEventCoordinator } from "@/features/chat/runtime/chatEventCoordinator"
 import { chatTimelineDebug } from "@/features/chat/runtime/chatTimelineDebug"
+import { queryClient } from "@/shared/api/queryClient"
 import { SceneSelector, type SceneFallbackLlm } from "@/features/chat/components/SceneSelector"
 import { SceneTabsBar, type SceneTabViewModel } from "@/features/chat/components/SceneTabsBar"
 import { TerminalPanelContainer } from "@/features/chat/components/TerminalPanelContainer"
@@ -139,6 +140,7 @@ type AgentScopedChatBubbleLoadResult =
     }
 
 type ActiveSceneSummary = {
+  taskId: string | null
   agentInstance: AgentRuntimeInstance | null
   agentInstancesById: Record<string, AgentRuntimeInstance>
   agentInstanceOrder: string[]
@@ -154,6 +156,7 @@ const EMPTY_AGENT_INSTANCES_BY_ID: Record<string, AgentRuntimeInstance> = {}
 const EMPTY_AGENT_INSTANCE_ORDER: string[] = []
 const EMPTY_PARENT_CHILD_RELATIONS: AgentParentChildRelationResponse[] = []
 const EMPTY_ACTIVE_SCENE_SUMMARY: ActiveSceneSummary = {
+  taskId: null,
   agentInstance: null,
   agentInstancesById: EMPTY_AGENT_INSTANCES_BY_ID,
   agentInstanceOrder: EMPTY_AGENT_INSTANCE_ORDER,
@@ -525,6 +528,7 @@ export function ChatPage() {
       ? getAgentRuntimeState(slice.sceneId, activeAgentInstanceId)?.terminalSessions.length ?? 0
       : 0
     return {
+      taskId: slice.taskId,
       agentInstance: slice.agentInstance,
       agentInstancesById: slice.agentInstances,
       agentInstanceOrder: slice.agentInstanceOrder,
@@ -1291,6 +1295,8 @@ export function ChatPage() {
           message: result.message,
           tone: "warning",
         })
+      } else {
+        queryClient.removeQueries({ queryKey: ["task-note"] })
       }
     },
     onError: (error) => {
@@ -2534,7 +2540,9 @@ export function ChatPage() {
                 {executionMonitorSceneId ? (
                   <TimelinePane
                     sceneId={executionMonitorSceneId}
+                    taskId={agentInstance.task_id ?? activeSceneSummary.taskId ?? null}
                     agentInstanceId={agentInstance.instance_id}
+                    agentDefinitionId={agentInstance.agent_definition_id}
                     hasTerminalPanel={false}
                   />
                 ) : null}

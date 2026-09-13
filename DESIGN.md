@@ -267,3 +267,26 @@ xterm.js 终端滚动条是自绘 DOM，不会自动继承浏览器 `::-webkit-s
 
 ## Accessibility
 可点击卡片和过滤标签必须使用可键盘聚焦的按钮或链接。激活状态不能只依赖颜色，还要通过形状或背景变化体现。深色背景上的文本对比度必须保持可读。
+
+## Task Note & Inspector Visual System
+Chat 界面中右侧 `TimelinePane` 演进为 Agent 独立巡检容器（Inspector），承载双 Tab 模式：
+1. **双 Tab 与信息架构**：
+   - Tab 1: `LLM / Tool timeline`（工具流水与大模型对话过程）
+   - Tab 2: `Task Note`（当前 Agent 任务现场工作手记可视化）
+   - 顶部全宽 Agent 导航栏保持三位一体联动：切换 Agent 实例时，聊天消息、Timeline 与 Task Note 同步指向目标 `agent_instance_id`，且保留用户当前停留的 Tab 状态。
+2. **宽度规范与离散切换**：
+   - 设现有 Timeline 宽度为 $W$（`clamp(28ch, 32ch, min(42ch, 36vw))`）；
+   - Task Note 宽度固定为同源两倍 $2W$（`clamp(56ch, 64ch, min(84ch, 72vw))`）；
+   - Task Note 内部提供的 Compact（紧凑）与 Expanded（展开）密度切换仅改变 Section 卡片的展开折叠密度，容器外层宽度固定为 $2W$ 不变；
+   - 切换 Tab 采用离散布局切换，禁止添加 CSS transition/animation 动画，避免连续 reflow 引起视觉重排抖动；左侧会话区域与滚动条必须保持绝对稳定。
+3. **视觉风格与 Section 卡片层级**：
+   - 卡片风格服从全局浅色主卡片规范：微透明白底、细边框、圆角卡片、低对比徽标与淡背景；
+   - 5 层级结构按重要性递减排列：第 1 层任务概览与即刻下一步（高亮呈现）-> 第 2 层执行方案与 Todo 清单 -> 第 3 层现场认知、背景与 Issue 根因 -> 第 4 层交付物与验证结论 -> 第 5 层物理底层账本（默认折叠）；
+   - 空态区分：Section 无数据时展示低对比幽灵态说明“暂无记录（按需发生）”，避免误导为异常。
+4. **视窗感知更新与零红点规范**：
+   - 坚决不使用任何未读小红点、小圆点或徽标提示，保持界面纯粹清爽与专业；
+   - 仅当用户当前激活并停留在该 Agent 的 Task Note 面板时，接收到后端 `task_note.updated` SSE 通知后防抖 150ms 主动拉取最新快照；
+   - 若未处于当前视野（在 Timeline 或看着其他 Agent），仅将缓存标记为失效，坚决不发起后台网络请求；只有该 Agent 的 Task Note 被重新激活时才刷新。
+5. **生命周期与边界状态**：
+   - 新打开的 Agent 实例在尚未发生对话、`task_id` 未创建前，面板展示待命就绪引导态，绝对不发起非法 REST 请求，且允许正常切换回 Timeline；
+   - 用户主动结束任务或触发任务完成边界时，前端必须立即清除 Task Note 缓存，面板平滑重置为待命就绪态。

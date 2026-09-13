@@ -1,7 +1,7 @@
 import { Check, Circle, Copy, Loader2, XCircle } from "lucide-react"
 import { createPortal } from "react-dom"
 import { Link } from "react-router-dom"
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react"
 
 import type { ChatMessage } from "@/features/chat/model/chatTypes"
 import { useAgentTimelineProjection } from "@/features/chat/hooks/useAgentUiProjection"
@@ -52,11 +52,13 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
   agentInstanceId,
   hasTerminalPanel,
   presentation = "sidebar",
+  headerLeading,
 }: {
   sceneId: string
   agentInstanceId?: string | null
   hasTerminalPanel: boolean
   presentation?: "sidebar" | "full"
+  headerLeading?: ReactNode
 }) {
   const {
     blocks,
@@ -92,7 +94,9 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
     >
       <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-app-border/80 bg-app-shell/70 px-2">
         <div className="min-w-0">
-          <div className="truncate text-xs font-semibold text-app-primary">LLM / Tool timeline</div>
+          {headerLeading ?? (
+            <div className="truncate text-xs font-semibold text-app-primary">LLM / Tool timeline</div>
+          )}
         </div>
         <span className="shrink-0 rounded bg-app-surface/80 px-1.5 py-0.5 text-[11px] text-app-muted">
           {totalToolCallCount > 0

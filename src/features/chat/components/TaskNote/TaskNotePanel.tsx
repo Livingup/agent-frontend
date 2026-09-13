@@ -1,0 +1,289 @@
+import { useQuery } from "@tanstack/react-query"
+import {
+  Check,
+  Clock,
+  Copy,
+  Layers,
+  ListFilter,
+  Maximize2,
+  Minimize2,
+  RefreshCw,
+  Sparkles,
+} from "lucide-react"
+import { memo, useMemo, useState, type ReactNode } from "react"
+
+import { fetchTaskNoteSnapshot, type TaskNoteResponse } from "@/features/chat/api/taskNoteApi"
+import { useTaskNoteUiStore } from "@/features/chat/model/taskNoteUiStore"
+import { TaskNoteDeliverySection } from "./TaskNoteDeliverySection"
+import { TaskNoteFactsSection } from "./TaskNoteFactsSection"
+import { TaskNoteLedgerSection } from "./TaskNoteLedgerSection"
+import { TaskNoteOverviewSection } from "./TaskNoteOverviewSection"
+import { TaskNotePlanSection } from "./TaskNotePlanSection"
+
+export type TaskNotePanelProps = {
+  sceneId: string
+  taskId?: string | null
+  agentInstanceId: string
+  agentDefinitionId?: string | null
+  hasTerminalPanel?: boolean
+  presentation?: "sidebar" | "full"
+  headerLeading?: ReactNode
+}
+
+export const TaskNotePanel = memo(function TaskNotePanel({
+  sceneId,
+  taskId,
+  agentInstanceId,
+  agentDefinitionId,
+  hasTerminalPanel = false,
+  presentation = "sidebar",
+  headerLeading,
+}: TaskNotePanelProps) {
+  const [copied, setCopied] = useState(false)
+  const densityMode = useTaskNoteUiStore((s) => s.densityMode)
+  const toggleDensityMode = useTaskNoteUiStore((s) => s.toggleDensityMode)
+  const selectedMissionId = useTaskNoteUiStore(
+    (s) => s.selectedMissionIdByAgent[agentInstanceId] ?? null,
+  )
+  const setSelectedMissionId = useTaskNoteUiStore((s) => s.setSelectedMissionId)
+
+  // 独立 Section 的展开/折叠状态
+  const isSectionCollapsed = useTaskNoteUiStore((s) => s.isSectionCollapsed)
+  const toggleSectionCollapsed = useTaskNoteUiStore((s) => s.toggleSectionCollapsed)
+
+  const hasValidTask = Boolean(taskId && taskId.trim().length > 0)
+
+  // 核心数据查询：staleTime 设为 Infinity，只在收到 SSE 通知时通过 invalidateQueries 主动刷新
+  const {
+    data,
+    isLoading,
+    isFetching,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: ["task-note", taskId, agentInstanceId],
+    queryFn: () => fetchTaskNoteSnapshot(taskId!, agentInstanceId),
+    enabled: hasValidTask,
+    staleTime: Infinity,
+    gcTime: 10 * 60 * 1000,
+    refetchOnWindowFocus: false,
+  })
+
+  const snapshot = data?.snapshot
+
+  // 当前 Mission 解析：若未选，默认优先选择第一个 in_progress 或 pending 的 mission
+  const missions = snapshot?.missions ?? []
+  const activeMission = useMemo(() => {
+    if (missions.length === 0) return null
+    if (selectedMissionId) {
+      const found = missions.find((m) => m.mission_id === selectedMissionId)
+      if (found) return found
+    }
+    const inProgress = missions.find((m) => m.status === "in_progress")
+    if (inProgress) return inProgress
+    return missions[0]
+  }, [missions, selectedMissionId])
+
+  // 当前生效的 missionId
+  const currentMissionId = activeMission?.mission_id ?? null
+
+  // 复制完整 Markdown
+  const handleCopyMarkdown = async () => {
+    if (!data?.markdown) return
+    try {
+      await navigator.clipboard.writeText(data.markdown)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      // 忽略剪贴板权限异常
+    }
+  }
+
+  const shortId = agentInstanceId.length > 12 ? agentInstanceId.slice(0, 12) : agentInstanceId
+
+  // 边界 2：新打开的 Agent 实例，还没发生对话时 task_id 尚未创建
+  if (!hasValidTask) {
+    return (
+      <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-app-bg text-app-primary">
+        <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-app-border/80 bg-app-shell/70 px-3">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {headerLeading ?? (
+              <>
+                <Sparkles size={13} className="text-blue-500" />
+                <span className="truncate text-xs font-semibold text-app-primary">
+                  {agentDefinitionId || "Agent"} Note
+                </span>
+              </>
+            )}
+            <span
+              className="shrink-0 font-mono text-[10px] text-app-muted cursor-help"
+              title={`完整实例 ID: ${agentInstanceId}`}
+            >
+              ({shortId})
+            </span>
+          </div>
+        </header>
+        <div className="flex flex-1 min-h-0 min-w-0 flex-col items-center justify-center p-6 text-center text-slate-400 dark:text-slate-500">
+          <div className="rounded-full bg-slate-100 p-3 dark:bg-slate-800">
+            <Clock size={24} className="text-slate-400" />
+          </div>
+          <div className="mt-3 text-xs font-semibold text-slate-700 dark:text-slate-300">
+            任务会期尚未开始 (Waiting for Task)
+          </div>
+          <p className="mt-1 max-w-[280px] text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">
+            在左侧发送第一条用户消息后，系统将自动分配 Task 会期并初始化现场工作手记。
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-app-bg text-app-primary">
+      {/* 顶部标题与控制栏 */}
+      <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-app-border/80 bg-app-shell/70 px-3">
+        <div className="flex min-w-0 items-center gap-1.5">
+          {headerLeading ?? (
+            <>
+              <Sparkles size={13} className="text-blue-500" />
+              <span className="truncate text-xs font-semibold text-app-primary">
+                {agentDefinitionId || "Agent"} Note
+              </span>
+            </>
+          )}
+          <span
+            className="shrink-0 font-mono text-[10px] text-app-muted cursor-help"
+            title={`完整实例 ID: ${agentInstanceId}`}
+          >
+            ({shortId})
+          </span>
+          {isFetching ? (
+            <span title="正在拉取最新手记...">
+              <RefreshCw size={11} className="animate-spin text-blue-500" />
+            </span>
+          ) : null}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {/* 轻量多 Mission 选择器 */}
+          {missions.length > 1 ? (
+            <div className="flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 dark:bg-slate-800">
+              <ListFilter size={11} className="text-slate-500" />
+              <select
+                value={currentMissionId ?? ""}
+                onChange={(e) => setSelectedMissionId(agentInstanceId, e.target.value)}
+                className="bg-transparent text-[10px] font-medium text-slate-700 focus:outline-none dark:text-slate-200"
+              >
+                {missions.map((m) => (
+                  <option key={m.mission_id} value={m.mission_id}>
+                    {m.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+
+          {/* Compact / Expanded 展开密度切换按钮 */}
+          <button
+            type="button"
+            onClick={toggleDensityMode}
+            className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[10px] font-medium text-app-muted transition hover:bg-app-surface hover:text-app-primary"
+            title={densityMode === "compact" ? "切换为 Expanded 展开视图" : "切换为 Compact 紧凑视图"}
+          >
+            {densityMode === "compact" ? <Maximize2 size={11} /> : <Minimize2 size={11} />}
+            <span>{densityMode === "compact" ? "紧凑" : "展开"}</span>
+          </button>
+
+          {/* 复制 Markdown 按钮 */}
+          <button
+            type="button"
+            onClick={handleCopyMarkdown}
+            disabled={!data?.markdown}
+            className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[10px] font-medium text-app-muted transition hover:bg-app-surface hover:text-app-primary disabled:opacity-40"
+            title="复制完整 Markdown 现场手记"
+          >
+            {copied ? <Check size={11} className="text-emerald-500" /> : <Copy size={11} />}
+            <span>{copied ? "已复制" : "复制"}</span>
+          </button>
+        </div>
+      </header>
+
+      {/* 滚动内容区 */}
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
+        {isLoading && !snapshot ? (
+          <div className="flex flex-col gap-2.5 animate-pulse">
+            <div className="h-20 rounded-xl bg-slate-200/60 dark:bg-slate-800/60" />
+            <div className="h-24 rounded-xl bg-slate-200/60 dark:bg-slate-800/60" />
+            <div className="h-20 rounded-xl bg-slate-200/60 dark:bg-slate-800/60" />
+          </div>
+        ) : error ? (
+          <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3 text-xs text-rose-900 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+            <div className="font-semibold">无法加载 Task Note</div>
+            <div className="mt-1 text-[11px] opacity-90">
+              {error instanceof Error ? error.message : "请求失败"}
+            </div>
+            <button
+              type="button"
+              onClick={() => refetch()}
+              className="mt-2 rounded bg-rose-200/80 px-2 py-0.5 text-[10px] font-medium hover:bg-rose-300 dark:bg-rose-900 dark:hover:bg-rose-800"
+            >
+              重试
+            </button>
+          </div>
+        ) : (
+          <>
+            {/* 第 1 层级：任务概览与即刻指针 */}
+            <TaskNoteOverviewSection
+              mission={activeMission}
+              progress={snapshot?.progress ?? null}
+              isCollapsed={isSectionCollapsed("overview", false)}
+              onToggleCollapse={() => toggleSectionCollapsed("overview")}
+              densityMode={densityMode}
+            />
+
+            {/* 第 2 层级：计划、方案与决策 */}
+            <TaskNotePlanSection
+              solution={snapshot?.solution ?? null}
+              decisions={snapshot?.decisions ?? []}
+              todos={snapshot?.todos ?? []}
+              isCollapsed={isSectionCollapsed("plan", false)}
+              onToggleCollapse={() => toggleSectionCollapsed("plan")}
+              densityMode={densityMode}
+            />
+
+            {/* 第 3 层级：背景事实与避坑认知 */}
+            <TaskNoteFactsSection
+              workspaceContexts={snapshot?.workspace_context ?? []}
+              discoveries={snapshot?.discoveries ?? []}
+              issues={snapshot?.issues ?? []}
+              isCollapsed={isSectionCollapsed("facts", densityMode === "compact")}
+              onToggleCollapse={() => toggleSectionCollapsed("facts")}
+              densityMode={densityMode}
+            />
+
+            {/* 第 4 层级：交付产物与验证结论 */}
+            <TaskNoteDeliverySection
+              artifacts={snapshot?.artifacts ?? []}
+              validations={snapshot?.validations ?? []}
+              externalStates={snapshot?.external_states ?? []}
+              isCollapsed={isSectionCollapsed("delivery", densityMode === "compact")}
+              onToggleCollapse={() => toggleSectionCollapsed("delivery")}
+              densityMode={densityMode}
+            />
+
+            {/* 第 5 层级：协作通信与命令账本 */}
+            <TaskNoteLedgerSection
+              commands={snapshot?.commands ?? []}
+              relationships={snapshot?.agent_relationships ?? []}
+              messages={snapshot?.agent_messages ?? []}
+              remoteMessages={snapshot?.remote_agent_messages ?? []}
+              isCollapsed={isSectionCollapsed("ledger", true)}
+              onToggleCollapse={() => toggleSectionCollapsed("ledger")}
+              densityMode={densityMode}
+            />
+          </>
+        )}
+      </div>
+    </div>
+  )
+})
