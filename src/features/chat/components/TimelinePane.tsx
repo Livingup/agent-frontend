@@ -34,7 +34,9 @@ export const TimelinePane = memo(function TimelinePane({
   hasTerminalPanel = false,
   presentation = "sidebar",
 }: TimelinePaneProps) {
-  const activeTab = useTaskNoteUiStore((s) => s.activeTab)
+  const activeTabByAgent = useTaskNoteUiStore((s) => s.activeTabByAgent)
+  const defaultActiveTab = useTaskNoteUiStore((s) => s.activeTab)
+  const activeTab = (agentInstanceId ? activeTabByAgent[agentInstanceId] : null) ?? defaultActiveTab ?? "timeline"
   const setActiveTab = useTaskNoteUiStore((s) => s.setActiveTab)
 
   const currentWidth = activeTab === "task_note" ? TASK_NOTE_PANE_WIDTH : SIDEBAR_MONITOR_WIDTH
@@ -48,12 +50,12 @@ export const TimelinePane = memo(function TimelinePane({
         }
 
   const tabSwitcher = (
-    <div className="flex items-center gap-3.5">
+    <div className="flex shrink-0 items-center gap-3.5 whitespace-nowrap">
       <button
         type="button"
-        onClick={() => setActiveTab("timeline")}
+        onClick={() => setActiveTab("timeline", agentInstanceId)}
         className={[
-          "text-xs transition-colors focus:outline-none",
+          "shrink-0 whitespace-nowrap text-xs transition-colors focus:outline-none",
           activeTab === "timeline"
             ? "font-bold text-slate-950 dark:text-white"
             : "font-medium text-slate-400 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-300",
@@ -63,9 +65,9 @@ export const TimelinePane = memo(function TimelinePane({
       </button>
       <button
         type="button"
-        onClick={() => setActiveTab("task_note")}
+        onClick={() => setActiveTab("task_note", agentInstanceId)}
         className={[
-          "text-xs transition-colors focus:outline-none",
+          "shrink-0 whitespace-nowrap text-xs transition-colors focus:outline-none",
           activeTab === "task_note"
             ? "font-bold text-slate-950 dark:text-white"
             : "font-medium text-slate-400 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-300",

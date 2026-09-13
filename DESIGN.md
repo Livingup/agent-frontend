@@ -273,7 +273,7 @@ Chat 界面中右侧 `TimelinePane` 演进为 Agent 独立巡检容器（Inspect
 1. **双 Tab 与信息架构**：
    - Tab 1: `LLM TimeLine`（工具流水与大模型对话过程）
    - Tab 2: `Task Note`（当前 Agent 任务现场工作手记可视化）
-   - 顶部全宽 Agent 导航栏保持三位一体联动：切换 Agent 实例时，聊天消息、Timeline 与 Task Note 同步指向目标 `agent_instance_id`，且保留用户当前停留的 Tab 状态。
+   - 顶部全宽 Agent 导航栏保持三位一体联动：切换 Agent 实例时，聊天消息、Timeline 与 Task Note 同步指向目标 `agent_instance_id`，且各 Agent 实例独立持久化各自当前选中的 Tab（LLM TimeLine 或 Task Note）状态，切换 Agent 时各自恢复自己的巡检视图。
 2. **宽度规范与离散切换**：
    - 设现有 Timeline 宽度为 $W$（`clamp(28ch, 32ch, min(42ch, 36vw))`）；
    - Task Note 宽度固定为同源两倍 $2W$（`clamp(56ch, 64ch, min(84ch, 72vw))`）；
