@@ -20,6 +20,12 @@ function earlyElectronMainLogFilePath() {
   return path.join(appDataRoot, userDataName, "logs", "electron-main.log")
 }
 
+function earlyElectronErrorLogFilePath() {
+  const appDataRoot = process.env.APPDATA || process.cwd()
+  const userDataName = process.env.ELECTRON_RENDERER_URL ? "spread-ai-web-dev" : "spread-ai-web"
+  return path.join(appDataRoot, userDataName, "logs", "electron-error.log")
+}
+
 function appendEarlyElectronMainLog(message, error = null) {
   try {
     const line = [
@@ -31,6 +37,11 @@ function appendEarlyElectronMainLog(message, error = null) {
     const filePath = earlyElectronMainLogFilePath()
     fsSync.mkdirSync(path.dirname(filePath), { recursive: true })
     fsSync.appendFileSync(filePath, `${line}\n`, "utf8")
+    if (error) {
+      const errorFilePath = earlyElectronErrorLogFilePath()
+      fsSync.mkdirSync(path.dirname(errorFilePath), { recursive: true })
+      fsSync.appendFileSync(errorFilePath, `${line}\n`, "utf8")
+    }
   } catch {
   }
 }
@@ -157,6 +168,16 @@ function networkLogFilePath() {
   return path.join(userDataPath, "logs", "network-electron.jsonl")
 }
 
+function electronErrorLogFilePath() {
+  let userDataPath
+  try {
+    userDataPath = app.getPath("userData")
+  } catch {
+    userDataPath = path.join(process.env.APPDATA || process.cwd(), "spread-ai-web")
+  }
+  return path.join(userDataPath, "logs", "electron-error.log")
+}
+
 function appendElectronMainLog(message, error = null) {
   try {
     const line = [
@@ -168,6 +189,11 @@ function appendElectronMainLog(message, error = null) {
     const filePath = electronMainLogFilePath()
     fsSync.mkdirSync(path.dirname(filePath), { recursive: true })
     fsSync.appendFileSync(filePath, `${line}\n`, "utf8")
+    if (error) {
+      const errorFilePath = electronErrorLogFilePath()
+      fsSync.mkdirSync(path.dirname(errorFilePath), { recursive: true })
+      fsSync.appendFileSync(errorFilePath, `${line}\n`, "utf8")
+    }
   } catch {
   }
 }
@@ -1068,6 +1094,7 @@ function createPackagedBackendEnvironment(logFiles, rawConfigYaml) {
   }
   env.SPREAD_AI_DESKTOP_BACKEND_STDOUT_LOG = logFiles.stdoutPath
   env.SPREAD_AI_DESKTOP_BACKEND_STDERR_LOG = logFiles.stderrPath
+  env.SPREAD_AI_DESKTOP_BACKEND_ERROR_LOG = packagedBackendLogFilePath("error")
   return env
 }
 
