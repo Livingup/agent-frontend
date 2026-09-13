@@ -17,9 +17,9 @@ import { useTaskNoteUiStore } from "@/features/chat/model/taskNoteUiStore"
 import { TaskNoteCollaborationSection } from "./TaskNoteCollaborationSection"
 import { TaskNoteDeliverySection } from "./TaskNoteDeliverySection"
 import { TaskNoteFactsSection } from "./TaskNoteFactsSection"
-import { TaskNoteLedgerSection } from "./TaskNoteLedgerSection"
-import { TaskNoteOverviewSection } from "./TaskNoteOverviewSection"
+import { TaskNoteMissionSection } from "./TaskNoteMissionSection"
 import { TaskNotePlanSection } from "./TaskNotePlanSection"
+import { TaskNoteProgressSection } from "./TaskNoteProgressSection"
 
 export type TaskNotePanelProps = {
   sceneId: string
@@ -235,16 +235,23 @@ export const TaskNotePanel = memo(function TaskNotePanel({
           </div>
         ) : (
           <>
-            {/* 第 1 层级：任务概览与即刻指针 */}
-            <TaskNoteOverviewSection
+            {/* 章节 1：任务意图与需求规格 (Mission & Requirements) */}
+            <TaskNoteMissionSection
               mission={activeMission}
-              progress={snapshot?.progress ?? null}
-              isCollapsed={isSectionCollapsed("overview", false)}
-              onToggleCollapse={() => toggleSectionCollapsed("overview")}
+              isCollapsed={isSectionCollapsed("mission", false)}
+              onToggleCollapse={() => toggleSectionCollapsed("mission")}
               densityMode={densityMode}
             />
 
-            {/* 第 2 层级：计划、方案与决策 */}
+            {/* 章节 2：执行进展与当前状态 (Progress & Current State) */}
+            <TaskNoteProgressSection
+              progress={snapshot?.progress ?? null}
+              isCollapsed={isSectionCollapsed("progress", false)}
+              onToggleCollapse={() => toggleSectionCollapsed("progress")}
+              densityMode={densityMode}
+            />
+
+            {/* 章节 3：技术方案与计划待办 (Architecture, Decisions & Todos) */}
             <TaskNotePlanSection
               solution={snapshot?.solution ?? null}
               decisions={snapshot?.decisions ?? []}
@@ -254,7 +261,7 @@ export const TaskNotePanel = memo(function TaskNotePanel({
               densityMode={densityMode}
             />
 
-            {/* 第 3 层级：背景事实与避坑认知 */}
+            {/* 章节 4：现场背景与避坑认知 (Context, Discoveries & Issues) */}
             <TaskNoteFactsSection
               workspaceContexts={snapshot?.workspace_context ?? []}
               discoveries={snapshot?.discoveries ?? []}
@@ -264,31 +271,24 @@ export const TaskNotePanel = memo(function TaskNotePanel({
               densityMode={densityMode}
             />
 
-            {/* 第 4 层级：交付产物与验证结论 */}
+            {/* 章节 5：交付产物与验证保障 (Deliverables & Validation, 内联验证命令) */}
             <TaskNoteDeliverySection
               artifacts={snapshot?.artifacts ?? []}
               validations={snapshot?.validations ?? []}
               externalStates={snapshot?.external_states ?? []}
+              commands={snapshot?.commands ?? []}
               isCollapsed={isSectionCollapsed("delivery", densityMode === "compact")}
               onToggleCollapse={() => toggleSectionCollapsed("delivery")}
               densityMode={densityMode}
             />
 
-            {/* 第 5 层级：协作网络与专线通信 (按 Agent 对象分组) */}
+            {/* 章节 6：协作网络与专线通信 (Collaborations & Network, 按 Agent 分组) */}
             <TaskNoteCollaborationSection
               relationships={snapshot?.agent_relationships ?? []}
               messages={snapshot?.agent_messages ?? []}
               remoteMessages={snapshot?.remote_agent_messages ?? []}
               isCollapsed={isSectionCollapsed("collaboration", false)}
               onToggleCollapse={() => toggleSectionCollapsed("collaboration")}
-              densityMode={densityMode}
-            />
-
-            {/* 第 6 层级：执行审计与底层指令 (默认收起) */}
-            <TaskNoteLedgerSection
-              commands={snapshot?.commands ?? []}
-              isCollapsed={isSectionCollapsed("ledger", true)}
-              onToggleCollapse={() => toggleSectionCollapsed("ledger")}
               densityMode={densityMode}
             />
           </>

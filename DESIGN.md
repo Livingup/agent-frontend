@@ -285,13 +285,13 @@ Chat 界面中右侧 `TimelinePane` 演进为 Agent 独立巡检容器（Inspect
    - **单边强调竖线替代卡片容器**：重点信息（如 Blocker、Issue 复盘、决策定型、外部状态变更）严禁使用闭合背景卡片，统一使用 GitHub/Antigravity Markdown Callout 风格的左侧单边强调竖线（`border-l-2 pl-2.5 py-0.5`）；
    - **排版排布**：长文本段落统一使用无边框 Markdown Prose（`prose prose-xs max-w-none text-app-secondary dark:prose-invert`），文件路径与命令统一采用内联代码标签（`code` 样式），待办清单采用原生文档复选标记（`[✓] / [⏳] / [ ]`）；
    - **不展示即刻下一步**：Task Note 聚焦于任务全貌、架构方案与事实依据，明确不展示“即刻下一步 (Next Action Pointer)”，防止冗余干扰；
-   - **冻结 6 大核心章节**：
-     - 章节 1：任务概述与当前进展 (Overview & Progress) - 包含正式任务、当前焦点、完成进度、阻塞项（左侧琥珀色强调线）；
-     - 章节 2：技术方案与计划待办 (Architecture, Decisions & Todos) - 包含技术方案 Prose、Todo 复选清单、核心设计决策（左侧靛蓝强调线）；
-     - 章节 3：关键发现与问题复盘 (Context, Discoveries & Issues) - 包含工作区坐标、认知突破/发现、Issue 问题复盘（左侧玫瑰色强调线与绿色结论线）；
-     - 章节 4：交付产物与验证保障 (Deliverables & Validation) - 包含代码产物账本、验证结论流、外部环境状态变更与回滚信息；
-     - 章节 5：协作网络与通信 (Collaborations & Network)（独立章节）- 按 Agent 协作对象进行显式分组，展示各 Agent 角色/拓扑状态（子 Agent/父级调度/远程协同、活跃/已释放）以及彼此之间的双向专线往来通信流水（发送与接收区分单边强调线与方向标识）；
-     - 章节 6：执行审计与底层指令 (Execution Audit & Commands)（默认收起）- 纯粹呈现终端命令行执行历史索引与反查底表；
+   - **冻结 6 大认知核心章节（严格对齐 Task Note 确定性状态机说明书）**：
+     - 章节 1：任务意图与需求规格 (Mission & Requirements) - 对应 `agent_user_mission`，包含任务标题与执行状态、经 Agent 提炼的正式需求规格与验收边界（Markdown Prose）、用户原始意图指令流（可折叠审阅 `raw_prompts`）；
+     - 章节 2：执行进展与当前状态 (Progress & Current State) - 对应 `task_progress_content`，包含当前微观断点指针（`current_work`）、阶段已完成总结（`completed_summary`）、阻塞与风险（单边琥珀色强调线 `current_blockers`）、最近验证结论（`recent_validation`）与交接避坑备忘（`handoff_notes`）；
+     - 章节 3：技术方案与计划待办 (Architecture, Decisions & Todos) - 对应方案表、决策表与待办表，包含宏观技术方案 Prose、原生文档复选待办清单（`[✓] / [⏳] / [ ]`）、关键架构技术决策与权衡（单边蓝紫强调线）；
+     - 章节 4：现场背景与避坑认知 (Context, Discoveries & Issues) - 对应素材表、发现表与问题表，包含工作区文件与行号坐标、客观认知突破与架构真相、问题复盘与伤疤记忆（重点突出已解决问题的 `resolution` 根因避坑）；
+     - 章节 5：交付产物与验证保障 (Deliverables & Validation) - 对应产物表、验证表与外部状态表，包含代码落地修改账本、质量检验与验收结论、外部环境状态与回滚指引；对于关联的执行命令，作为验证或变更的具体佐证内联展示，彻底废除孤立的命令黑框章节；
+     - 章节 6：协作网络与专线通信 (Collaborations & Network) - 对应关系表与父子/远程专线消息表，按 Agent 协作对象进行显式分组汇聚，展示各 Agent 角色/拓扑状态（子 Agent/父级调度/远程协同、活跃/已释放）以及彼此之间的双向专线往来通信流水（发送与接收区分单边强调线与方向标识）；
    - **空态区分**：章节内无数据时展示低对比幽灵态说明“暂无记录（按需发生）”，避免误导为异常。
 4. **视窗感知更新与零红点规范**：
    - 坚决不使用任何未读小红点、小圆点或徽标提示，保持界面纯粹清爽与专业；

@@ -1,13 +1,19 @@
-import { CheckCircle2, Database, FileCheck, Package, RotateCcw, XCircle } from "lucide-react"
-import { memo } from "react"
+import { Database, FileCheck, Package } from "lucide-react"
+import { memo, useMemo } from "react"
 
-import type { ArtifactItem, ExternalStateItem, ValidationItem } from "@/features/chat/api/taskNoteApi"
+import type {
+  ArtifactItem,
+  CommandItem,
+  ExternalStateItem,
+  ValidationItem,
+} from "@/features/chat/api/taskNoteApi"
 import { TaskNoteSectionCard } from "./TaskNoteSectionCard"
 
 export type TaskNoteDeliverySectionProps = {
   artifacts: ArtifactItem[]
   validations: ValidationItem[]
   externalStates: ExternalStateItem[]
+  commands?: CommandItem[]
   isCollapsed: boolean
   onToggleCollapse: () => void
   densityMode: "compact" | "expanded"
@@ -17,11 +23,20 @@ export const TaskNoteDeliverySection = memo(function TaskNoteDeliverySection({
   artifacts,
   validations,
   externalStates,
+  commands = [],
   isCollapsed,
   onToggleCollapse,
   densityMode,
 }: TaskNoteDeliverySectionProps) {
   const totalCount = artifacts.length + validations.length + externalStates.length
+
+  const commandMap = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const c of commands) {
+      map.set(c.command_id, c.command_line)
+    }
+    return map
+  }, [commands])
 
   return (
     <TaskNoteSectionCard
@@ -47,6 +62,8 @@ export const TaskNoteDeliverySection = memo(function TaskNoteDeliverySection({
               {validations.map((val) => {
                 const isPassed = val.conclusion === "passed"
                 const isFailed = val.conclusion === "failed"
+                const commandLine = val.command_id ? commandMap.get(val.command_id) : null
+
                 return (
                   <div
                     key={val.validation_id}
@@ -60,22 +77,17 @@ export const TaskNoteDeliverySection = memo(function TaskNoteDeliverySection({
                     ].join(" ")}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 font-semibold text-app-primary">
-                        {isPassed ? (
-                          <CheckCircle2 size={13} className="shrink-0 text-emerald-600" />
-                        ) : isFailed ? (
-                          <XCircle size={13} className="shrink-0 text-rose-600" />
-                        ) : null}
-                        <span>{val.validation_scope}</span>
-                      </div>
+                      <span className="font-semibold text-app-primary">
+                        {val.validation_scope}
+                      </span>
                       <span
                         className={[
-                          "font-mono text-[9px] uppercase font-semibold",
+                          "font-mono text-[10px] font-semibold uppercase",
                           isPassed
                             ? "text-emerald-600 dark:text-emerald-400"
                             : isFailed
                             ? "text-rose-600 dark:text-rose-400"
-                            : "text-app-muted",
+                            : "text-amber-600 dark:text-amber-400",
                         ].join(" ")}
                       >
                         {val.conclusion}
@@ -89,6 +101,16 @@ export const TaskNoteDeliverySection = memo(function TaskNoteDeliverySection({
                     {val.uncovered_scope ? (
                       <div className="mt-0.5 text-[11px] text-amber-700 dark:text-amber-300">
                         未覆盖范围：{val.uncovered_scope}
+                      </div>
+                    ) : null}
+
+                    {commandLine ? (
+                      <div className="mt-1 flex items-baseline gap-1.5 font-mono text-[10px] text-app-muted">
+                        <span className="shrink-0 font-semibold text-app-secondary">验证命令：</span>
+                        <span className="select-none text-app-muted">$</span>
+                        <code className="truncate rounded bg-app-shell/60 px-1 py-0.2 text-app-primary">
+                          {commandLine}
+                        </code>
                       </div>
                     ) : null}
                   </div>
@@ -150,37 +172,52 @@ export const TaskNoteDeliverySection = memo(function TaskNoteDeliverySection({
             </div>
 
             <div className="flex flex-col gap-2 pl-1">
-              {externalStates.map((ext) => (
-                <div
-                  key={ext.external_state_id}
-                  className="border-l-2 border-purple-400/50 py-0.5 pl-2.5 leading-relaxed dark:border-purple-600/50"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-app-primary">
-                      {ext.target_identifier} ({ext.target_type})
-                    </span>
-                    <span className="text-[10px] font-mono text-app-muted">
-                      {ext.reversibility}
-                    </span>
-                  </div>
+              {externalStates.map((ext) => {
+                const commandLine = ext.command_id ? commandMap.get(ext.command_id) : null
 
-                  <div className="mt-0.5 text-xs text-app-secondary">
-                    <span className="font-medium text-app-primary">变更：</span>
-                    <span>{ext.change_content}</span>
-                  </div>
-
-                  <div className="text-[11px] text-app-muted">
-                    <span className="font-medium text-app-secondary">当前状态：</span>
-                    <span>{ext.current_state}</span>
-                  </div>
-                  {ext.rollback_info ? (
-                    <div className="text-[11px] text-amber-700 dark:text-amber-300">
-                      <span className="font-medium">回滚方案：</span>
-                      <span>{ext.rollback_info}</span>
+                return (
+                  <div
+                    key={ext.external_state_id}
+                    className="border-l-2 border-purple-400/50 py-0.5 pl-2.5 leading-relaxed dark:border-purple-600/50"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-app-primary">
+                        {ext.target_identifier} ({ext.target_type})
+                      </span>
+                      <span className="font-mono text-[10px] text-app-muted">
+                        {ext.reversibility}
+                      </span>
                     </div>
-                  ) : null}
-                </div>
-              ))}
+
+                    <div className="mt-0.5 text-xs text-app-secondary">
+                      <span className="font-medium text-app-primary">变更：</span>
+                      <span>{ext.change_content}</span>
+                    </div>
+
+                    <div className="text-[11px] text-app-muted">
+                      <span className="font-medium text-app-secondary">当前状态：</span>
+                      <span>{ext.current_state}</span>
+                    </div>
+
+                    {ext.rollback_info ? (
+                      <div className="text-[11px] text-amber-700 dark:text-amber-300">
+                        <span className="font-medium">回滚方案：</span>
+                        <span>{ext.rollback_info}</span>
+                      </div>
+                    ) : null}
+
+                    {commandLine ? (
+                      <div className="mt-1 flex items-baseline gap-1.5 font-mono text-[10px] text-app-muted">
+                        <span className="shrink-0 font-semibold text-app-secondary">关联命令：</span>
+                        <span className="select-none text-app-muted">$</span>
+                        <code className="truncate rounded bg-app-shell/60 px-1 py-0.2 text-app-primary">
+                          {commandLine}
+                        </code>
+                      </div>
+                    ) : null}
+                  </div>
+                )
+              })}
             </div>
           </div>
         ) : null}
