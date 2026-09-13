@@ -169,20 +169,22 @@ export const TaskNotePanel = memo(function TaskNotePanel({
       <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-app-bg text-app-primary">
         <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-app-border/80 bg-app-shell/70 px-3">
           <div className="flex min-w-0 items-center gap-1.5">
-            {headerLeading ?? (
+            {headerLeading ? (
+              headerLeading
+            ) : (
               <>
                 <Sparkles size={13} className="text-blue-500" />
                 <span className="truncate text-xs font-semibold text-app-primary">
                   {agentDefinitionId || "Agent"} Note
                 </span>
+                <span
+                  className="shrink-0 font-mono text-[10px] text-app-muted cursor-help"
+                  title={`完整实例 ID: ${agentInstanceId}`}
+                >
+                  ({shortId})
+                </span>
               </>
             )}
-            <span
-              className="shrink-0 font-mono text-[10px] text-app-muted cursor-help"
-              title={`完整实例 ID: ${agentInstanceId}`}
-            >
-              ({shortId})
-            </span>
           </div>
         </header>
         <div className="flex flex-1 min-h-0 min-w-0 flex-col items-center justify-center p-6 text-center text-slate-400 dark:text-slate-500">
@@ -205,20 +207,22 @@ export const TaskNotePanel = memo(function TaskNotePanel({
       {/* 顶部标题与控制栏 */}
       <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-app-border/80 bg-app-shell/70 px-3">
         <div className="flex min-w-0 items-center gap-1.5">
-          {headerLeading ?? (
+          {headerLeading ? (
+            headerLeading
+          ) : (
             <>
               <Sparkles size={13} className="text-blue-500" />
               <span className="truncate text-xs font-semibold text-app-primary">
                 {agentDefinitionId || "Agent"} Note
               </span>
+              <span
+                className="shrink-0 font-mono text-[10px] text-app-muted cursor-help"
+                title={`完整实例 ID: ${agentInstanceId}`}
+              >
+                ({shortId})
+              </span>
             </>
           )}
-          <span
-            className="shrink-0 font-mono text-[10px] text-app-muted cursor-help"
-            title={`完整实例 ID: ${agentInstanceId}`}
-          >
-            ({shortId})
-          </span>
           {isFetching ? (
             <span title="正在拉取最新手记...">
               <RefreshCw size={11} className="animate-spin text-blue-500" />

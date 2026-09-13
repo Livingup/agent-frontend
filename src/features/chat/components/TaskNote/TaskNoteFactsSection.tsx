@@ -203,23 +203,36 @@ export const TaskNoteFactsSection = memo(function TaskNoteFactsSection({
         {/* 3. 工作区核心相关上下文 */}
         {workspaceContexts.length > 0 ? (
           <div className="space-y-2">
-            <div className="flex items-center gap-1.5 font-semibold text-app-primary">
-              <FileCode size={13} className="text-app-muted" />
-              <span>工作区核心相关上下文</span>
+            <div className="flex items-center justify-between font-semibold text-app-primary">
+              <div className="flex items-center gap-1.5">
+                <FileCode size={13} className="text-app-muted" />
+                <span>工作区核心相关上下文</span>
+              </div>
+              <span className="text-[10px] font-normal text-app-muted">
+                共 {workspaceContexts.length} 项
+              </span>
             </div>
 
-            <div className="flex flex-col gap-2 pl-1">
-              {workspaceContexts.map((ctx) => (
+            <div className="flex flex-col gap-2.5 pl-1">
+              {workspaceContexts.map((ctx, idx) => (
                 <div key={ctx.context_id} className="space-y-1 text-xs leading-relaxed">
-                  {/* 摘要在上面：核心信息摘要，不可用浅灰字，使用正常主色文字 */}
+                  {/* 摘要在上面：带序号前缀，核心信息摘要使用正常主色文字 */}
                   {ctx.description ? (
                     <div className="font-medium text-app-primary leading-relaxed">
-                      {ctx.description}
+                      <span className="mr-1.5 font-mono text-[10px] font-bold text-sky-600 dark:text-sky-400">
+                        #{idx + 1}
+                      </span>
+                      <span>{ctx.description}</span>
                     </div>
                   ) : null}
 
                   {/* 范围位置在下面 */}
                   <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                    {!ctx.description ? (
+                      <span className="mr-1 font-mono text-[10px] font-bold text-sky-600 dark:text-sky-400">
+                        #{idx + 1}
+                      </span>
+                    ) : null}
                     {ctx.source_type === "file" || ctx.source_type === "directory" ? (
                       <FileCode size={11} className="shrink-0 text-app-muted" />
                     ) : ctx.source_type === "web_search" ? (

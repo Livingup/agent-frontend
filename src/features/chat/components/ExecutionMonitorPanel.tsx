@@ -95,7 +95,7 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
       <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-app-border/80 bg-app-shell/70 px-2">
         <div className="min-w-0">
           {headerLeading ?? (
-            <div className="truncate text-xs font-semibold text-app-primary">LLM / Tool timeline</div>
+            <div className="truncate text-xs font-semibold text-app-primary">LLM TimeLine</div>
           )}
         </div>
         <span className="shrink-0 rounded bg-app-surface/80 px-1.5 py-0.5 text-[11px] text-app-muted">

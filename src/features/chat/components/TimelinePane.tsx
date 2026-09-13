@@ -48,27 +48,27 @@ export const TimelinePane = memo(function TimelinePane({
         }
 
   const tabSwitcher = (
-    <div className="flex items-center gap-0.5 rounded-lg bg-app-surface/90 p-0.5 border border-app-border/60">
+    <div className="flex items-center gap-3.5">
       <button
         type="button"
         onClick={() => setActiveTab("timeline")}
         className={[
-          "rounded-md px-2 py-0.5 text-xs font-medium transition-colors focus:outline-none",
+          "text-xs transition-colors focus:outline-none",
           activeTab === "timeline"
-            ? "bg-app-bg text-app-primary shadow-xs"
-            : "text-app-muted hover:text-app-primary",
+            ? "font-bold text-slate-950 dark:text-white"
+            : "font-medium text-slate-400 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-300",
         ].join(" ")}
       >
-        LLM / Tool timeline
+        LLM TimeLine
       </button>
       <button
         type="button"
         onClick={() => setActiveTab("task_note")}
         className={[
-          "rounded-md px-2 py-0.5 text-xs font-medium transition-colors focus:outline-none",
+          "text-xs transition-colors focus:outline-none",
           activeTab === "task_note"
-            ? "bg-app-bg text-app-primary shadow-xs"
-            : "text-app-muted hover:text-app-primary",
+            ? "font-bold text-slate-950 dark:text-white"
+            : "font-medium text-slate-400 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-300",
         ].join(" ")}
       >
         Task Note
