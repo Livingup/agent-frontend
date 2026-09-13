@@ -737,6 +737,7 @@ class ChatEventCoordinator {
       // 双消费边界：task.completed / task.failed
       if (isTaskBoundaryEvent(event) || event.type === "agent.task.completed" || event.type === "agent.task.failed" || event.type === "agent.task.cancelled") {
         queryClient.removeQueries({ queryKey: ["task-note"] })
+        void queryClient.invalidateQueries({ queryKey: ["task-note"], refetchType: "active" })
         const isFailed = event.type === "agent.task.failed"
         const isCancelled = event.type === "agent.task.cancelled"
         const boundaryStatus = isFailed ? "failed" : isCancelled ? "cancelled" : "completed"
@@ -948,7 +949,7 @@ class ChatEventCoordinator {
       } else if (event.type === "task_note.updated") {
         const eventPayload = event.payload as Record<string, unknown> | undefined
         const eventTaskId = (eventPayload?.task_id as string) || (event.metadata?.task_id as string) || null
-        const activeInspectorTab = useTaskNoteUiStore.getState().activeTab
+        const activeInspectorTab = useTaskNoteUiStore.getState().getActiveTab(agentInstanceId)
         const scene = useChatStore.getState().scenes[sceneId]
         const currentSelectedAgentInstanceId = scene
           ? scene.selectedAgentInstanceId ?? scene.agentInstance?.instance_id ?? scene.rootAgentInstanceId
