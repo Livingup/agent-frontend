@@ -28,7 +28,7 @@ export const TaskNotePlanSection = memo(function TaskNotePlanSection({
 
   return (
     <TaskNoteSectionCard
-      title="技术方案与计划待办 (Architecture, Decisions & Todos)"
+      title="技术方案与计划待办"
       icon={<Layers size={14} className="text-purple-500" />}
       origin="agent"
       isCollapsed={isCollapsed}
@@ -37,12 +37,12 @@ export const TaskNotePlanSection = memo(function TaskNotePlanSection({
       emptyText="暂无实施方案与计划记录"
     >
       <div className="flex flex-col gap-3 text-xs text-app-secondary">
-        {/* 1. 宏观架构方案 (Solution) */}
+        {/* 1. 宏观架构方案 */}
         {solution?.solution_content ? (
           <div className="space-y-1">
             <div className="flex items-center gap-1.5 font-semibold text-app-primary">
               <Lightbulb size={13} className="text-amber-500" />
-              <span>宏观实施方案 (Solution)</span>
+              <span>宏观实施方案</span>
             </div>
             <div className="prose prose-xs max-w-none text-app-secondary dark:prose-invert">
               <ReactMarkdown remarkPlugins={[remarkGfm]}>
@@ -54,13 +54,13 @@ export const TaskNotePlanSection = memo(function TaskNotePlanSection({
           </div>
         ) : null}
 
-        {/* 2. 计划与待办清单 (Todos) */}
+        {/* 2. 计划与待办清单 */}
         {sortedTodos.length > 0 ? (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between font-semibold text-app-primary">
               <div className="flex items-center gap-1.5">
                 <CheckSquare size={13} className="text-blue-500" />
-                <span>待办任务清单 (Todo List)</span>
+                <span>待办任务清单</span>
               </div>
               <span className="text-[10px] font-normal text-app-muted">
                 {sortedTodos.filter((t) => t.status === "已完成").length} / {sortedTodos.length} 已完成
@@ -110,12 +110,12 @@ export const TaskNotePlanSection = memo(function TaskNotePlanSection({
           </div>
         ) : null}
 
-        {/* 3. 关键架构与技术决策 (Decisions) */}
+        {/* 3. 关键架构与技术决策 */}
         {decisions.length > 0 ? (
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5 font-semibold text-app-primary">
               <GitCommit size={13} className="text-purple-500" />
-              <span>关键技术决策与权衡 (Decisions)</span>
+              <span>关键技术决策与权衡</span>
             </div>
 
             <div className="flex flex-col gap-2 pl-1">

@@ -28,7 +28,7 @@ export const TaskNoteProgressSection = memo(function TaskNoteProgressSection({
 
   return (
     <TaskNoteSectionCard
-      title="执行进展与当前状态 (Progress & Current State)"
+      title="执行进展与当前状态"
       icon={<Activity size={14} className="text-emerald-500" />}
       origin="agent"
       isCollapsed={isCollapsed}

@@ -126,7 +126,7 @@ export const TaskNoteCollaborationSection = memo(function TaskNoteCollaborationS
 
   return (
     <TaskNoteSectionCard
-      title="协作网络与通信 (Collaborations & Network)"
+      title="协作网络与专线通信"
       icon={<Network size={14} className="text-blue-500" />}
       count={totalAgents > 0 ? totalAgents : undefined}
       origin="mixed"

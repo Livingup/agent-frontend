@@ -129,7 +129,7 @@ export const TaskNotePanel = memo(function TaskNotePanel({
             <Clock size={24} className="text-slate-400" />
           </div>
           <div className="mt-3 text-xs font-semibold text-slate-700 dark:text-slate-300">
-            任务会期尚未开始 (Waiting for Task)
+            任务会期尚未开始
           </div>
           <p className="mt-1 max-w-[280px] text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">
             在左侧发送第一条用户消息后，系统将自动分配 Task 会期并初始化现场工作手记。
@@ -235,7 +235,7 @@ export const TaskNotePanel = memo(function TaskNotePanel({
           </div>
         ) : (
           <>
-            {/* 章节 1：任务意图与需求规格 (Mission & Requirements) */}
+            {/* 章节 1：任务意图与需求规格 */}
             <TaskNoteMissionSection
               mission={activeMission}
               isCollapsed={isSectionCollapsed("mission", false)}
@@ -243,7 +243,7 @@ export const TaskNotePanel = memo(function TaskNotePanel({
               densityMode={densityMode}
             />
 
-            {/* 章节 2：执行进展与当前状态 (Progress & Current State) */}
+            {/* 章节 2：执行进展与当前状态 */}
             <TaskNoteProgressSection
               progress={snapshot?.progress ?? null}
               isCollapsed={isSectionCollapsed("progress", false)}
@@ -251,7 +251,7 @@ export const TaskNotePanel = memo(function TaskNotePanel({
               densityMode={densityMode}
             />
 
-            {/* 章节 3：技术方案与计划待办 (Architecture, Decisions & Todos) */}
+            {/* 章节 3：技术方案与计划待办 */}
             <TaskNotePlanSection
               solution={snapshot?.solution ?? null}
               decisions={snapshot?.decisions ?? []}
@@ -261,7 +261,7 @@ export const TaskNotePanel = memo(function TaskNotePanel({
               densityMode={densityMode}
             />
 
-            {/* 章节 4：现场背景与避坑认知 (Context, Discoveries & Issues) */}
+            {/* 章节 4：现场背景与避坑认知 */}
             <TaskNoteFactsSection
               workspaceContexts={snapshot?.workspace_context ?? []}
               discoveries={snapshot?.discoveries ?? []}
@@ -271,7 +271,7 @@ export const TaskNotePanel = memo(function TaskNotePanel({
               densityMode={densityMode}
             />
 
-            {/* 章节 5：交付产物与验证保障 (Deliverables & Validation, 内联验证命令) */}
+            {/* 章节 5：交付产物与验证保障 */}
             <TaskNoteDeliverySection
               artifacts={snapshot?.artifacts ?? []}
               validations={snapshot?.validations ?? []}
@@ -282,7 +282,7 @@ export const TaskNotePanel = memo(function TaskNotePanel({
               densityMode={densityMode}
             />
 
-            {/* 章节 6：协作网络与专线通信 (Collaborations & Network, 按 Agent 分组) */}
+            {/* 章节 6：协作网络与专线通信 */}
             <TaskNoteCollaborationSection
               relationships={snapshot?.agent_relationships ?? []}
               messages={snapshot?.agent_messages ?? []}

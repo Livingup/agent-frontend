@@ -47,7 +47,7 @@ export const TaskNoteFactsSection = memo(function TaskNoteFactsSection({
 
   return (
     <TaskNoteSectionCard
-      title="关键发现与问题复盘 (Context, Discoveries & Issues)"
+      title="关键发现与问题复盘"
       icon={<ShieldAlert size={14} className="text-amber-500" />}
       count={totalCount}
       origin="agent"
@@ -57,13 +57,13 @@ export const TaskNoteFactsSection = memo(function TaskNoteFactsSection({
       emptyText="暂无背景素材、新发现与问题记录（按需发生）"
     >
       <div className="flex flex-col gap-3 text-xs text-app-secondary">
-        {/* 1. 问题与阻塞跟踪 (Issues) */}
+        {/* 1. 问题与阻塞跟踪 */}
         {issues.length > 0 ? (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between font-semibold text-app-primary">
               <div className="flex items-center gap-1.5">
                 <AlertOctagon size={13} className="text-rose-500" />
-                <span>遇到问题与根因复盘 (Issues)</span>
+                <span>遇到问题与根因复盘</span>
               </div>
               <span className="text-[10px] font-normal text-app-muted">
                 {unresolvedIssues.length} 进行中 · {resolvedIssues.length} 已闭环
@@ -125,13 +125,13 @@ export const TaskNoteFactsSection = memo(function TaskNoteFactsSection({
           </div>
         ) : null}
 
-        {/* 2. 客观认知发现 (Discoveries) */}
+        {/* 2. 客观认知发现 */}
         {discoveries.length > 0 ? (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between font-semibold text-app-primary">
               <div className="flex items-center gap-1.5">
                 <Sparkles size={13} className="text-sky-500" />
-                <span>认知突破与调查证据 (Discoveries)</span>
+                <span>认知突破与调查证据</span>
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-[10px] font-normal text-app-muted">
@@ -199,12 +199,12 @@ export const TaskNoteFactsSection = memo(function TaskNoteFactsSection({
           </div>
         ) : null}
 
-        {/* 3. 背景材料素材 (Workspace Context) */}
+        {/* 3. 背景材料素材 */}
         {workspaceContexts.length > 0 ? (
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5 font-semibold text-app-primary">
               <FileCode size={13} className="text-app-muted" />
-              <span>工作区关键坐标 (Workspace Context)</span>
+              <span>工作区关键坐标</span>
             </div>
 
             <div className="flex flex-col gap-1.5 pl-1">

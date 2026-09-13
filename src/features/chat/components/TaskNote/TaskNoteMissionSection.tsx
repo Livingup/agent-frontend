@@ -36,7 +36,7 @@ export const TaskNoteMissionSection = memo(function TaskNoteMissionSection({
 
   return (
     <TaskNoteSectionCard
-      title="任务意图与需求规格 (Mission & Requirements)"
+      title="任务意图与需求规格"
       icon={<Compass size={14} className="text-blue-500" />}
       origin="agent"
       isCollapsed={isCollapsed}
@@ -76,12 +76,12 @@ export const TaskNoteMissionSection = memo(function TaskNoteMissionSection({
           </div>
         ) : null}
 
-        {/* 2. 正式需求规格 (Refined Requirement) */}
+        {/* 2. 正式需求规格 */}
         {mission?.refined_requirement ? (
           <div className="space-y-1">
             <div className="flex items-center gap-1.5 font-semibold text-app-primary">
               <FileText size={13} className="text-app-muted" />
-              <span>正式需求规格与验收边界 (Refined Requirement)</span>
+              <span>正式需求规格与验收边界</span>
             </div>
             <div className="prose prose-xs max-w-none text-app-secondary dark:prose-invert">
               <ReactMarkdown remarkPlugins={[remarkGfm]}>

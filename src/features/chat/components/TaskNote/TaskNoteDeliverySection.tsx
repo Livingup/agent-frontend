@@ -40,7 +40,7 @@ export const TaskNoteDeliverySection = memo(function TaskNoteDeliverySection({
 
   return (
     <TaskNoteSectionCard
-      title="交付产物与验证保障 (Deliverables & Validation)"
+      title="交付产物与验证保障"
       icon={<Package size={14} className="text-emerald-500" />}
       count={totalCount}
       origin="mixed"
@@ -50,12 +50,12 @@ export const TaskNoteDeliverySection = memo(function TaskNoteDeliverySection({
       emptyText="暂无交付产物、验证结论与外部环境变更（按需发生）"
     >
       <div className="flex flex-col gap-3 text-xs text-app-secondary">
-        {/* 1. 验证检查结论 (Validations) */}
+        {/* 1. 验证检查结论 */}
         {validations.length > 0 ? (
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5 font-semibold text-app-primary">
               <FileCheck size={13} className="text-emerald-500" />
-              <span>质量验证结论 (Verification & Testing)</span>
+              <span>质量验证结论</span>
             </div>
 
             <div className="flex flex-col gap-2 pl-1">
@@ -120,12 +120,12 @@ export const TaskNoteDeliverySection = memo(function TaskNoteDeliverySection({
           </div>
         ) : null}
 
-        {/* 2. 交付产物账本 (Artifacts) */}
+        {/* 2. 交付产物账本 */}
         {artifacts.length > 0 ? (
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5 font-semibold text-app-primary">
               <Package size={13} className="text-blue-500" />
-              <span>文件与代码产物账本 (Artifact Records)</span>
+              <span>文件与代码产物账本</span>
             </div>
 
             <div className="flex flex-col gap-1 pl-1">
@@ -163,12 +163,12 @@ export const TaskNoteDeliverySection = memo(function TaskNoteDeliverySection({
           </div>
         ) : null}
 
-        {/* 3. 外部持久状态变更 (External States) */}
+        {/* 3. 外部持久状态变更 */}
         {externalStates.length > 0 ? (
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5 font-semibold text-app-primary">
               <Database size={13} className="text-purple-500" />
-              <span>外部基础设施与持久状态 (External States)</span>
+              <span>外部基础设施与持久状态</span>
             </div>
 
             <div className="flex flex-col gap-2 pl-1">
