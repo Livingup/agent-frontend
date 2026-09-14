@@ -384,6 +384,8 @@ export type ToolCallStartedPayload = {
   input?: unknown
   arguments_preview?: Record<string, unknown>
   terminal_session_id?: string
+  llm_call_id?: string | null
+  llm_request_id?: string | null
 }
 
 export type ToolCallProgressPayload = {
@@ -410,6 +412,8 @@ export type ToolCallCompletedPayload = {
   ui_preview?: Record<string, unknown> | null
   error_code?: string | null
   error_message?: string | null
+  llm_call_id?: string | null
+  llm_request_id?: string | null
 }
 
 export type ToolCallFailedPayload = {
@@ -421,6 +425,8 @@ export type ToolCallFailedPayload = {
   error_message: string
   duration_ms?: number
   result_preview?: unknown
+  llm_call_id?: string | null
+  llm_request_id?: string | null
 }
 
 export type ToolCallCancelledPayload = {
@@ -432,6 +438,8 @@ export type ToolCallCancelledPayload = {
   phase?: string
   reason?: string
   result_preview?: unknown
+  llm_call_id?: string | null
+  llm_request_id?: string | null
 }
 
 export type LifecycleFrontendMessagePayload = {

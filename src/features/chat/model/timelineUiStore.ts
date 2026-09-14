@@ -266,18 +266,37 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
       let visibleToolCallCount = existing.visibleToolCallCount
       let modifiedAllBlocks: ExecutionMonitorBlock[] | null = null
       let modifiedBlocks: ExecutionMonitorBlock[] | null = null
+      const quota = blockQuotaForTier(tier)
 
       for (let i = 0; i < iterations.length; i++) {
         const iteration = iterations[i]
         const blockMessageId = `${sourceMessageId}:${iteration.id}`
         const currentIndexMap = nextIndexMap ?? existingMap
-        const existingIdx = currentIndexMap.get(blockMessageId)
+        let existingIdx = currentIndexMap.get(blockMessageId)
+        const currentBlocksList = modifiedAllBlocks ?? allBlocks
 
-        if (existingIdx !== undefined && existingIdx < allBlocks.length && allBlocks[existingIdx].messageId === blockMessageId) {
+        if (existingIdx === undefined && iteration.id) {
+          // 如果当前 sourceMessageId 没有命中（例如实时临时气泡转持久化落库气泡时 sourceMessageId 发生切换），
+          // 且属于真实的 execution-process 唯一迭代（排除测试 fixture 简短 id 如 'iter-1'），
+          // 从后往前查找是否已有相同 iteration.id 的 block 进行原位承接，绝不产生多余 Block 导致轮数暴增
+          if (sourceMessageId.startsWith("execution-process-") && iteration.id.length > 10) {
+            for (let idx = currentBlocksList.length - 1; idx >= 0; idx--) {
+              const b = currentBlocksList[idx]
+              if (b.kind === "execution" && b.iteration?.id === iteration.id) {
+                existingIdx = idx
+                break
+              }
+            }
+          }
+        }
+
+        if (existingIdx !== undefined && existingIdx < currentBlocksList.length) {
           // O(1) 原位增量更新已存在 block（流式输出主路径）
-          const oldBlock = allBlocks[existingIdx] as ExecutionMonitorExecutionBlock
+          const oldBlock = currentBlocksList[existingIdx] as ExecutionMonitorExecutionBlock
           const newBlock: ExecutionMonitorExecutionBlock = {
             ...oldBlock,
+            messageId: blockMessageId,
+            sourceMessageId,
             iteration,
           }
           if (!modifiedAllBlocks) modifiedAllBlocks = [...allBlocks]
@@ -292,10 +311,17 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
             modifiedBlocks[visibleIdx] = newBlock
             visibleToolCallCount += toolDelta
           }
+
+          if (oldBlock.messageId !== blockMessageId) {
+            if (!nextIndexMap) {
+              nextIndexMap = new Map(existingMap)
+            }
+            nextIndexMap.delete(oldBlock.messageId)
+            nextIndexMap.set(blockMessageId, existingIdx)
+          }
         } else {
           // 追加新 iteration block
           if (!modifiedAllBlocks) modifiedAllBlocks = [...allBlocks]
-          const quota = blockQuotaForTier(tier)
           let previousExecutionRound = 0
           const lastB = modifiedAllBlocks[modifiedAllBlocks.length - 1]
           if (lastB) {

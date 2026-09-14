@@ -901,6 +901,42 @@ function normalizeContextCompressionWorkerActivity(value: unknown): ExecutionPro
   }
 }
 
+function cascadeTerminateRunningTools(
+  metadata: ExecutionProcessMetadata,
+  llmId: string,
+  targetStatus: "cancelled" | "failed",
+  completedAt: string,
+  reason: string,
+): ExecutionProcessMetadata {
+  let changed = false
+  const iterations = metadata.iterations.map((iteration) => {
+    if (
+      iteration.llm?.id !== llmId &&
+      iteration.id !== `iteration-${llmId}` &&
+      iteration.llm?.llm_call_id !== llmId &&
+      (!llmId.startsWith("llm-") || iteration.llm?.id !== `llm-${llmId}`)
+    ) {
+      return iteration
+    }
+    const hasRunning = iteration.tools.some((t) => t.status === "running")
+    if (!hasRunning) return iteration
+    changed = true
+    return {
+      ...iteration,
+      tools: iteration.tools.map((tool) => {
+        if (tool.status !== "running") return tool
+        return {
+          ...tool,
+          status: targetStatus,
+          completed_at: completedAt,
+          error_message: tool.error_message ?? reason,
+        }
+      }),
+    }
+  })
+  return changed ? { ...metadata, iterations } : metadata
+}
+
 // ── 事件 → metadata reducer ───────────────────────────────────────────
 
 /**
@@ -1219,7 +1255,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
   if (event.type === "llm.request.failed") {
     const payload = event.payload as LlmRequestFailedPayload
     const llmId = llmIdFromPayload(event, payload)
-    return upsertExecutionProcessLlm(metadata, {
+    const nextMeta = upsertExecutionProcessLlm(metadata, {
       id: llmId,
       status: payload.will_retry ? "waiting" : "failed",
       label: payload.will_retry ? "LLM 请求失败，准备重试..." : "LLM 请求失败",
@@ -1236,11 +1272,15 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       communication_message_id: event.message_id,
       communication_seq: event.seq,
     })
+    if (!payload.will_retry) {
+      return cascadeTerminateRunningTools(nextMeta, llmId, "failed", event.created_at, payload.error_message ?? "LLM 请求失败")
+    }
+    return nextMeta
   }
   if (event.type === "llm.request.cancelled") {
     const payload = event.payload as LlmRequestCancelledPayload
     const llmId = llmIdFromPayload(event, payload)
-    return upsertExecutionProcessLlm(metadata, {
+    const nextMeta = upsertExecutionProcessLlm(metadata, {
       id: llmId,
       status: "cancelled",
       label: "LLM 请求已取消",
@@ -1258,11 +1298,12 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       communication_message_id: event.message_id,
       communication_seq: event.seq,
     })
+    return cascadeTerminateRunningTools(nextMeta, llmId, "cancelled", event.created_at, payload.reason ?? "LLM 请求已取消")
   }
   if (event.type === "llm.call.failed") {
     const payload = event.payload as LlmCallFailedPayload
     const llmId = llmIdFromPayload(event, payload)
-    return upsertExecutionProcessLlm(metadata, {
+    const nextMeta = upsertExecutionProcessLlm(metadata, {
       id: llmId,
       status: "failed",
       label: "LLM 调用失败",
@@ -1275,9 +1316,11 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       communication_message_id: event.message_id,
       communication_seq: event.seq,
     })
+    return cascadeTerminateRunningTools(nextMeta, llmId, "failed", event.created_at, payload.error_message ?? "LLM 调用失败")
   }
   if (event.type === "tool.call.started") {
     const payload = event.payload as ToolCallStartedPayload
+    const ownerLlmId = payload.llm_call_id ? `llm-${payload.llm_call_id}` : undefined
     return upsertExecutionProcessTool(metadata, {
       tool_call_id: payload.tool_call_id,
       tool_name: payload.tool_name,
@@ -1289,7 +1332,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       source: payload.source ?? payload.tool_source ?? null,
       communication_message_id: event.message_id,
       communication_seq: event.seq,
-    })
+    }, ownerLlmId)
   }
   if (event.type === "tool.call.progress") {
     const payload = event.payload as ToolCallProgressPayload
@@ -1304,6 +1347,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
   }
   if (event.type === "tool.call.completed") {
     const payload = event.payload as ToolCallCompletedPayload
+    const ownerLlmId = payload.llm_call_id ? `llm-${payload.llm_call_id}` : undefined
     return upsertExecutionProcessTool(metadata, {
       tool_call_id: payload.tool_call_id,
       tool_name: payload.tool_name,
@@ -1317,10 +1361,11 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       source: payload.source ?? payload.tool_source ?? null,
       communication_message_id: event.message_id,
       communication_seq: event.seq,
-    })
+    }, ownerLlmId)
   }
   if (event.type === "tool.call.cancelled") {
     const payload = event.payload as ToolCallCancelledPayload
+    const ownerLlmId = payload.llm_call_id ? `llm-${payload.llm_call_id}` : undefined
     return upsertExecutionProcessTool(metadata, {
       tool_call_id: payload.tool_call_id,
       tool_name: payload.tool_name,
@@ -1332,10 +1377,11 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       source: payload.source ?? payload.tool_source ?? null,
       communication_message_id: event.message_id,
       communication_seq: event.seq,
-    })
+    }, ownerLlmId)
   }
   if (event.type === "tool.call.failed") {
     const payload = event.payload as ToolCallFailedPayload
+    const ownerLlmId = payload.llm_call_id ? `llm-${payload.llm_call_id}` : undefined
     return upsertExecutionProcessTool(metadata, {
       tool_call_id: payload.tool_call_id,
       tool_name: payload.tool_name,
@@ -1351,7 +1397,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       source: payload.source ?? payload.tool_source ?? null,
       communication_message_id: event.message_id,
       communication_seq: event.seq,
-    })
+    }, ownerLlmId)
   }
   return metadata
 }
@@ -1574,12 +1620,17 @@ function llmIdFromPayload(event: AgentEvent, payload: { llm_request_id?: string;
 }
 
 export function executionProcessEventLlmId(event: AgentEvent): string | null {
-  if (!event.type.startsWith("llm.")) return null
+  if (!event.type.startsWith("llm.") && !event.type.startsWith("tool.call.")) return null
   const payload = recordValue(event.payload)
   if (!payload) return null
+  const llmCallId = textValue(payload.llm_call_id)
+  const llmRequestId = textValue(payload.llm_request_id)
+  if (!llmCallId && !llmRequestId) {
+    if (!event.type.startsWith("llm.")) return null
+  }
   return llmIdFromPayload(event, {
-    llm_request_id: textValue(payload.llm_request_id) ?? undefined,
-    llm_call_id: textValue(payload.llm_call_id) ?? undefined,
+    llm_request_id: llmRequestId ?? undefined,
+    llm_call_id: llmCallId ?? undefined,
   })
 }
 
@@ -1766,9 +1817,36 @@ function upsertExecutionProcessTool(
     return { ...iteration, tools }
   })
   if (updated) return { ...metadata, iterations }
-  if (!ownerLlmId) return metadata
-  const ownerIndex = iterations.findIndex((iteration) => iteration.llm?.id === ownerLlmId)
-  if (ownerIndex < 0) return metadata
+  if (!ownerLlmId) {
+    const lastIteration = iterations[iterations.length - 1]
+    if (lastIteration) {
+      iterations[iterations.length - 1] = {
+        ...lastIteration,
+        tools: [...lastIteration.tools, patch],
+      }
+      return { ...metadata, iterations }
+    }
+    return metadata
+  }
+  const rawId = ownerLlmId.startsWith("llm-") ? ownerLlmId.slice(4) : ownerLlmId
+  const ownerIndex = iterations.findIndex((iteration) => (
+    iteration.llm?.id === ownerLlmId ||
+    iteration.llm?.llm_call_id === ownerLlmId ||
+    iteration.llm?.llm_call_id === rawId ||
+    iteration.id === `iteration-${ownerLlmId}` ||
+    iteration.id === `iteration-${rawId}`
+  ))
+  if (ownerIndex < 0) {
+    const lastIteration = iterations[iterations.length - 1]
+    if (lastIteration) {
+      iterations[iterations.length - 1] = {
+        ...lastIteration,
+        tools: [...lastIteration.tools, patch],
+      }
+      return { ...metadata, iterations }
+    }
+    return metadata
+  }
   const owner = iterations[ownerIndex]
   iterations[ownerIndex] = { ...owner, tools: [...owner.tools, patch] }
   return { ...metadata, iterations }

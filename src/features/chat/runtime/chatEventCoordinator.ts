@@ -895,6 +895,7 @@ class ChatEventCoordinator {
       }
 
       if (event.type === "user.message.accepted") {
+        this.activeExecutionMetadataByScope.delete(scopeId)
         const accepted = findAcceptedMessageForEvent(useChatStore.getState().scenes[sceneId], event, agentInstanceId)
         const message = buildAcceptedConversationMessage(event, accepted)
         if (!message) return false
@@ -932,6 +933,7 @@ class ChatEventCoordinator {
         chatEventRouter.routeConversationMessage(sceneId, agentInstanceId, rootAgentInstanceId, message, tier)
         this.persistConversationMessage(sceneId, message, event, "context compression bubble")
       } else if (event.type === "agent.execution.interrupted") {
+        this.activeExecutionMetadataByScope.delete(scopeId)
         const message = buildInterruptedConversationMessage(event)
         if (!message) return true
         useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, message)

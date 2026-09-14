@@ -46,6 +46,7 @@ export function executionRoundFromMetadata(metadata: Record<string, unknown> | u
 
 export function buildExecutionMonitorBlocksFromMessages(messages: ChatMessage[]): ExecutionMonitorBlock[] {
   const blocks: ExecutionMonitorBlock[] = []
+  const seenIterationIds = new Set<string>()
   let previousExecutionRound = 0
   for (const message of messages) {
     if (isTaskBoundaryMessage(message)) {
@@ -65,12 +66,17 @@ export function buildExecutionMonitorBlocksFromMessages(messages: ChatMessage[])
     if (iterations.length === 0) continue
     const persistedRound = executionRoundFromMetadata(message.content.metadata)
     iterations.forEach((iteration, iterationIndex) => {
+      const blockMessageId = iteration.id || `${message.id}:${iteration.id}`
+      if (seenIterationIds.has(blockMessageId)) {
+        return
+      }
+      seenIterationIds.add(blockMessageId)
       const round = iterationIndex === 0 && persistedRound !== undefined
         ? persistedRound
         : previousExecutionRound + 1
       blocks.push({
         kind: "execution",
-        messageId: `${message.id}:${iteration.id}`,
+        messageId: blockMessageId,
         sourceMessageId: message.id,
         createdAt: message.createdAt,
         round,
