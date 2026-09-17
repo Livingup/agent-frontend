@@ -64,7 +64,7 @@ HTTP/Electron delivery
 - **端差异层必须可定位**：平台判断集中在 `runtimeAccess.ts`、AppShell、共享 layout primitives 或明确命名的 presentation adapter 中。禁止在业务服务、API client、持久化队列、scene reducer 中散落 `isMobile` 特判。
 - **页面可有端变体，但业务不可分叉**：当 PC 与移动的信息架构确实不同，页面组件可以拆成 `DesktopXxxView` / `MobileXxxView` 或等价 view adapter；它们必须复用同一个 feature hook、query、mutation、DTO、权限判断和错误处理。
 - **移动端是单列控制台，不是缩小桌面**：`mobile-web` 的默认产品形态是“单列任务控制与资源管理台”：优先当前场景、任务状态、消息、Composer、关键停止/确认动作、资源列表和详情 drill-down；桌面三栏并列的工作目录、终端、执行监控、资源详情要通过 sheet、drawer、独立 route 或分步 drill-down 展开。
-- **PC Web 与 Electron 壳内 Web 同属桌面工作站**：两者可共享桌面级多栏工作台、左 rail、顶部导航和高信息密度；Electron 额外拥有窗口拖拽、多窗口、托盘和 preload 桥，但这些能力只能存在于 Shell/desktop adapter，不能成为普通 PC Web 的业务前提。
+- **PC Web 与 Electron 壳内 Web 同属桌面工作站**：两者可共享桌面级多栏工作台、顶部一级导航和高信息密度，桌面使用顶部一级导航，不再包含应用级全局左 rail；桌面多栏、Chat 工作目录树、局部业务侧栏仍可保留。Electron 额外拥有窗口拖拽、多窗口、托盘和 preload 桥，但这些能力只能存在于 Shell/desktop adapter，不能成为普通 PC Web 的业务前提。其它多端共享业务约束不变。
 
 ### 三端共享层：必须保持一致
 
@@ -80,7 +80,7 @@ HTTP/Electron delivery
 | 层级 | electron-desktop | desktop-web | mobile-web | 约束 |
 | --- | --- | --- | --- | --- |
 | Shell 容器 | Electron 窗口、系统托盘、多窗口、preload 桥、桌面调试日志 | 浏览器标签页、HTTP served SPA、普通浏览器存储与网络限制 | 手机浏览器视口、触摸输入、安全区、软键盘、移动后台限制 | Shell 只能适配平台能力，不能改写业务路由、Runtime/session 语义或事件 reducer。 |
-| 布局骨架 | 可使用固定工作台框架、桌面级左 rail、顶部窗口/账号区、可拖拽分栏 | 可使用桌面浏览器工作台布局，但不得依赖 Electron preload | 单列/分步/抽屉/sheet 优先，禁止把桌面三栏工作台等比例缩小 | 布局分叉集中在 AppShell、共享 layout primitives 和 view adapter，不散落到业务服务层。 |
+| 布局骨架 | 可使用固定工作台框架、顶部一级导航（无全局左 rail）、顶部窗口/账号区、可拖拽分栏 | 可使用桌面浏览器工作台布局，但不得依赖 Electron preload | 单列/分步/抽屉/sheet 优先，禁止把桌面三栏工作台等比例缩小 | 布局分叉集中在 AppShell、共享 layout primitives 和 view adapter，不散落到业务服务层。 |
 | 导航 chrome | 可使用桌面窗口标题栏、安全拖拽区、新窗口/PDF 辅助窗口 | 使用浏览器常规导航语境，不显示桌面窗口控制 | 使用顶部轻量导航、底部/横向业务切换、局部返回和详情 drill-down | 导航位置可变，但 route identity、deep link、返回语义和 active 状态必须保持可解释。 |
 | 交互模型 | 鼠标、键盘、多窗口、拖拽分栏、高信息密度 | 鼠标、键盘、浏览器多标签页 | 触摸目标、软键盘、安全区、窄屏滚动、低信息密度 | 平台交互可变，但任务提交、中断、确认、详情查看、保存/取消和错误恢复语义必须共享。 |
 | 信息密度 | 全量桌面工作站，Chat/终端/目录/监控可并列 | 接近桌面工作站，宽度不足时渐进降级 | 单列任务控制台，次要面板按需进入 | Mobile 可以改变并列方式和入口顺序，不能减少核心任务控制和状态恢复能力。 |

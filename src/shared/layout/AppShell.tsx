@@ -113,10 +113,6 @@ const mainNavItems = [
   { to: "/tools", label: "Tools", icon: Wrench },
 ]
 
-const sideNavItems = [
-  { to: "/logs", label: "日志", icon: FileSearch },
-]
-
 type WorkspaceGitStatusViewItem = {
   key: string
   repositoryName: string
@@ -176,6 +172,7 @@ export function AppShell() {
   // 多窗口/多 Tab 各自根据本窗口 workspace 同步 OS 窗口标题（任务栏/Alt-Tab）。
   useDocumentTitleFromWorkspace()
   const isChatRoute = location.pathname === "/chat" || location.pathname.startsWith("/chat/")
+  const isLogsRoute = location.pathname === "/logs" || location.pathname.startsWith("/logs/")
   const isDesktopShell = typeof window !== "undefined" && "spreadDesktop" in window
   const desktopBridge = isDesktopShell
     ? ((window as Window & { spreadDesktop?: SpreadDesktopBridge }).spreadDesktop ?? null)
@@ -388,22 +385,19 @@ export function AppShell() {
                   </NavLink>
                 ))}
                 <div className="my-1 h-px bg-app-border/70" />
-                {sideNavItems.map((item) => (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    onClick={() => setMobileNavMenuOpen(false)}
-                    className={({ isActive }) => [
-                      "flex items-center gap-2 rounded-xl px-2.5 py-2 transition",
-                      isActive ? "bg-app-selected text-app-primary" : "text-app-muted hover:bg-app-surface-hover hover:text-app-primary",
-                    ].join(" ")}
-                    title={item.label}
-                    role="menuitem"
-                  >
-                    <item.icon size={15} />
-                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  </NavLink>
-                ))}
+                <NavLink
+                  to="/logs"
+                  onClick={() => setMobileNavMenuOpen(false)}
+                  className={({ isActive }) => [
+                    "flex items-center gap-2 rounded-xl px-2.5 py-2 transition",
+                    isActive || isLogsRoute ? "bg-app-selected text-app-primary" : "text-app-muted hover:bg-app-surface-hover hover:text-app-primary",
+                  ].join(" ")}
+                  title="日志"
+                  role="menuitem"
+                >
+                  <FileSearch size={15} />
+                  <span className="min-w-0 flex-1 truncate">日志</span>
+                </NavLink>
                 <NavLink
                   to="/settings"
                   onClick={() => setMobileNavMenuOpen(false)}
@@ -464,6 +458,21 @@ export function AppShell() {
             >
               <Settings size={14} />
               <span>Settings</span>
+            </NavLink>
+            <NavLink
+              to="/logs"
+              className={({ isActive }) =>
+                [
+                  "inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] transition",
+                  isActive || isLogsRoute
+                    ? "bg-app-selected text-app-primary"
+                    : "text-app-muted hover:bg-app-surface-hover hover:text-app-primary",
+                ].join(" ")
+              }
+              title="日志"
+            >
+              <FileSearch size={14} />
+              <span>日志</span>
             </NavLink>
           </div>
         )}
@@ -584,29 +593,6 @@ export function AppShell() {
       </header>
 
       <div className="flex min-h-0 min-w-0 flex-1">
-        {hasOpenedProject && !isMobileShell && <aside className={[
-          "flex w-8 shrink-0 flex-col items-center border-r border-app-border/80 bg-app-rail py-1.5",
-        ].join(" ")}>
-          <nav className="flex flex-col items-center gap-1">
-            {sideNavItems.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                className={({ isActive }) =>
-                  [
-                    "flex h-7 w-7 items-center justify-center rounded-md text-xs transition",
-                    isActive ? "bg-app-selected-strong text-white" : "text-app-muted hover:bg-app-selected hover:text-app-primary",
-                  ].join(" ")
-                }
-                title={item.label}
-                aria-label={item.label}
-              >
-                <item.icon size={14} />
-              </NavLink>
-            ))}
-          </nav>
-        </aside>}
-
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
           {hasOpenedProject && activeMain?.children && (
             <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-app-border/80 bg-app-bg px-2 sm:px-4">
