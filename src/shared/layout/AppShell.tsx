@@ -392,11 +392,11 @@ export function AppShell() {
                     "flex items-center gap-2 rounded-xl px-2.5 py-2 transition",
                     isActive || isLogsRoute ? "bg-app-selected text-app-primary" : "text-app-muted hover:bg-app-surface-hover hover:text-app-primary",
                   ].join(" ")}
-                  title="日志"
+                  title="log"
                   role="menuitem"
                 >
                   <FileSearch size={15} />
-                  <span className="min-w-0 flex-1 truncate">日志</span>
+                  <span className="min-w-0 flex-1 truncate">log</span>
                 </NavLink>
                 <NavLink
                   to="/settings"
@@ -469,10 +469,10 @@ export function AppShell() {
                     : "text-app-muted hover:bg-app-surface-hover hover:text-app-primary",
                 ].join(" ")
               }
-              title="日志"
+              title="log"
             >
               <FileSearch size={14} />
-              <span>日志</span>
+              <span>log</span>
             </NavLink>
           </div>
         )}
