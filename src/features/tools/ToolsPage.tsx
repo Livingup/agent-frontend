@@ -46,7 +46,6 @@ const IMAGE_GENERATION_LLM_PROVIDERS_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_
 const IMAGE_GENERATION_LLM_POLICIES_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX, "execution-policies"] as const
 const IMAGE_API_FORMAT = "openai_images_generations"
 const GPT_IMAGE_AGENT_API_FORMAT = "openai_responses"
-const GPT_IMAGE_AGENT_MODEL_ID = "gpt-5.5"
 const WEB_TOOLS_SETTINGS_QUERY_KEY = ["tools", "web-tools-settings"] as const
 const WEB_TOOLS_LLM_PROVIDERS_QUERY_KEY = ["llm", "providers"] as const
 const DEFAULT_WEB_API_FORMATS = ["openai_responses", "anthropic_messages", "gemini_generate_content", "zhipu_chat_completions"]
@@ -196,7 +195,7 @@ function ImageGenerationSettingsPanel() {
             </p>
           </div>
           <div className="rounded-xl border border-app-border/80 bg-app-surface-muted/90 px-3 py-2 font-mono text-xs text-app-secondary">
-            {IMAGE_API_FORMAT} / {GPT_IMAGE_AGENT_API_FORMAT}:{GPT_IMAGE_AGENT_MODEL_ID}
+            {IMAGE_API_FORMAT} / {GPT_IMAGE_AGENT_API_FORMAT}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -674,7 +673,7 @@ function collectImageBindings(providers: LlmProviderDefinition[]): ImageBindingI
 }
 
 function isImageGenerationBinding(binding: LlmProviderDefinition["models"][number]): boolean {
-  return binding.api_format === IMAGE_API_FORMAT || (binding.api_format === GPT_IMAGE_AGENT_API_FORMAT && binding.model_id === GPT_IMAGE_AGENT_MODEL_ID)
+  return binding.api_format === IMAGE_API_FORMAT || binding.api_format === GPT_IMAGE_AGENT_API_FORMAT || binding.api_format === "codex_responses"
 }
 
 function collectWebBindings(providers: LlmProviderDefinition[], supportedApiFormats: string[]): WebBindingInfo[] {
@@ -688,7 +687,7 @@ function collectWebBindings(providers: LlmProviderDefinition[], supportedApiForm
 
 function ImageBindingList({ bindings }: { bindings: ImageBindingInfo[] }) {
   if (!bindings.length) {
-    return <div className="mt-4 rounded-xl border border-dashed border-app-border/80 bg-app-surface-muted/90 p-4 text-sm text-app-muted">暂无图片生成模型接入项。请在“服务商”子 tab 中新增 {IMAGE_API_FORMAT} 接入，或在主 LLM Registry 中配置 {GPT_IMAGE_AGENT_MODEL_ID} / {GPT_IMAGE_AGENT_API_FORMAT} 接入。</div>
+    return <div className="mt-4 rounded-xl border border-dashed border-app-border/80 bg-app-surface-muted/90 p-4 text-sm text-app-muted">暂无图片生成模型接入项。请在“服务商”子 tab 中新增接入项（支持 Images 或 Responses 协议），或在主 LLM Registry 中配置相应的 Responses 接入。</div>
   }
   return (
     <div className="mt-4 space-y-2">
