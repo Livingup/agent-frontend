@@ -18,6 +18,7 @@ let coordinatorModule
 let routerModule
 let scopeModule
 let projectionModule
+let messageListModule
 
 before(async () => {
   viteServer = await createServer({
@@ -33,6 +34,7 @@ before(async () => {
   routerModule = await viteServer.ssrLoadModule("/src/features/chat/runtime/chatEventRouter.ts")
   scopeModule = await viteServer.ssrLoadModule("/src/features/chat/model/chatAgentScope.ts")
   projectionModule = await viteServer.ssrLoadModule("/src/features/chat/hooks/useAgentUiProjection.ts")
+  messageListModule = await viteServer.ssrLoadModule("/src/features/chat/components/MessageList.tsx")
 })
 
 beforeEach(() => {
@@ -1147,4 +1149,37 @@ test("Infinite prepend scroll: prependMessages expands visible messages, keeps s
   // 核心断言 4：右侧 Timeline 状态完全未受影响，保持独立隔离！
   const timelineState = getTimeState()
   assert.equal(timelineState, undefined, "timelineStore must remain untouched by conversation prepend")
+})
+
+test("Anchor rail: buildConversationItemScrollMapPositions correctly distributes user message positions from 0% to 100% across prepended messages", () => {
+  const { buildConversationItemScrollMapPositions } = messageListModule
+
+  // 模拟长会话：130 条消息（历史追加 30 条 + 原有 100 条）
+  const itemCount = 130
+  const viewportHeight = 800
+  // 每条消息大约 100px 高度，sizeRanges 为 Virtuoso getState().ranges 的标准 0-based 结构
+  const itemSizes = Array.from({ length: itemCount }, (_, i) => 100 + (i % 5) * 20)
+  const sizeRanges = itemSizes.map((size, index) => ({
+    startIndex: index,
+    endIndex: index,
+    size,
+  }))
+  // 加上尾部开区间 range（Virtuoso 标准格式）
+  sizeRanges.push({ startIndex: itemCount, endIndex: Infinity, size: 100 })
+  const totalListHeight = itemSizes.reduce((a, b) => a + b, 0) + 40 // 含 40px 头部
+
+  const positions = buildConversationItemScrollMapPositions(
+    itemCount,
+    sizeRanges,
+    totalListHeight,
+    viewportHeight,
+  )
+
+  assert.equal(positions.length, 130)
+  // 最顶部消息（第 0 条）应当位于最顶部 0%
+  assert.equal(positions[0], 0)
+  // 中间消息应当均匀落在中位（约 50%），绝不应该被挤压到 70% 以后！
+  assert.ok(positions[65] >= 45 && positions[65] <= 55, `Mid position should be ~50%, got ${positions[65]}`)
+  // 最底部消息应当位于 100%
+  assert.equal(positions[129], 100)
 })

@@ -232,9 +232,8 @@ export const MessageList = memo(function MessageList({
       itemSizeRanges,
       totalListHeight,
       viewportHeight,
-      firstItemIndex,
     ),
-    [firstItemIndex, itemSizeRanges, totalListHeight, viewportHeight, visibleMessages.length],
+    [itemSizeRanges, totalListHeight, viewportHeight, visibleMessages.length],
   )
   const userMessageAnchors = useMemo(() => {
     const userMessageCount = visibleMessages.reduce(
@@ -260,8 +259,8 @@ export const MessageList = memo(function MessageList({
       }]
     })
   }, [conversationItemScrollMapPositions, visibleMessages])
-  const scrollToIndex = useCallback((localIndex: number, align: "center" | "end" = "center") => {
-    virtuosoRef.current?.scrollToIndex({ index: firstItemIndexRef.current + localIndex, align, behavior: "smooth" })
+  const scrollToIndex = useCallback((index: number, align: "center" | "end" = "center") => {
+    virtuosoRef.current?.scrollToIndex({ index, align, behavior: "smooth" })
   }, [])
   const scrollToBottom = useCallback(() => {
     const currentVisibleMessages = visibleMessagesRef.current
@@ -295,7 +294,9 @@ export const MessageList = memo(function MessageList({
   }, [patchConversationScrollState, scrollScopeId])
   const handleRangeChanged = useCallback((range: ListRange) => {
     const currentVisibleMessages = visibleMessagesRef.current
-    const localStartIndex = range.startIndex - firstItemIndexRef.current
+    const localStartIndex = range.startIndex >= firstItemIndexRef.current
+      ? range.startIndex - firstItemIndexRef.current
+      : range.startIndex
     const topMessageIdentity = localStartIndex >= 0 && localStartIndex < currentVisibleMessages.length
       ? conversationProjectionMessageIdentity(currentVisibleMessages[localStartIndex])
       : null
@@ -343,14 +344,14 @@ export const MessageList = memo(function MessageList({
           (message) => conversationProjectionMessageIdentity(message) === savedScrollState.topMessageIdentity,
         )
         if (idx >= 0) {
-          handle.scrollToIndex({ index: firstItemIndexRef.current + idx, align: "start", behavior: "auto" })
+          handle.scrollToIndex({ index: idx, align: "start", behavior: "auto" })
           requestAnimationFrame(() => {
             if (restoreGenerationRef.current === restoreGeneration) restoreGenerationRef.current = 0
           })
           return
         }
       }
-      handle.scrollToIndex({ index: firstItemIndexRef.current + currentVisibleMessages.length - 1, align: "end", behavior: "auto" })
+      handle.scrollToIndex({ index: currentVisibleMessages.length - 1, align: "end", behavior: "auto" })
       requestAnimationFrame(() => {
         if (restoreGenerationRef.current === restoreGeneration) restoreGenerationRef.current = 0
       })
@@ -396,7 +397,8 @@ export const MessageList = memo(function MessageList({
   }, [scheduleVirtuosoStateCapture])
 
   useEffect(() => {
-    // scope 切换：清空 size ranges 并恢复该 scope 的滚动状态。
+    // scope 切换：重置首项索引、清空 size ranges 并恢复该 scope 的滚动状态。
+    setFirstItemIndex(INITIAL_TOP_INDEX)
     setItemSizeRanges([])
     scheduleVirtuosoStateCapture()
   }, [scheduleVirtuosoStateCapture, scrollScopeId])
@@ -549,23 +551,21 @@ function computeMessageItemKey(_: number, message: ChatMessage) {
   return conversationProjectionMessageIdentity(message)
 }
 
-function buildConversationItemScrollMapPositions(
+export function buildConversationItemScrollMapPositions(
   itemCount: number,
   sizeRanges: SizeRange[],
   totalListHeight: number,
   viewportHeight: number,
-  firstItemIndex = 0,
 ): number[] {
   if (itemCount === 0 || sizeRanges.length === 0 || totalListHeight <= 0 || viewportHeight <= 0) return []
   const itemSizes: number[] = []
   let rangeIndex = 0
   for (let itemIndex = 0; itemIndex < itemCount; itemIndex += 1) {
-    const virtualItemIndex = itemIndex + firstItemIndex
-    while (rangeIndex < sizeRanges.length - 1 && sizeRanges[rangeIndex].endIndex < virtualItemIndex) {
+    while (rangeIndex < sizeRanges.length - 1 && sizeRanges[rangeIndex].endIndex < itemIndex) {
       rangeIndex += 1
     }
     const range = sizeRanges[rangeIndex]
-    if (!range || range.startIndex > virtualItemIndex || range.endIndex < virtualItemIndex || range.size <= 0) return []
+    if (!range || range.startIndex > itemIndex || range.endIndex < itemIndex || range.size <= 0) return []
     itemSizes.push(range.size)
   }
 
