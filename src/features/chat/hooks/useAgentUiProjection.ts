@@ -63,6 +63,8 @@ export const EMPTY_CONVERSATION_PROJECTION: AgentConversationProjection = Object
   interactionResolutionByIdentity: Object.freeze({}),
   interactionSelectedOptionIdByIdentity: Object.freeze({}),
   visibleIdentityKey: "",
+  hasMorePrevious: false,
+  isLoadingPrevious: false,
 })
 
 export function useAgentConversationProjection(
@@ -89,6 +91,8 @@ export function useAgentConversationProjection(
       interactionResolutionByIdentity: uiScope.interactionResolutionByIdentity,
       interactionSelectedOptionIdByIdentity: uiScope.interactionSelectedOptionIdByIdentity,
       visibleIdentityKey: uiScope.visibleIdentityKey,
+      hasMorePrevious: uiScope.hasMorePrevious ?? true,
+      isLoadingPrevious: uiScope.isLoadingPrevious ?? false,
     }
   }, [rootAgentInstanceId, scopeId, uiScope])
 }

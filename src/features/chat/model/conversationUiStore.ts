@@ -36,6 +36,9 @@ export type ConversationScopeUiState = {
   interactionResolutionByIdentity: Record<string, InteractionResolution>
   interactionSelectedOptionIdByIdentity: Record<string, string>
   visibleIdentityKey: string
+  hasMorePrevious: boolean
+  isLoadingPrevious: boolean
+  loadedHistoryCount: number
 }
 
 function conversationVisibleIdentityKey(messages: ChatMessage[]): string {
@@ -85,16 +88,27 @@ function computeScopeDerivations(
   queuedUserMessages: QueuedUserMessage[],
   pendingInteraction: PendingInteraction | null,
   tier: SceneCacheTier = "hot",
+  options: {
+    hasMorePrevious?: boolean
+    isLoadingPrevious?: boolean
+    loadedHistoryCount?: number
+  } = {},
 ): ConversationScopeUiState {
-  const quota = messageQuotaForTier(tier)
+  const loadedHistoryCount = options.loadedHistoryCount ?? 0
+  const baseQuota = messageQuotaForTier(tier)
+  // 当为活跃 hot 状态时，为用户主动展开的历史提供配额保护；切走或降级时正常收拢
+  const quota = tier === "hot"
+    ? Math.max(baseQuota, baseQuota + loadedHistoryCount)
+    : baseQuota
   const retainedMessages = trimRetainedMessages(rawMessages, quota)
   const allVisibleMessages = buildConversationRenderableMessages(retainedMessages)
+  const effectiveVisibleLimit = MAX_CONVERSATION_VISIBLE_MESSAGES + loadedHistoryCount
   const hiddenConversationMessageCount = Math.max(
     0,
-    allVisibleMessages.length - MAX_CONVERSATION_VISIBLE_MESSAGES,
+    allVisibleMessages.length - effectiveVisibleLimit,
   )
   const visibleMessages = hiddenConversationMessageCount > 0
-    ? allVisibleMessages.slice(-MAX_CONVERSATION_VISIBLE_MESSAGES)
+    ? allVisibleMessages.slice(-effectiveVisibleLimit)
     : allVisibleMessages
 
   const interactionProjection = buildInteractionProjection(
@@ -114,12 +128,24 @@ function computeScopeDerivations(
     interactionResolutionByIdentity: interactionProjection.resolutions,
     interactionSelectedOptionIdByIdentity: interactionProjection.selectedOptionIds,
     visibleIdentityKey: conversationVisibleIdentityKey(visibleMessages),
+    hasMorePrevious: options.hasMorePrevious ?? true,
+    isLoadingPrevious: options.isLoadingPrevious ?? false,
+    loadedHistoryCount,
   }
 }
 
 export type ConversationUiStore = {
   scopes: Record<string, ConversationScopeUiState>
   setScopeState: (scopeId: string, state: ConversationScopeUiState) => void
+  setLoadingPrevious: (scopeId: string, loading: boolean) => void
+  prependMessages: (
+    scopeId: string,
+    sceneId: string,
+    agentInstanceId: string,
+    olderMessages: ChatMessage[],
+    hasMore: boolean,
+    tier?: SceneCacheTier,
+  ) => void
   hydrateScope: (
     scopeId: string,
     sceneId: string,
@@ -186,9 +212,78 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
       },
     })),
 
+  setLoadingPrevious: (scopeId, loading) =>
+    set((state) => {
+      const existing = state.scopes[scopeId]
+      if (!existing || existing.isLoadingPrevious === loading) return state
+      return {
+        scopes: {
+          ...state.scopes,
+          [scopeId]: {
+            ...existing,
+            isLoadingPrevious: loading,
+          },
+        },
+      }
+    }),
+
+  prependMessages: (scopeId, sceneId, agentInstanceId, olderMessages, hasMore, tier = "hot") =>
+    set((state) => {
+      const existing = state.scopes[scopeId]
+      const currentMessages = existing?.messages ?? []
+      if (!olderMessages || olderMessages.length === 0) {
+        if (!existing) return state
+        const nextScope = computeScopeDerivations(
+          scopeId,
+          sceneId,
+          agentInstanceId,
+          currentMessages,
+          existing.queuedUserMessages,
+          existing.pendingInteraction,
+          tier,
+          {
+            hasMorePrevious: hasMore,
+            isLoadingPrevious: false,
+            loadedHistoryCount: existing.loadedHistoryCount,
+          },
+        )
+        return {
+          scopes: {
+            ...state.scopes,
+            [scopeId]: nextScope,
+          },
+        }
+      }
+      // 使用 baseline 模式合并去重，并严格保证按 sortOrder 升序排列
+      const combinedMessages = mergeHydratedMessages([], [...currentMessages, ...olderMessages], "baseline")
+      const newlyAddedCount = combinedMessages.length - currentMessages.length
+      const nextLoadedCount = (existing?.loadedHistoryCount ?? 0) + Math.max(0, newlyAddedCount)
+      const nextScope = computeScopeDerivations(
+        scopeId,
+        sceneId,
+        agentInstanceId,
+        combinedMessages,
+        existing?.queuedUserMessages ?? [],
+        restorePendingInteractionFromMessages(combinedMessages),
+        tier,
+        {
+          hasMorePrevious: hasMore,
+          isLoadingPrevious: false,
+          loadedHistoryCount: nextLoadedCount,
+        },
+      )
+      return {
+        scopes: {
+          ...state.scopes,
+          [scopeId]: nextScope,
+        },
+      }
+    }),
+
   hydrateScope: (scopeId, sceneId, agentInstanceId, messages, queuedUserMessages, _pendingInteraction, tier = "hot") =>
     set((state) => {
-      const merged = mergeHydratedMessages(state.scopes[scopeId]?.messages ?? [], messages, "baseline")
+      const existing = state.scopes[scopeId]
+      const merged = mergeHydratedMessages(existing?.messages ?? [], messages, "baseline")
       const nextScope = computeScopeDerivations(
         scopeId,
         sceneId,
@@ -197,6 +292,11 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
         queuedUserMessages,
         restorePendingInteractionFromMessages(merged),
         tier,
+        {
+          hasMorePrevious: existing?.hasMorePrevious ?? true,
+          isLoadingPrevious: false,
+          loadedHistoryCount: existing?.loadedHistoryCount ?? 0,
+        },
       )
       return {
         scopes: {
@@ -220,6 +320,11 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
         existing?.queuedUserMessages ?? [],
         restorePendingInteractionFromMessages(combinedMessages),
         tier,
+        {
+          hasMorePrevious: existing?.hasMorePrevious,
+          isLoadingPrevious: existing?.isLoadingPrevious,
+          loadedHistoryCount: existing?.loadedHistoryCount,
+        },
       )
       return {
         scopes: {
@@ -258,6 +363,11 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
         queuedUserMessages,
         existing?.pendingInteraction ?? null,
         tier,
+        {
+          hasMorePrevious: existing?.hasMorePrevious,
+          isLoadingPrevious: existing?.isLoadingPrevious,
+          loadedHistoryCount: existing?.loadedHistoryCount,
+        },
       )
       return { scopes: { ...state.scopes, [scopeId]: nextScope } }
     }),
@@ -281,6 +391,11 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
         nextQueued,
         existing?.pendingInteraction ?? null,
         tier,
+        {
+          hasMorePrevious: existing?.hasMorePrevious,
+          isLoadingPrevious: existing?.isLoadingPrevious,
+          loadedHistoryCount: existing?.loadedHistoryCount,
+        },
       )
       return { scopes: { ...state.scopes, [scopeId]: nextScope } }
     }),
@@ -297,7 +412,18 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
       )
       if (existing && nextQueued.length === currentQueued.length) return state
       const nextScope = computeScopeDerivations(
-        scopeId, resolvedSceneId, resolvedAgentInstanceId, existing?.messages ?? [], nextQueued, existing?.pendingInteraction ?? null, tier,
+        scopeId,
+        resolvedSceneId,
+        resolvedAgentInstanceId,
+        existing?.messages ?? [],
+        nextQueued,
+        existing?.pendingInteraction ?? null,
+        tier,
+        {
+          hasMorePrevious: existing?.hasMorePrevious,
+          isLoadingPrevious: existing?.isLoadingPrevious,
+          loadedHistoryCount: existing?.loadedHistoryCount,
+        },
       )
       return { scopes: { ...state.scopes, [scopeId]: nextScope } }
     }),
@@ -312,7 +438,18 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
         message.clientMessageId === clientMessageId ? { ...message, status: "failed" as const, errorMessage } : message,
       )
       const nextScope = computeScopeDerivations(
-        scopeId, resolvedSceneId, resolvedAgentInstanceId, existing?.messages ?? [], nextQueued, existing?.pendingInteraction ?? null, tier,
+        scopeId,
+        resolvedSceneId,
+        resolvedAgentInstanceId,
+        existing?.messages ?? [],
+        nextQueued,
+        existing?.pendingInteraction ?? null,
+        tier,
+        {
+          hasMorePrevious: existing?.hasMorePrevious,
+          isLoadingPrevious: existing?.isLoadingPrevious,
+          loadedHistoryCount: existing?.loadedHistoryCount,
+        },
       )
       return { scopes: { ...state.scopes, [scopeId]: nextScope } }
     }),

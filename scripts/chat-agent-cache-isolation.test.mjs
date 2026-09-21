@@ -468,9 +468,12 @@ test("reopening a multi-Agent Scene hydrates only clicked cold children and keep
       return deferredByAgent[targetAgentInstanceId].promise
     },
     markHydrating: storeModule.markAgentScopesHydrating,
+    beginHydration: () => 1,
     hydrate: (targetSceneId, batches, options) => {
       store.getState().hydrateSceneFromAgentBubbles(targetSceneId, batches, options)
+      return true
     },
+    cancelHydration: () => {},
     markFailed: storeModule.markAgentScopesHydrationFailed,
   }
 
@@ -611,9 +614,12 @@ test("targeted ChatBubble failure preserves retained data and only authoritative
   const baseDependencies = {
     getScene: (targetSceneId) => store.getState().scenes[targetSceneId],
     markHydrating: storeModule.markAgentScopesHydrating,
+    beginHydration: () => 1,
     hydrate: (targetSceneId, batches, options) => {
       store.getState().hydrateSceneFromAgentBubbles(targetSceneId, batches, options)
+      return true
     },
+    cancelHydration: () => {},
     markFailed: storeModule.markAgentScopesHydrationFailed,
   }
 

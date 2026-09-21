@@ -10,10 +10,12 @@ import { createMarkdownRenderCacheKey, retainMarkdownRenderCacheKeys } from "@/f
 import { getContextCompressionMarkdown, getContextCompressionWorkerContents } from "@/features/chat/api/contextCompressionApi"
 import { MAX_CONVERSATION_VISIBLE_MESSAGES } from "@/features/chat/runtime/runtimeConfig"
 import { fileResourceContentUrl, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
+import { listSceneChatBubbles } from "@/features/chat/api/agentRuntimeApi"
 import { ResourceLocatorPanel, useResourceLocatorDetails } from "@/features/chat/components/ResourceLocatorPanel"
 import type { ChatMessage, InteractionSelection, QueuedUserMessage } from "@/features/chat/model/chatTypes"
 import { useAgentConversationProjection } from "@/features/chat/hooks/useAgentUiProjection"
-import { resolveAgentRuntimeState, useChatStore, type AgentHydrationState } from "@/features/chat/model/chatStore"
+import { resolveAgentRuntimeState, useChatStore, chatBubbleToMessage, durableBubbleSortOrder, type AgentHydrationState } from "@/features/chat/model/chatStore"
+import { useConversationUiStore } from "@/features/chat/model/conversationUiStore"
 import { messageListHydrationPresentation } from "@/features/chat/model/messageListHydration"
 import type { InteractionResolution } from "@/features/chat/model/agentUiProjection"
 import { conversationProjectionMessageIdentity } from "@/features/chat/model/conversationProjection"
@@ -39,6 +41,7 @@ import {
 const BOTTOM_VISIBILITY_THRESHOLD_PX = 96
 const VIRTUOSO_INCREASE_VIEWPORT_BY = { top: 900, bottom: 1200 }
 const COPY_FEEDBACK_DURATION_MS = 1200
+const INITIAL_TOP_INDEX = 100_000
 const CHAT_SURFACE_CARD_CLASS = "min-w-0 rounded-2xl border border-slate-200/80 bg-white/[0.88] text-slate-950 shadow-[0_14px_38px_rgba(15,23,42,0.07)] backdrop-blur"
 const AGENT_FLAT_BUBBLE_CLASS = "min-w-0 text-slate-950"
 const AGENT_MESSAGE_ROW_CLASS = "flex justify-start px-6 py-4"
@@ -87,8 +90,11 @@ type ToolCallDisplay = {
 
 export type MessageListPresentation = "desktop" | "mobile"
 
-type HiddenConversationNoticeProps = {
+type ConversationHeaderNoticeProps = {
+  isLoadingPrevious: boolean
+  hasMorePrevious: boolean
   hiddenConversationMessageCount: number
+  onLoadMore: () => void
   hiddenNoticeWrapperClassName: string
   hiddenNoticeClassName: string
 }
@@ -115,6 +121,8 @@ export const MessageList = memo(function MessageList({
     interactionResolutionByIdentity,
     interactionSelectedOptionIdByIdentity,
     visibleIdentityKey,
+    hasMorePrevious = true,
+    isLoadingPrevious = false,
     scopeId: scrollScopeId,
   } = useAgentConversationProjection(sceneId, agentInstanceId)
   const hydrationState = useChatStore((state) => (
@@ -129,6 +137,9 @@ export const MessageList = memo(function MessageList({
   const visibleMessagesRef = useRef(visibleMessages)
   visibleMessagesRef.current = visibleMessages
   const previousRenderRef = useRef({ scrollScopeId, visibleIdentityKey })
+  const [firstItemIndex, setFirstItemIndex] = useState(INITIAL_TOP_INDEX)
+  const firstItemIndexRef = useRef(firstItemIndex)
+  firstItemIndexRef.current = firstItemIndex
   const [isAtBottom, setIsAtBottom] = useState(savedScrollState?.isAtBottom ?? true)
   const [viewportHeight, setViewportHeight] = useState(0)
   const [totalListHeight, setTotalListHeight] = useState(0)
@@ -143,6 +154,73 @@ export const MessageList = memo(function MessageList({
   const isConversationVisibleIdentityChanged = previousRender.visibleIdentityKey !== visibleIdentityKey
   const hasScrollableMessages = viewportHeight > 0 && totalListHeight > viewportHeight + 1
 
+  useEffect(() => {
+    setFirstItemIndex(INITIAL_TOP_INDEX)
+  }, [scrollScopeId])
+
+  const isLoadingPreviousRef = useRef(isLoadingPrevious)
+  isLoadingPreviousRef.current = isLoadingPrevious
+  const hasMorePreviousRef = useRef(hasMorePrevious)
+  hasMorePreviousRef.current = hasMorePrevious
+
+  const loadPreviousMessages = useCallback(async () => {
+    if (isLoadingPreviousRef.current || !hasMorePreviousRef.current) return
+    const currentMessages = visibleMessagesRef.current
+    if (currentMessages.length === 0) return
+
+    let minSortOrder: number | null = null
+    for (const msg of currentMessages) {
+      const so = durableBubbleSortOrder(msg)
+      if (so > 0) {
+        if (minSortOrder === null || so < minSortOrder) {
+          minSortOrder = so
+        }
+      }
+    }
+
+    if (minSortOrder === null) {
+      useConversationUiStore.getState().prependMessages(
+        scrollScopeId,
+        sceneId,
+        agentInstanceId ?? "",
+        [],
+        false,
+      )
+      return
+    }
+
+    useConversationUiStore.getState().setLoadingPrevious(scrollScopeId, true)
+    try {
+      const result = await listSceneChatBubbles(sceneId, {
+        limit: 30,
+        before_sort_order: minSortOrder,
+        agent_instance_id: agentInstanceId ?? "",
+      })
+      const olderBubbles = result.messages ?? []
+      const olderMessages = olderBubbles.map(chatBubbleToMessage)
+      const hasMore = olderBubbles.length >= 30
+
+      if (olderMessages.length > 0) {
+        setFirstItemIndex((prev) => prev - olderMessages.length)
+      }
+
+      useConversationUiStore.getState().prependMessages(
+        scrollScopeId,
+        sceneId,
+        agentInstanceId ?? "",
+        olderMessages,
+        hasMore,
+      )
+    } catch (err) {
+      console.error("Failed to load previous chat messages", err)
+      useConversationUiStore.getState().setLoadingPrevious(scrollScopeId, false)
+    }
+  }, [agentInstanceId, sceneId, scrollScopeId])
+
+  const handleStartReached = useCallback(() => {
+    loadPreviousMessages()
+  }, [loadPreviousMessages])
+
   const visibleMarkdownRenderCacheKeys = useMemo(() => collectVisibleMarkdownRenderCacheKeys(visibleMessages), [visibleMessages])
   useEffect(() => {
     retainMarkdownRenderCacheKeys(visibleMarkdownRenderCacheKeys)
@@ -154,8 +232,9 @@ export const MessageList = memo(function MessageList({
       itemSizeRanges,
       totalListHeight,
       viewportHeight,
+      firstItemIndex,
     ),
-    [itemSizeRanges, totalListHeight, viewportHeight, visibleMessages.length],
+    [firstItemIndex, itemSizeRanges, totalListHeight, viewportHeight, visibleMessages.length],
   )
   const userMessageAnchors = useMemo(() => {
     const userMessageCount = visibleMessages.reduce(
@@ -181,8 +260,8 @@ export const MessageList = memo(function MessageList({
       }]
     })
   }, [conversationItemScrollMapPositions, visibleMessages])
-  const scrollToIndex = useCallback((index: number, align: "center" | "end" = "center") => {
-    virtuosoRef.current?.scrollToIndex({ index, align, behavior: "smooth" })
+  const scrollToIndex = useCallback((localIndex: number, align: "center" | "end" = "center") => {
+    virtuosoRef.current?.scrollToIndex({ index: firstItemIndexRef.current + localIndex, align, behavior: "smooth" })
   }, [])
   const scrollToBottom = useCallback(() => {
     const currentVisibleMessages = visibleMessagesRef.current
@@ -216,9 +295,9 @@ export const MessageList = memo(function MessageList({
   }, [patchConversationScrollState, scrollScopeId])
   const handleRangeChanged = useCallback((range: ListRange) => {
     const currentVisibleMessages = visibleMessagesRef.current
-    const startIdx = range.startIndex
-    const topMessageIdentity = startIdx >= 0 && startIdx < currentVisibleMessages.length
-      ? conversationProjectionMessageIdentity(currentVisibleMessages[startIdx])
+    const localStartIndex = range.startIndex - firstItemIndexRef.current
+    const topMessageIdentity = localStartIndex >= 0 && localStartIndex < currentVisibleMessages.length
+      ? conversationProjectionMessageIdentity(currentVisibleMessages[localStartIndex])
       : null
     if (restoreGenerationRef.current > 0) return
     patchConversationScrollState(scrollScopeId, {
@@ -264,14 +343,14 @@ export const MessageList = memo(function MessageList({
           (message) => conversationProjectionMessageIdentity(message) === savedScrollState.topMessageIdentity,
         )
         if (idx >= 0) {
-          handle.scrollToIndex({ index: idx, align: "start", behavior: "auto" })
+          handle.scrollToIndex({ index: firstItemIndexRef.current + idx, align: "start", behavior: "auto" })
           requestAnimationFrame(() => {
             if (restoreGenerationRef.current === restoreGeneration) restoreGenerationRef.current = 0
           })
           return
         }
       }
-      handle.scrollToIndex({ index: currentVisibleMessages.length - 1, align: "end", behavior: "auto" })
+      handle.scrollToIndex({ index: firstItemIndexRef.current + currentVisibleMessages.length - 1, align: "end", behavior: "auto" })
       requestAnimationFrame(() => {
         if (restoreGenerationRef.current === restoreGeneration) restoreGenerationRef.current = 0
       })
@@ -374,15 +453,16 @@ export const MessageList = memo(function MessageList({
     ? "absolute bottom-3 left-1/2 z-20 inline-flex size-9 -translate-x-1/2 items-center justify-center rounded-full border border-slate-200/80 bg-white/[0.94] text-slate-600 shadow-[0_8px_22px_rgba(15,23,42,0.10)] transition hover:-translate-y-0.5 hover:border-slate-300 hover:bg-white hover:text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#4f6f96]/30"
     : "absolute bottom-5 left-1/2 z-20 inline-flex size-10 -translate-x-1/2 items-center justify-center rounded-full border border-slate-200/90 bg-white/[0.92] text-slate-600 shadow-[0_12px_34px_rgba(15,23,42,0.14)] backdrop-blur transition hover:-translate-y-0.5 hover:border-slate-300 hover:bg-white hover:text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#4f6f96]/30"
   const virtuosoComponents = useMemo(() => ({
-    Header: hiddenConversationMessageCount > 0
-      ? () => (
-        <HiddenConversationNotice
-          hiddenConversationMessageCount={hiddenConversationMessageCount}
-          hiddenNoticeWrapperClassName={hiddenNoticeWrapperClassName}
-          hiddenNoticeClassName={hiddenNoticeClassName}
-        />
-      )
-      : undefined,
+    Header: () => (
+      <ConversationHeaderNotice
+        isLoadingPrevious={isLoadingPrevious}
+        hasMorePrevious={hasMorePrevious}
+        hiddenConversationMessageCount={hiddenConversationMessageCount}
+        onLoadMore={loadPreviousMessages}
+        hiddenNoticeWrapperClassName={hiddenNoticeWrapperClassName}
+        hiddenNoticeClassName={hiddenNoticeClassName}
+      />
+    ),
     EmptyPlaceholder: () => (
       <MessageListEmptyPlaceholder
         className={emptyPlaceholderClassName}
@@ -391,10 +471,13 @@ export const MessageList = memo(function MessageList({
     ),
   }), [
     emptyPlaceholderClassName,
+    hasMorePrevious,
     hiddenConversationMessageCount,
     hiddenNoticeClassName,
     hiddenNoticeWrapperClassName,
     hydrationState,
+    isLoadingPrevious,
+    loadPreviousMessages,
   ])
   const itemContent = useCallback((_: number, message: ChatMessage) => (
     <MessageItemView
@@ -415,6 +498,8 @@ export const MessageList = memo(function MessageList({
         key={`${sceneId}:${agentInstanceId ?? "all"}`}
         ref={virtuosoRef}
         data={visibleMessages}
+        firstItemIndex={firstItemIndex}
+        startReached={handleStartReached}
         followOutput={followOutput}
         computeItemKey={computeMessageItemKey}
         atBottomThreshold={BOTTOM_VISIBILITY_THRESHOLD_PX}
@@ -469,16 +554,18 @@ function buildConversationItemScrollMapPositions(
   sizeRanges: SizeRange[],
   totalListHeight: number,
   viewportHeight: number,
+  firstItemIndex = 0,
 ): number[] {
   if (itemCount === 0 || sizeRanges.length === 0 || totalListHeight <= 0 || viewportHeight <= 0) return []
   const itemSizes: number[] = []
   let rangeIndex = 0
   for (let itemIndex = 0; itemIndex < itemCount; itemIndex += 1) {
-    while (rangeIndex < sizeRanges.length - 1 && sizeRanges[rangeIndex].endIndex < itemIndex) {
+    const virtualItemIndex = itemIndex + firstItemIndex
+    while (rangeIndex < sizeRanges.length - 1 && sizeRanges[rangeIndex].endIndex < virtualItemIndex) {
       rangeIndex += 1
     }
     const range = sizeRanges[rangeIndex]
-    if (!range || range.startIndex > itemIndex || range.endIndex < itemIndex || range.size <= 0) return []
+    if (!range || range.startIndex > virtualItemIndex || range.endIndex < virtualItemIndex || range.size <= 0) return []
     itemSizes.push(range.size)
   }
 
@@ -539,16 +626,46 @@ function messageContentMarkdownRenderCacheKey(message: ChatMessage, slot: string
   return createMarkdownRenderCacheKey({ ownerId: message.id, slot, text, inverted })
 }
 
-const HiddenConversationNotice = memo(function HiddenConversationNotice({
+const ConversationHeaderNotice = memo(function ConversationHeaderNotice({
+  isLoadingPrevious,
+  hasMorePrevious,
   hiddenConversationMessageCount,
+  onLoadMore,
   hiddenNoticeWrapperClassName,
   hiddenNoticeClassName,
-}: HiddenConversationNoticeProps) {
+}: ConversationHeaderNoticeProps) {
+  if (isLoadingPrevious) {
+    return (
+      <div className={hiddenNoticeWrapperClassName}>
+        <div className={`${hiddenNoticeClassName} inline-flex items-center justify-center gap-2`}>
+          <Loader2 size={13} className="animate-spin text-[#4f6f96]" />
+          <span>正在加载更早历史消息...</span>
+        </div>
+      </div>
+    )
+  }
+
+  if (!hasMorePrevious) {
+    return (
+      <div className={hiddenNoticeWrapperClassName}>
+        <div className={hiddenNoticeClassName}>
+          已加载全部历史消息
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className={hiddenNoticeWrapperClassName}>
-      <div className={hiddenNoticeClassName}>
-        已隐藏更早 {hiddenConversationMessageCount} 条消息，仅显示最近 {MAX_CONVERSATION_VISIBLE_MESSAGES} 条
-      </div>
+      <button
+        type="button"
+        onClick={onLoadMore}
+        className={`${hiddenNoticeClassName} cursor-pointer transition hover:bg-white/90 hover:text-slate-700`}
+      >
+        {hiddenConversationMessageCount > 0
+          ? `向上滚动加载更早 ${hiddenConversationMessageCount} 条消息`
+          : "向上滚动加载更早历史消息"}
+      </button>
     </div>
   )
 })

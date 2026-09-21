@@ -1042,3 +1042,109 @@ test("Regression: historical conversation baseline hydration with old communicat
   assert.ok(timelineState, "timeline scope must exist")
   assert.ok(timelineState.allBlocks.length > 0, "right-side timeline blocks must be updated with new execution")
 })
+
+test("Infinite prepend scroll: prependMessages expands visible messages, keeps stable sort order, and does not affect timelineStore", async () => {
+  setupScene(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID)
+  const scopeId = scopeModule.chatAgentRuntimeScopeId(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, FIXTURE_ROOT_AGENT_ID)
+  const getConvState = () => conversationStoreModule.useConversationUiStore.getState().scopes[scopeId]
+  const getTimeState = () => timelineStoreModule.useTimelineUiStore.getState().scopes[scopeId]
+
+  // 1. 初始水合 100 条消息（sort_order 101 到 200）
+  const initialMessages = Array.from({ length: 100 }, (_, i) => ({
+    id: `msg-${101 + i}`,
+    role: "agent",
+    createdAt: new Date(1700000000000 + (101 + i) * 1000).toISOString(),
+    status: "completed",
+    content: {
+      text: `Message ${101 + i}`,
+      text_format: "plain_text",
+      channel: "web",
+      metadata: { chat_bubble_sort_order: 101 + i },
+    },
+  }))
+  conversationStoreModule.useConversationUiStore.getState().hydrateScope(
+    scopeId,
+    FIXTURE_SCENE_ID,
+    FIXTURE_ROOT_AGENT_ID,
+    initialMessages,
+    [],
+    null,
+    "hot",
+  )
+
+  let state = getConvState()
+  assert.ok(state, "conversation scope must exist")
+  assert.equal(state.messages.length, 100)
+  assert.equal(state.visibleMessages.length, 100)
+  assert.equal(state.hiddenConversationMessageCount, 0)
+  assert.equal(state.hasMorePrevious, true)
+  assert.equal(state.isLoadingPrevious, false)
+
+  // 2. 向上加载 30 条更早的消息（sort_order 71 到 100）
+  const olderMessages = Array.from({ length: 30 }, (_, i) => ({
+    id: `msg-${71 + i}`,
+    role: "agent",
+    createdAt: new Date(1700000000000 + (71 + i) * 1000).toISOString(),
+    status: "completed",
+    content: {
+      text: `Older Message ${71 + i}`,
+      text_format: "plain_text",
+      channel: "web",
+      metadata: { chat_bubble_sort_order: 71 + i },
+    },
+  }))
+
+  conversationStoreModule.useConversationUiStore.getState().setLoadingPrevious(scopeId, true)
+  assert.equal(getConvState().isLoadingPrevious, true)
+
+  conversationStoreModule.useConversationUiStore.getState().prependMessages(
+    scopeId,
+    FIXTURE_SCENE_ID,
+    FIXTURE_ROOT_AGENT_ID,
+    olderMessages,
+    true,
+    "hot",
+  )
+  state = getConvState()
+
+  // 断言：总消息 130 条，全部可见（没有被 100 条硬切断），第一条为最早的消息
+  assert.equal(state.messages.length, 130)
+  assert.equal(state.visibleMessages.length, 130)
+  assert.equal(state.hiddenConversationMessageCount, 0)
+  assert.equal(state.isLoadingPrevious, false)
+  assert.equal(state.hasMorePrevious, true)
+  assert.equal(state.messages[0].id, "msg-71")
+  assert.equal(state.messages[129].id, "msg-200")
+
+  // 3. 再次加载更早的 10 条，且没有更多历史了（hasMore = false）
+  const oldestMessages = Array.from({ length: 10 }, (_, i) => ({
+    id: `msg-${61 + i}`,
+    role: "agent",
+    createdAt: new Date(1700000000000 + (61 + i) * 1000).toISOString(),
+    status: "completed",
+    content: {
+      text: `Oldest Message ${61 + i}`,
+      text_format: "plain_text",
+      channel: "web",
+      metadata: { chat_bubble_sort_order: 61 + i },
+    },
+  }))
+  conversationStoreModule.useConversationUiStore.getState().prependMessages(
+    scopeId,
+    FIXTURE_SCENE_ID,
+    FIXTURE_ROOT_AGENT_ID,
+    oldestMessages,
+    false,
+    "hot",
+  )
+  state = getConvState()
+
+  assert.equal(state.messages.length, 140)
+  assert.equal(state.visibleMessages.length, 140)
+  assert.equal(state.hasMorePrevious, false)
+  assert.equal(state.messages[0].id, "msg-61")
+
+  // 核心断言 4：右侧 Timeline 状态完全未受影响，保持独立隔离！
+  const timelineState = getTimeState()
+  assert.equal(timelineState, undefined, "timelineStore must remain untouched by conversation prepend")
+})
