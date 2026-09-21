@@ -143,10 +143,8 @@ export const MessageList = memo(function MessageList({
   const [isAtBottom, setIsAtBottom] = useState(savedScrollState?.isAtBottom ?? true)
   const [viewportHeight, setViewportHeight] = useState(0)
   const [totalListHeight, setTotalListHeight] = useState(0)
-  const [itemSizeRanges, setItemSizeRanges] = useState<SizeRange[]>([])
   const totalListHeightRef = useRef(0)
   const pendingTotalListHeightRafRef = useRef<number | null>(null)
-  const pendingVirtuosoStateRafRef = useRef<number | null>(null)
   const isAtBottomRef = useRef(isAtBottom)
   isAtBottomRef.current = isAtBottom
   const previousRender = previousRenderRef.current
@@ -226,39 +224,26 @@ export const MessageList = memo(function MessageList({
     retainMarkdownRenderCacheKeys(visibleMarkdownRenderCacheKeys)
   }, [visibleMarkdownRenderCacheKeys])
 
-  const conversationItemScrollMapPositions = useMemo(
-    () => buildConversationItemScrollMapPositions(
-      visibleMessages.length,
-      itemSizeRanges,
-      totalListHeight,
-      viewportHeight,
-    ),
-    [itemSizeRanges, totalListHeight, viewportHeight, visibleMessages.length],
-  )
   const userMessageAnchors = useMemo(() => {
-    const userMessageCount = visibleMessages.reduce(
-      (count, message) => count + (message.role === "user" ? 1 : 0),
-      0,
-    )
-    let userMessageOrdinal = 0
-    return visibleMessages.flatMap((message, index) => {
-      if (message.role !== "user") return []
-      const fallbackPositionPercent = userMessageCount <= 1
+    const userMessages = visibleMessages.filter((message) => message.role === "user")
+    const userMessageCount = userMessages.length
+    if (userMessageCount === 0) return []
+
+    return userMessages.map((message, index) => {
+      const positionPercent = userMessageCount <= 1
         ? 50
-        : (userMessageOrdinal / (userMessageCount - 1)) * 100
-      userMessageOrdinal += 1
-      const positionPercent = conversationItemScrollMapPositions[index] ?? fallbackPositionPercent
+        : (index / (userMessageCount - 1)) * 100
       const sentAt = new Date(message.createdAt).toLocaleTimeString()
       const textPreview = message.content.text.trim().replace(/\s+/g, " ").slice(0, 80)
       const navigationLabel = `跳转到 ${sentAt} 发送的消息`
-      return [{
+      return {
         identity: conversationProjectionMessageIdentity(message),
         positionPercent,
         tooltipTitle: textPreview || `${sentAt} 发送的消息`,
         ariaLabel: textPreview ? `${navigationLabel}：${textPreview}` : navigationLabel,
-      }]
+      }
     })
-  }, [conversationItemScrollMapPositions, visibleMessages])
+  }, [visibleMessages])
   const scrollToIndex = useCallback((index: number, align: "center" | "end" = "center") => {
     virtuosoRef.current?.scrollToIndex({ index, align, behavior: "smooth" })
   }, [])
@@ -362,24 +347,6 @@ export const MessageList = memo(function MessageList({
     }
   }, [isScrollScopeSwitchRender, savedScrollState?.isAtBottom, savedScrollState?.topMessageIdentity, scrollScopeId])
 
-  const captureVirtuosoState = useCallback(() => {
-    virtuosoRef.current?.getState((snapshot) => {
-      setItemSizeRanges((currentRanges) => {
-        if (sizeRangesEqual(currentRanges, snapshot.ranges)) return currentRanges
-        return snapshot.ranges.map((range) => ({ ...range }))
-      })
-    })
-  }, [])
-  const scheduleVirtuosoStateCapture = useCallback(() => {
-    if (pendingVirtuosoStateRafRef.current !== null) return
-    pendingVirtuosoStateRafRef.current = requestAnimationFrame(() => {
-      pendingVirtuosoStateRafRef.current = null
-      captureVirtuosoState()
-    })
-  }, [captureVirtuosoState])
-  const handleItemsRendered = useCallback(() => {
-    scheduleVirtuosoStateCapture()
-  }, [scheduleVirtuosoStateCapture])
   const handleTotalListHeightChanged = useCallback((nextTotalListHeight: number) => {
     if (totalListHeightRef.current !== nextTotalListHeight) {
       totalListHeightRef.current = nextTotalListHeight
@@ -393,35 +360,17 @@ export const MessageList = memo(function MessageList({
         })
       }
     }
-    scheduleVirtuosoStateCapture()
-  }, [scheduleVirtuosoStateCapture])
+  }, [])
 
   useEffect(() => {
-    // scope 切换：重置首项索引、清空 size ranges 并恢复该 scope 的滚动状态。
+    // scope 切换：重置首项索引并恢复该 scope 的滚动状态。
     setFirstItemIndex(INITIAL_TOP_INDEX)
-    setItemSizeRanges([])
-    scheduleVirtuosoStateCapture()
-  }, [scheduleVirtuosoStateCapture, scrollScopeId])
-
-  useEffect(() => {
-    if (isScrollScopeSwitchRender) return
-    if (!isConversationVisibleIdentityChanged) return
-    // 用户在看历史时：禁止因数据更新清空 size ranges，避免 Virtuoso 重算跳底。
-    if (!isAtBottomRef.current) {
-      scheduleVirtuosoStateCapture()
-      return
-    }
-    scheduleVirtuosoStateCapture()
-  }, [isConversationVisibleIdentityChanged, isScrollScopeSwitchRender, scheduleVirtuosoStateCapture, visibleIdentityKey])
+  }, [scrollScopeId])
 
   useEffect(() => () => {
     if (pendingTotalListHeightRafRef.current !== null) {
       cancelAnimationFrame(pendingTotalListHeightRafRef.current)
       pendingTotalListHeightRafRef.current = null
-    }
-    if (pendingVirtuosoStateRafRef.current !== null) {
-      cancelAnimationFrame(pendingVirtuosoStateRafRef.current)
-      pendingVirtuosoStateRafRef.current = null
     }
   }, [])
 
@@ -508,7 +457,6 @@ export const MessageList = memo(function MessageList({
         increaseViewportBy={VIRTUOSO_INCREASE_VIEWPORT_BY}
         atBottomStateChange={handleAtBottomStateChange}
         rangeChanged={handleRangeChanged}
-        itemsRendered={handleItemsRendered}
         totalListHeightChanged={handleTotalListHeightChanged}
         className={virtuosoClassName}
         components={virtuosoComponents}
