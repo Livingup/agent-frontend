@@ -286,7 +286,6 @@ export type ExecutionProcessLlmMetadata = {
   content_started?: boolean
   content_completed?: boolean
   latest_output_kind?: "text" | "tool"
-  content_text?: string
   generated_tool_call_count?: number
   llm_call_id?: string
   llm_request_id?: string
@@ -449,7 +448,6 @@ export type ExecutionProcessLlmView = {
   modelAlias?: string
   durationMs?: number
   errorMessage?: string
-  contentText?: string
   responseStarted: boolean
   thinkingStarted: boolean
   thinkingCompleted: boolean
@@ -743,7 +741,6 @@ function normalizeExecutionProcessLlm(value: unknown): ExecutionProcessLlmMetada
     content_started: llm.content_started === true,
     content_completed: llm.content_completed === true,
     latest_output_kind: llm.latest_output_kind === "tool" ? "tool" : llm.latest_output_kind === "text" ? "text" : undefined,
-    content_text: textValue(llm.content_text) ?? undefined,
     generated_tool_call_count: numberValue(llm.generated_tool_call_count),
     llm_call_id: textValue(llm.llm_call_id) ?? undefined,
     llm_request_id: textValue(llm.llm_request_id) ?? undefined,
@@ -1084,7 +1081,6 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       thinking_completed: true,
       content_started: true,
       latest_output_kind: "text",
-      content_text: `${currentLlmContentText(metadata, llmId)}${payload.delta}`,
       llm_call_id: payload.llm_call_id,
       llm_request_id: payload.llm_request_id,
       candidate_index: payload.candidate_index,
@@ -1696,10 +1692,6 @@ function findExecutionProcessLlm(
   ))?.llm
 }
 
-function currentLlmContentText(metadata: ExecutionProcessMetadata, llmId: string): string {
-  return findExecutionProcessLlm(metadata, llmId)?.content_text ?? ""
-}
-
 function upsertExecutionProcessLlm(
   metadata: ExecutionProcessMetadata,
   llm: ExecutionProcessLlmMetadata,
@@ -1766,7 +1758,6 @@ function mergeExecutionProcessLlm(
     content_started: current.content_started || patch.content_started,
     content_completed: current.content_completed || patch.content_completed,
     latest_output_kind: patch.latest_output_kind ?? current.latest_output_kind,
-    content_text: patch.content_text ?? current.content_text,
     generated_tool_call_count: patch.generated_tool_call_count ?? current.generated_tool_call_count,
     error_message: startsNewAttempt ? patch.error_message : patch.error_message ?? current.error_message,
     llm_call_id: patch.llm_call_id ?? current.llm_call_id,
@@ -2259,7 +2250,6 @@ function parseExecutionProcessLlm(value: unknown): ExecutionProcessLlmView | und
     modelAlias: textValue(llm.model_alias) ?? undefined,
     durationMs: numberValue(llm.duration_ms),
     errorMessage: textValue(llm.error_message) ?? undefined,
-    contentText: textValue(llm.content_text) ?? undefined,
     responseStarted,
     thinkingStarted,
     thinkingCompleted,

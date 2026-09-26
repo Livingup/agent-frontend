@@ -967,11 +967,6 @@ function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
                   </div>
                 ) : null}
                 {iteration.llm?.errorMessage ? <div className="text-xs text-red-600">{iteration.llm.errorMessage}</div> : null}
-                {iteration.llm?.contentText ? (
-                  <div className="whitespace-pre-wrap break-words pl-6 text-sm leading-relaxed text-slate-800">
-                    {iteration.llm.contentText}
-                  </div>
-                ) : null}
                 {iteration.tools.length > 0 ? (
                   <div className="space-y-1 pl-6">
                     {iteration.tools.map((tool) => (

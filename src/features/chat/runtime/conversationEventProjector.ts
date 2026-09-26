@@ -56,7 +56,7 @@ export function buildAcceptedConversationMessage(_event: AgentEvent, message: Ch
 export function buildAssistantConversationMessage(event: AgentEvent): ChatMessage | null {
   const payload = record(event.payload)
   const frontend = record(payload.frontend_message)
-  // Current Runtime emits only counts here; absence of a body is not an empty chat reply.
+  // Runtime emits plain-text body on agent.assistant.message.received when the assistant turn contains text; tool-only turns have no body.
   const body = text(frontend.text) ?? text(payload.text) ?? text(payload.message)
   if (!body) return null
   const message = messageBase(event, {
