@@ -16,12 +16,15 @@ import {
   buildConversationRenderableMessages,
   buildInteractionSuccessorMessages,
   conversationProjectionMessageIdentity,
+  isConversationRenderableMessage,
 } from "@/features/chat/model/conversationProjection"
 import {
   buildInteractionProjection,
   type InteractionResolution,
 } from "@/features/chat/model/agentUiProjection"
 import { MAX_CONVERSATION_VISIBLE_MESSAGES } from "@/features/chat/runtime/runtimeConfig"
+
+export const MAX_HOT_CONVERSATION_EXPANDED_HISTORY = 400
 
 export type ConversationScopeUiState = {
   scopeId: string
@@ -54,27 +57,31 @@ function messageQuotaForTier(tier: SceneCacheTier): number {
 
 /**
  * 裁剪消息并强制常驻未决交互（Pending Interaction Pinning）。
+ * 仅保留左侧会话可渲染消息与未决交互消息，避免非会话气泡占用左侧保留配额。
  */
 function trimRetainedMessages(messages: ChatMessage[], quota: number): ChatMessage[] {
+  const candidateMessages = messages.filter(
+    (m) => isConversationRenderableMessage(m) || m.interactionState === "pending",
+  )
   if (quota <= 0) {
     // Cold 模式：如果存在未决交互相关的消息，仍需将其 Pin 住
-    return messages.filter((m) => m.interactionState === "pending")
+    return candidateMessages.filter((m) => m.interactionState === "pending")
   }
-  if (messages.length <= quota) return messages
+  if (candidateMessages.length <= quota) return candidateMessages
 
   // 识别需要 pin 住的交互消息
   const pinnedIds = new Set<string>()
-  for (const m of messages) {
+  for (const m of candidateMessages) {
     if (m.interactionState === "pending") {
       pinnedIds.add(m.id)
     }
   }
 
   // 优先保留尾部消息 + 所有 pinned 消息
-  const tailMessages = messages.slice(-quota)
+  const tailMessages = candidateMessages.slice(-quota)
   const tailIds = new Set(tailMessages.map((m) => m.id))
 
-  const pinnedOutsideTail = messages.filter((m) => pinnedIds.has(m.id) && !tailIds.has(m.id))
+  const pinnedOutsideTail = candidateMessages.filter((m) => pinnedIds.has(m.id) && !tailIds.has(m.id))
   if (pinnedOutsideTail.length === 0) return tailMessages
 
   return [...pinnedOutsideTail, ...tailMessages].sort(compareDurableBubbleBaselineOrder)
@@ -95,14 +102,15 @@ function computeScopeDerivations(
   } = {},
 ): ConversationScopeUiState {
   const loadedHistoryCount = options.loadedHistoryCount ?? 0
+  const effectiveLoadedHistoryCount = tier === "hot" ? loadedHistoryCount : 0
   const baseQuota = messageQuotaForTier(tier)
-  // 当为活跃 hot 状态时，为用户主动展开的历史提供配额保护；切走或降级时正常收拢
+  // 当为活跃 hot 状态时，为用户主动展开或实时追加的窗口提供配额保护；切走或降级时正常收拢
   const quota = tier === "hot"
-    ? Math.max(baseQuota, baseQuota + loadedHistoryCount)
+    ? Math.max(baseQuota, baseQuota + effectiveLoadedHistoryCount)
     : baseQuota
   const retainedMessages = trimRetainedMessages(rawMessages, quota)
   const allVisibleMessages = buildConversationRenderableMessages(retainedMessages)
-  const effectiveVisibleLimit = MAX_CONVERSATION_VISIBLE_MESSAGES + loadedHistoryCount
+  const effectiveVisibleLimit = MAX_CONVERSATION_VISIBLE_MESSAGES + effectiveLoadedHistoryCount
   const hiddenConversationMessageCount = Math.max(
     0,
     allVisibleMessages.length - effectiveVisibleLimit,
@@ -130,7 +138,7 @@ function computeScopeDerivations(
     visibleIdentityKey: conversationVisibleIdentityKey(visibleMessages),
     hasMorePrevious: options.hasMorePrevious ?? true,
     isLoadingPrevious: options.isLoadingPrevious ?? false,
-    loadedHistoryCount,
+    loadedHistoryCount: effectiveLoadedHistoryCount,
   }
 }
 
@@ -256,8 +264,11 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
       }
       // 使用 baseline 模式合并去重，并严格保证按 sortOrder 升序排列
       const combinedMessages = mergeHydratedMessages([], [...currentMessages, ...olderMessages], "baseline")
-      const newlyAddedCount = combinedMessages.length - currentMessages.length
-      const nextLoadedCount = (existing?.loadedHistoryCount ?? 0) + Math.max(0, newlyAddedCount)
+      const previousRenderableCount = existing?.allVisibleMessages.length
+        ?? buildConversationRenderableMessages(currentMessages).length
+      const nextRenderableCount = buildConversationRenderableMessages(combinedMessages).length
+      const newlyAddedCount = Math.max(0, nextRenderableCount - previousRenderableCount)
+      const nextLoadedCount = (existing?.loadedHistoryCount ?? 0) + newlyAddedCount
       const nextScope = computeScopeDerivations(
         scopeId,
         sceneId,
@@ -312,6 +323,24 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
       const existing = state.scopes[scopeId]
       const currentMessages = existing?.messages ?? []
       const combinedMessages = mergeHydratedMessages(currentMessages, newMessages, "incremental")
+      const currentLoadedHistoryCount = existing?.loadedHistoryCount ?? 0
+      let nextLoadedHistoryCount = currentLoadedHistoryCount
+      if (existing && tier === "hot") {
+        const previousRenderableCount = existing.allVisibleMessages.length
+        const nextRenderableCount = buildConversationRenderableMessages(combinedMessages).length
+        const appendedRenderableCount = Math.max(0, nextRenderableCount - previousRenderableCount)
+        if (appendedRenderableCount > 0) {
+          const targetVisibleCount = existing.visibleMessages.length + appendedRenderableCount
+          const requiredLoadedHistoryCount = Math.max(
+            0,
+            targetVisibleCount - MAX_CONVERSATION_VISIBLE_MESSAGES,
+          )
+          nextLoadedHistoryCount = Math.max(
+            currentLoadedHistoryCount,
+            Math.min(MAX_HOT_CONVERSATION_EXPANDED_HISTORY, requiredLoadedHistoryCount),
+          )
+        }
+      }
       const nextScope = computeScopeDerivations(
         scopeId,
         sceneId,
@@ -323,7 +352,7 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
         {
           hasMorePrevious: existing?.hasMorePrevious,
           isLoadingPrevious: existing?.isLoadingPrevious,
-          loadedHistoryCount: existing?.loadedHistoryCount,
+          loadedHistoryCount: nextLoadedHistoryCount,
         },
       )
       return {

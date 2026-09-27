@@ -1183,3 +1183,164 @@ test("Anchor rail: buildConversationItemScrollMapPositions correctly distributes
   // 最底部消息应当位于 100%
   assert.equal(positions[129], 100)
 })
+
+test("Scroll stability: hot appendMessages preserves visible window head and monotonically increases visibleMessages.length past 100", () => {
+  setupScene()
+  const scopeId = scopeModule.chatAgentRuntimeScopeId(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, FIXTURE_ROOT_AGENT_ID)
+  const getConvState = () => conversationStoreModule.useConversationUiStore.getState().scopes[scopeId]
+
+  // 1. 水合 150 条会话消息（sort_order 1 到 150），默认展示尾部 100 条（msg-51 到 msg-150），隐藏头部 50 条
+  const initialMessages = Array.from({ length: 150 }, (_, i) => ({
+    id: `msg-${1 + i}`,
+    role: i % 2 === 0 ? "user" : "agent",
+    createdAt: new Date(1700000000000 + (1 + i) * 1000).toISOString(),
+    status: "completed",
+    content: {
+      text: `Message ${1 + i}`,
+      text_format: "markdown",
+      channel: "web",
+      metadata: { chat_bubble_sort_order: 1 + i },
+    },
+  }))
+  conversationStoreModule.useConversationUiStore.getState().hydrateScope(
+    scopeId,
+    FIXTURE_SCENE_ID,
+    FIXTURE_ROOT_AGENT_ID,
+    initialMessages,
+    [],
+    null,
+    "hot",
+  )
+
+  let state = getConvState()
+  assert.equal(state.visibleMessages.length, 100)
+  assert.equal(state.hiddenConversationMessageCount, 50)
+  assert.equal(state.visibleMessages[0].id, "msg-51")
+  assert.equal(state.visibleMessages[99].id, "msg-150")
+
+  // 2. 尾部实时追加普通正文 Markdown 气泡与 task_boundary 气泡（msg-151, msg-152）
+  const appendedMessages = [
+    {
+      id: "msg-151",
+      role: "agent",
+      createdAt: new Date(1700000000000 + 151 * 1000).toISOString(),
+      status: "completed",
+      content: {
+        text: "# 新增普通正文气泡\n\n多段 Markdown 内容",
+        text_format: "markdown",
+        channel: "web",
+        metadata: { chat_bubble_sort_order: 151 },
+      },
+    },
+    {
+      id: "msg-152",
+      role: "agent",
+      createdAt: new Date(1700000000000 + 152 * 1000).toISOString(),
+      status: "completed",
+      content: {
+        text: "任务完成",
+        text_format: "plain_text",
+        channel: "web",
+        metadata: { bubble_kind: "task_boundary", chat_bubble_sort_order: 152 },
+      },
+    },
+  ]
+  conversationStoreModule.useConversationUiStore.getState().appendMessages(
+    scopeId,
+    FIXTURE_SCENE_ID,
+    FIXTURE_ROOT_AGENT_ID,
+    appendedMessages,
+    "hot",
+  )
+
+  state = getConvState()
+  // 核心断言：窗口首项绝不能被挤掉（仍为 msg-51），visibleMessages 长度单调递增为 102，隐藏数仍为 50
+  assert.equal(state.visibleMessages.length, 102)
+  assert.equal(state.hiddenConversationMessageCount, 50)
+  assert.equal(state.visibleMessages[0].id, "msg-51")
+  assert.equal(state.visibleMessages[100].id, "msg-151")
+  assert.equal(state.visibleMessages[101].id, "msg-152")
+})
+
+test("Scroll stability: resolveNextConversationFirstItemIndex and shouldMaintainConversationBottomLock enforce stick-to-bottom and history reading lock", () => {
+  const {
+    resolveNextConversationFirstItemIndex,
+    shouldMaintainConversationBottomLock,
+  } = messageListModule
+
+  const makeMsg = (id, sortOrder) => ({
+    id,
+    role: "agent",
+    createdAt: new Date(1700000000000 + sortOrder * 1000).toISOString(),
+    status: "completed",
+    content: {
+      text: `Msg ${id}`,
+      text_format: "markdown",
+      channel: "web",
+      metadata: { chat_bubble_sort_order: sortOrder },
+    },
+  })
+
+  const baseList = [makeMsg("m-10", 10), makeMsg("m-11", 11)]
+  const tailAppendedList = [...baseList, makeMsg("m-12", 12)]
+  const prependedList = [makeMsg("m-8", 8), makeMsg("m-9", 9), ...tailAppendedList]
+
+  // 尾部追加消息时 firstItemIndex 保持不变
+  assert.equal(
+    resolveNextConversationFirstItemIndex(100_000, baseList, tailAppendedList, false),
+    100_000,
+  )
+  // 顶部 prepend 2 条可渲染消息时，firstItemIndex 精确减 2
+  assert.equal(
+    resolveNextConversationFirstItemIndex(100_000, tailAppendedList, prependedList, false),
+    99_998,
+  )
+  // 切换 scope 时重置为 100_000
+  assert.equal(
+    resolveNextConversationFirstItemIndex(99_998, prependedList, baseList, true),
+    100_000,
+  )
+
+  // 场景 A：用户在最底部附近（wasLockedAtBottom = true），大高度 Markdown 气泡撑高导致 reportedAtBottom 瞬时变为 false，
+  // 且无用户主动上滚输入 -> 保持贴底锁定并触发跟随到底部
+  assert.deepEqual(
+    shouldMaintainConversationBottomLock({
+      wasLockedAtBottom: true,
+      reportedAtBottom: false,
+      hasRecentUserUpwardInput: false,
+      isScopeRestoring: false,
+    }),
+    {
+      nextLockedAtBottom: true,
+      shouldFollowToBottom: true,
+    },
+  )
+
+  // 场景 B：用户主动向上滚动浏览历史（hasRecentUserUpwardInput = true，reportedAtBottom = false） -> 立即解除贴底锁定，不强制拉回底部
+  assert.deepEqual(
+    shouldMaintainConversationBottomLock({
+      wasLockedAtBottom: true,
+      reportedAtBottom: false,
+      hasRecentUserUpwardInput: true,
+      isScopeRestoring: false,
+    }),
+    {
+      nextLockedAtBottom: false,
+      shouldFollowToBottom: false,
+    },
+  )
+
+  // 场景 C：用户已在浏览历史消息（wasLockedAtBottom = false），新消息到来 -> 保持非贴底锁定，绝不强制滚动到底部
+  assert.deepEqual(
+    shouldMaintainConversationBottomLock({
+      wasLockedAtBottom: false,
+      reportedAtBottom: false,
+      hasRecentUserUpwardInput: false,
+      isScopeRestoring: false,
+    }),
+    {
+      nextLockedAtBottom: false,
+      shouldFollowToBottom: false,
+    },
+  )
+})

@@ -18,7 +18,10 @@ import { resolveAgentRuntimeState, useChatStore, chatBubbleToMessage, durableBub
 import { useConversationUiStore } from "@/features/chat/model/conversationUiStore"
 import { messageListHydrationPresentation } from "@/features/chat/model/messageListHydration"
 import type { InteractionResolution } from "@/features/chat/model/agentUiProjection"
-import { conversationProjectionMessageIdentity } from "@/features/chat/model/conversationProjection"
+import {
+  conversationProjectionMessageIdentity,
+  isConversationRenderableMessage,
+} from "@/features/chat/model/conversationProjection"
 import { useChatPanelUiStore } from "@/features/chat/model/chatPanelUiStore"
 import {
   type ExecutionProcessContextCompressionView,
@@ -39,6 +42,7 @@ import {
 } from "@/features/chat/runtime/userVisibleToolResults"
 
 const BOTTOM_VISIBILITY_THRESHOLD_PX = 96
+const USER_UPWARD_INPUT_WINDOW_MS = 650
 const VIRTUOSO_INCREASE_VIEWPORT_BY = { top: 900, bottom: 1200 }
 const COPY_FEEDBACK_DURATION_MS = 1200
 const INITIAL_TOP_INDEX = 100_000
@@ -99,6 +103,71 @@ type ConversationHeaderNoticeProps = {
   hiddenNoticeClassName: string
 }
 
+export function resolveNextConversationFirstItemIndex(
+  previousFirstItemIndex: number,
+  previousMessages: ChatMessage[],
+  nextMessages: ChatMessage[],
+  isScopeSwitch: boolean,
+): number {
+  if (isScopeSwitch || nextMessages.length === 0) {
+    return INITIAL_TOP_INDEX
+  }
+  if (previousMessages.length === 0) {
+    return previousFirstItemIndex
+  }
+  const previousFirstIdentity = conversationProjectionMessageIdentity(previousMessages[0])
+  const nextFirstIdentity = conversationProjectionMessageIdentity(nextMessages[0])
+  if (previousFirstIdentity === nextFirstIdentity) {
+    return previousFirstItemIndex
+  }
+  const prependedCount = nextMessages.findIndex(
+    (message) => conversationProjectionMessageIdentity(message) === previousFirstIdentity,
+  )
+  if (prependedCount > 0) {
+    return Math.max(1, previousFirstItemIndex - prependedCount)
+  }
+  const evictedCount = previousMessages.findIndex(
+    (message) => conversationProjectionMessageIdentity(message) === nextFirstIdentity,
+  )
+  if (evictedCount > 0) {
+    return previousFirstItemIndex + evictedCount
+  }
+  return previousFirstItemIndex
+}
+
+export function shouldMaintainConversationBottomLock(params: {
+  wasLockedAtBottom: boolean
+  reportedAtBottom: boolean
+  hasRecentUserUpwardInput: boolean
+  isScopeRestoring: boolean
+}): {
+  nextLockedAtBottom: boolean
+  shouldFollowToBottom: boolean
+} {
+  const {
+    wasLockedAtBottom,
+    reportedAtBottom,
+    hasRecentUserUpwardInput,
+    isScopeRestoring,
+  } = params
+  if (reportedAtBottom) {
+    return {
+      nextLockedAtBottom: true,
+      shouldFollowToBottom: false,
+    }
+  }
+  if (wasLockedAtBottom && !hasRecentUserUpwardInput && !isScopeRestoring) {
+    return {
+      nextLockedAtBottom: true,
+      shouldFollowToBottom: true,
+    }
+  }
+  return {
+    nextLockedAtBottom: false,
+    shouldFollowToBottom: false,
+  }
+}
+
 export const MessageList = memo(function MessageList({
   sceneId,
   agentInstanceId,
@@ -133,28 +202,206 @@ export const MessageList = memo(function MessageList({
   const removeConversationScrollState = useChatPanelUiStore((state) => state.removeConversationScrollState)
   const containerRef = useRef<HTMLDivElement>(null)
   const virtuosoRef = useRef<VirtuosoHandle>(null)
+  const scrollerElementRef = useRef<HTMLElement | null>(null)
+  const scrollerCleanupRef = useRef<(() => void) | null>(null)
   const restoreGenerationRef = useRef(0)
   const visibleMessagesRef = useRef(visibleMessages)
   visibleMessagesRef.current = visibleMessages
-  const previousRenderRef = useRef({ scrollScopeId, visibleIdentityKey })
-  const [firstItemIndex, setFirstItemIndex] = useState(INITIAL_TOP_INDEX)
-  const firstItemIndexRef = useRef(firstItemIndex)
-  firstItemIndexRef.current = firstItemIndex
+  const tailMessageIdentity = visibleMessages.length > 0
+    ? conversationProjectionMessageIdentity(visibleMessages[visibleMessages.length - 1])
+    : null
+  const previousRenderRef = useRef<{
+    scrollScopeId: string
+    visibleIdentityKey: string
+    visibleMessages: ChatMessage[]
+    tailMessageIdentity: string | null
+  }>({
+    scrollScopeId,
+    visibleIdentityKey,
+    visibleMessages,
+    tailMessageIdentity,
+  })
+  const firstItemIndexRef = useRef(INITIAL_TOP_INDEX)
   const [isAtBottom, setIsAtBottom] = useState(savedScrollState?.isAtBottom ?? true)
   const [viewportHeight, setViewportHeight] = useState(0)
   const [totalListHeight, setTotalListHeight] = useState(0)
   const totalListHeightRef = useRef(0)
   const pendingTotalListHeightRafRef = useRef<number | null>(null)
+  const followToBottomRafRef = useRef<number | null>(null)
   const isAtBottomRef = useRef(isAtBottom)
   isAtBottomRef.current = isAtBottom
+  const lastScrollTopRef = useRef(0)
+  const lastUserUpwardInputAtRef = useRef(0)
+  const lastTouchYRef = useRef<number | null>(null)
+  const isPointerScrollActiveRef = useRef(false)
   const previousRender = previousRenderRef.current
   const isScrollScopeSwitchRender = previousRender.scrollScopeId !== scrollScopeId
-  const isConversationVisibleIdentityChanged = previousRender.visibleIdentityKey !== visibleIdentityKey
+  const firstItemIndex = resolveNextConversationFirstItemIndex(
+    firstItemIndexRef.current,
+    previousRender.visibleMessages,
+    visibleMessages,
+    isScrollScopeSwitchRender,
+  )
   const hasScrollableMessages = viewportHeight > 0 && totalListHeight > viewportHeight + 1
 
-  useEffect(() => {
-    setFirstItemIndex(INITIAL_TOP_INDEX)
-  }, [scrollScopeId])
+  const cancelFollowToBottom = useCallback(() => {
+    if (followToBottomRafRef.current !== null) {
+      cancelAnimationFrame(followToBottomRafRef.current)
+      followToBottomRafRef.current = null
+    }
+  }, [])
+
+  const hasRecentUserUpwardInput = useCallback(() => {
+    if (isPointerScrollActiveRef.current) return true
+    if (lastUserUpwardInputAtRef.current <= 0) return false
+    return performance.now() - lastUserUpwardInputAtRef.current <= USER_UPWARD_INPUT_WINDOW_MS
+  }, [])
+
+  const scheduleFollowToBottom = useCallback(() => {
+    if (!isAtBottomRef.current || restoreGenerationRef.current > 0) return
+    if (followToBottomRafRef.current !== null) {
+      cancelAnimationFrame(followToBottomRafRef.current)
+    }
+    followToBottomRafRef.current = requestAnimationFrame(() => {
+      followToBottomRafRef.current = null
+      if (!isAtBottomRef.current || restoreGenerationRef.current > 0) return
+      const currentVisibleMessages = visibleMessagesRef.current
+      if (currentVisibleMessages.length === 0) return
+      virtuosoRef.current?.scrollToIndex({
+        index: currentVisibleMessages.length - 1,
+        align: "end",
+        behavior: "auto",
+      })
+      const scroller = scrollerElementRef.current
+      if (scroller) {
+        const maxScrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+        if (maxScrollTop - scroller.scrollTop > 1) {
+          scroller.scrollTop = maxScrollTop
+        }
+        lastScrollTopRef.current = scroller.scrollTop
+      }
+    })
+  }, [])
+
+  const handleScrollerRef = useCallback((element: HTMLElement | Window | null) => {
+    if (scrollerCleanupRef.current) {
+      scrollerCleanupRef.current()
+      scrollerCleanupRef.current = null
+    }
+    if (!element || !(element instanceof HTMLElement)) {
+      scrollerElementRef.current = null
+      return
+    }
+    scrollerElementRef.current = element
+    lastScrollTopRef.current = element.scrollTop
+
+    const markUserUpwardIntent = () => {
+      lastUserUpwardInputAtRef.current = performance.now()
+      cancelFollowToBottom()
+    }
+
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0) {
+        markUserUpwardIntent()
+      } else if (event.deltaY > 0) {
+        const distanceFromBottom = element.scrollHeight - element.scrollTop - element.clientHeight
+        if (distanceFromBottom <= BOTTOM_VISIBILITY_THRESHOLD_PX) {
+          lastUserUpwardInputAtRef.current = 0
+        }
+      }
+    }
+
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length > 0) {
+        lastTouchYRef.current = event.touches[0].clientY
+      }
+    }
+
+    const onTouchMove = (event: TouchEvent) => {
+      if (event.touches.length === 0) return
+      const currentY = event.touches[0].clientY
+      if (lastTouchYRef.current !== null && currentY > lastTouchYRef.current + 1) {
+        // 手指向下滑意味着内容向上滚动（查看更早历史消息）
+        markUserUpwardIntent()
+      }
+      lastTouchYRef.current = currentY
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key === "ArrowUp"
+        || event.key === "PageUp"
+        || event.key === "Home"
+        || (event.key === " " && event.shiftKey)
+      ) {
+        markUserUpwardIntent()
+      }
+    }
+
+    const onPointerDown = (event: PointerEvent) => {
+      const rect = element.getBoundingClientRect()
+      if (rect.right - event.clientX <= 24) {
+        isPointerScrollActiveRef.current = true
+        markUserUpwardIntent()
+      }
+    }
+
+    const onPointerRelease = () => {
+      isPointerScrollActiveRef.current = false
+    }
+
+    const onScroll = () => {
+      const currentScrollTop = element.scrollTop
+      const previousScrollTop = lastScrollTopRef.current
+      lastScrollTopRef.current = currentScrollTop
+      if (restoreGenerationRef.current > 0) return
+
+      const distanceFromBottom = element.scrollHeight - currentScrollTop - element.clientHeight
+      const scrolledUpward = currentScrollTop < previousScrollTop - 1
+      if (scrolledUpward) {
+        lastUserUpwardInputAtRef.current = performance.now()
+      }
+
+      if (distanceFromBottom > BOTTOM_VISIBILITY_THRESHOLD_PX && (scrolledUpward || hasRecentUserUpwardInput())) {
+        cancelFollowToBottom()
+        if (isAtBottomRef.current) {
+          isAtBottomRef.current = false
+          setIsAtBottom(false)
+          patchConversationScrollState(scrollScopeId, {
+            isAtBottom: false,
+          })
+        }
+      } else if (distanceFromBottom <= BOTTOM_VISIBILITY_THRESHOLD_PX && !hasRecentUserUpwardInput()) {
+        if (!isAtBottomRef.current) {
+          isAtBottomRef.current = true
+          setIsAtBottom(true)
+          patchConversationScrollState(scrollScopeId, {
+            isAtBottom: true,
+          })
+        }
+      }
+    }
+
+    element.addEventListener("wheel", onWheel, { passive: true })
+    element.addEventListener("touchstart", onTouchStart, { passive: true })
+    element.addEventListener("touchmove", onTouchMove, { passive: true })
+    element.addEventListener("keydown", onKeyDown, { passive: true })
+    element.addEventListener("pointerdown", onPointerDown, { passive: true })
+    window.addEventListener("pointerup", onPointerRelease, { passive: true })
+    window.addEventListener("pointercancel", onPointerRelease, { passive: true })
+    element.addEventListener("scroll", onScroll, { passive: true })
+
+    scrollerCleanupRef.current = () => {
+      element.removeEventListener("wheel", onWheel)
+      element.removeEventListener("touchstart", onTouchStart)
+      element.removeEventListener("touchmove", onTouchMove)
+      element.removeEventListener("keydown", onKeyDown)
+      element.removeEventListener("pointerdown", onPointerDown)
+      window.removeEventListener("pointerup", onPointerRelease)
+      window.removeEventListener("pointercancel", onPointerRelease)
+      element.removeEventListener("scroll", onScroll)
+    }
+  }, [cancelFollowToBottom, hasRecentUserUpwardInput, patchConversationScrollState, scrollScopeId])
 
   const isLoadingPreviousRef = useRef(isLoadingPrevious)
   isLoadingPreviousRef.current = isLoadingPrevious
@@ -189,24 +436,50 @@ export const MessageList = memo(function MessageList({
 
     useConversationUiStore.getState().setLoadingPrevious(scrollScopeId, true)
     try {
-      const result = await listSceneChatBubbles(sceneId, {
-        limit: 30,
-        before_sort_order: minSortOrder,
-        agent_instance_id: agentInstanceId ?? "",
-      })
-      const olderBubbles = result.messages ?? []
-      const olderMessages = olderBubbles.map(chatBubbleToMessage)
-      const hasMore = olderBubbles.length >= 30
+      let cursorSortOrder: number | null = minSortOrder
+      let collectedRenderableMessages: ChatMessage[] = []
+      let hasMore = true
+      let pageCount = 0
 
-      if (olderMessages.length > 0) {
-        setFirstItemIndex((prev) => prev - olderMessages.length)
+      while (cursorSortOrder !== null && pageCount < 5) {
+        pageCount += 1
+        const result = await listSceneChatBubbles(sceneId, {
+          limit: 30,
+          before_sort_order: cursorSortOrder,
+          agent_instance_id: agentInstanceId ?? "",
+        })
+        const olderBubbles = result.messages ?? []
+        hasMore = olderBubbles.length >= 30
+        if (olderBubbles.length === 0) {
+          break
+        }
+        const mappedMessages = olderBubbles.map(chatBubbleToMessage)
+        const renderablePage = mappedMessages.filter(isConversationRenderableMessage)
+        if (renderablePage.length > 0) {
+          collectedRenderableMessages = renderablePage
+          break
+        }
+        if (!hasMore) {
+          break
+        }
+        let nextCursor: number | null = null
+        for (const msg of mappedMessages) {
+          const so = durableBubbleSortOrder(msg)
+          if (so > 0 && (nextCursor === null || so < nextCursor)) {
+            nextCursor = so
+          }
+        }
+        if (nextCursor === null || nextCursor >= cursorSortOrder) {
+          break
+        }
+        cursorSortOrder = nextCursor
       }
 
       useConversationUiStore.getState().prependMessages(
         scrollScopeId,
         sceneId,
         agentInstanceId ?? "",
-        olderMessages,
+        collectedRenderableMessages,
         hasMore,
       )
     } catch (err) {
@@ -216,6 +489,7 @@ export const MessageList = memo(function MessageList({
   }, [agentInstanceId, sceneId, scrollScopeId])
 
   const handleStartReached = useCallback(() => {
+    if (isAtBottomRef.current || restoreGenerationRef.current > 0) return
     loadPreviousMessages()
   }, [loadPreviousMessages])
 
@@ -250,33 +524,60 @@ export const MessageList = memo(function MessageList({
   const scrollToBottom = useCallback(() => {
     const currentVisibleMessages = visibleMessagesRef.current
     if (currentVisibleMessages.length === 0) return
+    lastUserUpwardInputAtRef.current = 0
+    isPointerScrollActiveRef.current = false
+    isAtBottomRef.current = true
+    setIsAtBottom(true)
+    patchConversationScrollState(scrollScopeId, {
+      isAtBottom: true,
+    })
     scrollToIndex(currentVisibleMessages.length - 1, "end")
-  }, [scrollToIndex])
+  }, [patchConversationScrollState, scrollScopeId, scrollToIndex])
   const scrollToMessageIdentity = useCallback((identity: string) => {
     const currentVisibleMessages = visibleMessagesRef.current
     const index = currentVisibleMessages.findIndex(
       (message) => conversationProjectionMessageIdentity(message) === identity,
     )
-    if (index >= 0) scrollToIndex(index)
-  }, [scrollToIndex])
+    if (index >= 0) {
+      if (index < currentVisibleMessages.length - 1) {
+        lastUserUpwardInputAtRef.current = performance.now()
+        cancelFollowToBottom()
+        isAtBottomRef.current = false
+        setIsAtBottom(false)
+        patchConversationScrollState(scrollScopeId, {
+          isAtBottom: false,
+        })
+      }
+      scrollToIndex(index)
+    }
+  }, [cancelFollowToBottom, patchConversationScrollState, scrollScopeId, scrollToIndex])
   const followOutput = useCallback((_atBottom: boolean) => {
-    // 切 scope 时不 stick；仅当前 scope 自己的可见消息集合变化，且用户确实在底部时才 stick。
-    // 必须以 isAtBottomRef 为准，不能只信 Virtuoso 传入的 atBottom（重测布局时可能瞬时失真）。
+    // 切 scope 时不自动跟随；当用户处于底部跟随模式时，始终跟随新消息到底部。
+    // 以受控的 isAtBottomRef 为准，避免 Virtuoso 重测大高度 Markdown 气泡时瞬时失真。
     if (isScrollScopeSwitchRender) return false
-    if (!isConversationVisibleIdentityChanged) return false
     if (!isAtBottomRef.current) return false
     return "auto"
-  }, [isConversationVisibleIdentityChanged, isScrollScopeSwitchRender])
+  }, [isScrollScopeSwitchRender])
   const handleAtBottomStateChange = useCallback((atBottom: boolean) => {
-    if (isAtBottomRef.current !== atBottom) {
-      isAtBottomRef.current = atBottom
-      setIsAtBottom(atBottom)
+    const decision = shouldMaintainConversationBottomLock({
+      wasLockedAtBottom: isAtBottomRef.current,
+      reportedAtBottom: atBottom,
+      hasRecentUserUpwardInput: hasRecentUserUpwardInput(),
+      isScopeRestoring: restoreGenerationRef.current > 0,
+    })
+    if (decision.shouldFollowToBottom) {
+      scheduleFollowToBottom()
+      return
+    }
+    if (isAtBottomRef.current !== decision.nextLockedAtBottom) {
+      isAtBottomRef.current = decision.nextLockedAtBottom
+      setIsAtBottom(decision.nextLockedAtBottom)
     }
     if (restoreGenerationRef.current > 0) return
     patchConversationScrollState(scrollScopeId, {
-      isAtBottom: atBottom,
+      isAtBottom: decision.nextLockedAtBottom,
     })
-  }, [patchConversationScrollState, scrollScopeId])
+  }, [hasRecentUserUpwardInput, patchConversationScrollState, scheduleFollowToBottom, scrollScopeId])
   const handleRangeChanged = useCallback((range: ListRange) => {
     const currentVisibleMessages = visibleMessagesRef.current
     const localStartIndex = range.startIndex >= firstItemIndexRef.current
@@ -307,9 +608,30 @@ export const MessageList = memo(function MessageList({
 
   useLayoutEffect(() => {
     const nextIsAtBottom = savedScrollState?.isAtBottom ?? true
+    lastUserUpwardInputAtRef.current = 0
+    isPointerScrollActiveRef.current = false
     isAtBottomRef.current = nextIsAtBottom
     setIsAtBottom((currentIsAtBottom) => currentIsAtBottom === nextIsAtBottom ? currentIsAtBottom : nextIsAtBottom)
   }, [scrollScopeId])
+
+  useLayoutEffect(() => {
+    const previous = previousRenderRef.current
+    const didScopeSwitch = previous.scrollScopeId !== scrollScopeId
+    const didTailChange = !didScopeSwitch && (
+      tailMessageIdentity !== previous.tailMessageIdentity
+      || visibleMessages.length > previous.visibleMessages.length
+    )
+    firstItemIndexRef.current = firstItemIndex
+    previousRenderRef.current = {
+      scrollScopeId,
+      visibleIdentityKey,
+      visibleMessages,
+      tailMessageIdentity,
+    }
+    if (didTailChange && isAtBottomRef.current) {
+      scheduleFollowToBottom()
+    }
+  }, [firstItemIndex, scheduleFollowToBottom, scrollScopeId, tailMessageIdentity, visibleIdentityKey, visibleMessages])
 
   useLayoutEffect(() => {
     if (!isScrollScopeSwitchRender) return
@@ -348,8 +670,12 @@ export const MessageList = memo(function MessageList({
   }, [isScrollScopeSwitchRender, savedScrollState?.isAtBottom, savedScrollState?.topMessageIdentity, scrollScopeId])
 
   const handleTotalListHeightChanged = useCallback((nextTotalListHeight: number) => {
-    if (totalListHeightRef.current !== nextTotalListHeight) {
+    const previousHeight = totalListHeightRef.current
+    if (previousHeight !== nextTotalListHeight) {
       totalListHeightRef.current = nextTotalListHeight
+      if (nextTotalListHeight > previousHeight && isAtBottomRef.current && restoreGenerationRef.current === 0) {
+        scheduleFollowToBottom()
+      }
       if (pendingTotalListHeightRafRef.current === null) {
         pendingTotalListHeightRafRef.current = requestAnimationFrame(() => {
           pendingTotalListHeightRafRef.current = null
@@ -360,29 +686,25 @@ export const MessageList = memo(function MessageList({
         })
       }
     }
-  }, [])
-
-  useEffect(() => {
-    // scope 切换：重置首项索引并恢复该 scope 的滚动状态。
-    setFirstItemIndex(INITIAL_TOP_INDEX)
-  }, [scrollScopeId])
+  }, [scheduleFollowToBottom])
 
   useEffect(() => () => {
     if (pendingTotalListHeightRafRef.current !== null) {
       cancelAnimationFrame(pendingTotalListHeightRafRef.current)
       pendingTotalListHeightRafRef.current = null
     }
-  }, [])
+    cancelFollowToBottom()
+    if (scrollerCleanupRef.current) {
+      scrollerCleanupRef.current()
+      scrollerCleanupRef.current = null
+    }
+  }, [cancelFollowToBottom])
 
   useEffect(() => {
     if (visibleMessages.length === 0) {
       removeConversationScrollState(scrollScopeId)
     }
   }, [removeConversationScrollState, scrollScopeId, visibleMessages.length])
-
-  useEffect(() => {
-    previousRenderRef.current = { scrollScopeId, visibleIdentityKey }
-  }, [scrollScopeId, visibleIdentityKey])
 
   const isMobilePresentation = presentation === "mobile"
   const virtuosoClassName = isMobilePresentation ? "h-full min-h-0 w-full rounded-none" : "h-full min-h-0 w-full rounded-xl"
@@ -448,6 +770,7 @@ export const MessageList = memo(function MessageList({
       <Virtuoso
         key={`${sceneId}:${agentInstanceId ?? "all"}`}
         ref={virtuosoRef}
+        scrollerRef={handleScrollerRef}
         data={visibleMessages}
         firstItemIndex={firstItemIndex}
         startReached={handleStartReached}
