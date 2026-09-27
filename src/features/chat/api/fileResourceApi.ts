@@ -115,6 +115,10 @@ export function fileResourceContentUrl(resourceId: string): string {
   return appendRuntimeAccessToken(`/api/file-resources/${encodeURIComponent(resourceId)}/content`)
 }
 
+export function localImageFileContentUrl(filePath: string): string {
+  return appendRuntimeAccessToken(`/api/file-resources/local-image/content?path=${encodeURIComponent(filePath)}`)
+}
+
 function appendUploadTaskEventsCursor(eventsUrl: string, latestSeq: number): string {
   if (!latestSeq || latestSeq <= 0) return eventsUrl
   const separator = eventsUrl.includes("?") ? "&" : "?"

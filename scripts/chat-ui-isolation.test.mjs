@@ -1343,4 +1343,74 @@ test("Scroll stability: resolveNextConversationFirstItemIndex and shouldMaintain
       shouldFollowToBottom: false,
     },
   )
-})
+})
+
+test("generate_image request preview resolves local image_paths and mask_path to local-image content endpoint", async () => {
+  const userVisibleModule = await viteServer.ssrLoadModule("/src/features/chat/runtime/userVisibleToolResults.ts")
+  const localPath = "G:\\project\\DDD_demo\\.ui-memory\\images\\live-core-flow.png"
+  const maskPath = "G:\\project\\DDD_demo\\.ui-memory\\images\\mask.png"
+
+  const preview = userVisibleModule.buildImageGenerationRequestPreview({
+    prompt: "Redesign desktop board",
+    image_urls: ["https://example.com/ref.png"],
+    image_paths: [localPath],
+    mask_path: maskPath,
+  })
+  assert.ok(preview)
+  assert.equal(preview.resources.length, 3)
+  assert.equal(preview.resources[0].field, "image_urls")
+  assert.equal(preview.resources[0].displayUrl, "https://example.com/ref.png")
+  assert.equal(preview.resources[1].field, "image_paths")
+  assert.equal(preview.resources[1].value, localPath)
+  assert.equal(
+    preview.resources[1].displayUrl,
+    `/api/file-resources/local-image/content?path=${encodeURIComponent(localPath)}`,
+  )
+  assert.equal(preview.resources[2].field, "mask_path")
+  assert.equal(preview.resources[2].value, maskPath)
+  assert.equal(
+    preview.resources[2].displayUrl,
+    `/api/file-resources/local-image/content?path=${encodeURIComponent(maskPath)}`,
+  )
+
+  // 验证历史已持久化气泡（storedResources 中 displayUrl 为 null）也能自动解析出 displayUrl
+  const historicalParsed = userVisibleModule.parseUserVisibleToolResult({
+    id: "user-visible-tool-result-img-1",
+    role: "agent",
+    createdAt: "2026-09-27T11:20:00.000Z",
+    status: "completed",
+    content: {
+      text: "generate_image 图片生成结果",
+      text_format: "plain_text",
+      channel: "web",
+      metadata: {
+        bubble_kind: "user_visible_tool_result",
+        result_kind: "image_generation",
+        tool_call_id: "img-1",
+        tool_name: "generate_image",
+        title: "generate_image",
+        ui_preview: {
+          ui_kind: "image_generation",
+          resources: [{ resource_id: "res-1", mime_type: "image/png" }],
+        },
+        image_request: {
+          prompt: "Redesign desktop board",
+          resources: [{
+            field: "image_paths",
+            label: "图片路径",
+            value: localPath,
+            displayUrl: null,
+          }],
+        },
+      },
+    },
+  })
+  assert.ok(historicalParsed)
+  assert.equal(historicalParsed.imageRequestResources.length, 1)
+  assert.equal(historicalParsed.imageRequestResources[0].value, localPath)
+  assert.equal(
+    historicalParsed.imageRequestResources[0].displayUrl,
+    `/api/file-resources/local-image/content?path=${encodeURIComponent(localPath)}`,
+  )
+})
+

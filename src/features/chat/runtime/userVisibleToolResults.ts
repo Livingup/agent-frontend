@@ -1,3 +1,4 @@
+import { localImageFileContentUrl } from "@/features/chat/api/fileResourceApi"
 import type { AgentEvent, ToolCallCompletedPayload } from "@/features/chat/model/agentEvents"
 import type { ChatMessage } from "@/features/chat/model/chatTypes"
 
@@ -93,8 +94,18 @@ function stringListValue(value: unknown): string[] {
   })
 }
 
-function displayUrlValue(value: string): string | null {
-  return /^(https?:\/\/|data:image\/)/i.test(value) ? value : null
+function isLocalImagePathField(field?: string | null): boolean {
+  return field === "image_paths" || field === "mask_path"
+}
+
+function displayUrlValue(value: string, field?: string | null): string | null {
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  if (/^(https?:\/\/|data:image\/)/i.test(trimmed)) return trimmed
+  if (isLocalImagePathField(field)) {
+    return localImageFileContentUrl(trimmed)
+  }
+  return null
 }
 
 function parseImageRequestResourceItems(value: Record<string, unknown>): UserVisibleToolResultImageRequestResourcePreview[] {
@@ -105,11 +116,12 @@ function parseImageRequestResourceItems(value: Record<string, unknown>): UserVis
       if (!record) return []
       const resourceValue = textValue(record.value)
       if (!resourceValue) return []
+      const field = textValue(record.field) ?? "resource"
       return [{
-        field: textValue(record.field) ?? "resource",
+        field,
         label: textValue(record.label) ?? textValue(record.field) ?? "请求资源",
         value: resourceValue,
-        displayUrl: textValue(record.displayUrl) ?? displayUrlValue(resourceValue),
+        displayUrl: displayUrlValue(resourceValue, field) ?? textValue(record.displayUrl),
       }]
     })
   }
@@ -122,7 +134,7 @@ function parseImageRequestResourceItems(value: Record<string, unknown>): UserVis
         field,
         label: values.length > 1 ? `${fieldLabel} ${index + 1}` : fieldLabel,
         value: resourceValue,
-        displayUrl: displayUrlValue(resourceValue),
+        displayUrl: displayUrlValue(resourceValue, field),
       })
     })
   }
