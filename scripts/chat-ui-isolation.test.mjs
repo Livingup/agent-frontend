@@ -1413,4 +1413,181 @@ test("generate_image request preview resolves local image_paths and mask_path to
     `/api/file-resources/local-image/content?path=${encodeURIComponent(localPath)}`,
   )
 })
+
+test("Regression: subagent creation and user.message.accepted without optimistic message does not block subsequent parent or subagent events", () => {
+  setupScene()
+  const coordinator = coordinatorModule.chatEventCoordinator
+  const rootScopeId = scopeModule.chatAgentRuntimeScopeId(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, FIXTURE_ROOT_AGENT_ID)
+  const childAgentId = "child-backend-design-1"
+  const childScopeId = scopeModule.chatAgentRuntimeScopeId(FIXTURE_SCENE_ID, childAgentId, FIXTURE_ROOT_AGENT_ID)
+
+  coordinator.dispatchLiveEvents(FIXTURE_SCENE_ID, [
+    {
+      seq: 312,
+      type: "llm.request.started",
+      message_id: "parent-llm-27",
+      stream_id: "stream-1",
+      created_at: "2026-07-20T11:59:59.000Z",
+      payload: { agent_instance_id: FIXTURE_ROOT_AGENT_ID, round: 27 },
+      metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+    },
+    {
+      seq: 313,
+      type: "tool.call.started",
+      message_id: "parent-create-subagent-start",
+      stream_id: "stream-1",
+      created_at: "2026-07-20T12:00:00.000Z",
+      payload: {
+        agent_instance_id: FIXTURE_ROOT_AGENT_ID,
+        round: 27,
+        tool_call_id: "call_create_subagent",
+        tool_name: "create_subagent",
+        execution_status: "running",
+      },
+      metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+    },
+    {
+      seq: 314,
+      type: "agent.subagent.created",
+      message_id: "subagent-created-1",
+      stream_id: "stream-1",
+      created_at: "2026-07-20T12:00:01.000Z",
+      payload: {
+        relation_id: "rel-1",
+        task_id: "task-1",
+        parent_agent_instance_id: FIXTURE_ROOT_AGENT_ID,
+        child_agent_instance_id: childAgentId,
+        created_at: "2026-07-20T12:00:01.000Z",
+        released: false,
+        agent_instance: {
+          instance_id: childAgentId,
+          task_id: "task-1",
+          thread_id: "thread-child-1",
+          current_working_directory: ".",
+          agent_definition_id: "backend-design",
+          llm_policy_group_id: null,
+          llm_provider_id: "p1",
+          llm_model_binding_id: "m1",
+          conversation_id: "conv-child-1",
+          trace_id: "tr-1",
+          status: "ready",
+          pending_user_message_count: 0,
+          pending_user_messages: [],
+          created_at: "2026-07-20T12:00:01.000Z",
+          updated_at: "2026-07-20T12:00:01.000Z",
+        },
+      },
+      metadata: { agent_instance_id: childAgentId },
+    },
+    {
+      seq: 318,
+      type: "user.message.accepted",
+      message_id: "child-initial-prompt-msg",
+      stream_id: "stream-1",
+      created_at: "2026-07-20T12:00:02.000Z",
+      payload: {
+        agent_instance_id: childAgentId,
+        text: "Design the backend architecture",
+        channel: "subagent",
+        metadata: { source_type: "local_agent", transport: "subagent" },
+      },
+      metadata: { agent_instance_id: childAgentId, source_type: "local_agent", transport: "subagent" },
+    },
+    {
+      seq: 325,
+      type: "tool.call.completed",
+      message_id: "parent-create-subagent-done",
+      stream_id: "stream-1",
+      created_at: "2026-07-20T12:00:03.000Z",
+      payload: {
+        agent_instance_id: FIXTURE_ROOT_AGENT_ID,
+        round: 27,
+        tool_call_id: "call_create_subagent",
+        tool_name: "create_subagent",
+        success: true,
+        execution_status: "completed",
+        loop_decision: "continue",
+        result_preview: "Created subagent child-backend-design-1",
+      },
+      metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+    },
+    {
+      seq: 332,
+      type: "agent.lifecycle.message",
+      message_id: "parent-message-user-table",
+      stream_id: "stream-1",
+      created_at: "2026-07-20T12:00:04.000Z",
+      payload: {
+        agent_instance_id: FIXTURE_ROOT_AGENT_ID,
+        lifecycle_action: "message_user",
+        frontend_message: { text: "<table><tr><td>Subagent status</td></tr></table>", text_format: "html", channel: "web" },
+        requires_user_response: false,
+        interaction_state: "none",
+        loop_control: { decision: "continue" },
+      },
+      metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+    },
+    {
+      seq: 335,
+      type: "llm.request.started",
+      message_id: "parent-llm-29",
+      stream_id: "stream-1",
+      created_at: "2026-07-20T12:00:04.500Z",
+      payload: { agent_instance_id: FIXTURE_ROOT_AGENT_ID, round: 29 },
+      metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+    },
+    {
+      seq: 336,
+      type: "tool.call.started",
+      message_id: "parent-pause-task-start",
+      stream_id: "stream-1",
+      created_at: "2026-07-20T12:00:05.000Z",
+      payload: {
+        agent_instance_id: FIXTURE_ROOT_AGENT_ID,
+        round: 29,
+        tool_call_id: "call_pause_task",
+        tool_name: "pause_task",
+        execution_status: "running",
+      },
+      metadata: { agent_instance_id: FIXTURE_ROOT_AGENT_ID },
+    },
+    {
+      seq: 340,
+      type: "llm.request.started",
+      message_id: "child-llm-1",
+      stream_id: "stream-1",
+      created_at: "2026-07-20T12:00:06.000Z",
+      payload: { agent_instance_id: childAgentId, round: 1 },
+      metadata: { agent_instance_id: childAgentId },
+    },
+  ], FIXTURE_ROOT_AGENT_ID)
+
+  assert.equal(coordinator.getScopeWatermark(childScopeId).lastAppliedSceneSeq, 340, "child watermark must advance through seq 340")
+  assert.equal(coordinator.getScopeWatermark(rootScopeId).lastAppliedSceneSeq, 336, "root watermark must advance through seq 336")
+
+  const childConv = conversationStoreModule.useConversationUiStore.getState().scopes[childScopeId]
+  assert.ok(childConv, "child conversation scope must exist")
+  const childAcceptedMsg = childConv.messages.find((m) => m.id === "child-initial-prompt-msg")
+  assert.ok(childAcceptedMsg, "child accepted initial prompt must be projected")
+  assert.equal(childAcceptedMsg.role, "local_agent")
+  assert.equal(childAcceptedMsg.status, "accepted")
+
+  const rootConv = conversationStoreModule.useConversationUiStore.getState().scopes[rootScopeId]
+  assert.ok(rootConv, "root conversation scope must exist")
+  assert.ok(rootConv.messages.some((m) => m.id === "parent-message-user-table"), "parent message_user table after subagent creation must be displayed")
+
+  const rootTimeline = timelineStoreModule.useTimelineUiStore.getState().scopes[rootScopeId]
+  assert.ok(rootTimeline, "root timeline scope must exist")
+  const allRootTools = rootTimeline.allBlocks.flatMap((b) => b.iteration?.tools ?? [])
+  const createSubagentTool = allRootTools.find((t) => t.toolCallId === "call_create_subagent")
+  const pauseTaskTool = allRootTools.find((t) => t.toolCallId === "call_pause_task")
+  assert.ok(createSubagentTool, "create_subagent tool must exist in root timeline")
+  assert.equal(createSubagentTool.status, "completed", "create_subagent tool must be completed, not stuck running")
+  assert.ok(pauseTaskTool, "subsequent pause_task tool call must be displayed in root timeline")
+
+  const childTimeline = timelineStoreModule.useTimelineUiStore.getState().scopes[childScopeId]
+  assert.ok(childTimeline, "child timeline scope must exist")
+  assert.ok(childTimeline.allBlocks.length > 0, "child LLM timeline blocks must be projected")
+})
+
 

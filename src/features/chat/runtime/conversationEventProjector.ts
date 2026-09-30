@@ -1,7 +1,8 @@
 import type { AgentEvent, AskUserRequestedPayload, FrontendMessage, TextFormat } from "@/features/chat/model/agentEvents"
-import type { ChatMessage, PendingInteraction } from "@/features/chat/model/chatTypes"
+import type { ChatMessage, ChatMessageRole, PendingInteraction } from "@/features/chat/model/chatTypes"
 import { attachmentToRequest } from "@/features/chat/api/fileResourceApi"
 import type { ChatBubbleMessageDto, CreateChatBubbleMessageRequest } from "@/features/chat/api/agentRuntimeApi"
+import { normalizeAttachmentList } from "@/features/chat/model/attachments"
 import {
   buildInitialContextCompressionBubbleMetadata,
   contextCompressionBubbleStatus,
@@ -49,8 +50,68 @@ function messageBase(event: AgentEvent, content: FrontendMessage): ChatMessage |
   }
 }
 
-export function buildAcceptedConversationMessage(_event: AgentEvent, message: ChatMessage | null): ChatMessage | null {
-  return message?.agentInstanceId ? message : null
+export function buildAcceptedConversationMessage(event: AgentEvent, message: ChatMessage | null): ChatMessage | null {
+  const owner = conversationEventOwner(event)
+  if (message?.agentInstanceId) return message
+  if (message && owner) return { ...message, agentInstanceId: owner }
+  if (!owner) return null
+
+  const payload = record(event.payload)
+  const metadata = { ...event.metadata, ...record(payload.metadata) }
+  const channel = text(payload.channel) ?? text(metadata.channel) ?? "web"
+
+  let role: ChatMessageRole = "user"
+  const sourceType = text(metadata.source_type)
+  const transport = text(metadata.transport)
+  if (sourceType === "local_agent" || transport === "subagent" || channel === "subagent") {
+    role = "local_agent"
+  } else if (sourceType === "remote_agent" || transport === "lacp" || channel === "lacp") {
+    role = "remote_agent"
+  } else if (metadata.role === "agent" || payload.role === "agent" || metadata.role === "assistant" || payload.role === "assistant") {
+    role = "agent"
+  } else if (metadata.role === "system" || payload.role === "system") {
+    role = "system"
+  }
+
+  const rawFormat = text(metadata.text_format) ?? text(payload.text_format)
+  const format: TextFormat = role === "user" ? textFormat(rawFormat, "plain_text") : textFormat(rawFormat, "markdown")
+  const displayText = text(metadata.display_text) ?? text(payload.text) ?? ""
+  const pendingMessageId = text(payload.pending_message_id)
+  const clientMessageId = text(payload.client_message_id) ?? message?.clientMessageId
+  const userMessageId = text(payload.user_message_id) ?? message?.backendMessageId
+
+  const interactionMessageId = text(metadata.interaction_message_id) ?? message?.content.metadata?.interaction_message_id
+  const interactionOptionId = text(metadata.interaction_option_id) ?? message?.content.metadata?.interaction_option_id
+
+  const attachments = message?.attachments ?? normalizeAttachmentList(payload.attachments)
+
+  return {
+    id: event.message_id,
+    role,
+    createdAt: event.created_at,
+    status: "accepted",
+    clientMessageId,
+    backendMessageId: userMessageId ?? event.message_id,
+    agentInstanceId: owner,
+    attachments,
+    content: {
+      text: displayText,
+      text_format: format,
+      channel,
+      metadata: {
+        ...event.metadata,
+        ...record(payload.metadata),
+        agent_instance_id: owner,
+        communication_message_id: event.message_id,
+        communication_seq: event.seq,
+        ...(pendingMessageId ? { chat_bubble_pending_message_id: pendingMessageId } : {}),
+        ...(interactionMessageId ? {
+          interaction_message_id: interactionMessageId,
+          ...(interactionOptionId ? { interaction_option_id: interactionOptionId } : {}),
+        } : {}),
+      },
+    },
+  }
 }
 
 export function buildAssistantConversationMessage(event: AgentEvent): ChatMessage | null {

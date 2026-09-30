@@ -730,9 +730,13 @@ function applyCachePolicyToState(state: Pick<ChatStore, "scenes" | "activeSceneI
     }),
   ) as Record<string, SceneSlice>
 
+function isTerminalAgentStatus(status?: string | null): boolean {
+  return status === "completed" || status === "failed" || status === "cancelled" || status === "released"
+}
+
   const hotScopeIds = new Set<string>()
   const pinnedWarmScopeIds = new Set<string>()
-  const warmCandidates: AgentRuntimeState[] = []
+  const warmCandidates: { runtimeState: AgentRuntimeState; recency: number }[] = []
   for (const [sceneId, slice] of Object.entries(transportScenes)) {
     const selectedId = slice.selectedAgentInstanceId ?? slice.rootAgentInstanceId
     for (const runtimeState of Object.values(slice.agentRuntimeStates)) {
@@ -751,14 +755,18 @@ function applyCachePolicyToState(state: Pick<ChatStore, "scenes" | "activeSceneI
         pinnedWarmScopeIds.add(runtimeState.scopeId)
         continue
       }
-      if (now - runtimeState.lastViewedAt < COLD_AFTER_INACTIVE_MS) {
-        warmCandidates.push(runtimeState)
+      const isTerminal = isTerminalAgentStatus(status)
+      const effectiveRecency = !isTerminal && runtimeState.lastViewedAt === 0
+        ? runtimeState.lastRuntimeActivityAt
+        : runtimeState.lastViewedAt
+      if (now - effectiveRecency < COLD_AFTER_INACTIVE_MS) {
+        warmCandidates.push({ runtimeState, recency: effectiveRecency })
       }
     }
   }
-  warmCandidates.sort((left, right) => right.lastViewedAt - left.lastViewedAt)
+  warmCandidates.sort((left, right) => right.recency - left.recency)
   const budgetedWarmScopeIds = new Set(
-    warmCandidates.slice(0, WARM_AGENT_SCOPE_COUNT).map((runtimeState) => runtimeState.scopeId),
+    warmCandidates.slice(0, WARM_AGENT_SCOPE_COUNT).map((candidate) => candidate.runtimeState.scopeId),
   )
   const uiCacheTierByScope = new Map<string, SceneCacheTier>()
   for (const slice of Object.values(transportScenes)) {

@@ -900,6 +900,9 @@ class ChatEventCoordinator {
         const message = buildAcceptedConversationMessage(event, accepted)
         if (!message) return false
         const acceptedPayload = event.payload as { pending_message_id?: string | null; client_message_id?: string | null }
+        if (!accepted) {
+          useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, message)
+        }
         chatEventRouter.routeAcceptedUserMessage(sceneId, agentInstanceId, rootAgentInstanceId, message, acceptedPayload.pending_message_id ?? undefined, acceptedPayload.client_message_id ?? undefined, tier)
         this.syncAnsweredInteraction(sceneId, agentInstanceId, message.content.metadata?.interaction_message_id, tier)
         this.syncConversationControls(sceneId, agentInstanceId, rootAgentInstanceId, tier)
@@ -921,8 +924,7 @@ class ChatEventCoordinator {
         if (!projected) return true
         useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, projected.message)
         const ledger = useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scopeId]
-        const message = ledger?.messages.find((item) => item.id === projected.message.id)
-        if (!message) return false
+        const message = ledger?.messages.find((item) => item.id === projected.message.id) ?? projected.message
         chatEventRouter.routeInteractionRequested(sceneId, agentInstanceId, rootAgentInstanceId, message, ledger?.pendingInteraction ?? null, tier)
         this.persistConversationMessage(sceneId, message, event, "interaction bubble")
       } else if (isContextCompressionEvent(event)) {
