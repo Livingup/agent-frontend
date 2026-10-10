@@ -21,6 +21,11 @@ import {
   setRuntimeAccessToken,
   setRuntimeApiBaseUrl,
 } from "@/shared/api/runtimeAccess"
+import { queryClient } from "@/shared/api/queryClient"
+import {
+  subscribeRuntimeAuthInvalid,
+  type RuntimeAuthInvalidSignal,
+} from "@/shared/api/runtimeAuthInvalidation"
 
 type RuntimeAuthMode = "loading" | "ready" | "login" | "auth-bootstrap" | "runtime-bootstrap" | "offline"
 
@@ -186,6 +191,10 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
             if (bootstrapReady) setMode("ready")
             return
           }
+          setRuntimeAccessToken(null)
+          if (nextMe.code === "auth_session_expired" || nextMe.code === "auth_session_revoked") {
+            setErrorMessage("登录已过期，请重新登录。")
+          }
         } catch {
           setRuntimeAccessToken(null)
         }
@@ -201,6 +210,26 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
       setErrorMessage(error instanceof Error ? error.message : "无法连接 Runtime")
     }
   }, [refreshRuntimeBootstrap])
+
+  const handleRuntimeAuthInvalid = useCallback(
+    (signal: RuntimeAuthInvalidSignal) => {
+      if (signal.code === "auth_bootstrap_required") {
+        void refreshRuntimeAuth()
+        return
+      }
+      setRuntimeAccessToken(null)
+      setMe(null)
+      void queryClient.cancelQueries()
+      queryClient.clear()
+      setErrorMessage(signal.detail ?? "登录已过期，请重新登录。")
+      setMode("login")
+    },
+    [refreshRuntimeAuth],
+  )
+
+  useEffect(() => {
+    return subscribeRuntimeAuthInvalid(handleRuntimeAuthInvalid)
+  }, [handleRuntimeAuthInvalid])
 
   useEffect(() => {
     void refreshRuntimeAuth()
@@ -369,6 +398,8 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
     } finally {
       setRuntimeAccessToken(null)
       setMe(null)
+      void queryClient.cancelQueries()
+      queryClient.clear()
       setSubmitPending(false)
       void refreshRuntimeAuth()
     }

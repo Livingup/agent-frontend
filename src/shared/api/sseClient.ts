@@ -41,6 +41,9 @@ export type SseClientOptions<TEvent> = {
   eventTypes?: string[]
   /** 只作为连接活性信号消费的命名 SSE event 类型，不会进入业务 onEvent。 */
   activityEventTypes?: string[]
+  /** 收到即关闭连接并终止重连的命名 SSE event 类型，不会进入业务 onEvent。 */
+  terminalEventTypes?: string[]
+  onTerminalEvent?: (eventType: string, data: unknown) => void
   onEvent: SseEventHandler<TEvent>
   onOpen?: () => void
   onActivity?: (activity: SseActivity) => void
@@ -182,6 +185,23 @@ export class SseClient<TEvent> {
             readyState: source.readyState,
             data,
           })
+        })
+      }
+    }
+    if (this.options.terminalEventTypes?.length) {
+      for (const eventType of this.options.terminalEventTypes) {
+        source.addEventListener(eventType, (message) => {
+          const event = message as MessageEvent<string>
+          let data: unknown
+          if (typeof event.data === "string" && event.data.length > 0) {
+            try {
+              data = JSON.parse(event.data)
+            } catch {
+              data = event.data
+            }
+          }
+          this.close()
+          this.options.onTerminalEvent?.(eventType, data)
         })
       }
     }

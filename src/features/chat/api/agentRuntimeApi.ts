@@ -4,15 +4,22 @@ import {
   appendRuntimeAccessToken,
   detectRuntimeClientKind,
   getOrCreateRuntimeDeviceId,
+  getRuntimeAccessToken,
   resolveRuntimeApiUrl,
   runtimeAuthHeaders,
 } from "@/shared/api/runtimeAccess"
+import {
+  notifyRuntimeAuthInvalid,
+  runtimeAuthInvalidCodeFromBody,
+  type RuntimeAuthInvalidCode,
+} from "@/shared/api/runtimeAuthInvalidation"
 import { COMMUNICATION_SSE_EVENT_TYPE, type AgentEvent } from "@/features/chat/model/agentEvents"
 import type { TokenUsage } from "@/features/chat/model/agentEvents"
 
 const BACKEND_HEALTH_TIMEOUT_MS = 3000
 const SCENE_ATTACH_TIMEOUT_MS = 15000
 export const COMMUNICATION_SSE_PING_EVENT_TYPE = "communication.ping"
+export const COMMUNICATION_SSE_AUTH_INVALID_EVENT_TYPE = "communication.auth_invalid"
 
 export type BackendHealthResponse = {
   status: string
@@ -53,6 +60,7 @@ export type RuntimeAuthMeResponse = {
   authenticated: boolean
   account?: RuntimeAuthAccount | null
   session?: RuntimeAuthDeviceSession | null
+  code?: string | null
 }
 
 export type RuntimeAuthRequest = {
@@ -542,6 +550,7 @@ export async function sceneHeartbeat(sceneId: string, clientSessionId?: string |
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), SCENE_HEARTBEAT_REQUEST_TIMEOUT_MS)
   try {
+    const sentToken = getRuntimeAccessToken()
     const search = new URLSearchParams()
     if (clientSessionId) search.set("client_session_id", clientSessionId)
     const queryString = search.toString()
@@ -553,6 +562,23 @@ export async function sceneHeartbeat(sceneId: string, clientSessionId?: string |
     })
     if (response.ok) return "ok"
     if (response.status === 404) return "expired"
+    if (response.status === 401) {
+      try {
+        const text = await response.text()
+        const body = text ? JSON.parse(text) : null
+        const code = runtimeAuthInvalidCodeFromBody(response.status, body)
+        if (code) {
+          const detail =
+            typeof body === "object" && body && "detail" in body && typeof (body as Record<string, unknown>).detail === "string"
+              ? ((body as Record<string, unknown>).detail as string)
+              : null
+          notifyRuntimeAuthInvalid({ code, detail, source: "heartbeat" }, sentToken)
+        }
+      } catch (err) {
+        console.warn("[sceneHeartbeat] failed to parse 401 response body:", err)
+      }
+      return "error"
+    }
     return "error"
   } catch {
     return "error"
@@ -815,6 +841,24 @@ export function createAgentCommunicationClient(
     buildUrl: () => buildEventStreamUrl(eventStreamUrl, options.getAfterSeq?.() ?? 0),
     eventTypes: [COMMUNICATION_SSE_EVENT_TYPE],
     activityEventTypes: [COMMUNICATION_SSE_PING_EVENT_TYPE],
+    terminalEventTypes: [COMMUNICATION_SSE_AUTH_INVALID_EVENT_TYPE],
+    onTerminalEvent: (_eventType, data) => {
+      if (data && typeof data === "object") {
+        const payload = data as Record<string, unknown>
+        const code = typeof payload.code === "string" ? payload.code : ""
+        if (code.startsWith("auth_")) {
+          const detail = typeof payload.detail === "string" ? payload.detail : null
+          notifyRuntimeAuthInvalid(
+            {
+              code: code as RuntimeAuthInvalidCode,
+              detail,
+              source: "sse",
+            },
+            getRuntimeAccessToken(),
+          )
+        }
+      }
+    },
     onEvent,
     onOpen: options.onOpen,
     onError: options.onError,

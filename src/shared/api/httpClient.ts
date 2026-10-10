@@ -1,4 +1,12 @@
-import { resolveRuntimeApiUrl, runtimeAuthHeaders } from "@/shared/api/runtimeAccess"
+import {
+  getRuntimeAccessToken,
+  resolveRuntimeApiUrl,
+  runtimeAuthHeaders,
+} from "@/shared/api/runtimeAccess"
+import {
+  notifyRuntimeAuthInvalid,
+  runtimeAuthInvalidCodeFromBody,
+} from "@/shared/api/runtimeAuthInvalidation"
 import {
   createNetworkTraceId,
   networkOperationFromPath,
@@ -73,6 +81,7 @@ export async function requestJsonWithMeta<TResponse>(
     timeout_ms: timeoutMs,
   })
   try {
+    const sentToken = getRuntimeAccessToken()
     const headers: Record<string, string> = {
       "x-network-trace-id": traceId,
       ...runtimeAuthHeaders(),
@@ -103,6 +112,10 @@ export async function requestJsonWithMeta<TResponse>(
         error_type: "http_error",
         error_message: message,
       })
+      const code = runtimeAuthInvalidCodeFromBody(response.status, body)
+      if (code) {
+        notifyRuntimeAuthInvalid({ code, detail: message, source: "rest" }, sentToken)
+      }
       throw new HttpError(message, response.status, body)
     }
 

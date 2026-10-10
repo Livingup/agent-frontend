@@ -14,6 +14,7 @@
     "test:chat-persistence": "node --test scripts/chat-bubble-persistence.test.mjs",
     "test:chat-agent-cache": "node --test scripts/chat-agent-cache-isolation.test.mjs scripts/chat-multi-agent-isolation.test.mjs",
     "test:chat-ui-isolation": "node --test scripts/chat-ui-isolation.test.mjs",
+    "test:runtime-auth": "node --test scripts/runtime-auth-invalidation.test.mjs",
     "typecheck": "tsc -b"
   },
   "dependencies": {

@@ -1,10 +1,11 @@
+import { isRuntimeAuthInvalidError } from "@/shared/api/runtimeAuthInvalidation"
 import { QueryClient } from "@tanstack/react-query"
 
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       refetchOnWindowFocus: false,
-      retry: 1,
+      retry: (failureCount, error) => !isRuntimeAuthInvalidError(error) && failureCount < 1,
     },
   },
 })
