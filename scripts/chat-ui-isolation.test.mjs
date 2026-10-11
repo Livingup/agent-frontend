@@ -19,6 +19,7 @@ let routerModule
 let scopeModule
 let projectionModule
 let messageListModule
+let messageContentModule
 
 before(async () => {
   viteServer = await createServer({
@@ -35,6 +36,7 @@ before(async () => {
   scopeModule = await viteServer.ssrLoadModule("/src/features/chat/model/chatAgentScope.ts")
   projectionModule = await viteServer.ssrLoadModule("/src/features/chat/hooks/useAgentUiProjection.ts")
   messageListModule = await viteServer.ssrLoadModule("/src/features/chat/components/MessageList.tsx")
+  messageContentModule = await viteServer.ssrLoadModule("/src/features/chat/components/MessageContent.tsx")
 })
 
 beforeEach(() => {
@@ -1589,5 +1591,38 @@ test("Regression: subagent creation and user.message.accepted without optimistic
   assert.ok(childTimeline, "child timeline scope must exist")
   assert.ok(childTimeline.allBlocks.length > 0, "child LLM timeline blocks must be projected")
 })
+
+test("MessageContent: transforms file:/// image paths into local-image content endpoint and resolves local file paths", () => {
+  const { resolveLocalFilePath, resolveLocalImageSrc, transformHtmlDocumentImages } = messageContentModule
+
+  // 1. file:/// 协议与 Windows 路径解析
+  const sampleFileUri = "file:///G:/project/DDD_demo/.ui-memory/images/live-desktop-default.png"
+  const resolvedPath = resolveLocalFilePath(sampleFileUri)
+  assert.equal(resolvedPath, "G:\\project\\DDD_demo\\.ui-memory\\images\\live-desktop-default.png")
+
+  // 2. 本地图片转换为代理 API
+  const localImageSrc = resolveLocalImageSrc(sampleFileUri)
+  assert.ok(localImageSrc, "localImageSrc should be resolved")
+  assert.match(localImageSrc, /^\/api\/file-resources\/local-image\/content\?path=/)
+  assert.ok(localImageSrc.includes("live-desktop-default.png"))
+
+  // 3. Web URL 不被错误转换
+  assert.equal(resolveLocalImageSrc("https://example.com/demo.png"), null)
+  assert.equal(resolveLocalImageSrc("data:image/png;base64,xxxx"), null)
+
+  // 4. HTML fragment 批量替换测试（完整模拟用户消息）
+  const sampleHtml = '<p>设计稿：</p><figure><img src="file:///G:/project/DDD_demo/.ui-memory/images/live-desktop-default.png" alt="PC 默认态"><figcaption>说明</figcaption></figure>'
+  const transformed = transformHtmlDocumentImages(sampleHtml)
+  assert.ok(!transformed.includes("src=\"file:///"), "must not contain raw file:/// src")
+  assert.ok(transformed.includes('src="/api/file-resources/local-image/content?path='), "must contain local-image content proxy endpoint")
+  assert.ok(transformed.includes('alt="PC 默认态"'), "must preserve alt attribute")
+  assert.ok(transformed.includes('<figcaption>说明</figcaption>'), "must preserve other tags")
+
+  // 5. 本地非图片文件路径解析
+  const nonImageUri = "file:///G:/project/DDD_demo/README.md"
+  const resolvedNonImagePath = resolveLocalFilePath(nonImageUri)
+  assert.equal(resolvedNonImagePath, "G:\\project\\DDD_demo\\README.md")
+})
+
 
 

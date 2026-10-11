@@ -1,8 +1,9 @@
 import ReactMarkdown, { type Components } from "react-markdown"
-import { memo, useEffect, useRef, type MouseEvent } from "react"
+import { memo, useEffect, useMemo, useRef, type MouseEvent } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import remarkGfm from "remark-gfm"
 
+import { localImageFileContentUrl } from "@/features/chat/api/fileResourceApi"
 import { getOrCreateMarkdownRenderCacheHtml } from "@/features/chat/components/markdownRenderCache"
 import type { TextFormat } from "@/features/chat/model/agentEvents"
 
@@ -19,23 +20,43 @@ const MARKDOWN_REMARK_PLUGINS = [remarkGfm]
 const markdownComponents: Components = {
   a({ href, children, node: _node, ...props }) {
     const browserUrl = resolveBrowserUrl(href)
-    if (!browserUrl) {
-      return <a {...props} href={href}>{children}</a>
+    if (browserUrl) {
+      return (
+        <a
+          {...props}
+          href={browserUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(event) => {
+            event.preventDefault()
+            openUrlInBrowser(browserUrl)
+          }}
+        >
+          {children}
+        </a>
+      )
     }
-    return (
-      <a
-        {...props}
-        href={browserUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        onClick={(event) => {
-          event.preventDefault()
-          openUrlInBrowser(browserUrl)
-        }}
-      >
-        {children}
-      </a>
-    )
+    const localFilePath = resolveLocalFilePath(href)
+    if (localFilePath) {
+      return (
+        <a
+          {...props}
+          href={href}
+          title={`本地路径: ${localFilePath}`}
+          onClick={(event) => {
+            event.preventDefault()
+            openLocalPath(localFilePath)
+          }}
+        >
+          {children}
+        </a>
+      )
+    }
+    return <a {...props} href={href}>{children}</a>
+  },
+  img({ src, alt, ...props }) {
+    const effectiveSrc = resolveLocalImageSrc(src) ?? src
+    return <img {...props} src={effectiveSrc} alt={alt} />
   },
 }
 
@@ -96,29 +117,39 @@ function renderMarkdownHtml(text: string): string {
  * HTML 文档内容渲染器。React 会把普通字符串子节点作为文本转义，
  * 因此 HTML fragment 必须通过 dangerouslySetInnerHTML 注入为真实 DOM。
  *
- * HTML/Markdown 里外部 URL 统一在浏览器打开，避免当前 Chat renderer 被链接导航覆盖。
+ * 注入前先将 `<img src="file:///...">` 或本地图片路径转换为 Runtime 代理接口 URL，
+ * 避免浏览器/Chromium 内核出于同源与安全策略拦截 file:// 并报 broken image。
+ * HTML/Markdown 里的外部 URL 统一在浏览器打开；本地非图片文件路径支持在桌面端唤起系统程序打开。
  */
 export const HtmlDocumentContent = memo(function HtmlDocumentContent({ html, className = "html-document" }: { html: string; className?: string }) {
   const containerRef = useRef<HTMLDivElement>(null)
+  const transformedHtml = useMemo(() => transformHtmlDocumentImages(html), [html])
 
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
     container.querySelectorAll("a[href]").forEach((anchor) => {
-      const browserUrl = resolveBrowserUrl(anchor.getAttribute("href"))
-      if (!browserUrl) return
-      anchor.setAttribute("href", browserUrl)
-      anchor.setAttribute("target", "_blank")
-      anchor.setAttribute("rel", "noopener noreferrer")
+      const href = anchor.getAttribute("href")
+      const browserUrl = resolveBrowserUrl(href)
+      if (browserUrl) {
+        anchor.setAttribute("href", browserUrl)
+        anchor.setAttribute("target", "_blank")
+        anchor.setAttribute("rel", "noopener noreferrer")
+        return
+      }
+      const localFilePath = resolveLocalFilePath(href)
+      if (localFilePath) {
+        anchor.setAttribute("title", `本地路径: ${localFilePath}`)
+      }
     })
-  }, [html])
+  }, [transformedHtml])
 
   return (
     <div
       ref={containerRef}
       className={className}
       onClick={handleHtmlDocumentLinkClick}
-      dangerouslySetInnerHTML={{ __html: html }}
+      dangerouslySetInnerHTML={{ __html: transformedHtml }}
     />
   )
 })
@@ -129,12 +160,82 @@ function handleHtmlDocumentLinkClick(event: MouseEvent<HTMLDivElement>) {
   const anchor = target.closest("a[href]")
   if (!(anchor instanceof HTMLAnchorElement) || !event.currentTarget.contains(anchor)) return
 
-  const browserUrl = resolveBrowserUrl(anchor.getAttribute("href"))
-  if (!browserUrl) return
+  const rawHref = anchor.getAttribute("href")
+  const browserUrl = resolveBrowserUrl(rawHref)
+  if (browserUrl) {
+    event.preventDefault()
+    event.stopPropagation()
+    openUrlInBrowser(browserUrl)
+    return
+  }
 
-  event.preventDefault()
-  event.stopPropagation()
-  openUrlInBrowser(browserUrl)
+  const localFilePath = resolveLocalFilePath(rawHref)
+  if (localFilePath) {
+    event.preventDefault()
+    event.stopPropagation()
+    openLocalPath(localFilePath)
+  }
+}
+
+export function transformHtmlDocumentImages(html: string): string {
+  if (!html || !html.includes("<img")) return html
+  return html.replace(/<img\b([^>]*?)\bsrc=(["']?)([^"'\s>]+)\2([^>]*?)>/gi, (match, prefix, quote, src, suffix) => {
+    const converted = resolveLocalImageSrc(src)
+    if (converted) {
+      const q = quote || '"'
+      return `<img${prefix}src=${q}${converted}${q}${suffix}>`
+    }
+    return match
+  })
+}
+
+export function resolveLocalFilePath(href: string | null | undefined): string | null {
+  const trimmed = href?.trim()
+  if (!trimmed || trimmed.startsWith("#")) return null
+
+  if (/^(https?|mailto|data|blob|javascript):/i.test(trimmed)) {
+    return null
+  }
+
+  if (/^file:\/\//i.test(trimmed)) {
+    try {
+      const url = new URL(trimmed)
+      let pathname = decodeURIComponent(url.pathname)
+      if (/^\/[a-zA-Z]:[/|\\]/.test(pathname)) {
+        pathname = pathname.slice(1)
+      }
+      return pathname.replace(/\//g, "\\")
+    } catch {
+      let clean = trimmed.replace(/^file:\/{2,3}/i, "")
+      clean = decodeURIComponent(clean)
+      return clean.replace(/\//g, "\\")
+    }
+  }
+
+  // 匹配 Windows 盘符路径：如 G:\... 或 G:/...
+  if (/^[a-zA-Z]:[/\\]/.test(trimmed)) {
+    return trimmed.replace(/\//g, "\\")
+  }
+
+  // 匹配 Unix 绝对路径：如 /Users/... 或 /home/...
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+    return trimmed
+  }
+
+  return null
+}
+
+export function resolveLocalImageSrc(src: string | null | undefined): string | null {
+  if (!src) return null
+  const trimmed = src.trim()
+  if (/^(https?:\/\/|data:|blob:)/i.test(trimmed)) {
+    return null
+  }
+  const localPath = resolveLocalFilePath(trimmed)
+  if (localPath) {
+    return localImageFileContentUrl(localPath)
+  }
+  return null
 }
 
 function resolveBrowserUrl(href: string | null | undefined): string | null {
@@ -165,4 +266,28 @@ function openUrlInBrowser(url: string) {
 function openUrlWithWindowOpen(url: string) {
   const opened = window.open(url, "_blank", "noopener,noreferrer")
   if (opened) opened.opener = null
+}
+
+function openLocalPath(filePath: string) {
+  const bridge = window.spreadDesktop
+  if (bridge?.isElectron && typeof bridge.openSystemPath === "function") {
+    void bridge.openSystemPath(filePath).then((result) => {
+      if (!result?.ok && typeof bridge.revealSystemPath === "function") {
+        void bridge.revealSystemPath(filePath)
+      }
+    }).catch((error) => {
+      console.warn("[chat] open system path failed:", error)
+      if (typeof bridge.revealSystemPath === "function") {
+        void bridge.revealSystemPath(filePath)
+      }
+    })
+    return
+  }
+  if (typeof navigator !== "undefined" && navigator?.clipboard?.writeText) {
+    void navigator.clipboard.writeText(filePath).then(() => {
+      console.info("[chat] local file path copied to clipboard:", filePath)
+    }).catch((error) => {
+      console.warn("[chat] copy local file path failed:", error)
+    })
+  }
 }
