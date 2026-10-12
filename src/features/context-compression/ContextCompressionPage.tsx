@@ -1,891 +1,690 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { AlertCircle, Copy, Loader2, RotateCcw, Save } from "lucide-react"
+import {
+  AlertCircle,
+  ArrowRight,
+  Brain,
+  Check,
+  CheckCircle2,
+  Code2,
+  Copy,
+  Cpu,
+  Database,
+  Eye,
+  FileCode,
+  FileText,
+  GitBranch,
+  Layers,
+  Loader2,
+  RefreshCw,
+  Save,
+  Server,
+  Sparkles,
+  Wrench,
+  Zap,
+} from "lucide-react"
+import ReactMarkdown from "react-markdown"
 
 import {
-  type ContextCompressionPolicyStatus,
-  type ContextCompressionProfileSummary,
-  type ContextCompressionSettings,
-  type ContextCompressionWorker,
-  type ContextCompressionWorkerPromptDetail,
-  getContextCompressionQualityAnalysisText,
   getContextCompressionSettings,
-  getContextCompressionWorkerPrompt,
-  listContextCompressionProfiles,
-  listContextCompressionWorkers,
-  resetContextCompressionWorkerPrompt,
+  getObserverPrompt,
   updateContextCompressionSettings,
-  updateContextCompressionWorkerPrompt,
 } from "@/features/context-compression/contextCompressionApi"
-import {
-  type LlmExecutionPolicy,
-  listLlmExecutionPolicies,
-} from "@/features/settings/settingsApi"
+import { listLlmExecutionPolicies } from "@/features/settings/settingsApi"
 import { DarkSelect, type DarkSelectOption } from "@/shared/components/DarkSelect"
-import { useAppConfirm, useAppNotification } from "@/shared/interaction/AppInteractionProvider"
+import { useAppNotification } from "@/shared/interaction/AppInteractionProvider"
+
+const MERMAID_SEQUENCE_CODE = `sequenceDiagram
+    autonumber
+    actor User as 用户 (User)
+    participant Engine as 业务引擎 (Business Agent)
+    participant ConvDB as 会话存储 (Conversation DB)
+    participant Slicer as 增量切片器 (Unit Slicer)
+    participant Observer as 上下文观察者 (Context Observer)
+    participant NoteStore as Task Note 存储 (Note Store)
+    participant Assembler as 上下文热组装 (Context Assembler)
+
+    Note over User,Engine: 1. 业务轮次执行阶段 (Business Execution)
+    User->>Engine: 发送任务指令或业务对话
+    Engine->>Engine: 执行业务 Tool Calls & 多轮交互
+    Engine->>ConvDB: 追加消息并持久化 task_note_tracking (Token/Index)
+    ConvDB-->>Engine: 消息持久化完成
+
+    Note over Engine,Slicer: 2. 物理断点切片判断 (80k Token / 步长门禁)
+    Engine->>Slicer: 检查增量状态 (当前消息 vs covered_until_message_id)
+    alt 未达到切片阈值 (增量 < 80k Tokens)
+        Slicer-->>Engine: 维持现有短尾历史，前台无感
+    else 达到切片阈值 (增量 >= 80k Tokens 或指定步长)
+        Slicer->>ConvDB: 拉取 [covered_until + 1, current_boundary] 增量切片
+        ConvDB-->>Slicer: 返回增量历史消息
+        
+        Note over Slicer,Observer: 3. 异步后台触发观察者 (Async Observer Driving)
+        Slicer-)Observer: 派发异步任务: 增量切片 + 当前 Task Note 快照
+        Note over Observer: Observer 注入 system_note_update 提示词<br/>结合 5 大认知层级与 4 项原子工具分析切片
+        
+        loop 观察者工具调用更新
+            Observer->>NoteStore: task_note_record_event / add_fact / update_phase
+            NoteStore-->>Observer: 确认更新局部状态
+        end
+        
+        Observer->>NoteStore: 提交版本推进 (Watermark 推进至 current_boundary)
+        NoteStore->>ConvDB: 同步会话断点 watermark 水位
+        NoteStore-->>Observer: Task Note 更新完成 (无感收敛)
+    end
+
+    Note over Engine,Assembler: 4. 下一轮上下文无感热组装 (Context Hot Replacement)
+    User->>Engine: 下一轮任务提问
+    Engine->>Assembler: 请求装配 Prompt 上下文
+    Assembler->>NoteStore: 读取最新 Task Note (版本化结构化系统笔记)
+    NoteStore-->>Assembler: 返回 Task Note 结构化文本
+    Assembler->>ConvDB: 仅截取 covered_until_message_id 之后的短尾增量历史
+    ConvDB-->>Assembler: 返回短尾增量消息
+    Assembler->>Assembler: 动态注入 Task Note 系统段落 + 拼接短尾增量
+    Assembler-->>Engine: 输出轻量级 Prompt (长历史物理压缩，彻底消除 Token 膨胀)
+    Engine->>Engine: 开启高效推理与业务处理`
 
 export function ContextCompressionPage() {
   const queryClient = useQueryClient()
-  const confirm = useAppConfirm()
   const { notify } = useAppNotification()
-  const profileConfirmationRef = useRef<string | null>(null)
 
+  const [activeTab, setActiveTab] = useState<"policy" | "architecture" | "prompt">("policy")
+  const [copiedCode, setCopiedCode] = useState(false)
+  const [promptViewMode, setPromptViewMode] = useState<"rendered" | "raw">("rendered")
+
+  // 1. 设置与策略查询
   const settingsQuery = useQuery({
     queryKey: ["context-compression", "settings"],
     queryFn: getContextCompressionSettings,
-  })
-  const profilesQuery = useQuery({
-    queryKey: ["context-compression", "profiles"],
-    queryFn: listContextCompressionProfiles,
   })
   const policiesQuery = useQuery({
     queryKey: ["llm", "execution-policies"],
     queryFn: listLlmExecutionPolicies,
   })
+  const observerPromptQuery = useQuery({
+    queryKey: ["context-compression", "observer-prompt"],
+    queryFn: getObserverPrompt,
+  })
 
   const settings = settingsQuery.data
-  const profiles = profilesQuery.data ?? []
   const policies = policiesQuery.data ?? []
+  const observerPrompt = observerPromptQuery.data
 
-  const [browsingProfileId, setBrowsingProfileId] = useState<string | null>(null)
-  useEffect(() => {
-    if (!settings) return
-    if (browsingProfileId === null) {
-      setBrowsingProfileId(settings.active_profile_id)
-    }
-  }, [settings, browsingProfileId])
-
-  const activeProfileId = settings?.active_profile_id ?? null
-  const currentBrowsingId = browsingProfileId ?? activeProfileId
-
-  const workersQuery = useQuery({
-    queryKey: ["context-compression", "workers", currentBrowsingId],
-    queryFn: () => listContextCompressionWorkers(currentBrowsingId as string),
-    enabled: Boolean(currentBrowsingId),
-  })
-  const workers = workersQuery.data ?? []
-
-  const [selectedWorkerName, setSelectedWorkerName] = useState<string | null>(null)
-  useEffect(() => {
-    if (workers.length === 0) {
-      setSelectedWorkerName(null)
-      return
-    }
-    if (!selectedWorkerName || !workers.some((w) => w.name === selectedWorkerName)) {
-      setSelectedWorkerName(workers[0].name)
-    }
-  }, [workers, selectedWorkerName])
-
-  const promptQuery = useQuery({
-    queryKey: ["context-compression", "worker-prompt", currentBrowsingId, selectedWorkerName],
-    queryFn: () =>
-      getContextCompressionWorkerPrompt(currentBrowsingId as string, selectedWorkerName as string),
-    enabled: Boolean(currentBrowsingId && selectedWorkerName),
-  })
-
-  const [draftText, setDraftText] = useState<string>("")
-  const [editorBaseline, setEditorBaseline] = useState<string>("")
-  const [editorMessage, setEditorMessage] = useState<
-    { tone: "info" | "error"; text: string } | null
-  >(null)
+  const [selectedPolicyId, setSelectedPolicyId] = useState<string>("")
+  const [isDirty, setIsDirty] = useState(false)
 
   useEffect(() => {
-    if (promptQuery.data) {
-      setDraftText(promptQuery.data.effective_text)
-      setEditorBaseline(promptQuery.data.effective_text)
-      setEditorMessage(null)
+    if (settings) {
+      setSelectedPolicyId(settings.llm_policy_group_id ?? "")
+      setIsDirty(false)
     }
-  }, [promptQuery.data, selectedWorkerName, currentBrowsingId])
+  }, [settings])
 
-  const dirty = draftText !== editorBaseline
-  const compressionInteractionStateRef = useRef({
-    browsingProfileId: currentBrowsingId,
-    activeProfileId,
-    selectedWorkerName,
-    draftText,
-    editorBaseline,
-    llmPolicyGroupId: settings?.llm_policy_group_id ?? null,
-    profileIds: profiles.map((profile) => profile.profile_id),
-  })
-  compressionInteractionStateRef.current = {
-    browsingProfileId: currentBrowsingId,
-    activeProfileId,
-    selectedWorkerName,
-    draftText,
-    editorBaseline,
-    llmPolicyGroupId: settings?.llm_policy_group_id ?? null,
-    profileIds: profiles.map((profile) => profile.profile_id),
+  const handleSelectPolicy = (value: string) => {
+    setSelectedPolicyId(value)
+    setIsDirty(value !== (settings?.llm_policy_group_id ?? ""))
   }
 
-  const settingsMutation = useMutation({
-    mutationFn: updateContextCompressionSettings,
-    onSuccess: (next) => {
-      queryClient.setQueryData(["context-compression", "settings"], next)
-      queryClient.invalidateQueries({ queryKey: ["context-compression", "profiles"] })
-    },
-  })
-  const settingsMutationPendingRef = useRef(settingsMutation.isPending)
-  settingsMutationPendingRef.current = settingsMutation.isPending
-
-  const savePromptMutation = useMutation({
-    mutationFn: ({
-      profileId,
-      worker,
-      overrideText,
-    }: {
-      profileId: string
-      worker: string
-      overrideText: string
-    }) =>
-      updateContextCompressionWorkerPrompt(profileId, worker, {
-        override_text: overrideText,
+  // 保存策略 Mutation
+  const saveMutation = useMutation({
+    mutationFn: (newPolicyId: string) =>
+      updateContextCompressionSettings({
+        llm_policy_group_id: newPolicyId ? newPolicyId : null,
       }),
-    onSuccess: (next) => {
-      queryClient.setQueryData(
-        ["context-compression", "worker-prompt", next.profile_id, next.worker_name],
-        next,
-      )
-      queryClient.invalidateQueries({ queryKey: ["context-compression", "workers", next.profile_id] })
-      setEditorBaseline(next.effective_text)
-      setDraftText(next.effective_text)
-      setEditorMessage({ tone: "info", text: "已保存用户自定义 override。" })
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["context-compression", "settings"], updated)
+      void queryClient.invalidateQueries({ queryKey: ["context-compression", "settings"] })
+      setIsDirty(false)
+      notify({
+        title: "保存成功",
+        message: "上下文观察者 LLM 驱动策略已更新。",
+        tone: "success",
+      })
     },
-    onError: (error) => {
-      setEditorMessage({
+    onError: (error: Error) => {
+      notify({
+        title: "保存失败",
+        message: error.message || "更新策略失败，请检查服务状态。",
         tone: "error",
-        text: error instanceof Error ? error.message : "保存失败。",
       })
     },
   })
 
-  const resetPromptMutation = useMutation({
-    mutationFn: ({ profileId, worker }: { profileId: string; worker: string }) =>
-      resetContextCompressionWorkerPrompt(profileId, worker),
-    onSuccess: (next) => {
-      queryClient.setQueryData(
-        ["context-compression", "worker-prompt", next.profile_id, next.worker_name],
-        next,
-      )
-      queryClient.invalidateQueries({ queryKey: ["context-compression", "workers", next.profile_id] })
-      setEditorBaseline(next.effective_text)
-      setDraftText(next.effective_text)
-      setEditorMessage({
-        tone: "info",
-        text: "已清除自定义 override，当前使用代码内置默认 prompt。",
+  // 策略选择项
+  const policyOptions: DarkSelectOption[] = useMemo(() => {
+    const list: DarkSelectOption[] = [
+      {
+        value: "",
+        label: "未配置（使用系统全局默认策略）",
+      },
+    ]
+    policies.forEach((p) => {
+      list.push({
+        value: p.policy_group_id,
+        label: `${p.name || p.policy_group_id} (${p.policy_group_id})`,
       })
-    },
-    onError: (error) => {
-      setEditorMessage({
-        tone: "error",
-        text: error instanceof Error ? error.message : "恢复默认失败。",
-      })
-    },
-  })
-
-  const selectedWorker = useMemo<ContextCompressionWorker | null>(() => {
-    if (!selectedWorkerName) return null
-    return workers.find((w) => w.name === selectedWorkerName) ?? null
-  }, [workers, selectedWorkerName])
-
-  const requestBrowseProfile = async (profileId: string) => {
-    const snapshot = { ...compressionInteractionStateRef.current }
-    if (profileId === snapshot.browsingProfileId || profileConfirmationRef.current !== null) return
-    profileConfirmationRef.current = `browse:${profileId}`
-    try {
-      if (snapshot.draftText !== snapshot.editorBaseline) {
-        const confirmed = await confirm({
-          title: "切换浏览套件",
-          description: "当前 prompt 有未保存修改，切换浏览套件将丢弃编辑。",
-          confirmLabel: "放弃修改并切换",
-          cancelLabel: "继续编辑",
-          tone: "warning",
-        })
-        if (!confirmed) return
-      }
-      const latest = compressionInteractionStateRef.current
-      if (
-        latest.browsingProfileId !== snapshot.browsingProfileId
-        || latest.selectedWorkerName !== snapshot.selectedWorkerName
-        || latest.draftText !== snapshot.draftText
-        || latest.editorBaseline !== snapshot.editorBaseline
-        || !latest.profileIds.includes(profileId)
-      ) {
-        notify({
-          title: "未切换浏览套件",
-          message: "确认期间当前套件、Worker 或 prompt 草稿已变化，请重新操作。",
-          tone: "warning",
-        })
-        return
-      }
-      setBrowsingProfileId(profileId)
-      setSelectedWorkerName(null)
-      setEditorMessage(null)
-    } finally {
-      if (profileConfirmationRef.current === `browse:${profileId}`) profileConfirmationRef.current = null
-    }
-  }
-
-  const activateProfile = async (profileId: string) => {
-    const snapshot = { ...compressionInteractionStateRef.current }
-    if (profileId === snapshot.activeProfileId || profileConfirmationRef.current !== null || settingsMutation.isPending) return
-    profileConfirmationRef.current = `activate:${profileId}`
-    try {
-      const confirmed = await confirm({
-        title: "设为当前生效套件",
-        description: "该设置仅对之后新触发的压缩任务生效；进行中的压缩不会切换流水线。",
-        confirmLabel: "设为当前生效",
-        cancelLabel: "取消",
-        tone: "primary",
-      })
-      if (!confirmed) return
-      const latest = compressionInteractionStateRef.current
-      if (
-        latest.activeProfileId !== snapshot.activeProfileId
-        || latest.llmPolicyGroupId !== snapshot.llmPolicyGroupId
-        || !latest.profileIds.includes(profileId)
-        || settingsMutationPendingRef.current
-      ) {
-        notify({
-          title: "未切换生效套件",
-          message: "确认期间上下文压缩设置或目标套件已变化，请重新操作。",
-          tone: "warning",
-        })
-        return
-      }
-      settingsMutation.mutate({
-        llm_policy_group_id: snapshot.llmPolicyGroupId,
-        active_profile_id: profileId,
-      })
-    } finally {
-      if (profileConfirmationRef.current === `activate:${profileId}`) profileConfirmationRef.current = null
-    }
-  }
-
-  if (settingsQuery.isLoading || profilesQuery.isLoading) {
-    return (
-      <div className="flex h-full items-center justify-center bg-app-bg text-sm text-app-secondary">
-        <Loader2 size={16} className="mr-2 animate-spin" />
-        加载中…
-      </div>
-    )
-  }
-
-  if (settingsQuery.error || profilesQuery.error || !settings) {
-    const err = settingsQuery.error || profilesQuery.error
-    return (
-      <div className="flex h-full items-center justify-center bg-app-bg px-6 text-sm text-red-400">
-        <AlertCircle size={16} className="mr-2" />
-        {err instanceof Error ? err.message : "加载失败"}
-      </div>
-    )
-  }
-
-  return (
-    <div className="flex h-full flex-col bg-app-bg">
-      <div className="border-b border-app-border/80 px-6 py-4">
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <div>
-            <h1 className="text-base font-semibold text-app-primary">上下文压缩</h1>
-            <p className="mt-1 text-xs text-app-secondary">
-              浏览套件用于编辑角色 prompt；当前生效套件决定后续压缩任务使用的流水线。
-            </p>
-          </div>
-          <div className="rounded-md border border-app-border/80 bg-app-surface/80 px-2.5 py-1 text-xs text-app-secondary">
-            当前生效：
-            <span className="ml-1 font-medium text-app-primary">{activeProfileId}</span>
-          </div>
-        </div>
-        <ProfileCards
-          profiles={profiles}
-          activeProfileId={activeProfileId}
-          browsingProfileId={currentBrowsingId}
-          activating={settingsMutation.isPending}
-          onBrowse={requestBrowseProfile}
-          onActivate={activateProfile}
-        />
-        <QualityAnalysisTool />
-      </div>
-
-      <div className="flex min-h-0 flex-1">
-        <aside className="h-full w-72 shrink-0 overflow-auto border-r border-app-border/80 bg-app-bg px-2 py-4">
-          {workersQuery.isLoading ? (
-            <div className="flex items-center gap-2 px-2 text-xs text-app-secondary">
-              <Loader2 size={12} className="animate-spin" />
-              加载角色…
-            </div>
-          ) : workersQuery.error ? (
-            <div className="px-2 text-xs text-red-400">
-              {workersQuery.error instanceof Error ? workersQuery.error.message : "角色加载失败"}
-            </div>
-          ) : (
-            <WorkerList
-              workers={workers}
-              selectedKey={selectedWorkerName ?? ""}
-              browsingProfileId={currentBrowsingId ?? ""}
-              onSelect={setSelectedWorkerName}
-            />
-          )}
-        </aside>
-        <section className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <PolicyBindingBar
-            settings={settings}
-            policies={policies}
-            policiesLoading={policiesQuery.isLoading}
-            policiesError={policiesQuery.error}
-            saving={settingsMutation.isPending}
-            saveError={settingsMutation.error}
-            onSave={(policyGroupId) =>
-              settingsMutation.mutate({
-                llm_policy_group_id: policyGroupId,
-                active_profile_id: settings.active_profile_id,
-              })
-            }
-          />
-          <div className="min-h-0 flex-1 overflow-auto">
-            <WorkerDetailPanel
-              worker={selectedWorker}
-              promptDetail={promptQuery.data ?? null}
-              promptLoading={promptQuery.isLoading}
-              promptError={promptQuery.error}
-              draftText={draftText}
-              onDraftChange={(v) => {
-                setDraftText(v)
-                if (editorMessage) setEditorMessage(null)
-              }}
-              dirty={dirty}
-              saving={savePromptMutation.isPending}
-              resetting={resetPromptMutation.isPending}
-              editorMessage={editorMessage}
-              onSavePrompt={() => {
-                if (!selectedWorker || !currentBrowsingId) return
-                if (!draftText.trim()) {
-                  setEditorMessage({ tone: "error", text: "Prompt 不能为空。" })
-                  return
-                }
-                savePromptMutation.mutate({
-                  profileId: currentBrowsingId,
-                  worker: selectedWorker.name,
-                  overrideText: draftText,
-                })
-              }}
-              onResetPrompt={() => {
-                if (!selectedWorker || !currentBrowsingId) return
-                resetPromptMutation.mutate({
-                  profileId: currentBrowsingId,
-                  worker: selectedWorker.name,
-                })
-              }}
-              onDiscardEdit={() => {
-                if (!promptQuery.data) return
-                setDraftText(promptQuery.data.effective_text)
-                setEditorBaseline(promptQuery.data.effective_text)
-                setEditorMessage(null)
-              }}
-            />
-          </div>
-        </section>
-      </div>
-    </div>
-  )
-}
-
-function ProfileCards({
-  profiles,
-  activeProfileId,
-  browsingProfileId,
-  activating,
-  onBrowse,
-  onActivate,
-}: {
-  profiles: ContextCompressionProfileSummary[]
-  activeProfileId: string | null
-  browsingProfileId: string | null
-  activating: boolean
-  onBrowse: (profileId: string) => void
-  onActivate: (profileId: string) => void
-}) {
-  return (
-    <div className="grid gap-3 md:grid-cols-2">
-      {profiles.map((profile) => {
-        const isActive = profile.profile_id === activeProfileId
-        const isBrowsing = profile.profile_id === browsingProfileId
-        const stageChips = profile.stage_summary
-          .map((stage) => `${stage.mode === "serial" ? "串行" : "并行"}×${stage.worker_count}`)
-          .join(" → ")
-        return (
-          <div
-            key={profile.profile_id}
-            className={[
-              "rounded-lg border bg-app-surface/80 p-3 transition",
-              isBrowsing ? "border-blue-400/50 ring-1 ring-blue-400/30" : "border-app-border/80",
-            ].join(" ")}
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="text-sm font-medium text-app-primary">{profile.title}</div>
-                <div className="mt-1 text-xs leading-5 text-app-secondary">{profile.description}</div>
-              </div>
-              <div className="flex shrink-0 flex-col items-end gap-1">
-                {isActive ? (
-                  <span className="rounded-md border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-200">
-                    当前生效
-                  </span>
-                ) : null}
-                {isBrowsing ? (
-                  <span className="rounded-md border border-blue-400/30 bg-blue-500/10 px-2 py-0.5 text-[11px] text-blue-200">
-                    浏览中
-                  </span>
-                ) : null}
-              </div>
-            </div>
-            <div className="mt-2 text-[11px] text-app-muted">{stageChips || "无阶段摘要"}</div>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => onBrowse(profile.profile_id)}
-                className="inline-flex h-8 items-center rounded-md border border-app-border/80 bg-app-bg px-3 text-xs text-app-secondary transition hover:border-app-border-strong hover:text-app-primary"
-              >
-                浏览此套角色
-              </button>
-              <button
-                type="button"
-                disabled={isActive || activating}
-                onClick={() => onActivate(profile.profile_id)}
-                className="inline-flex h-8 items-center rounded-md bg-blue-600 px-3 text-xs font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {isActive ? "已是当前生效" : "设为当前生效"}
-              </button>
-            </div>
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
-function WorkerList({
-  workers,
-  selectedKey,
-  browsingProfileId,
-  onSelect,
-}: {
-  workers: ContextCompressionWorker[]
-  selectedKey: string
-  browsingProfileId: string
-  onSelect: (name: string) => void
-}) {
-  const grouped = useMemo(() => {
-    const order: string[] = []
-    const map = new Map<string, ContextCompressionWorker[]>()
-    for (const worker of workers) {
-      const key = worker.group_label || worker.group
-      if (!map.has(key)) {
-        map.set(key, [])
-        order.push(key)
-      }
-      map.get(key)!.push(worker)
-    }
-    return order.map((label) => ({ label, items: map.get(label) ?? [] }))
-  }, [workers])
-
-  return (
-    <div className="space-y-4">
-      {grouped.map(({ label, items }) => (
-        <section key={label}>
-          <div className="mb-1.5 px-1 py-0.5 text-[11px] font-medium text-slate-600" title={label}>
-            {label}
-          </div>
-          <div className="space-y-1">
-            {items.map((worker) => {
-              const selected = worker.name === selectedKey
-              const status =
-                worker.prompt_status[browsingProfileId] ??
-                Object.values(worker.prompt_status)[0]
-              const isCustom = status ? !status.use_default : false
-              const modeLabel =
-                worker.stage_mode === "serial"
-                  ? "串行"
-                  : worker.stage_mode === "parallel"
-                    ? "并发"
-                    : null
-              return (
-                <button
-                  key={worker.name}
-                  type="button"
-                  onClick={() => onSelect(worker.name)}
-                  title={worker.title}
-                  className={[
-                    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition",
-                    selected
-                      ? "bg-blue-500/10 text-app-primary"
-                      : "text-app-secondary hover:bg-app-surface-hover hover:text-app-primary",
-                  ].join(" ")}
-                >
-                  <span className="min-w-0 flex-1 truncate">{worker.title}</span>
-                  {modeLabel ? (
-                    <span className="shrink-0 rounded border border-app-border/70 px-1 py-0.5 text-[10px] text-app-muted">
-                      {modeLabel}
-                    </span>
-                  ) : null}
-                  {isCustom ? (
-                    <span
-                      title="使用自定义 prompt"
-                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-400"
-                    />
-                  ) : null}
-                </button>
-              )
-            })}
-          </div>
-        </section>
-      ))}
-    </div>
-  )
-}
-
-function PolicyBindingBar({
-  settings,
-  policies,
-  policiesLoading,
-  policiesError,
-  saving,
-  saveError,
-  onSave,
-}: {
-  settings: ContextCompressionSettings
-  policies: LlmExecutionPolicy[]
-  policiesLoading: boolean
-  policiesError: unknown
-  saving: boolean
-  saveError: unknown
-  onSave: (policyGroupId: string | null) => void
-}) {
-  const initial = settings.llm_policy_group_id ?? ""
-  const [draft, setDraft] = useState<string>(initial)
-  useEffect(() => {
-    setDraft(initial)
-  }, [initial])
-  const dirty = draft !== initial
-  const policyMissing = settings.llm_policy_group_status === "missing"
-
-  const options = useMemo<DarkSelectOption[]>(() => {
-    const policyOptions: DarkSelectOption[] = policies.map((policy) => {
-      const baseLabel =
-        policy.name && policy.name !== policy.policy_group_id
-          ? `${policy.name} (${policy.policy_group_id})`
-          : policy.policy_group_id
-      return {
-        value: policy.policy_group_id,
-        label: policy.enabled ? baseLabel : `${baseLabel}（已禁用）`,
-      }
     })
-    if (policyMissing && initial && !policies.some((p) => p.policy_group_id === initial)) {
-      policyOptions.push({ value: initial, label: `${initial}（已绑定但不在列表中）` })
-    }
-    return [{ value: "", label: "未选择（保存后压缩将无法运行）" }, ...policyOptions]
-  }, [policies, policyMissing, initial])
+    return list
+  }, [policies])
 
-  return (
-    <div className="flex flex-wrap items-center gap-3 border-b border-app-border/80 bg-app-bg px-6 py-3">
-      <label className="text-xs text-app-secondary">LLM 执行策略组（全局共享）</label>
-      {policiesLoading ? (
-        <div className="inline-flex h-9 items-center gap-2 rounded-lg border border-app-border/80 bg-app-surface/85 px-3 text-sm text-app-secondary">
-          <Loader2 size={12} className="animate-spin" />
-          加载中
-        </div>
-      ) : policiesError ? (
-        <span className="text-xs text-red-400">策略列表加载失败</span>
-      ) : (
-        <DarkSelect
-          value={draft}
-          options={options}
-          onChange={(next) => setDraft(next)}
-          disabled={saving}
-          containerClassName="min-w-[18rem]"
-        />
-      )}
-      <button
-        type="button"
-        onClick={() => onSave(draft ? draft : null)}
-        disabled={!dirty || saving}
-        className="inline-flex h-9 items-center gap-1 rounded-lg bg-blue-600 px-3 text-xs font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
-      >
-        {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
-        保存
-      </button>
-      <PolicyStatusHint
-        status={settings.llm_policy_group_status}
-        message={settings.llm_policy_group_status_message}
-      />
-      {saveError ? (
-        <span className="text-xs text-red-400">
-          {saveError instanceof Error ? saveError.message : "保存失败"}
-        </span>
-      ) : null}
-    </div>
-  )
-}
-
-function PolicyStatusHint({
-  status,
-  message,
-}: {
-  status: ContextCompressionPolicyStatus
-  message: string | null
-}) {
-  if (status === "ok") return null
-  if (status === "unset") {
-    return <span className="text-xs text-amber-300">未选择策略组，压缩将无法运行</span>
+  const copyMermaid = () => {
+    void navigator.clipboard.writeText(MERMAID_SEQUENCE_CODE)
+    setCopiedCode(true)
+    setTimeout(() => setCopiedCode(false), 2000)
+    notify({
+      title: "已复制",
+      message: "Mermaid 时序图代码已复制到剪贴板。",
+      tone: "success",
+    })
   }
-  return (
-    <span className="inline-flex items-center gap-1 text-xs text-red-400" title={message ?? undefined}>
-      <AlertCircle size={12} />
-      {message ?? "策略组不可用"}
-    </span>
-  )
-}
 
-function WorkerDetailPanel({
-  worker,
-  promptDetail,
-  promptLoading,
-  promptError,
-  draftText,
-  onDraftChange,
-  dirty,
-  saving,
-  resetting,
-  editorMessage,
-  onSavePrompt,
-  onResetPrompt,
-  onDiscardEdit,
-}: {
-  worker: ContextCompressionWorker | null
-  promptDetail: ContextCompressionWorkerPromptDetail | null
-  promptLoading: boolean
-  promptError: unknown
-  draftText: string
-  onDraftChange: (value: string) => void
-  dirty: boolean
-  saving: boolean
-  resetting: boolean
-  editorMessage: { tone: "info" | "error"; text: string } | null
-  onSavePrompt: () => void
-  onResetPrompt: () => void
-  onDiscardEdit: () => void
-}) {
-  if (!worker) {
-    return (
-      <div className="flex h-full items-center justify-center px-6 text-sm text-app-muted">
-        请选择左侧 Worker 进行查看与编辑。
-      </div>
-    )
+  const copyPromptText = () => {
+    if (!observerPrompt?.prompt_text) return
+    void navigator.clipboard.writeText(observerPrompt.prompt_text)
+    setCopiedCode(true)
+    setTimeout(() => setCopiedCode(false), 2000)
+    notify({
+      title: "已复制",
+      message: "观察者系统提示词全文已复制到剪贴板。",
+      tone: "success",
+    })
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 px-6 py-5">
-      <div>
-        <h2 className="text-lg font-semibold text-app-primary">{worker.title}</h2>
-        <p className="mt-1 text-xs leading-5 text-app-secondary">{worker.description}</p>
-        <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-app-muted">
-          <span className="rounded border border-app-border/70 px-1.5 py-0.5">{worker.name}</span>
-          {worker.stage_id ? (
-            <span className="rounded border border-app-border/70 px-1.5 py-0.5">阶段 {worker.stage_id}</span>
-          ) : null}
-          {worker.input_builder ? (
-            <span className="rounded border border-app-border/70 px-1.5 py-0.5">
-              输入 {worker.input_builder === "native_history_with_upstream_sections" ? "历史 + 上游范围" : "原生历史"}
-            </span>
-          ) : null}
-        </div>
-        <p className="mt-1 text-xs text-app-muted">
-          PG 只保存该 Profile 下的用户自定义 override；默认 prompt 来自当前代码版本。
-        </p>
-      </div>
-
-      {promptError ? (
-        <div className="flex items-start gap-2 rounded-md border border-red-400/30 bg-red-500/10 p-2 text-xs text-red-200">
-          <AlertCircle size={12} className="mt-0.5 shrink-0" />
-          <div>{promptError instanceof Error ? promptError.message : "Prompt 加载失败"}</div>
-        </div>
-      ) : null}
-
-      {promptLoading || !promptDetail ? (
-        <div className="flex flex-1 items-center justify-center text-sm text-app-muted">
-          <Loader2 size={14} className="mr-2 animate-spin" />
-          正在加载 prompt
-        </div>
-      ) : (
-        <>
-          <div className="flex flex-wrap items-center gap-2 text-xs text-app-muted">
-            {promptDetail.use_default ? (
-              <span className="rounded-md border border-app-border/80 bg-app-surface/85 px-2 py-0.5 text-app-secondary">
-                使用内置默认
-              </span>
-            ) : (
-              <span className="rounded-md border border-blue-400/30 bg-blue-500/10 px-2 py-0.5 text-blue-200">
-                使用用户自定义 override
-              </span>
-            )}
-            {promptDetail.updated_at ? (
-              <span>override 更新于 {formatDateTime(promptDetail.updated_at)}</span>
-            ) : null}
-          </div>
-
-          <div className="min-h-0 flex-1">
-            <textarea
-              value={draftText}
-              onChange={(event) => onDraftChange(event.target.value)}
-              spellCheck={false}
-              className="h-full w-full resize-none rounded-md border border-app-border/80 bg-app-surface/80 px-3 py-2 font-mono text-sm leading-6 text-app-primary outline-none placeholder:text-app-subtle focus:border-app-border-strong"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={onSavePrompt}
-              disabled={!dirty || saving}
-              className="inline-flex h-8 items-center gap-1 rounded-md bg-blue-600 px-3 text-xs font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
-              保存
-            </button>
-            <button
-              type="button"
-              onClick={onDiscardEdit}
-              disabled={!dirty}
-              className="inline-flex h-8 items-center gap-1 rounded-md border border-app-border/80 bg-app-surface/80 px-3 text-xs text-app-secondary transition hover:border-app-border-strong disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              放弃编辑
-            </button>
-            <button
-              type="button"
-              onClick={onResetPrompt}
-              disabled={resetting || promptDetail.use_default}
-              className="ml-auto inline-flex h-8 items-center gap-1 rounded-md border border-app-border/80 bg-app-surface/80 px-3 text-xs text-app-secondary transition hover:border-amber-300/40 hover:text-amber-200 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              {resetting ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}
-              恢复内置默认
-            </button>
-          </div>
-
-          {editorMessage ? (
-            <div
-              className={[
-                "rounded-md border px-2.5 py-1.5 text-xs",
-                editorMessage.tone === "info"
-                  ? "border-emerald-400/20 bg-emerald-500/10 text-emerald-200"
-                  : "border-red-400/30 bg-red-500/10 text-red-200",
-              ].join(" ")}
-            >
-              {editorMessage.text}
+    <div className="flex h-full flex-col overflow-hidden bg-stone-950 text-stone-200">
+      {/* 顶部 Header */}
+      <div className="border-b border-stone-800 bg-stone-900/60 px-6 py-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center space-x-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10 text-amber-400 ring-1 ring-amber-500/20">
+              <Brain className="h-5 w-5" />
             </div>
-          ) : null}
+            <div>
+              <div className="flex items-center space-x-2">
+                <h1 className="text-lg font-semibold tracking-tight text-stone-100">
+                  上下文压缩与观察者系统
+                </h1>
+                <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-400 ring-1 ring-emerald-500/20">
+                  Task Note 认知分层架构
+                </span>
+              </div>
+              <p className="text-xs text-stone-400">
+                通过异步上下文观察者（Context Observer）提炼增量记忆，前台无感热组装，彻底杜绝长会话 Token 爆炸
+              </p>
+            </div>
+          </div>
 
-          {!promptDetail.use_default && promptDetail.default_text !== promptDetail.effective_text ? (
-            <details className="rounded-md border border-app-border/80 bg-app-surface/70 px-3 py-2 text-xs text-app-secondary">
-              <summary className="cursor-pointer text-app-secondary">
-                查看当前代码内置默认 prompt（只读）
-              </summary>
-              <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-5 text-app-secondary">
-                {promptDetail.default_text}
-              </pre>
-            </details>
-          ) : null}
-        </>
-      )}
-    </div>
-  )
-}
+          {/* 刷新与状态 */}
+          <div className="flex items-center space-x-3">
+            <button
+              onClick={() => {
+                void settingsQuery.refetch()
+                void policiesQuery.refetch()
+                void observerPromptQuery.refetch()
+              }}
+              disabled={settingsQuery.isFetching}
+              className="inline-flex items-center space-x-1.5 rounded-lg border border-stone-800 bg-stone-900 px-3 py-1.5 text-xs font-medium text-stone-300 transition hover:bg-stone-800 hover:text-stone-100 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${settingsQuery.isFetching ? "animate-spin text-amber-400" : ""}`}
+              />
+              <span>刷新</span>
+            </button>
+          </div>
+        </div>
 
-function QualityAnalysisTool() {
-  const [jobId, setJobId] = useState("")
-  const [text, setText] = useState("")
-  const [error, setError] = useState<string | null>(null)
-  const [copyHint, setCopyHint] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
-
-  const loadText = async () => {
-    const trimmed = jobId.trim()
-    if (!trimmed) {
-      setError("请输入 job_id。")
-      setText("")
-      return
-    }
-    setLoading(true)
-    setError(null)
-    setCopyHint(null)
-    try {
-      const result = await getContextCompressionQualityAnalysisText(trimmed)
-      setText(result.text)
-    } catch (err) {
-      setText("")
-      setError(err instanceof Error ? err.message : "加载质量分析文本失败。")
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const copyText = async () => {
-    if (!text.trim()) return
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopyHint("已复制到剪贴板。")
-    } catch {
-      setCopyHint("复制失败，请手动全选文本。")
-    }
-  }
-
-  return (
-    <div className="mt-4 rounded-lg border border-app-border/80 bg-app-surface/70 p-3">
-      <div className="mb-2 text-sm font-medium text-app-primary">压缩质量分析文本</div>
-      <p className="mb-3 text-xs leading-5 text-app-secondary">
-        输入已完成压缩的 job_id，生成可直接复制给 AI 的质量分析样本（native_history + 最终 Markdown）。
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <input
-          value={jobId}
-          onChange={(event) => setJobId(event.target.value)}
-          placeholder="ccjob-..."
-          className="h-9 min-w-[18rem] flex-1 rounded-md border border-app-border/80 bg-app-bg px-3 text-sm text-app-primary outline-none placeholder:text-app-subtle focus:border-app-border-strong"
-        />
-        <button
-          type="button"
-          onClick={() => void loadText()}
-          disabled={loading}
-          className="inline-flex h-9 items-center gap-1 rounded-md bg-blue-600 px-3 text-xs font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {loading ? <Loader2 size={12} className="animate-spin" /> : null}
-          生成文本
-        </button>
-        <button
-          type="button"
-          onClick={() => void copyText()}
-          disabled={!text.trim()}
-          className="inline-flex h-9 items-center gap-1 rounded-md border border-app-border/80 bg-app-bg px-3 text-xs text-app-secondary transition hover:border-app-border-strong hover:text-app-primary disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <Copy size={12} />
-          一键复制
-        </button>
+        {/* 导航 Tab */}
+        <div className="mt-4 flex space-x-2 border-t border-stone-800/80 pt-3">
+          <button
+            onClick={() => setActiveTab("policy")}
+            className={`inline-flex items-center space-x-2 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
+              activeTab === "policy"
+                ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30"
+                : "text-stone-400 hover:bg-stone-900 hover:text-stone-200"
+            }`}
+          >
+            <Cpu className="h-4 w-4" />
+            <span>观察者驱动策略 (Policies)</span>
+          </button>
+          <button
+            onClick={() => setActiveTab("architecture")}
+            className={`inline-flex items-center space-x-2 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
+              activeTab === "architecture"
+                ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30"
+                : "text-stone-400 hover:bg-stone-900 hover:text-stone-200"
+            }`}
+          >
+            <GitBranch className="h-4 w-4" />
+            <span>系统架构与执行时序 (Sequence Diagram)</span>
+          </button>
+          <button
+            onClick={() => setActiveTab("prompt")}
+            className={`inline-flex items-center space-x-2 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
+              activeTab === "prompt"
+                ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30"
+                : "text-stone-400 hover:bg-stone-900 hover:text-stone-200"
+            }`}
+          >
+            <FileCode className="h-4 w-4" />
+            <span>观察者系统提示词 (System Prompt)</span>
+          </button>
+        </div>
       </div>
-      {error ? <div className="mt-2 text-xs text-red-400">{error}</div> : null}
-      {copyHint ? <div className="mt-2 text-xs text-emerald-300">{copyHint}</div> : null}
-      {text ? (
-        <textarea
-          value={text}
-          readOnly
-          spellCheck={false}
-          className="mt-3 h-56 w-full resize-y rounded-md border border-app-border/80 bg-app-bg px-3 py-2 font-mono text-[11px] leading-5 text-app-secondary outline-none"
-        />
-      ) : null}
+
+      {/* 主体内容区域 */}
+      <div className="flex-1 overflow-y-auto p-6">
+        {/* TAB 1: 策略配置 */}
+        {activeTab === "policy" && (
+          <div className="mx-auto max-w-4xl space-y-6">
+            {/* 策略选择卡片 */}
+            <div className="rounded-xl border border-stone-800 bg-stone-900/40 p-6 backdrop-blur">
+              <div className="flex items-start justify-between">
+                <div>
+                  <h2 className="text-sm font-semibold text-stone-100">
+                    观察者（Context Observer）LLM 驱动策略
+                  </h2>
+                  <p className="mt-1 text-xs text-stone-400">
+                    为上下文观察者配置专属 LLM 执行策略组（例如专用于快速摘要、高吞吐或低成本的模型策略）。
+                  </p>
+                </div>
+                <button
+                  onClick={() => saveMutation.mutate(selectedPolicyId)}
+                  disabled={!isDirty || saveMutation.isPending}
+                  className="inline-flex items-center space-x-1.5 rounded-lg bg-amber-600 px-4 py-2 text-xs font-medium text-white shadow-sm transition hover:bg-amber-500 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {saveMutation.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Save className="h-4 w-4" />
+                  )}
+                  <span>保存策略设置</span>
+                </button>
+              </div>
+
+              <div className="mt-6 space-y-4">
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-stone-300">
+                    选择 LLM 执行策略组 (Execution Policy Group)
+                  </label>
+                  <DarkSelect
+                    value={selectedPolicyId}
+                    onChange={handleSelectPolicy}
+                    options={policyOptions}
+                    placeholder="选择 LLM 策略组..."
+                  />
+                </div>
+
+                {isDirty && (
+                  <div className="flex items-center space-x-2 text-xs text-amber-400">
+                    <AlertCircle className="h-3.5 w-3.5" />
+                    <span>检测到策略选择变更，点击上方“保存策略设置”以使新策略在下次观察者启动时生效。</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* 当前策略状态与首选模型卡片 */}
+            <div className="rounded-xl border border-stone-800 bg-stone-900/40 p-6 backdrop-blur">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-400">
+                运行时解析状态 (Runtime Resolution)
+              </h3>
+
+              <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                {/* 状态徽章卡片 */}
+                <div className="rounded-lg border border-stone-800/80 bg-stone-950/60 p-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-stone-400">策略健康度</span>
+                    {settings?.llm_policy_group_status === "valid" ? (
+                      <span className="inline-flex items-center space-x-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-400 ring-1 ring-emerald-500/20">
+                        <CheckCircle2 className="h-3 w-3" />
+                        <span>健康就绪 (Valid)</span>
+                      </span>
+                    ) : settings?.llm_policy_group_status === "not_configured" ? (
+                      <span className="inline-flex items-center space-x-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-400 ring-1 ring-amber-500/20">
+                        <AlertCircle className="h-3 w-3" />
+                        <span>未绑定专属策略</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center space-x-1 rounded-full bg-red-500/10 px-2 py-0.5 text-xs font-medium text-red-400 ring-1 ring-red-500/20">
+                        <AlertCircle className="h-3 w-3" />
+                        <span>{settings?.llm_policy_group_status || "未知异常"}</span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-3">
+                    <div className="text-xs text-stone-500">当前绑定策略标识</div>
+                    <div className="mt-0.5 font-mono text-sm font-semibold text-stone-200">
+                      {settings?.llm_policy_group_id || "未指定 (Default)"}
+                    </div>
+                  </div>
+                  {settings?.llm_policy_group_status_message && (
+                    <div className="mt-2 text-xs text-red-400">
+                      {settings.llm_policy_group_status_message}
+                    </div>
+                  )}
+                </div>
+
+                {/* 首选模型卡片 */}
+                <div className="rounded-lg border border-stone-800/80 bg-stone-950/60 p-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-stone-400">当前首选驱动模型</span>
+                    <Server className="h-3.5 w-3.5 text-stone-500" />
+                  </div>
+                  {settings?.active_candidate ? (
+                    <div className="mt-3 space-y-1.5">
+                      <div>
+                        <div className="text-xs text-stone-500">Provider & 模型别名</div>
+                        <div className="mt-0.5 text-sm font-semibold text-amber-300">
+                          {settings.active_candidate.model_alias ||
+                            settings.active_candidate.model_id}
+                          <span className="ml-2 font-mono text-xs text-stone-400">
+                            ({settings.active_candidate.provider_id})
+                          </span>
+                        </div>
+                      </div>
+                      <div className="text-xs font-mono text-stone-500">
+                        Binding: {settings.active_candidate.model_binding_id}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-3 text-xs text-stone-500">
+                      暂无解析出的候选模型（请确保策略已配置且 Provider 凭证有效）
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* 观察者执行机制小贴士 */}
+            <div className="rounded-xl border border-stone-800/70 bg-stone-900/30 p-5">
+              <div className="flex items-start space-x-3">
+                <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <div className="space-y-1 text-xs text-stone-400">
+                  <p className="font-medium text-stone-300">关于观察者触发与运行机制：</p>
+                  <p>
+                    1. <strong>增量物理门禁</strong>：前台业务 Agent 执行期间，系统会持续计算自上次断点（
+                    <code className="text-amber-400">covered_until_message_id</code>）以来的增量 Token。当增量累计达 80k 物理阈值时，自动触发异步切片。
+                  </p>
+                  <p>
+                    2. <strong>子 Agent 专属首开基线</strong>：如果当前正在运行的是派生子 Agent，其首开切片将仅锚定子 Agent 对话自身的增量，不重复对继承的祖父/父级历史重切。
+                  </p>
+                  <p>
+                    3. <strong>原子状态推进</strong>：观察者仅通过 4 项只增式工具记录事实，更新完成后原子推进 Watermark 水位线，确保前台上下文热替换平滑无感。
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: 系统架构与完整时序图 */}
+        {activeTab === "architecture" && (
+          <div className="mx-auto max-w-5xl space-y-6">
+            {/* 阶段泳道流程图说明 */}
+            <div className="rounded-xl border border-stone-800 bg-stone-900/40 p-6 backdrop-blur">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-sm font-semibold text-stone-100">
+                    Task Note 上下文压缩系统执行流程
+                  </h2>
+                  <p className="mt-1 text-xs text-stone-400">
+                    解构长历史会话生命周期中的 4 大核心阶段：业务轮次执行、物理断点切片、后台异步提炼与前台无感热组装。
+                  </p>
+                </div>
+              </div>
+
+              {/* 四步流程图 */}
+              <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-4">
+                <div className="rounded-lg border border-stone-800 bg-stone-950/60 p-4">
+                  <div className="flex items-center space-x-2 text-xs font-semibold text-amber-400">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-500/20 text-xs">
+                      1
+                    </span>
+                    <span>业务轮次执行</span>
+                  </div>
+                  <p className="mt-2 text-xs text-stone-400">
+                    用户发起提问，业务 Agent 驱动工具。消息持久化至 SQLite，并同步累积增量 Token 与消息 Index。
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-stone-800 bg-stone-950/60 p-4">
+                  <div className="flex items-center space-x-2 text-xs font-semibold text-sky-400">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-sky-500/20 text-xs">
+                      2
+                    </span>
+                    <span>80k 物理切片门禁</span>
+                  </div>
+                  <p className="mt-2 text-xs text-stone-400">
+                    Slicer 实时比对水位线。当增量达 80k Tokens，计算物理断点区间并派发异步提炼任务，前台继续无感流式交互。
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-stone-800 bg-stone-950/60 p-4">
+                  <div className="flex items-center space-x-2 text-xs font-semibold text-emerald-400">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500/20 text-xs">
+                      3
+                    </span>
+                    <span>观察者异步提炼</span>
+                  </div>
+                  <p className="mt-2 text-xs text-stone-400">
+                    Observer 装配 5 大认知层级提示词与 4 大原子工具，提炼并记录增量事实，推进 Watermark 水位线。
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-stone-800 bg-stone-950/60 p-4">
+                  <div className="flex items-center space-x-2 text-xs font-semibold text-purple-400">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-purple-500/20 text-xs">
+                      4
+                    </span>
+                    <span>上下文无感热组装</span>
+                  </div>
+                  <p className="mt-2 text-xs text-stone-400">
+                    后续轮次中，Assembler 仅挂载最新结构化 Task Note + 短尾增量历史，物理压缩 90%+ 历史 Token！
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Mermaid 完整交互时序图 */}
+            <div className="rounded-xl border border-stone-800 bg-stone-900/40 p-6 backdrop-blur">
+              <div className="flex items-center justify-between border-b border-stone-800 pb-4">
+                <div className="flex items-center space-x-2">
+                  <Code2 className="h-4 w-4 text-amber-400" />
+                  <h3 className="text-sm font-semibold text-stone-100">
+                    Task Note 更新完整时序图 (Mermaid Sequence)
+                  </h3>
+                </div>
+                <button
+                  onClick={copyMermaid}
+                  className="inline-flex items-center space-x-1.5 rounded-lg border border-stone-800 bg-stone-950 px-3 py-1.5 text-xs font-medium text-stone-300 transition hover:bg-stone-800 hover:text-stone-100"
+                >
+                  {copiedCode ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  <span>{copiedCode ? "已复制" : "复制 Mermaid 源码"}</span>
+                </button>
+              </div>
+
+              {/* 源码预览与高亮 */}
+              <div className="mt-4 overflow-hidden rounded-lg border border-stone-800/80 bg-stone-950">
+                <div className="flex items-center justify-between border-b border-stone-800/60 bg-stone-900/50 px-4 py-2 text-xs text-stone-400">
+                  <span className="font-mono">sequenceDiagram (UML)</span>
+                  <span className="text-[11px] text-stone-500">
+                    包含 7 大系统角色与 4 大处理阶段
+                  </span>
+                </div>
+                <pre className="max-h-[500px] overflow-auto p-4 font-mono text-xs leading-relaxed text-stone-300">
+                  <code>{MERMAID_SEQUENCE_CODE}</code>
+                </pre>
+              </div>
+
+              {/* 核心架构优势指标 */}
+              <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="rounded-lg border border-stone-800/60 bg-stone-950/40 p-3">
+                  <div className="text-xs text-stone-500">物理断点滑动窗口</div>
+                  <div className="mt-1 text-sm font-semibold text-stone-200">
+                    80,000 Tokens / 独立切片
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-stone-500">
+                    精准定位 covered_until_message_id
+                  </div>
+                </div>
+                <div className="rounded-lg border border-stone-800/60 bg-stone-950/40 p-3">
+                  <div className="text-xs text-stone-500">观察者更新方式</div>
+                  <div className="mt-1 text-sm font-semibold text-emerald-400">
+                    异步非阻塞 (Async Background)
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-stone-500">
+                    前台流式交互 0 延迟打断
+                  </div>
+                </div>
+                <div className="rounded-lg border border-stone-800/60 bg-stone-950/40 p-3">
+                  <div className="text-xs text-stone-500">上下文热替换效果</div>
+                  <div className="mt-1 text-sm font-semibold text-amber-300">
+                    100% 结构化语义保真
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-stone-500">
+                    杜绝历史信息稀释与漂移
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: 观察者系统提示词说明 */}
+        {activeTab === "prompt" && (
+          <div className="mx-auto max-w-5xl space-y-6">
+            {/* 提示词说明卡片 */}
+            <div className="rounded-xl border border-stone-800 bg-stone-900/40 p-6 backdrop-blur">
+              <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                <div>
+                  <div className="flex items-center space-x-2">
+                    <h2 className="text-sm font-semibold text-stone-100">
+                      {observerPrompt?.name || "上下文观察者（Context Observer）系统提示词"}
+                    </h2>
+                    <span className="rounded bg-stone-800 px-1.5 py-0.5 font-mono text-[11px] text-amber-400">
+                      system_note_update.md
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-stone-400">
+                    指导上下文观察者将增量切片提炼为五大认知层级、维护多层继承断代识别并规范使用 4 项原子工具。
+                  </p>
+                </div>
+
+                <div className="flex items-center space-x-2">
+                  <div className="flex rounded-lg border border-stone-800 bg-stone-950 p-0.5">
+                    <button
+                      onClick={() => setPromptViewMode("rendered")}
+                      className={`rounded px-2.5 py-1 text-xs font-medium transition ${
+                        promptViewMode === "rendered"
+                          ? "bg-amber-600 text-white"
+                          : "text-stone-400 hover:text-stone-200"
+                      }`}
+                    >
+                      排版渲染
+                    </button>
+                    <button
+                      onClick={() => setPromptViewMode("raw")}
+                      className={`rounded px-2.5 py-1 text-xs font-medium transition ${
+                        promptViewMode === "raw"
+                          ? "bg-amber-600 text-white"
+                          : "text-stone-400 hover:text-stone-200"
+                      }`}
+                    >
+                      Markdown 源码
+                    </button>
+                  </div>
+
+                  <button
+                    onClick={copyPromptText}
+                    className="inline-flex items-center space-x-1.5 rounded-lg border border-stone-800 bg-stone-950 px-3 py-1.5 text-xs font-medium text-stone-300 transition hover:bg-stone-800 hover:text-stone-100"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>复制全文</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 核心规范徽章与工具清单 */}
+              <div className="mt-6 border-t border-stone-800 pt-4">
+                <div className="text-xs font-medium text-stone-400">
+                  观察者专属 4 项原子工具约束：
+                </div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {(
+                    observerPrompt?.tools || [
+                      "task_note_record_event",
+                      "task_note_add_fact",
+                      "task_note_resolve_item",
+                      "task_note_update_phase",
+                    ]
+                  ).map((tool) => (
+                    <span
+                      key={tool}
+                      className="inline-flex items-center space-x-1 rounded-md border border-stone-800 bg-stone-950 px-2.5 py-1 font-mono text-xs text-amber-300"
+                    >
+                      <Wrench className="h-3 w-3 text-stone-500" />
+                      <span>{tool}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {/* 认知分层核心要点 */}
+              <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div className="rounded-lg border border-stone-800/80 bg-stone-950/50 p-3">
+                  <div className="text-xs font-semibold text-stone-200">1. 五大认知层级提炼</div>
+                  <div className="mt-1 text-[11px] text-stone-400">
+                    涵盖核心使命、执行计划、设计决策、客观知识事实与多 Agent 有状态协作资源。
+                  </div>
+                </div>
+                <div className="rounded-lg border border-stone-800/80 bg-stone-950/50 p-3">
+                  <div className="text-xs font-semibold text-stone-200">2. 多层继承断代识别</div>
+                  <div className="mt-1 text-[11px] text-stone-400">
+                    精确隔离祖父 Agent 历史、直接父级委派目标与当前 Agent 的执行上下文，防止认知串线。
+                  </div>
+                </div>
+                <div className="rounded-lg border border-stone-800/80 bg-stone-950/50 p-3">
+                  <div className="text-xs font-semibold text-stone-200">3. 增量事实防篡改</div>
+                  <div className="mt-1 text-[11px] text-stone-400">
+                    严格以实际 Tool Execution 结果与客观事实为准，拒绝未验证推测进入长期系统笔记。
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 提示词全文查看器 */}
+            <div className="rounded-xl border border-stone-800 bg-stone-900/40 p-6 backdrop-blur">
+              <div className="flex items-center justify-between border-b border-stone-800 pb-3 text-xs text-stone-400">
+                <span>提示词文件内容</span>
+                {observerPrompt?.updated_at && (
+                  <span>最后更新: {new Date(observerPrompt.updated_at).toLocaleString()}</span>
+                )}
+              </div>
+
+              <div className="mt-4">
+                {observerPromptQuery.isLoading ? (
+                  <div className="flex h-64 items-center justify-center">
+                    <Loader2 className="h-6 w-6 animate-spin text-amber-400" />
+                  </div>
+                ) : promptViewMode === "rendered" ? (
+                  <div className="prose prose-invert max-w-none text-xs leading-relaxed text-stone-300">
+                    <ReactMarkdown>
+                      {observerPrompt?.prompt_text || "未加载到提示词内容"}
+                    </ReactMarkdown>
+                  </div>
+                ) : (
+                  <pre className="max-h-[600px] overflow-auto rounded-lg border border-stone-800/80 bg-stone-950 p-4 font-mono text-xs leading-relaxed text-stone-300">
+                    <code>{observerPrompt?.prompt_text || "未加载到提示词内容"}</code>
+                  </pre>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   )
-}
-
-function formatDateTime(value: string): string {
-  if (!value) return ""
-  const parsed = new Date(value)
-  if (Number.isNaN(parsed.getTime())) return value
-  return parsed.toLocaleString()
 }
