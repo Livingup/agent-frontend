@@ -396,8 +396,9 @@ function MermaidViewer({ chart }: { chart: string }) {
     }
   }, [chart])
 
-  // 原生非被动滚轮事件：在画布面板上滑动滚轮直接连续顺畅放大 / 缩小（支持 25% ~ 400%）
+  // 原生非被动滚轮事件：等待渲染完成、画布挂载后绑定，滑动滚轮直接连续顺畅放大 / 缩小（支持 25% ~ 400%）
   useEffect(() => {
+    if (rendering) return
     const canvas = canvasRef.current
     if (!canvas) return
 
@@ -415,7 +416,7 @@ function MermaidViewer({ chart }: { chart: string }) {
     return () => {
       canvas.removeEventListener("wheel", handleNativeWheel)
     }
-  }, [])
+  }, [rendering])
 
   const handleZoomIn = () => {
     setScale((prev) => Math.min(4.0, Number((prev * 1.2).toFixed(2))))
