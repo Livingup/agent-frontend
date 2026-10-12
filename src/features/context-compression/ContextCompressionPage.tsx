@@ -51,15 +51,20 @@ const MERMAID_SEQUENCE_CODE = `sequenceDiagram
         NoteStore-->>Observer: Task Note 更新完成 (无感收敛)
     end
 
-    Note over Engine,Assembler: 4. 下一轮上下文无感热组装 (Context Hot Replacement)
-    User->>Engine: 下一轮任务提问
-    Engine->>Assembler: 请求装配 Prompt 上下文
-    Assembler->>NoteStore: 读取最新 Task Note (版本化结构化系统笔记)
-    NoteStore-->>Assembler: 返回 Task Note 结构化文本
-    Assembler->>ConvDB: 仅截取 covered_until_message_id 之后的短尾增量历史
-    ConvDB-->>Assembler: 返回短尾增量消息
-    Assembler->>Assembler: 动态注入 Task Note 系统段落 + 拼接短尾增量
-    Assembler-->>Engine: 输出轻量级 Prompt (长历史物理压缩，彻底消除 Token 膨胀)
+    Note over Engine,Assembler: 4. 业务上下文热替换 (Context Hot Replacement)
+    User->>Engine: 下一轮任务提问 / 发起业务轮次
+    Engine->>Engine: 检查自身当前上下文总 Token 窗口 (Threshold Check)
+    alt 上下文总窗口 < 设定的压缩阈值 (如 < 80% 模型窗口)
+        Engine->>Engine: 继续携带完整历史消息，无需替换 (无损精准交互)
+    else 上下文总窗口 >= 压缩阈值 (触发瘦身门禁)
+        Engine->>Assembler: 请求消费最新 Task Note 热替换
+        Assembler->>NoteStore: 读取最新已就绪的 Task Note (版本化结构化笔记)
+        NoteStore-->>Assembler: 返回 Task Note 结构化文本
+        Assembler->>ConvDB: 仅截取 covered_until_message_id 之后的短尾增量历史
+        ConvDB-->>Assembler: 返回短尾增量消息
+        Assembler->>Assembler: 动态注入 Task Note 系统段落 + 拼接短尾增量
+        Assembler-->>Engine: 输出轻量级 Prompt (秒级完成瘦身，彻底消除 Token 膨胀)
+    end
     Engine->>Engine: 开启高效推理与业务处理`
 
 type CompressionMainTab = "policy" | "system_spec"
