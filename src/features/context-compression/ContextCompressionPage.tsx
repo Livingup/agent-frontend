@@ -439,9 +439,10 @@ function MermaidViewer({ chart }: { chart: string }) {
     }
   }
 
-  // 鼠标拖拽平移事件
+  // 鼠标拖拽平移事件：使用全局 window 监听确保高速拖拽不脱手、不卡顿
   const handleMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0) return
+    e.preventDefault()
     setIsDragging(true)
     dragStartRef.current = {
       startX: e.clientX,
@@ -451,19 +452,29 @@ function MermaidViewer({ chart }: { chart: string }) {
     }
   }
 
-  const handleMouseMove = (e: React.MouseEvent) => {
+  useEffect(() => {
     if (!isDragging) return
-    const dx = e.clientX - dragStartRef.current.startX
-    const dy = e.clientY - dragStartRef.current.startY
-    setPosition({
-      x: dragStartRef.current.originX + dx,
-      y: dragStartRef.current.originY + dy,
-    })
-  }
 
-  const handleMouseUp = () => {
-    setIsDragging(false)
-  }
+    const handleWindowMouseMove = (e: MouseEvent) => {
+      const dx = e.clientX - dragStartRef.current.startX
+      const dy = e.clientY - dragStartRef.current.startY
+      setPosition({
+        x: dragStartRef.current.originX + dx,
+        y: dragStartRef.current.originY + dy,
+      })
+    }
+
+    const handleWindowMouseUp = () => {
+      setIsDragging(false)
+    }
+
+    window.addEventListener("mousemove", handleWindowMouseMove)
+    window.addEventListener("mouseup", handleWindowMouseUp)
+    return () => {
+      window.removeEventListener("mousemove", handleWindowMouseMove)
+      window.removeEventListener("mouseup", handleWindowMouseUp)
+    }
+  }, [isDragging])
 
   if (rendering) {
     return (
@@ -547,9 +558,6 @@ function MermaidViewer({ chart }: { chart: string }) {
       <div
         ref={canvasRef}
         onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
         onDoubleClick={handleReset100}
         className={[
           "relative flex-1 w-full overflow-hidden bg-slate-50 select-none",
@@ -557,7 +565,7 @@ function MermaidViewer({ chart }: { chart: string }) {
         ].join(" ")}
       >
         <div
-          className="absolute left-1/2 top-6 will-change-transform"
+          className="absolute left-1/2 top-6 will-change-transform pointer-events-none select-none"
           style={{
             width: `${dimensions.width}px`,
             transform: `translate(calc(-50% + ${position.x}px), ${position.y}px) scale(${scale})`,
