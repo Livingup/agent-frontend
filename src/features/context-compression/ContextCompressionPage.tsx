@@ -61,28 +61,29 @@ const MERMAID_SEQUENCE_CODE = `sequenceDiagram
     Assembler-->>Engine: 输出轻量级 Prompt (长历史物理压缩，彻底消除 Token 膨胀)
     Engine->>Engine: 开启高效推理与业务处理`
 
-type CompressionTab = "policy" | "system_spec"
+type CompressionMainTab = "policy" | "system_spec"
+type SystemSpecSubTab = "prompt" | "sequence"
 
 export function ContextCompressionPage() {
-  const [activeTab, setActiveTab] = useState<CompressionTab>("policy")
+  const [activeTab, setActiveTab] = useState<CompressionMainTab>("policy")
 
   return (
     <div className="h-full bg-app-bg text-app-primary">
       {/* 顶栏 Tab */}
       <div className="border-b border-app-border/80 px-6 pt-4">
         <div className="flex gap-2">
-          <CompressionTabButton
+          <CompressionMainTabButton
             active={activeTab === "policy"}
             onClick={() => setActiveTab("policy")}
           >
             观察者驱动策略
-          </CompressionTabButton>
-          <CompressionTabButton
+          </CompressionMainTabButton>
+          <CompressionMainTabButton
             active={activeTab === "system_spec"}
             onClick={() => setActiveTab("system_spec")}
           >
             上下文压缩系统说明
-          </CompressionTabButton>
+          </CompressionMainTabButton>
         </div>
       </div>
 
@@ -94,7 +95,7 @@ export function ContextCompressionPage() {
   )
 }
 
-function CompressionTabButton({
+function CompressionMainTabButton({
   active,
   onClick,
   children,
@@ -119,7 +120,32 @@ function CompressionTabButton({
   )
 }
 
-/** 观察者的驱动 Policies（LLM 服务商策略） */
+function CompressionSubTabButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean
+  onClick: () => void
+  children: string
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={[
+        "rounded-lg px-3.5 py-1.5 text-xs font-medium transition focus:outline-none focus:ring-2 focus:ring-blue-400",
+        active
+          ? "border border-blue-200 bg-blue-50 font-semibold text-blue-700 shadow-2xs"
+          : "border border-transparent text-app-muted hover:bg-app-surface hover:text-app-primary",
+      ].join(" ")}
+    >
+      {children}
+    </button>
+  )
+}
+
+/** 观察者驱动策略面板 */
 function ObserverPolicyPanel() {
   const queryClient = useQueryClient()
   const { notify } = useAppNotification()
@@ -197,10 +223,10 @@ function ObserverPolicyPanel() {
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-base font-semibold text-app-primary">
-              观察者的驱动 Policies（LLM 服务商策略）
+              观察者驱动策略
             </h2>
             <p className="mt-1 text-xs text-app-muted">
-              配置上下文观察者运行时所使用的 LLM 执行策略组。
+              配置上下文观察者运行时所使用的 LLM 服务商策略。
             </p>
           </div>
           <button
@@ -214,19 +240,19 @@ function ObserverPolicyPanel() {
             ) : (
               <Save className="h-4 w-4" />
             )}
-            <span>保存配置</span>
+            <span>保存策略</span>
           </button>
         </div>
 
         <div className="mt-5 space-y-2">
           <label className="block text-xs font-medium text-app-secondary">
-            选择 LLM 服务商策略组
+            LLM 服务商策略
           </label>
           <DarkSelect
             value={selectedPolicyId}
             onChange={handleSelectPolicy}
             options={policyOptions}
-            placeholder="选择策略组..."
+            placeholder="选择策略..."
           />
         </div>
       </section>
@@ -234,10 +260,10 @@ function ObserverPolicyPanel() {
   )
 }
 
-/** 上下文压缩系统说明：观察者的系统提示词 + task note更新的完整时序图 */
+/** 上下文压缩系统说明面板 */
 function SystemSpecPanel() {
   const { notify } = useAppNotification()
-  const [subTab, setSubTab] = useState<"prompt" | "sequence">("prompt")
+  const [subTab, setSubTab] = useState<SystemSpecSubTab>("prompt")
 
   const observerPromptQuery = useQuery({
     queryKey: ["context-compression", "observer-prompt"],
@@ -256,50 +282,38 @@ function SystemSpecPanel() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 p-6">
-      {/* 二级切换：观察者的系统提示词 vs Task Note 更新的完整时序图 */}
+      {/* 二级选项卡：观察者系统提示词 / Task Note 更新时序图 */}
       <div className="flex items-center justify-between border-b border-app-border/70 pb-3">
         <div className="flex gap-2">
-          <button
-            type="button"
+          <CompressionSubTabButton
+            active={subTab === "prompt"}
             onClick={() => setSubTab("prompt")}
-            className={[
-              "rounded-lg px-3 py-1.5 text-xs font-medium transition",
-              subTab === "prompt"
-                ? "bg-app-primary text-white shadow-xs"
-                : "text-app-muted hover:bg-app-surface hover:text-app-primary",
-            ].join(" ")}
           >
-            观察者的系统提示词
-          </button>
-          <button
-            type="button"
+            观察者系统提示词
+          </CompressionSubTabButton>
+          <CompressionSubTabButton
+            active={subTab === "sequence"}
             onClick={() => setSubTab("sequence")}
-            className={[
-              "rounded-lg px-3 py-1.5 text-xs font-medium transition",
-              subTab === "sequence"
-                ? "bg-app-primary text-white shadow-xs"
-                : "text-app-muted hover:bg-app-surface hover:text-app-primary",
-            ].join(" ")}
           >
-            Task Note 更新的完整时序图
-          </button>
+            Task Note 更新时序图
+          </CompressionSubTabButton>
         </div>
       </div>
 
-      {/* 内容 1: 观察者的系统提示词 */}
+      {/* 观察者系统提示词 */}
       {subTab === "prompt" && (
         <section className="rounded-2xl border border-app-border/80 bg-app-surface/88 p-6 shadow-sm">
           <div className="flex items-center justify-between border-b border-app-border/70 pb-3">
             <h3 className="text-sm font-semibold text-app-primary">
-              观察者的系统提示词 (system_note_update.md)
+              观察者系统提示词
             </h3>
             <button
               type="button"
-              onClick={() => copyText(observerPrompt?.prompt_text || "", "系统提示词")}
+              onClick={() => copyText(observerPrompt?.prompt_text || "", "观察者系统提示词")}
               className="inline-flex items-center space-x-1.5 rounded-lg border border-app-border/80 bg-app-surface px-3 py-1.5 text-xs font-medium text-app-secondary transition hover:bg-app-surface-hover hover:text-app-primary shadow-2xs"
             >
               <Copy className="h-3.5 w-3.5 text-app-muted" />
-              <span>复制提示词全文</span>
+              <span>复制提示词</span>
             </button>
           </div>
 
@@ -319,20 +333,20 @@ function SystemSpecPanel() {
         </section>
       )}
 
-      {/* 内容 2: Task Note 更新的完整时序图 */}
+      {/* Task Note 更新时序图 */}
       {subTab === "sequence" && (
         <section className="rounded-2xl border border-app-border/80 bg-app-surface/88 p-6 shadow-sm">
           <div className="flex items-center justify-between border-b border-app-border/70 pb-3">
             <h3 className="text-sm font-semibold text-app-primary">
-              Task Note 更新的完整时序图 (Mermaid)
+              Task Note 更新时序图
             </h3>
             <button
               type="button"
-              onClick={() => copyText(MERMAID_SEQUENCE_CODE, "Mermaid 源码")}
+              onClick={() => copyText(MERMAID_SEQUENCE_CODE, "Task Note 更新时序图")}
               className="inline-flex items-center space-x-1.5 rounded-lg border border-app-border/80 bg-app-surface px-3 py-1.5 text-xs font-medium text-app-secondary transition hover:bg-app-surface-hover hover:text-app-primary shadow-2xs"
             >
               <Copy className="h-3.5 w-3.5 text-app-muted" />
-              <span>复制 Mermaid 代码</span>
+              <span>复制时序图</span>
             </button>
           </div>
 
