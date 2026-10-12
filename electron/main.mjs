@@ -84,8 +84,11 @@ let packagedBackendClientRegistered = false
 let packagedBackendClientHeartbeatTimer = null
 
 const PACKAGED_BACKEND_POLL_INTERVAL_MS = 500
-const PACKAGED_BACKEND_START_TIMEOUT_MS = 60_000
-const PACKAGED_BACKEND_LOCK_STALE_MS = 90_000
+const PACKAGED_BACKEND_START_TIMEOUT_MS = 120_000
+const PACKAGED_BACKEND_MAX_MAINTENANCE_TIMEOUT_MS = 900_000
+const PACKAGED_BACKEND_MAINTENANCE_HEARTBEAT_STALE_MS = 30_000
+const PACKAGED_BACKEND_MAINTENANCE_EXTENSION_MS = 30_000
+const PACKAGED_BACKEND_LOCK_STALE_MS = 150_000
 const PACKAGED_BACKEND_CLIENT_STALE_MS = 30_000
 const PACKAGED_BACKEND_CLIENT_HEARTBEAT_MS = 10_000
 const PACKAGED_BACKEND_STOP_POLL_INTERVAL_MS = 250
@@ -145,6 +148,7 @@ if (app.isPackaged && !devServerUrl) {
 const packagedBackendRuntimeDir = () => path.join(app.getPath("userData"), "backend-runtime")
 const packagedBackendStateFilePath = () => path.join(packagedBackendRuntimeDir(), "backend-state.json")
 const packagedBackendLockFilePath = () => path.join(packagedBackendRuntimeDir(), "backend.lock")
+const packagedBackendStartupProgressFilePath = () => path.join(packagedBackendRuntimeDir(), "startup-progress.json")
 const packagedBackendClientsDir = () => path.join(packagedBackendRuntimeDir(), "clients")
 const packagedBackendClientFilePath = () => path.join(packagedBackendClientsDir(), `${process.pid}.json`)
 
@@ -1095,6 +1099,7 @@ function createPackagedBackendEnvironment(logFiles, rawConfigYaml) {
   env.SPREAD_AI_DESKTOP_BACKEND_STDOUT_LOG = logFiles.stdoutPath
   env.SPREAD_AI_DESKTOP_BACKEND_STDERR_LOG = logFiles.stderrPath
   env.SPREAD_AI_DESKTOP_BACKEND_ERROR_LOG = packagedBackendLogFilePath("error")
+  env.SPREAD_AI_BACKEND_RUNTIME_DIR = packagedBackendRuntimeDir()
   return env
 }
 
@@ -1302,7 +1307,14 @@ async function acquirePackagedBackendStartupLock() {
     if (error?.code !== "EEXIST") throw error
     const lock = await readJsonFile(lockFilePath)
     const createdAt = Number(lock?.createdAt)
-    if (!Number.isFinite(createdAt) || Date.now() - createdAt > PACKAGED_BACKEND_LOCK_STALE_MS) {
+    const progress = await readJsonFile(packagedBackendStartupProgressFilePath())
+    const isMaintenanceActive = Boolean(
+      progress &&
+      progress.phase === "database_compaction" &&
+      Number.isFinite(progress.heartbeatAt) &&
+      Date.now() - progress.heartbeatAt <= PACKAGED_BACKEND_MAINTENANCE_HEARTBEAT_STALE_MS
+    )
+    if (!isMaintenanceActive && (!Number.isFinite(createdAt) || Date.now() - createdAt > PACKAGED_BACKEND_LOCK_STALE_MS)) {
       await removeFileIfExists(lockFilePath)
       return acquirePackagedBackendStartupLock()
     }
@@ -1317,16 +1329,46 @@ async function releasePackagedBackendStartupLock() {
   }
 }
 
-async function waitForPackagedBackend(baseUrl) {
-  const deadline = Date.now() + PACKAGED_BACKEND_START_TIMEOUT_MS
+async function waitForPackagedBackend(baseUrl, backendPid = null) {
+  const startedAt = Date.now()
+  let deadline = startedAt + PACKAGED_BACKEND_START_TIMEOUT_MS
   let lastError = null
+  let lastLogTime = 0
+
   while (Date.now() < deadline) {
+    if (backendPid && !isProcessAlive(backendPid)) {
+      throw new Error(`Packaged backend process (PID ${backendPid}) exited unexpectedly before becoming ready.`)
+    }
+
     try {
       const response = await net.fetch(`${baseUrl}/api/health`)
-      if (response.ok) return
+      if (response.ok) {
+        await removeFileIfExists(packagedBackendStartupProgressFilePath())
+        return
+      }
     } catch (error) {
       lastError = error
     }
+
+    const progress = await readJsonFile(packagedBackendStartupProgressFilePath())
+    const now = Date.now()
+    if (
+      progress &&
+      (!backendPid || Number(progress.pid) === backendPid) &&
+      progress.phase === "database_compaction" &&
+      Number.isFinite(progress.heartbeatAt) &&
+      now - progress.heartbeatAt <= PACKAGED_BACKEND_MAINTENANCE_HEARTBEAT_STALE_MS &&
+      now - startedAt <= PACKAGED_BACKEND_MAX_MAINTENANCE_TIMEOUT_MS
+    ) {
+      deadline = Math.max(deadline, now + PACKAGED_BACKEND_MAINTENANCE_EXTENSION_MS)
+      if (now - lastLogTime >= 5000) {
+        appendElectronMainLog(
+          `packaged backend offline compaction in progress: store=${progress.store_id ?? progress.storeId ?? "unknown"} elapsed=${Math.round((now - startedAt) / 1000)}s`
+        )
+        lastLogTime = now
+      }
+    }
+
     await sleep(PACKAGED_BACKEND_POLL_INTERVAL_MS)
   }
   throw new Error(`Timed out waiting for packaged backend: ${lastError?.message ?? "unknown error"}`)
@@ -1470,13 +1512,14 @@ async function launchPackagedBackend(backendExecutable, runtimeMetadata) {
   })
 
   try {
-    await waitForPackagedBackend(baseUrl)
+    await waitForPackagedBackend(baseUrl, backendPid)
   } catch (error) {
     try {
       if (Number.isFinite(backendPid)) process.kill(backendPid)
     } catch {
     }
     await removeFileIfExists(packagedBackendStateFilePath())
+    await removeFileIfExists(packagedBackendStartupProgressFilePath())
     throw error
   }
 
@@ -1501,7 +1544,8 @@ async function startPackagedBackend() {
   )
 
   await registerPackagedBackendClient()
-  const deadline = Date.now() + PACKAGED_BACKEND_START_TIMEOUT_MS
+  const startedAt = Date.now()
+  let deadline = startedAt + PACKAGED_BACKEND_START_TIMEOUT_MS
 
   while (Date.now() < deadline) {
     if (packagedBackendCleanupStarted) return
@@ -1510,6 +1554,18 @@ async function startPackagedBackend() {
       packagedBackendBaseUrl = healthyState.baseUrl
       appendElectronMainLog(`reuse packaged backend pid=${healthyState.pid} baseUrl=${packagedBackendBaseUrl}`)
       return
+    }
+
+    const progress = await readJsonFile(packagedBackendStartupProgressFilePath())
+    const now = Date.now()
+    if (
+      progress &&
+      progress.phase === "database_compaction" &&
+      Number.isFinite(progress.heartbeatAt) &&
+      now - progress.heartbeatAt <= PACKAGED_BACKEND_MAINTENANCE_HEARTBEAT_STALE_MS &&
+      now - startedAt <= PACKAGED_BACKEND_MAX_MAINTENANCE_TIMEOUT_MS
+    ) {
+      deadline = Math.max(deadline, now + PACKAGED_BACKEND_MAINTENANCE_EXTENSION_MS)
     }
 
     const acquired = await acquirePackagedBackendStartupLock()
