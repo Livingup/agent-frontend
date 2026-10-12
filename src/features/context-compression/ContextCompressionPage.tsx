@@ -1,22 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import {
-  AlertCircle,
-  Brain,
-  Check,
-  CheckCircle2,
-  Code2,
-  Copy,
-  Cpu,
-  FileCode,
-  GitBranch,
-  Loader2,
-  RefreshCw,
-  Save,
-  Server,
-  Sparkles,
-  Wrench,
-} from "lucide-react"
+import { Copy, Loader2, Save } from "lucide-react"
 import ReactMarkdown from "react-markdown"
 
 import {
@@ -25,7 +9,6 @@ import {
   updateContextCompressionSettings,
 } from "@/features/context-compression/contextCompressionApi"
 import { listLlmExecutionPolicies } from "@/features/settings/settingsApi"
-import { Badge } from "@/shared/components/Badge"
 import { DarkSelect, type DarkSelectOption } from "@/shared/components/DarkSelect"
 import { useAppNotification } from "@/shared/interaction/AppInteractionProvider"
 
@@ -85,14 +68,14 @@ export function ContextCompressionPage() {
 
   return (
     <div className="h-full bg-app-bg text-app-primary">
-      {/* 统一风格的顶栏 Tab */}
+      {/* 顶栏 Tab */}
       <div className="border-b border-app-border/80 px-6 pt-4">
         <div className="flex gap-2">
           <CompressionTabButton
             active={activeTab === "policy"}
             onClick={() => setActiveTab("policy")}
           >
-            观察者策略配置
+            观察者驱动策略
           </CompressionTabButton>
           <CompressionTabButton
             active={activeTab === "system_spec"}
@@ -103,7 +86,7 @@ export function ContextCompressionPage() {
         </div>
       </div>
 
-      {/* 主体面板容器 */}
+      {/* 内容区域 */}
       <div className="h-[calc(100%-3.25rem)] min-h-0 overflow-y-auto">
         {activeTab === "policy" ? <ObserverPolicyPanel /> : <SystemSpecPanel />}
       </div>
@@ -136,7 +119,7 @@ function CompressionTabButton({
   )
 }
 
-/** 观察者驱动策略配置面板 */
+/** 观察者的驱动 Policies（LLM 服务商策略） */
 function ObserverPolicyPanel() {
   const queryClient = useQueryClient()
   const { notify } = useAppNotification()
@@ -179,7 +162,7 @@ function ObserverPolicyPanel() {
       setIsDirty(false)
       notify({
         title: "保存成功",
-        message: "上下文观察者 LLM 驱动策略已更新。",
+        message: "观察者驱动策略已更新。",
         tone: "success",
       })
     },
@@ -208,87 +191,16 @@ function ObserverPolicyPanel() {
     return list
   }, [policies])
 
-  const isOk = settings?.llm_policy_group_status === "valid"
-  const isUnset = settings?.llm_policy_group_status === "not_configured"
-  const toneClass = isOk
-    ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-    : isUnset
-      ? "border-amber-200 bg-amber-50 text-amber-900"
-      : "border-red-200 bg-red-50 text-red-800"
-
-  const statusLabel = isOk ? "可用" : isUnset ? "未配置专属策略" : settings?.llm_policy_group_status ?? "未知"
-
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-6">
-      {/* 当前状态卡片 */}
-      <section className={["rounded-2xl border p-5 shadow-sm transition", toneClass].join(" ")}>
-        <div className="flex items-center justify-between">
-          <div className="text-xs font-semibold uppercase tracking-wider text-app-muted">
-            观察者策略运行状态
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              void settingsQuery.refetch()
-              void policiesQuery.refetch()
-            }}
-            disabled={settingsQuery.isFetching}
-            className="inline-flex items-center space-x-1 rounded border border-current/20 bg-white/60 px-2 py-0.5 text-xs font-medium transition hover:bg-white/90"
-          >
-            <RefreshCw className={`h-3 w-3 ${settingsQuery.isFetching ? "animate-spin" : ""}`} />
-            <span>刷新</span>
-          </button>
-        </div>
-
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span className="text-lg font-semibold">{statusLabel}</span>
-          {settings?.llm_policy_group_id ? (
-            <span className="rounded-full bg-white/80 px-2.5 py-0.5 font-mono text-xs font-medium text-app-primary shadow-xs">
-              {settings.llm_policy_group_id}
-            </span>
-          ) : null}
-        </div>
-
-        {settings?.llm_policy_group_status_message && (
-          <div className="mt-2 text-xs leading-5 text-red-600">
-            {settings.llm_policy_group_status_message}
-          </div>
-        )}
-
-        <div className="mt-4 grid gap-3 text-xs sm:grid-cols-2">
-          <div className="rounded-lg bg-white/70 p-3 shadow-xs">
-            <div className="text-app-muted">当前首选驱动模型</div>
-            <div className="mt-1 font-medium text-app-primary">
-              {settings?.active_candidate ? (
-                <>
-                  <span>{settings.active_candidate.model_alias || settings.active_candidate.model_id}</span>
-                  <span className="ml-1.5 font-mono text-[11px] text-app-muted">
-                    ({settings.active_candidate.provider_id} / {settings.active_candidate.model_binding_id})
-                  </span>
-                </>
-              ) : (
-                <span className="text-app-muted">暂无候选模型（将回退到全局默认模型）</span>
-              )}
-            </div>
-          </div>
-          <div className="rounded-lg bg-white/70 p-3 shadow-xs">
-            <div className="text-app-muted">最后配置更新时间</div>
-            <div className="mt-1 font-medium text-app-primary">
-              {settings?.updated_at ? new Date(settings.updated_at).toLocaleString() : "使用系统内置设置"}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 策略选择与操作卡片 */}
+    <div className="mx-auto max-w-4xl space-y-6 p-6">
       <section className="rounded-2xl border border-app-border/80 bg-app-surface/88 p-6 shadow-sm">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-base font-semibold text-app-primary">
-              观察者（Context Observer）LLM 驱动策略
+              观察者的驱动 Policies（LLM 服务商策略）
             </h2>
             <p className="mt-1 text-xs text-app-muted">
-              指定长上下文观察者运行时代调用的 LLM 执行策略组（建议配置高并发、低延迟或轻量推理策略）。
+              配置上下文观察者运行时所使用的 LLM 执行策略组。
             </p>
           </div>
           <button
@@ -302,59 +214,30 @@ function ObserverPolicyPanel() {
             ) : (
               <Save className="h-4 w-4" />
             )}
-            <span>保存策略设置</span>
+            <span>保存配置</span>
           </button>
         </div>
 
-        <div className="mt-5 space-y-3">
+        <div className="mt-5 space-y-2">
           <label className="block text-xs font-medium text-app-secondary">
-            选择 LLM 执行策略组 (Execution Policy Group)
+            选择 LLM 服务商策略组
           </label>
           <DarkSelect
             value={selectedPolicyId}
             onChange={handleSelectPolicy}
             options={policyOptions}
-            placeholder="选择 LLM 执行策略组..."
+            placeholder="选择策略组..."
           />
-          {isDirty && (
-            <div className="flex items-center space-x-1.5 text-xs text-amber-600">
-              <AlertCircle className="h-3.5 w-3.5" />
-              <span>检测到策略选择变更，点击上方“保存策略设置”以使新策略在下次观察者触发时生效。</span>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* 运行机制小贴士 */}
-      <section className="rounded-2xl border border-app-border/70 bg-app-surface-muted/50 p-5">
-        <div className="flex items-start space-x-3">
-          <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
-          <div className="space-y-1.5 text-xs text-app-secondary">
-            <div className="font-semibold text-app-primary">关于观察者触发与运行机制：</div>
-            <p>
-              1. <strong>增量物理门禁</strong>：前台业务 Agent 执行期间，系统持续累计自上次断点（
-              <code className="rounded bg-app-surface px-1 py-0.5 font-mono text-blue-700">covered_until_message_id</code>
-              ）以来的增量 Token。累计达 80k 物理阈值时，自动触发后台切片。
-            </p>
-            <p>
-              2. <strong>子 Agent 专属首开基线</strong>：如果当前正在运行派生子 Agent，其首开切片仅锚定子 Agent 本身对话的增量，不重复对继承的祖父/父级历史重切。
-            </p>
-            <p>
-              3. <strong>原子状态推进</strong>：观察者仅通过 4 项只增式工具记录事实，更新完成后原子推进 Watermark 水位线，确保前台上下文热替换平滑无感。
-            </p>
-          </div>
         </div>
       </section>
     </div>
   )
 }
 
-/** 上下文压缩系统说明面板（包含时序图与系统提示词） */
+/** 上下文压缩系统说明：观察者的系统提示词 + task note更新的完整时序图 */
 function SystemSpecPanel() {
   const { notify } = useAppNotification()
-  const [subTab, setSubTab] = useState<"sequence" | "prompt">("sequence")
-  const [copiedCode, setCopiedCode] = useState(false)
-  const [promptViewMode, setPromptViewMode] = useState<"rendered" | "raw">("rendered")
+  const [subTab, setSubTab] = useState<"prompt" | "sequence">("prompt")
 
   const observerPromptQuery = useQuery({
     queryKey: ["context-compression", "observer-prompt"],
@@ -362,46 +245,20 @@ function SystemSpecPanel() {
   })
   const observerPrompt = observerPromptQuery.data
 
-  const copyMermaid = () => {
-    void navigator.clipboard.writeText(MERMAID_SEQUENCE_CODE)
-    setCopiedCode(true)
-    setTimeout(() => setCopiedCode(false), 2000)
+  const copyText = (text: string, label: string) => {
+    void navigator.clipboard.writeText(text)
     notify({
       title: "已复制",
-      message: "Mermaid 时序图源码已复制到剪贴板。",
-      tone: "success",
-    })
-  }
-
-  const copyPromptText = () => {
-    if (!observerPrompt?.prompt_text) return
-    void navigator.clipboard.writeText(observerPrompt.prompt_text)
-    setCopiedCode(true)
-    setTimeout(() => setCopiedCode(false), 2000)
-    notify({
-      title: "已复制",
-      message: "观察者系统提示词全文已复制到剪贴板。",
+      message: `${label}已复制到剪贴板。`,
       tone: "success",
     })
   }
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 p-6">
-      {/* 二级选项卡切换 */}
+      {/* 二级切换：观察者的系统提示词 vs Task Note 更新的完整时序图 */}
       <div className="flex items-center justify-between border-b border-app-border/70 pb-3">
         <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => setSubTab("sequence")}
-            className={[
-              "rounded-lg px-3 py-1.5 text-xs font-medium transition",
-              subTab === "sequence"
-                ? "bg-app-primary text-white shadow-xs"
-                : "text-app-muted hover:bg-app-surface hover:text-app-primary",
-            ].join(" ")}
-          >
-            Task Note 更新完整时序图
-          </button>
           <button
             type="button"
             onClick={() => setSubTab("prompt")}
@@ -412,258 +269,79 @@ function SystemSpecPanel() {
                 : "text-app-muted hover:bg-app-surface hover:text-app-primary",
             ].join(" ")}
           >
-            观察者系统提示词 (system_note_update)
+            观察者的系统提示词
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab("sequence")}
+            className={[
+              "rounded-lg px-3 py-1.5 text-xs font-medium transition",
+              subTab === "sequence"
+                ? "bg-app-primary text-white shadow-xs"
+                : "text-app-muted hover:bg-app-surface hover:text-app-primary",
+            ].join(" ")}
+          >
+            Task Note 更新的完整时序图
           </button>
         </div>
       </div>
 
-      {/* SUBTAB 1: 时序图与架构说明 */}
-      {subTab === "sequence" && (
-        <div className="space-y-6">
-          {/* 4 步执行流程卡片 */}
-          <section className="rounded-2xl border border-app-border/80 bg-app-surface/88 p-6 shadow-sm">
-            <h2 className="text-base font-semibold text-app-primary">
-              Task Note 生命周期与 4 大执行阶段
-            </h2>
-            <p className="mt-1 text-xs text-app-muted">
-              解构长历史会话中业务轮次执行、80k 物理切片门禁、后台异步提炼与前台无感热组装的全闭环。
-            </p>
+      {/* 内容 1: 观察者的系统提示词 */}
+      {subTab === "prompt" && (
+        <section className="rounded-2xl border border-app-border/80 bg-app-surface/88 p-6 shadow-sm">
+          <div className="flex items-center justify-between border-b border-app-border/70 pb-3">
+            <h3 className="text-sm font-semibold text-app-primary">
+              观察者的系统提示词 (system_note_update.md)
+            </h3>
+            <button
+              type="button"
+              onClick={() => copyText(observerPrompt?.prompt_text || "", "系统提示词")}
+              className="inline-flex items-center space-x-1.5 rounded-lg border border-app-border/80 bg-app-surface px-3 py-1.5 text-xs font-medium text-app-secondary transition hover:bg-app-surface-hover hover:text-app-primary shadow-2xs"
+            >
+              <Copy className="h-3.5 w-3.5 text-app-muted" />
+              <span>复制提示词全文</span>
+            </button>
+          </div>
 
-            <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4">
-                <div className="flex items-center space-x-2 text-xs font-semibold text-blue-700">
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-200 text-xs">
-                    1
-                  </span>
-                  <span>业务轮次执行</span>
-                </div>
-                <p className="mt-2 text-xs leading-relaxed text-blue-900/80">
-                  前台业务 Agent 执行工具调用，消息持久化至 SQLite，并累积增量 Token 与消息 Index。
-                </p>
+          <div className="mt-4">
+            {observerPromptQuery.isLoading ? (
+              <div className="flex h-48 items-center justify-center">
+                <Loader2 className="h-6 w-6 animate-spin text-blue-600" />
               </div>
-
-              <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-4">
-                <div className="flex items-center space-x-2 text-xs font-semibold text-sky-700">
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-sky-200 text-xs">
-                    2
-                  </span>
-                  <span>80k 物理切片门禁</span>
-                </div>
-                <p className="mt-2 text-xs leading-relaxed text-sky-900/80">
-                  Slicer 持续比对断点水位。当增量达 80k Tokens，计算物理断点区间并派发异步提炼任务。
-                </p>
+            ) : (
+              <div className="prose prose-slate max-w-none rounded-xl border border-app-border/70 bg-white p-6 text-xs leading-relaxed text-app-primary">
+                <ReactMarkdown>
+                  {observerPrompt?.prompt_text || "未加载到提示词内容"}
+                </ReactMarkdown>
               </div>
-
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
-                <div className="flex items-center space-x-2 text-xs font-semibold text-emerald-700">
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-200 text-xs">
-                    3
-                  </span>
-                  <span>观察者异步提炼</span>
-                </div>
-                <p className="mt-2 text-xs leading-relaxed text-emerald-900/80">
-                  Observer 装配 5 大认知层级提示词与 4 大原子工具，提炼增量事实并推进 Watermark 水位。
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-purple-200 bg-purple-50/60 p-4">
-                <div className="flex items-center space-x-2 text-xs font-semibold text-purple-700">
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-purple-200 text-xs">
-                    4
-                  </span>
-                  <span>上下文无感热组装</span>
-                </div>
-                <p className="mt-2 text-xs leading-relaxed text-purple-900/80">
-                  后续轮次中，Assembler 仅挂载最新结构化 Task Note + 短尾增量历史，物理压缩 90%+ 历史 Token！
-                </p>
-              </div>
-            </div>
-          </section>
-
-          {/* Mermaid 时序图源码展示 */}
-          <section className="rounded-2xl border border-app-border/80 bg-app-surface/88 p-6 shadow-sm">
-            <div className="flex items-center justify-between border-b border-app-border/70 pb-3">
-              <div className="flex items-center space-x-2">
-                <Code2 className="h-4 w-4 text-blue-600" />
-                <h3 className="text-sm font-semibold text-app-primary">
-                  Task Note 更新完整时序图 (Mermaid UML Sequence)
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={copyMermaid}
-                className="inline-flex items-center space-x-1.5 rounded-lg border border-app-border/80 bg-app-surface px-3 py-1.5 text-xs font-medium text-app-secondary transition hover:bg-app-surface-hover hover:text-app-primary shadow-2xs"
-              >
-                {copiedCode ? (
-                  <Check className="h-3.5 w-3.5 text-emerald-600" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5 text-app-muted" />
-                )}
-                <span>{copiedCode ? "已复制" : "复制 Mermaid 源码"}</span>
-              </button>
-            </div>
-
-            <div className="mt-4 overflow-hidden rounded-xl border border-app-border/80 bg-white">
-              <div className="flex items-center justify-between border-b border-app-border/70 bg-app-surface-muted/40 px-4 py-2 text-xs text-app-muted">
-                <span className="font-mono">sequenceDiagram (UML)</span>
-                <span>包含 7 大系统角色与 4 大处理阶段</span>
-              </div>
-              <pre className="max-h-[480px] overflow-auto p-4 font-mono text-xs leading-relaxed text-app-primary">
-                <code>{MERMAID_SEQUENCE_CODE}</code>
-              </pre>
-            </div>
-
-            <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="rounded-xl border border-app-border/70 bg-app-surface-muted/30 p-3.5">
-                <div className="text-xs text-app-muted">物理断点滑动窗口</div>
-                <div className="mt-1 text-sm font-semibold text-app-primary">80,000 Tokens / 独立切片</div>
-                <div className="mt-0.5 text-[11px] text-app-muted">精准定位 covered_until_message_id</div>
-              </div>
-              <div className="rounded-xl border border-app-border/70 bg-app-surface-muted/30 p-3.5">
-                <div className="text-xs text-app-muted">观察者更新方式</div>
-                <div className="mt-1 text-sm font-semibold text-emerald-700">异步非阻塞 (Async Background)</div>
-                <div className="mt-0.5 text-[11px] text-app-muted">前台流式交互 0 延迟打断</div>
-              </div>
-              <div className="rounded-xl border border-app-border/70 bg-app-surface-muted/30 p-3.5">
-                <div className="text-xs text-app-muted">上下文热替换效果</div>
-                <div className="mt-1 text-sm font-semibold text-blue-700">100% 结构化语义保真</div>
-                <div className="mt-0.5 text-[11px] text-app-muted">杜绝历史信息稀释与漂移</div>
-              </div>
-            </div>
-          </section>
-        </div>
+            )}
+          </div>
+        </section>
       )}
 
-      {/* SUBTAB 2: 观察者系统提示词说明 */}
-      {subTab === "prompt" && (
-        <div className="space-y-6">
-          <section className="rounded-2xl border border-app-border/80 bg-app-surface/88 p-6 shadow-sm">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <div className="flex items-center space-x-2">
-                  <h2 className="text-base font-semibold text-app-primary">
-                    {observerPrompt?.name || "上下文观察者（Context Observer）系统提示词"}
-                  </h2>
-                  <Badge tone="blue">system_note_update.md</Badge>
-                </div>
-                <p className="mt-1 text-xs text-app-muted">
-                  指导上下文观察者将增量切片提炼为五大认知层级、维护多层继承断代识别并规范使用 4 项原子工具。
-                </p>
-              </div>
+      {/* 内容 2: Task Note 更新的完整时序图 */}
+      {subTab === "sequence" && (
+        <section className="rounded-2xl border border-app-border/80 bg-app-surface/88 p-6 shadow-sm">
+          <div className="flex items-center justify-between border-b border-app-border/70 pb-3">
+            <h3 className="text-sm font-semibold text-app-primary">
+              Task Note 更新的完整时序图 (Mermaid)
+            </h3>
+            <button
+              type="button"
+              onClick={() => copyText(MERMAID_SEQUENCE_CODE, "Mermaid 源码")}
+              className="inline-flex items-center space-x-1.5 rounded-lg border border-app-border/80 bg-app-surface px-3 py-1.5 text-xs font-medium text-app-secondary transition hover:bg-app-surface-hover hover:text-app-primary shadow-2xs"
+            >
+              <Copy className="h-3.5 w-3.5 text-app-muted" />
+              <span>复制 Mermaid 代码</span>
+            </button>
+          </div>
 
-              <div className="flex items-center space-x-2">
-                <div className="flex rounded-lg border border-app-border/80 bg-app-surface p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setPromptViewMode("rendered")}
-                    className={[
-                      "rounded px-2.5 py-1 text-xs font-medium transition",
-                      promptViewMode === "rendered"
-                        ? "bg-app-primary text-white shadow-2xs"
-                        : "text-app-muted hover:text-app-primary",
-                    ].join(" ")}
-                  >
-                    排版渲染
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPromptViewMode("raw")}
-                    className={[
-                      "rounded px-2.5 py-1 text-xs font-medium transition",
-                      promptViewMode === "raw"
-                        ? "bg-app-primary text-white shadow-2xs"
-                        : "text-app-muted hover:text-app-primary",
-                    ].join(" ")}
-                  >
-                    Markdown 源码
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={copyPromptText}
-                  className="inline-flex items-center space-x-1.5 rounded-lg border border-app-border/80 bg-app-surface px-3 py-1.5 text-xs font-medium text-app-secondary transition hover:bg-app-surface-hover hover:text-app-primary shadow-2xs"
-                >
-                  <Copy className="h-3.5 w-3.5 text-app-muted" />
-                  <span>复制全文</span>
-                </button>
-              </div>
-            </div>
-
-            {/* 专属 4 项原子工具徽标 */}
-            <div className="mt-5 border-t border-app-border/70 pt-4">
-              <div className="text-xs font-medium text-app-muted">观察者专属 4 项原子工具约束：</div>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {(
-                  observerPrompt?.tools || [
-                    "task_note_record_event",
-                    "task_note_add_fact",
-                    "task_note_resolve_item",
-                    "task_note_update_phase",
-                  ]
-                ).map((tool) => (
-                  <span
-                    key={tool}
-                    className="inline-flex items-center space-x-1 rounded-md border border-blue-200 bg-blue-50/80 px-2.5 py-1 font-mono text-xs text-blue-800"
-                  >
-                    <Wrench className="h-3 w-3 text-blue-500" />
-                    <span>{tool}</span>
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            {/* 3 大核心要点 */}
-            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="rounded-xl border border-app-border/70 bg-app-surface-muted/30 p-3.5">
-                <div className="text-xs font-semibold text-app-primary">1. 五大认知层级提炼</div>
-                <div className="mt-1 text-[11px] text-app-muted">
-                  涵盖核心使命、执行计划、设计决策、客观知识事实与多 Agent 有状态协作资源。
-                </div>
-              </div>
-              <div className="rounded-xl border border-app-border/70 bg-app-surface-muted/30 p-3.5">
-                <div className="text-xs font-semibold text-app-primary">2. 多层继承断代识别</div>
-                <div className="mt-1 text-[11px] text-app-muted">
-                  精确隔离祖父 Agent 历史、直接父级委派目标与当前 Agent 的执行上下文，防止认知串线。
-                </div>
-              </div>
-              <div className="rounded-xl border border-app-border/70 bg-app-surface-muted/30 p-3.5">
-                <div className="text-xs font-semibold text-app-primary">3. 增量事实防篡改</div>
-                <div className="mt-1 text-[11px] text-app-muted">
-                  严格以实际 Tool Execution 结果与客观事实为准，拒绝未验证推测进入长期系统笔记。
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* 提示词查看器 */}
-          <section className="rounded-2xl border border-app-border/80 bg-app-surface/88 p-6 shadow-sm">
-            <div className="flex items-center justify-between border-b border-app-border/70 pb-3 text-xs text-app-muted">
-              <span>系统提示词文档正文</span>
-              {observerPrompt?.updated_at && (
-                <span>最后修改时间: {new Date(observerPrompt.updated_at).toLocaleString()}</span>
-              )}
-            </div>
-
-            <div className="mt-4">
-              {observerPromptQuery.isLoading ? (
-                <div className="flex h-64 items-center justify-center">
-                  <Loader2 className="h-6 w-6 animate-spin text-blue-600" />
-                </div>
-              ) : promptViewMode === "rendered" ? (
-                <div className="prose prose-slate max-w-none rounded-xl border border-app-border/70 bg-white p-6 text-xs leading-relaxed text-app-primary">
-                  <ReactMarkdown>
-                    {observerPrompt?.prompt_text || "未加载到提示词内容"}
-                  </ReactMarkdown>
-                </div>
-              ) : (
-                <pre className="max-h-[600px] overflow-auto rounded-xl border border-app-border/70 bg-white p-4 font-mono text-xs leading-relaxed text-app-primary">
-                  <code>{observerPrompt?.prompt_text || "未加载到提示词内容"}</code>
-                </pre>
-              )}
-            </div>
-          </section>
-        </div>
+          <div className="mt-4 overflow-hidden rounded-xl border border-app-border/70 bg-white">
+            <pre className="max-h-[560px] overflow-auto p-4 font-mono text-xs leading-relaxed text-app-primary">
+              <code>{MERMAID_SEQUENCE_CODE}</code>
+            </pre>
+          </div>
+        </section>
       )}
     </div>
   )
