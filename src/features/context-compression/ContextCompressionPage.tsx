@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Copy, Loader2, Save } from "lucide-react"
+import { Loader2, Save, X } from "lucide-react"
 import mermaid from "mermaid"
 import ReactMarkdown from "react-markdown"
 
@@ -63,7 +63,7 @@ const MERMAID_SEQUENCE_CODE = `sequenceDiagram
     Engine->>Engine: 开启高效推理与业务处理`
 
 type CompressionMainTab = "policy" | "system_spec"
-type SystemSpecSubTab = "prompt" | "sequence"
+type SystemSpecSubTab = "sequence" | "prompt"
 
 export function ContextCompressionPage() {
   const [activeTab, setActiveTab] = useState<CompressionMainTab>("policy")
@@ -219,53 +219,49 @@ function ObserverPolicyPanel() {
   }, [policies])
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 p-6">
-      <section className="rounded-2xl border border-app-border/80 bg-app-surface/88 p-6 shadow-sm">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-base font-semibold text-app-primary">
-              观察者驱动策略
-            </h2>
-            <p className="mt-1 text-xs text-app-muted">
-              配置上下文观察者运行时所使用的 LLM 服务商策略。
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => saveMutation.mutate(selectedPolicyId)}
-            disabled={!isDirty || saveMutation.isPending}
-            className="inline-flex items-center justify-center space-x-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {saveMutation.isPending ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Save className="h-4 w-4" />
-            )}
-            <span>保存策略</span>
-          </button>
+    <div className="mx-auto max-w-4xl space-y-4 p-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-base font-semibold text-app-primary">
+            观察者驱动策略
+          </h2>
+          <p className="mt-1 text-xs text-app-muted">
+            配置上下文观察者运行时所使用的 LLM 服务商策略。
+          </p>
         </div>
+        <button
+          type="button"
+          onClick={() => saveMutation.mutate(selectedPolicyId)}
+          disabled={!isDirty || saveMutation.isPending}
+          className="inline-flex items-center justify-center space-x-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {saveMutation.isPending ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <Save className="h-4 w-4" />
+          )}
+          <span>保存策略</span>
+        </button>
+      </div>
 
-        <div className="mt-5 space-y-2">
-          <label className="block text-xs font-medium text-app-secondary">
-            LLM 服务商策略
-          </label>
-          <DarkSelect
-            value={selectedPolicyId}
-            onChange={handleSelectPolicy}
-            options={policyOptions}
-            placeholder="选择策略..."
-          />
-        </div>
-      </section>
+      <div className="space-y-2 pt-2">
+        <label className="block text-xs font-medium text-app-secondary">
+          LLM 服务商策略
+        </label>
+        <DarkSelect
+          value={selectedPolicyId}
+          onChange={handleSelectPolicy}
+          options={policyOptions}
+          placeholder="选择策略..."
+        />
+      </div>
     </div>
   )
 }
 
 /** 上下文压缩系统说明面板 */
 function SystemSpecPanel() {
-  const { notify } = useAppNotification()
   const [subTab, setSubTab] = useState<SystemSpecSubTab>("sequence")
-  const [sequenceViewMode, setSequenceViewMode] = useState<"diagram" | "code">("diagram")
 
   const observerPromptQuery = useQuery({
     queryKey: ["context-compression", "observer-prompt"],
@@ -273,17 +269,8 @@ function SystemSpecPanel() {
   })
   const observerPrompt = observerPromptQuery.data
 
-  const copyText = (text: string, label: string) => {
-    void navigator.clipboard.writeText(text)
-    notify({
-      title: "已复制",
-      message: `${label}已复制到剪贴板。`,
-      tone: "success",
-    })
-  }
-
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-6">
+    <div className="mx-auto max-w-5xl space-y-4 p-6">
       {/* 二级选项卡：Task Note 更新时序图 / 观察者系统提示词 */}
       <div className="flex items-center justify-between border-b border-app-border/70 pb-3">
         <div className="flex gap-2">
@@ -302,107 +289,39 @@ function SystemSpecPanel() {
         </div>
       </div>
 
-      {/* Task Note 更新时序图 */}
+      {/* Task Note 更新时序图：仅标题加图，支持点击放大 */}
       {subTab === "sequence" && (
-        <section className="rounded-2xl border border-app-border/80 bg-app-surface/88 p-6 shadow-sm">
-          <div className="flex items-center justify-between border-b border-app-border/70 pb-3">
-            <h3 className="text-sm font-semibold text-app-primary">
-              Task Note 更新时序图
-            </h3>
-            <div className="flex items-center space-x-2">
-              <div className="flex rounded-lg border border-app-border/80 bg-app-surface p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setSequenceViewMode("diagram")}
-                  className={[
-                    "rounded px-2.5 py-1 text-xs font-medium transition",
-                    sequenceViewMode === "diagram"
-                      ? "bg-blue-600 text-white shadow-2xs"
-                      : "text-app-muted hover:text-app-primary",
-                  ].join(" ")}
-                >
-                  图形视图
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSequenceViewMode("code")}
-                  className={[
-                    "rounded px-2.5 py-1 text-xs font-medium transition",
-                    sequenceViewMode === "code"
-                      ? "bg-blue-600 text-white shadow-2xs"
-                      : "text-app-muted hover:text-app-primary",
-                  ].join(" ")}
-                >
-                  代码视图
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => copyText(MERMAID_SEQUENCE_CODE, "Task Note 更新时序图")}
-                className="inline-flex items-center space-x-1.5 rounded-lg border border-app-border/80 bg-app-surface px-3 py-1.5 text-xs font-medium text-app-secondary transition hover:bg-app-surface-hover hover:text-app-primary shadow-2xs"
-              >
-                <Copy className="h-3.5 w-3.5 text-app-muted" />
-                <span>复制时序图</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-4">
-            {sequenceViewMode === "diagram" ? (
-              <MermaidViewer chart={MERMAID_SEQUENCE_CODE} />
-            ) : (
-              <div className="overflow-hidden rounded-xl border border-app-border/70 bg-white">
-                <pre className="max-h-[560px] overflow-auto p-4 font-mono text-xs leading-relaxed text-app-primary">
-                  <code>{MERMAID_SEQUENCE_CODE}</code>
-                </pre>
-              </div>
-            )}
-          </div>
-        </section>
+        <div className="space-y-3">
+          <h3 className="text-base font-semibold text-app-primary">
+            Task Note 更新时序图
+          </h3>
+          <MermaidViewer chart={MERMAID_SEQUENCE_CODE} />
+        </div>
       )}
 
-      {/* 观察者系统提示词 */}
+      {/* 观察者系统提示词：仅标题加内容 */}
       {subTab === "prompt" && (
-        <section className="rounded-2xl border border-app-border/80 bg-app-surface/88 p-6 shadow-sm">
-          <div className="flex items-center justify-between border-b border-app-border/70 pb-3">
-            <h3 className="text-sm font-semibold text-app-primary">
-              观察者系统提示词
-            </h3>
-            <button
-              type="button"
-              onClick={() => copyText(observerPrompt?.prompt_text || "", "观察者系统提示词")}
-              className="inline-flex items-center space-x-1.5 rounded-lg border border-app-border/80 bg-app-surface px-3 py-1.5 text-xs font-medium text-app-secondary transition hover:bg-app-surface-hover hover:text-app-primary shadow-2xs"
-            >
-              <Copy className="h-3.5 w-3.5 text-app-muted" />
-              <span>复制提示词</span>
-            </button>
+        <div className="space-y-3">
+          <h3 className="text-base font-semibold text-app-primary">
+            观察者系统提示词
+          </h3>
+          <div className="prose prose-slate max-w-none rounded-lg border border-app-border/80 bg-white p-6 text-xs leading-relaxed text-app-primary">
+            <ReactMarkdown>
+              {observerPrompt?.prompt_text || "未加载到提示词内容"}
+            </ReactMarkdown>
           </div>
-
-          <div className="mt-4">
-            {observerPromptQuery.isLoading ? (
-              <div className="flex h-48 items-center justify-center">
-                <Loader2 className="h-6 w-6 animate-spin text-blue-600" />
-              </div>
-            ) : (
-              <div className="prose prose-slate max-w-none rounded-xl border border-app-border/70 bg-white p-6 text-xs leading-relaxed text-app-primary">
-                <ReactMarkdown>
-                  {observerPrompt?.prompt_text || "未加载到提示词内容"}
-                </ReactMarkdown>
-              </div>
-            )}
-          </div>
-        </section>
+        </div>
       )}
     </div>
   )
 }
 
-/** 真正的 Mermaid SVG 图形渲染器 */
+/** 真正的 Mermaid SVG 图形渲染器（支持点击放大查看） */
 function MermaidViewer({ chart }: { chart: string }) {
   const [svgContent, setSvgContent] = useState<string>("")
   const [renderError, setRenderError] = useState<string | null>(null)
   const [rendering, setRendering] = useState(true)
+  const [isZoomed, setIsZoomed] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -418,7 +337,9 @@ function MermaidViewer({ chart }: { chart: string }) {
       .render(chartId, chart)
       .then(({ svg }) => {
         if (active) {
-          setSvgContent(svg)
+          // 清理 max-width 限制，让 SVG 在大屏或放大时保持完整清晰度
+          const cleanSvg = svg.replace(/max-width:\s*[^;]+;/g, "")
+          setSvgContent(cleanSvg)
           setRenderError(null)
           setRendering(false)
         }
@@ -436,9 +357,24 @@ function MermaidViewer({ chart }: { chart: string }) {
     }
   }, [chart])
 
+  // 支持键盘 ESC 退出放大模式
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsZoomed(false)
+      }
+    }
+    if (isZoomed) {
+      window.addEventListener("keydown", handleKeyDown)
+    }
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown)
+    }
+  }, [isZoomed])
+
   if (rendering) {
     return (
-      <div className="flex h-64 items-center justify-center rounded-xl border border-app-border/70 bg-white p-6">
+      <div className="flex h-64 items-center justify-center">
         <Loader2 className="h-6 w-6 animate-spin text-blue-600" />
       </div>
     )
@@ -446,7 +382,7 @@ function MermaidViewer({ chart }: { chart: string }) {
 
   if (renderError) {
     return (
-      <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700">
+      <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-xs text-red-700">
         <div className="font-semibold">时序图渲染失败</div>
         <div className="mt-1">{renderError}</div>
       </div>
@@ -454,9 +390,53 @@ function MermaidViewer({ chart }: { chart: string }) {
   }
 
   return (
-    <div
-      className="flex justify-center overflow-x-auto rounded-xl border border-app-border/70 bg-white p-6 shadow-2xs"
-      dangerouslySetInnerHTML={{ __html: svgContent }}
-    />
+    <>
+      {/* 页面主视图：无套娃嵌套，纯净卡片，直接呈现图，点击放大 */}
+      <div
+        onClick={() => setIsZoomed(true)}
+        className="group relative cursor-zoom-in overflow-x-auto rounded-lg border border-app-border/80 bg-white p-6 shadow-2xs transition hover:border-blue-400"
+        title="点击放大查看大图"
+      >
+        <div className="pointer-events-none absolute right-3 top-3 rounded bg-slate-900/75 px-2 py-1 text-[11px] text-white opacity-0 transition group-hover:opacity-100">
+          点击放大查看大图
+        </div>
+        <div
+          className="flex min-w-[960px] justify-center"
+          dangerouslySetInnerHTML={{ __html: svgContent }}
+        />
+      </div>
+
+      {/* 点击放大查看弹窗 Modal */}
+      {isZoomed && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+          onClick={() => setIsZoomed(false)}
+        >
+          <div
+            className="relative flex max-h-[96vh] max-w-[96vw] flex-col rounded-xl bg-white p-6 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b pb-3">
+              <h3 className="text-base font-semibold text-app-primary">
+                Task Note 更新时序图
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsZoomed(false)}
+                className="rounded-lg p-1.5 text-app-muted hover:bg-slate-100 hover:text-app-primary"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="mt-4 flex-1 overflow-auto p-4 cursor-grab">
+              <div
+                className="flex min-w-[1300px] justify-center"
+                dangerouslySetInnerHTML={{ __html: svgContent }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   )
 }
