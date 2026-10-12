@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Copy, Loader2, Save } from "lucide-react"
+import mermaid from "mermaid"
 import ReactMarkdown from "react-markdown"
 
 import {
@@ -33,11 +34,11 @@ const MERMAID_SEQUENCE_CODE = `sequenceDiagram
     alt 未达到切片阈值 (增量 < 80k Tokens)
         Slicer-->>Engine: 维持现有短尾历史，前台无感
     else 达到切片阈值 (增量 >= 80k Tokens 或指定步长)
-        Slicer->>ConvDB: 拉取 [covered_until + 1, current_boundary] 增量切片
+        Slicer->>ConvDB: 拉取增量切片 [covered_until + 1, current_boundary]
         ConvDB-->>Slicer: 返回增量历史消息
         
         Note over Slicer,Observer: 3. 异步后台触发观察者 (Async Observer Driving)
-        Slicer-)Observer: 派发异步任务: 增量切片 + 当前 Task Note 快照
+        Slicer->>Observer: 派发异步任务: 增量切片 + 当前 Task Note 快照
         Note over Observer: Observer 注入 system_note_update 提示词<br/>结合 5 大认知层级与 4 项原子工具分析切片
         
         loop 观察者工具调用更新
@@ -263,7 +264,8 @@ function ObserverPolicyPanel() {
 /** 上下文压缩系统说明面板 */
 function SystemSpecPanel() {
   const { notify } = useAppNotification()
-  const [subTab, setSubTab] = useState<SystemSpecSubTab>("prompt")
+  const [subTab, setSubTab] = useState<SystemSpecSubTab>("sequence")
+  const [sequenceViewMode, setSequenceViewMode] = useState<"diagram" | "code">("diagram")
 
   const observerPromptQuery = useQuery({
     queryKey: ["context-compression", "observer-prompt"],
@@ -282,23 +284,83 @@ function SystemSpecPanel() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 p-6">
-      {/* 二级选项卡：观察者系统提示词 / Task Note 更新时序图 */}
+      {/* 二级选项卡：Task Note 更新时序图 / 观察者系统提示词 */}
       <div className="flex items-center justify-between border-b border-app-border/70 pb-3">
         <div className="flex gap-2">
-          <CompressionSubTabButton
-            active={subTab === "prompt"}
-            onClick={() => setSubTab("prompt")}
-          >
-            观察者系统提示词
-          </CompressionSubTabButton>
           <CompressionSubTabButton
             active={subTab === "sequence"}
             onClick={() => setSubTab("sequence")}
           >
             Task Note 更新时序图
           </CompressionSubTabButton>
+          <CompressionSubTabButton
+            active={subTab === "prompt"}
+            onClick={() => setSubTab("prompt")}
+          >
+            观察者系统提示词
+          </CompressionSubTabButton>
         </div>
       </div>
+
+      {/* Task Note 更新时序图 */}
+      {subTab === "sequence" && (
+        <section className="rounded-2xl border border-app-border/80 bg-app-surface/88 p-6 shadow-sm">
+          <div className="flex items-center justify-between border-b border-app-border/70 pb-3">
+            <h3 className="text-sm font-semibold text-app-primary">
+              Task Note 更新时序图
+            </h3>
+            <div className="flex items-center space-x-2">
+              <div className="flex rounded-lg border border-app-border/80 bg-app-surface p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setSequenceViewMode("diagram")}
+                  className={[
+                    "rounded px-2.5 py-1 text-xs font-medium transition",
+                    sequenceViewMode === "diagram"
+                      ? "bg-blue-600 text-white shadow-2xs"
+                      : "text-app-muted hover:text-app-primary",
+                  ].join(" ")}
+                >
+                  图形视图
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSequenceViewMode("code")}
+                  className={[
+                    "rounded px-2.5 py-1 text-xs font-medium transition",
+                    sequenceViewMode === "code"
+                      ? "bg-blue-600 text-white shadow-2xs"
+                      : "text-app-muted hover:text-app-primary",
+                  ].join(" ")}
+                >
+                  代码视图
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => copyText(MERMAID_SEQUENCE_CODE, "Task Note 更新时序图")}
+                className="inline-flex items-center space-x-1.5 rounded-lg border border-app-border/80 bg-app-surface px-3 py-1.5 text-xs font-medium text-app-secondary transition hover:bg-app-surface-hover hover:text-app-primary shadow-2xs"
+              >
+                <Copy className="h-3.5 w-3.5 text-app-muted" />
+                <span>复制时序图</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-4">
+            {sequenceViewMode === "diagram" ? (
+              <MermaidViewer chart={MERMAID_SEQUENCE_CODE} />
+            ) : (
+              <div className="overflow-hidden rounded-xl border border-app-border/70 bg-white">
+                <pre className="max-h-[560px] overflow-auto p-4 font-mono text-xs leading-relaxed text-app-primary">
+                  <code>{MERMAID_SEQUENCE_CODE}</code>
+                </pre>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* 观察者系统提示词 */}
       {subTab === "prompt" && (
@@ -332,31 +394,69 @@ function SystemSpecPanel() {
           </div>
         </section>
       )}
-
-      {/* Task Note 更新时序图 */}
-      {subTab === "sequence" && (
-        <section className="rounded-2xl border border-app-border/80 bg-app-surface/88 p-6 shadow-sm">
-          <div className="flex items-center justify-between border-b border-app-border/70 pb-3">
-            <h3 className="text-sm font-semibold text-app-primary">
-              Task Note 更新时序图
-            </h3>
-            <button
-              type="button"
-              onClick={() => copyText(MERMAID_SEQUENCE_CODE, "Task Note 更新时序图")}
-              className="inline-flex items-center space-x-1.5 rounded-lg border border-app-border/80 bg-app-surface px-3 py-1.5 text-xs font-medium text-app-secondary transition hover:bg-app-surface-hover hover:text-app-primary shadow-2xs"
-            >
-              <Copy className="h-3.5 w-3.5 text-app-muted" />
-              <span>复制时序图</span>
-            </button>
-          </div>
-
-          <div className="mt-4 overflow-hidden rounded-xl border border-app-border/70 bg-white">
-            <pre className="max-h-[560px] overflow-auto p-4 font-mono text-xs leading-relaxed text-app-primary">
-              <code>{MERMAID_SEQUENCE_CODE}</code>
-            </pre>
-          </div>
-        </section>
-      )}
     </div>
+  )
+}
+
+/** 真正的 Mermaid SVG 图形渲染器 */
+function MermaidViewer({ chart }: { chart: string }) {
+  const [svgContent, setSvgContent] = useState<string>("")
+  const [renderError, setRenderError] = useState<string | null>(null)
+  const [rendering, setRendering] = useState(true)
+
+  useEffect(() => {
+    let active = true
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: "default",
+      securityLevel: "loose",
+      fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif",
+    })
+
+    const chartId = `mermaid-seq-${Math.random().toString(36).substring(2, 9)}`
+    mermaid
+      .render(chartId, chart)
+      .then(({ svg }) => {
+        if (active) {
+          setSvgContent(svg)
+          setRenderError(null)
+          setRendering(false)
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          console.error("Mermaid 渲染异常:", err)
+          setRenderError(err?.message || "渲染时序图失败")
+          setRendering(false)
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [chart])
+
+  if (rendering) {
+    return (
+      <div className="flex h-64 items-center justify-center rounded-xl border border-app-border/70 bg-white p-6">
+        <Loader2 className="h-6 w-6 animate-spin text-blue-600" />
+      </div>
+    )
+  }
+
+  if (renderError) {
+    return (
+      <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700">
+        <div className="font-semibold">时序图渲染失败</div>
+        <div className="mt-1">{renderError}</div>
+      </div>
+    )
+  }
+
+  return (
+    <div
+      className="flex justify-center overflow-x-auto rounded-xl border border-app-border/70 bg-white p-6 shadow-2xs"
+      dangerouslySetInnerHTML={{ __html: svgContent }}
+    />
   )
 }
