@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Loader2, Maximize2, RotateCcw, Save, X, ZoomIn, ZoomOut } from "lucide-react"
+import { Loader2, RotateCcw, Save, ZoomIn, ZoomOut } from "lucide-react"
 import mermaid from "mermaid"
 import ReactMarkdown from "react-markdown"
 
@@ -270,9 +270,9 @@ function SystemSpecPanel() {
   const observerPrompt = observerPromptQuery.data
 
   return (
-    <div className="w-full space-y-4 p-6">
+    <div className="flex h-full w-full flex-col space-y-4 p-6 min-h-0">
       {/* 二级选项卡：Task Note 更新时序图 / 观察者系统提示词 */}
-      <div className="flex items-center justify-between border-b border-app-border/70 pb-3">
+      <div className="flex items-center justify-between border-b border-app-border/70 pb-3 flex-shrink-0">
         <div className="flex gap-2">
           <CompressionSubTabButton
             active={subTab === "sequence"}
@@ -289,14 +289,14 @@ function SystemSpecPanel() {
         </div>
       </div>
 
-      {/* Task Note 更新时序图：直接展示全宽时序图查看器，无多余标题与白边 */}
+      {/* Task Note 更新时序图：直接展示可缩放拖拽的操作面板，无多余单独浮层 */}
       {subTab === "sequence" && (
         <MermaidViewer chart={MERMAID_SEQUENCE_CODE} />
       )}
 
       {/* 观察者系统提示词 */}
       {subTab === "prompt" && (
-        <div className="prose prose-slate max-w-none rounded-lg border border-app-border/80 bg-white p-6 text-xs leading-relaxed text-app-primary">
+        <div className="prose prose-slate max-w-none rounded-lg border border-app-border/80 bg-white p-6 text-xs leading-relaxed text-app-primary overflow-y-auto">
           <ReactMarkdown>
             {observerPrompt?.prompt_text || "未加载到提示词内容"}
           </ReactMarkdown>
@@ -306,18 +306,14 @@ function SystemSpecPanel() {
   )
 }
 
-/** 真正的 Mermaid SVG 图形渲染器（全宽自适应清晰物理渲染、支持页面与全屏原生滚轮连续缩放/平移） */
+/** 真正的 Mermaid SVG 图形渲染器（页面内直接呈现为可缩放、可滚轮平滑缩放、可鼠标拖拽平移的操作面板） */
 function MermaidViewer({ chart }: { chart: string }) {
   const [svgContent, setSvgContent] = useState<string>("")
   const [dimensions, setDimensions] = useState({ width: 1350, height: 2600 })
   const [renderError, setRenderError] = useState<string | null>(null)
   const [rendering, setRendering] = useState(true)
 
-  // 页面内即时缩放状态
-  const [pageScale, setPageScale] = useState(1.0)
-
-  // 全屏交互画布状态
-  const [isFullscreen, setIsFullscreen] = useState(false)
+  // 缩放与平移状态
   const [scale, setScale] = useState(1.0)
   const [position, setPosition] = useState({ x: 0, y: 0 })
   const [isDragging, setIsDragging] = useState(false)
@@ -367,7 +363,7 @@ function MermaidViewer({ chart }: { chart: string }) {
         setDimensions({ width: vbW, height: vbH })
 
         // 彻底清洗 SVG：
-        // 移除固化的 max-width，保证在宽屏下自然按 100% 宽度拉伸填满，杜绝白边；同时保留最低清晰物理宽度
+        // 赋予明确物理尺寸 min-width 与 100% 宽度，自适应宽屏且永不被挤压变形
         let cleaned = svg.replace(/max-width:\s*[^;]+;?/gi, "")
         cleaned = cleaned.replace(/<svg\b([^>]*)>/i, (_m, attrs) => {
           let newAttrs = attrs
@@ -400,30 +396,14 @@ function MermaidViewer({ chart }: { chart: string }) {
     }
   }, [chart])
 
-  // ESC 键退出全屏
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setIsFullscreen(false)
-      }
-    }
-    if (isFullscreen) {
-      window.addEventListener("keydown", handleKeyDown)
-    }
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown)
-    }
-  }, [isFullscreen])
-
-  // 全屏交互：原生非被动滚轮监听，确保「滚轮滚动放大/缩小」100% 顺畅生效且不被浏览器劫持
+  // 原生非被动滚轮事件：在画布面板上滑动滚轮直接连续顺畅放大 / 缩小（支持 25% ~ 400%）
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas || !isFullscreen) return
+    if (!canvas) return
 
     const handleNativeWheel = (e: WheelEvent) => {
       e.preventDefault()
       e.stopPropagation()
-      // 滚轮向上滚动为放大，向下为缩小
       const factor = e.deltaY < 0 ? 1.15 : 0.87
       setScale((prev) => {
         const next = Number((prev * factor).toFixed(2))
@@ -435,9 +415,8 @@ function MermaidViewer({ chart }: { chart: string }) {
     return () => {
       canvas.removeEventListener("wheel", handleNativeWheel)
     }
-  }, [isFullscreen])
+  }, [])
 
-  // 全屏交互控制函数
   const handleZoomIn = () => {
     setScale((prev) => Math.min(4.0, Number((prev * 1.2).toFixed(2))))
   }
@@ -453,8 +432,8 @@ function MermaidViewer({ chart }: { chart: string }) {
 
   const handleFitWidth = () => {
     if (canvasRef.current && dimensions.width > 0) {
-      const containerWidth = canvasRef.current.clientWidth - 64
-      const fitScale = Math.min(1.5, Math.max(0.4, containerWidth / dimensions.width))
+      const containerWidth = canvasRef.current.clientWidth - 48
+      const fitScale = Math.min(1.5, Math.max(0.35, containerWidth / dimensions.width))
       setScale(Number(fitScale.toFixed(2)))
       setPosition({ x: 0, y: 0 })
     }
@@ -488,7 +467,7 @@ function MermaidViewer({ chart }: { chart: string }) {
 
   if (rendering) {
     return (
-      <div className="flex h-64 items-center justify-center">
+      <div className="flex h-96 items-center justify-center rounded-xl border border-app-border/80 bg-white">
         <Loader2 className="h-6 w-6 animate-spin text-blue-600" />
       </div>
     )
@@ -504,196 +483,91 @@ function MermaidViewer({ chart }: { chart: string }) {
   }
 
   return (
-    <>
-      {/* 页面主视图：撑满全宽、无大片白边，支持在页面内直接放大/缩小/通读，或进入全屏自由滚轮缩放画布 */}
-      <div className="w-full rounded-xl border border-app-border/80 bg-white shadow-2xs">
-        {/* 控制条 */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-app-border/60 bg-slate-50/70 px-4 py-2.5">
-          <div className="flex items-center space-x-2 text-xs text-app-secondary font-medium">
-            <span>📐 Task Note 更新完整时序图（全屏支持滚轮放大缩小 + 鼠标拖拽）</span>
-          </div>
-
-          <div className="flex items-center space-x-2">
-            <div className="flex items-center space-x-1 border border-app-border/70 rounded-lg bg-white px-1.5 py-0.5">
-              <button
-                type="button"
-                onClick={() => setPageScale((s) => Math.max(0.6, Number((s - 0.15).toFixed(2))))}
-                title="缩小"
-                className="rounded p-1 text-app-muted hover:bg-slate-100 hover:text-app-primary"
-              >
-                <ZoomOut className="h-3.5 w-3.5" />
-              </button>
-              <span className="min-w-[42px] text-center font-mono text-xs font-semibold text-app-primary">
-                {Math.round(pageScale * 100)}%
-              </span>
-              <button
-                type="button"
-                onClick={() => setPageScale((s) => Math.min(2.5, Number((s + 0.15).toFixed(2))))}
-                title="放大"
-                className="rounded p-1 text-app-muted hover:bg-slate-100 hover:text-app-primary"
-              >
-                <ZoomIn className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setPageScale(1.0)}
-                title="还原 100%"
-                className="rounded px-1.5 py-0.5 text-[11px] font-medium text-app-muted hover:bg-slate-100 hover:text-app-primary"
-              >
-                1:1
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setIsFullscreen(true)
-                setScale(1.0)
-                setPosition({ x: 0, y: 0 })
-              }}
-              className="inline-flex items-center space-x-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 shadow-2xs transition hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-blue-400"
-            >
-              <Maximize2 className="h-3.5 w-3.5" />
-              <span>全屏缩放画布（滚轮缩放 / 拖拽）</span>
-            </button>
-          </div>
+    <div className="flex h-[calc(100vh-210px)] min-h-[560px] w-full flex-col rounded-xl border border-app-border/80 bg-white shadow-2xs overflow-hidden">
+      {/* 顶部操作控制条 */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-app-border/60 bg-slate-50/80 px-4 py-2.5 flex-shrink-0">
+        <div className="flex items-center space-x-3">
+          <span className="text-xs font-semibold text-app-primary">
+            Task Note 更新时序图
+          </span>
+          <span className="rounded bg-slate-200/80 px-2 py-0.5 font-mono text-xs font-semibold text-blue-700">
+            {Math.round(scale * 100)}%
+          </span>
+          <span className="text-xs text-app-muted">
+            (支持鼠标滚轮连续缩放、按住鼠标左键拖拽平移)
+          </span>
         </div>
 
-        {/* 页面内图表容器：撑满卡片全宽 */}
-        <div
-          onClick={() => {
-            setIsFullscreen(true)
-            setScale(1.0)
-            setPosition({ x: 0, y: 0 })
-          }}
-          className="group relative max-h-[760px] w-full cursor-zoom-in overflow-auto p-4"
-          title="点击进入全屏缩放画布（支持滚轮连续缩放与拖拽）"
-        >
-          <div
-            className="flex w-full justify-center transition-transform duration-100"
-            style={{
-              transform: pageScale !== 1.0 ? `scale(${pageScale})` : undefined,
-              transformOrigin: "center top",
-            }}
+        {/* 缩放控制按钮组 */}
+        <div className="flex items-center space-x-1.5">
+          <button
+            type="button"
+            onClick={handleZoomOut}
+            title="缩小"
+            className="rounded-md border border-app-border/80 bg-white p-1.5 text-app-secondary hover:bg-slate-100 hover:text-app-primary shadow-2xs transition"
           >
-            <div
-              className="w-full"
-              style={{ minWidth: `${dimensions.width}px` }}
-              dangerouslySetInnerHTML={{ __html: svgContent }}
-            />
-          </div>
+            <ZoomOut className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleZoomIn}
+            title="放大"
+            className="rounded-md border border-app-border/80 bg-white p-1.5 text-app-secondary hover:bg-slate-100 hover:text-app-primary shadow-2xs transition"
+          >
+            <ZoomIn className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleReset100}
+            title="恢复 100% 原始比例"
+            className="rounded-md border border-app-border/80 bg-white px-2.5 py-1 text-xs font-medium text-app-secondary hover:bg-slate-100 hover:text-app-primary shadow-2xs transition"
+          >
+            1:1 原始
+          </button>
+          <button
+            type="button"
+            onClick={handleFitWidth}
+            title="适应屏幕宽度"
+            className="rounded-md border border-app-border/80 bg-white px-2.5 py-1 text-xs font-medium text-app-secondary hover:bg-slate-100 hover:text-app-primary shadow-2xs transition"
+          >
+            适应宽度
+          </button>
+          <button
+            type="button"
+            onClick={handleReset100}
+            title="复位位置"
+            className="rounded-md border border-app-border/80 bg-white p-1.5 text-app-secondary hover:bg-slate-100 hover:text-app-primary shadow-2xs transition"
+          >
+            <RotateCcw className="h-4 w-4" />
+          </button>
         </div>
       </div>
 
-      {/* 全屏交互画布 Modal */}
-      {isFullscreen && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-slate-900/95 select-none backdrop-blur-md">
-          {/* 顶部悬浮控制栏 */}
-          <div className="flex items-center justify-between border-b border-slate-700/80 bg-slate-900 px-6 py-3 text-white">
-            <div className="flex items-center space-x-3">
-              <h3 className="text-sm font-semibold text-white">
-                Task Note 更新时序图
-              </h3>
-              <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-xs font-semibold text-blue-400">
-                {Math.round(scale * 100)}%
-              </span>
-            </div>
-
-            {/* 操作提示与控制按钮 */}
-            <div className="flex items-center space-x-3">
-              <div className="hidden items-center space-x-2 text-xs text-slate-300 lg:flex">
-                <span className="font-medium text-blue-300">🖱️ 滚轮滚动直接放大/缩小</span>
-                <span>•</span>
-                <span>✋ 按住鼠标左键任意拖拽平移</span>
-                <span>•</span>
-                <span>ESC 键退出</span>
-              </div>
-
-              <div className="h-4 w-px bg-slate-700 hidden lg:block" />
-
-              <div className="flex items-center space-x-1.5">
-                <button
-                  type="button"
-                  onClick={handleZoomOut}
-                  title="缩小"
-                  className="rounded-md border border-slate-700 bg-slate-800 p-1.5 text-slate-200 transition hover:bg-slate-700 hover:text-white"
-                >
-                  <ZoomOut className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleZoomIn}
-                  title="放大"
-                  className="rounded-md border border-slate-700 bg-slate-800 p-1.5 text-slate-200 transition hover:bg-slate-700 hover:text-white"
-                >
-                  <ZoomIn className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleReset100}
-                  title="恢复 100% 原始比例"
-                  className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:bg-slate-700 hover:text-white"
-                >
-                  1:1 原始
-                </button>
-                <button
-                  type="button"
-                  onClick={handleFitWidth}
-                  title="适应屏幕宽度"
-                  className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:bg-slate-700 hover:text-white"
-                >
-                  适应宽度
-                </button>
-                <button
-                  type="button"
-                  onClick={handleReset100}
-                  title="复位位置"
-                  className="rounded-md border border-slate-700 bg-slate-800 p-1.5 text-slate-200 transition hover:bg-slate-700 hover:text-white"
-                >
-                  <RotateCcw className="h-4 w-4" />
-                </button>
-              </div>
-
-              <div className="h-4 w-px bg-slate-700" />
-
-              <button
-                type="button"
-                onClick={() => setIsFullscreen(false)}
-                title="关闭全屏"
-                className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-          </div>
-
-          {/* 画布区域：监听原生非被动滚轮事件，滚动鼠标滚轮即可连续放大/缩小；按住拖拽平移 */}
-          <div
-            ref={canvasRef}
-            onMouseDown={handleMouseDown}
-            onMouseMove={handleMouseMove}
-            onMouseUp={handleMouseUp}
-            onMouseLeave={handleMouseUp}
-            onDoubleClick={handleReset100}
-            className={[
-              "relative flex-1 overflow-hidden bg-slate-100",
-              isDragging ? "cursor-grabbing" : "cursor-grab",
-            ].join(" ")}
-          >
-            <div
-              className="absolute left-1/2 top-6 will-change-transform"
-              style={{
-                width: `${dimensions.width}px`,
-                transform: `translate(calc(-50% + ${position.x}px), ${position.y}px) scale(${scale})`,
-                transformOrigin: "center top",
-                transition: isDragging ? "none" : "transform 0.08s ease-out",
-              }}
-              dangerouslySetInnerHTML={{ __html: svgContent }}
-            />
-          </div>
-        </div>
-      )}
-    </>
+      {/* 交互画布主体：直接在页面内滚轮缩放、拖拽平移，无任何浮层或弹窗 */}
+      <div
+        ref={canvasRef}
+        onMouseDown={handleMouseDown}
+        onMouseMove={handleMouseMove}
+        onMouseUp={handleMouseUp}
+        onMouseLeave={handleMouseUp}
+        onDoubleClick={handleReset100}
+        className={[
+          "relative flex-1 w-full overflow-hidden bg-slate-50 select-none",
+          isDragging ? "cursor-grabbing" : "cursor-grab",
+        ].join(" ")}
+      >
+        <div
+          className="absolute left-1/2 top-6 will-change-transform"
+          style={{
+            width: `${dimensions.width}px`,
+            transform: `translate(calc(-50% + ${position.x}px), ${position.y}px) scale(${scale})`,
+            transformOrigin: "center top",
+            transition: isDragging ? "none" : "transform 0.08s ease-out",
+          }}
+          dangerouslySetInnerHTML={{ __html: svgContent }}
+        />
+      </div>
+    </div>
   )
 }
 
