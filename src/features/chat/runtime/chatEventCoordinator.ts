@@ -12,7 +12,8 @@
  * 4. 单批次闭环：在同一协调批次内完成 canonical 提交和 Router 分流派发，消除状态漂移。
  */
 
-import type { AgentEvent } from "@/features/chat/model/agentEvents"
+import type { AgentEvent, TaskNoteUpdatedPayload } from "@/features/chat/model/agentEvents"
+import { taskNoteKeys } from "@/features/chat/api/taskNoteApi"
 import { chatAgentRuntimeScopeId } from "@/features/chat/model/chatAgentScope"
 import { chatTimelineDebug } from "@/features/chat/runtime/chatTimelineDebug"
 import {
@@ -736,8 +737,8 @@ class ChatEventCoordinator {
     try {
       // 双消费边界：task.completed / task.failed
       if (isTaskBoundaryEvent(event) || event.type === "agent.task.completed" || event.type === "agent.task.failed" || event.type === "agent.task.cancelled") {
-        queryClient.removeQueries({ queryKey: ["task-note"] })
-        void queryClient.invalidateQueries({ queryKey: ["task-note"], refetchType: "active" })
+        queryClient.removeQueries({ queryKey: taskNoteKeys.all })
+        void queryClient.invalidateQueries({ queryKey: taskNoteKeys.all, refetchType: "active" })
         const isFailed = event.type === "agent.task.failed"
         const isCancelled = event.type === "agent.task.cancelled"
         const boundaryStatus = isFailed ? "failed" : isCancelled ? "cancelled" : "completed"
@@ -951,7 +952,7 @@ class ChatEventCoordinator {
           chatEventRouter.routeUserVisibleToolResult(sceneId, agentInstanceId, rootAgentInstanceId, message, tier)
         }
       } else if (event.type === "task_note.updated") {
-        const eventPayload = event.payload as Record<string, unknown> | undefined
+        const eventPayload = event.payload as TaskNoteUpdatedPayload | undefined
         const eventTaskId = (eventPayload?.task_id as string) || (event.metadata?.task_id as string) || null
         const activeInspectorTab = useTaskNoteUiStore.getState().getActiveTab(agentInstanceId)
         const scene = useChatStore.getState().scenes[sceneId]
@@ -974,7 +975,7 @@ class ChatEventCoordinator {
             setTimeout(() => {
               this.taskNoteDebounceTimers.delete(timerKey)
               void queryClient.invalidateQueries({
-                queryKey: ["task-note", eventTaskId, agentInstanceId],
+                queryKey: taskNoteKeys.detail(eventTaskId, agentInstanceId),
                 refetchType: "active",
               })
             }, 150),
@@ -982,7 +983,7 @@ class ChatEventCoordinator {
         } else {
           // 未在当前视野中（在 Timeline 或看着其他 Agent）：仅标记失效，坚决不发网络请求，坚决不加任何小圆点
           void queryClient.invalidateQueries({
-            queryKey: ["task-note", eventTaskId, agentInstanceId],
+            queryKey: taskNoteKeys.detail(eventTaskId, agentInstanceId),
             refetchType: "none",
           })
         }

@@ -1,9 +1,9 @@
-import { useQuery } from "@tanstack/react-query"
 import { memo, useMemo, type CSSProperties } from "react"
 
-import { fetchTaskNoteSnapshot, hasTaskNoteContent } from "@/features/chat/api/taskNoteApi"
 import { ExecutionMonitorPanel } from "@/features/chat/components/ExecutionMonitorPanel"
 import { TaskNotePanel } from "@/features/chat/components/TaskNote/TaskNotePanel"
+import { useTaskNoteQuery } from "@/features/chat/hooks/useTaskNoteQuery"
+import { hasTaskNoteContent } from "@/features/chat/model/taskNoteView"
 import { useTaskNoteUiStore } from "@/features/chat/model/taskNoteUiStore"
 
 export type TimelinePaneProps = {
@@ -41,21 +41,12 @@ export const TimelinePane = memo(function TimelinePane({
   const activeTab = (agentInstanceId ? activeTabByAgent[agentInstanceId] : null) ?? defaultActiveTab ?? "timeline"
   const setActiveTab = useTaskNoteUiStore((s) => s.setActiveTab)
 
-  const hasValidTask = Boolean(taskId && taskId.trim().length > 0 && agentInstanceId)
-
   // 查询当前 Task Note 快照，复用与 TaskNotePanel 相同的 React Query 缓存
-  const { data: taskNoteData } = useQuery({
-    queryKey: ["task-note", taskId, agentInstanceId],
-    queryFn: () => fetchTaskNoteSnapshot(taskId!, agentInstanceId!),
-    enabled: hasValidTask,
-    staleTime: Infinity,
-    gcTime: 10 * 60 * 1000,
-    refetchOnWindowFocus: false,
-  })
+  const { data: taskNoteData } = useTaskNoteQuery(taskId, agentInstanceId)
 
   const hasNoteContent = useMemo(
-    () => hasTaskNoteContent(taskNoteData?.snapshot),
-    [taskNoteData?.snapshot]
+    () => hasTaskNoteContent(taskNoteData),
+    [taskNoteData]
   )
 
   // 当处于 task_note 且存在实质手记内容时使用 2W 展开宽度；

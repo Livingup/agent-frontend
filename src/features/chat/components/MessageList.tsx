@@ -7,7 +7,6 @@ import { Link } from "react-router-dom"
 import { CopyablePreviewImage } from "@/features/chat/components/CopyablePreviewImage"
 import { HtmlDocumentContent, MessageContent } from "@/features/chat/components/MessageContent"
 import { createMarkdownRenderCacheKey, retainMarkdownRenderCacheKeys } from "@/features/chat/components/markdownRenderCache"
-import { getContextCompressionMarkdown, getContextCompressionWorkerContents } from "@/features/chat/api/contextCompressionApi"
 import { MAX_CONVERSATION_VISIBLE_MESSAGES } from "@/features/chat/runtime/runtimeConfig"
 import { fileResourceContentUrl, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 import { listSceneChatBubbles } from "@/features/chat/api/agentRuntimeApi"
@@ -54,29 +53,8 @@ const CHAT_META_CLASS = "mb-1.5 flex min-w-0 items-center gap-2 text-[12px] font
 const CHAT_META_LABEL_CLASS = "font-semibold text-slate-950"
 const CHAT_META_BUTTON_BASE_CLASS = "inline-flex size-6 items-center justify-center rounded-md transition focus:outline-none focus:ring-2"
 const CHAT_META_BUTTON_IDLE_CLASS = "text-slate-600 hover:bg-slate-200/70 hover:text-slate-950 focus:ring-[#4f6f96]/30"
-const CONTEXT_COMPRESSION_SECTION_WORKER_ID_ALIASES: Record<string, string> = {
-  RequirementConstraintWorker: "RequirementConstraintWorker",
-  ProgressPlanWorker: "ProgressPlanWorker",
-  CodeArchitectureWorker: "CodeArchitectureWorker",
-  ObservationEvidenceWorker: "ObservationEvidenceWorker",
-  DecisionRationaleWorker: "DecisionRationaleWorker",
-  TodoRiskWorker: "TodoRiskWorker",
-  requirements_constraints: "RequirementConstraintWorker",
-  progress_plan: "ProgressPlanWorker",
-  code_architecture: "CodeArchitectureWorker",
-  observations_evidence: "ObservationEvidenceWorker",
-  decisions_rationale: "DecisionRationaleWorker",
-  todos_risks: "TodoRiskWorker",
-}
-
 type ToolParameterTab = "request" | "response"
 
-type ContextCompressionWorkerDetailSelection = {
-  workerId: string
-  title: string
-}
-
-type ContextCompressionWorkerContentStatus = "idle" | "loading" | "loaded" | "failed"
 type ContextCompressionMarkdownStatus = "idle" | "loading" | "loaded" | "failed"
 
 type ToolCallDisplay = {
@@ -1344,67 +1322,13 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
   )
   const [loadError, setLoadError] = useState<string | null>(compression.finalMarkdownError ?? null)
   const [summaryDialogOpen, setSummaryDialogOpen] = useState(false)
-  const [workerDetail, setWorkerDetail] = useState<ContextCompressionWorkerDetailSelection | null>(null)
-  const [workerContentsArchiveJobId, setWorkerContentsArchiveJobId] = useState<string | null>(null)
-  const [workerContents, setWorkerContents] = useState<Record<string, string> | null>(null)
-  const [workerContentStatus, setWorkerContentStatus] = useState<ContextCompressionWorkerContentStatus>("idle")
-  const [workerContentError, setWorkerContentError] = useState<string | null>(null)
-  const targetConversationId = compression.targetConversationId ?? null
   const workerSummary = contextCompressionWorkerSummary(compression.workers)
-  const hasMarkdownReference = !!targetConversationId && (
-    !!compression.summaryMessageId ||
-    (compression.summaryMessageIndex !== null && compression.summaryMessageIndex !== undefined) ||
-    !!compression.archiveJobId
-  )
-  const canOpenSummary = !!markdown || hasMarkdownReference || loadStatus === "failed"
+  const canOpenSummary = !!markdown || loadStatus === "failed"
   const summaryStatusText = contextCompressionSummaryStatusText({
     status: loadStatus,
-    hasMarkdownReference,
+    hasMarkdownReference: false,
     hasMarkdown: !!markdown,
   })
-  useEffect(() => {
-    setWorkerDetail(null)
-    setWorkerContents(null)
-    setWorkerContentsArchiveJobId(null)
-    setWorkerContentStatus("idle")
-    setWorkerContentError(null)
-  }, [compression.archiveJobId])
-
-  useEffect(() => {
-    if (!workerDetail) return
-    const archiveJobId = compression.archiveJobId
-    if (!archiveJobId) {
-      setWorkerContentStatus("failed")
-      setWorkerContentError("本次压缩没有可读取的分工归档。")
-      return
-    }
-    if (workerContents && workerContentsArchiveJobId === archiveJobId) {
-      setWorkerContentStatus("loaded")
-      setWorkerContentError(null)
-      return
-    }
-    let cancelled = false
-    setWorkerContentStatus("loading")
-    setWorkerContentError(null)
-    getContextCompressionWorkerContents(archiveJobId).then((response) => {
-      if (cancelled) return
-      const nextContents: Record<string, string> = {}
-      response.workers.forEach((worker) => {
-        nextContents[worker.worker_name] = worker.content_markdown
-      })
-      setWorkerContents(nextContents)
-      setWorkerContentsArchiveJobId(archiveJobId)
-      setWorkerContentStatus("loaded")
-      setWorkerContentError(null)
-    }).catch((error) => {
-      if (cancelled) return
-      setWorkerContentStatus("failed")
-      setWorkerContentError(error instanceof Error ? error.message : "读取分工内容失败")
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [compression.archiveJobId, workerContents, workerContentsArchiveJobId, workerDetail])
 
   useEffect(() => {
     if (compression.finalMarkdown) {
@@ -1421,57 +1345,6 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
     compression.finalMarkdownError,
     compression.finalMarkdownStatus,
     compression.jobId,
-  ])
-
-  useEffect(() => {
-    if (!summaryDialogOpen) return
-    if (compression.finalMarkdown) {
-      setMarkdown(compression.finalMarkdown)
-      setLoadStatus("loaded")
-      setLoadError(null)
-      return
-    }
-    if (markdown) {
-      setLoadStatus("loaded")
-      setLoadError(null)
-      return
-    }
-    if (compression.status !== "completed" || !hasMarkdownReference || !targetConversationId) {
-      setLoadStatus(compression.finalMarkdownStatus)
-      return
-    }
-    let cancelled = false
-    setLoadStatus("loading")
-    setLoadError(null)
-    getContextCompressionMarkdown({
-      targetConversationId,
-      summaryMessageId: compression.summaryMessageId,
-      summaryMessageIndex: compression.summaryMessageIndex,
-      archiveJobId: compression.archiveJobId,
-    }).then((response) => {
-      if (cancelled) return
-      setMarkdown(response.markdown)
-      setLoadStatus("loaded")
-      setLoadError(null)
-    }).catch((error) => {
-      if (cancelled) return
-      setLoadStatus("failed")
-      setLoadError(error instanceof Error ? error.message : "读取压缩摘要失败")
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [
-    compression.archiveJobId,
-    compression.finalMarkdown,
-    compression.finalMarkdownStatus,
-    hasMarkdownReference,
-    markdown,
-    compression.status,
-    compression.summaryMessageId,
-    compression.summaryMessageIndex,
-    summaryDialogOpen,
-    targetConversationId,
   ])
 
   return (
@@ -1507,8 +1380,6 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
             <ContextCompressionWorkerRow
               key={worker.id}
               worker={worker}
-              canOpenDetail={compression.status === "completed" && !!compression.archiveJobId}
-              onOpenDetail={setWorkerDetail}
             />
           ))}
         </div>
@@ -1521,21 +1392,11 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
         </div>
       ) : null}
       {compression.errorMessage ? <div className="mt-3 text-xs text-app-danger">{compression.errorMessage}</div> : null}
-      {workerDetail ? (
-        <ContextCompressionWorkerContentDialog
-          selection={workerDetail}
-          content={workerContents?.[workerDetail.workerId] ?? ""}
-          status={workerContentStatus}
-          errorMessage={workerContentError}
-          onClose={() => setWorkerDetail(null)}
-        />
-      ) : null}
       {summaryDialogOpen ? (
         <ContextCompressionSummaryDialog
           markdown={markdown}
           status={loadStatus}
           errorMessage={loadError}
-          hasMarkdownReference={hasMarkdownReference}
           onClose={() => setSummaryDialogOpen(false)}
         />
       ) : null}
@@ -1564,15 +1425,9 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
 
 function ContextCompressionWorkerRow({
   worker,
-  canOpenDetail = false,
-  onOpenDetail,
 }: {
   worker: ExecutionProcessContextCompressionView["workers"][number]
-  canOpenDetail?: boolean
-  onOpenDetail?: (selection: ContextCompressionWorkerDetailSelection) => void
 }) {
-  const readableWorkerId = contextCompressionReadableWorkerId(worker.id)
-  const isInteractive = canOpenDetail && !!readableWorkerId && !!onOpenDetail
   const statusParts = [contextCompressionWorkerStatusText(worker.status)]
   if (worker.durationMs !== undefined) statusParts.push(formatDuration(worker.durationMs))
   const secondaryText = worker.status === "running"
@@ -1582,8 +1437,8 @@ function ContextCompressionWorkerRow({
       : worker.status === "queued"
         ? (worker.reason ? contextCompressionWorkerReasonText(worker.reason) : "等待并发槽位")
         : null
-  const content = (
-    <>
+  return (
+    <div className="min-w-0 rounded-lg border border-context-compression-border bg-summary-panel-body-bg px-2.5 py-2 text-xs">
       <div className="flex min-w-0 items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5 font-medium text-app-primary">
           {contextCompressionWorkerStatusIcon(worker.status)}
@@ -1592,23 +1447,6 @@ function ContextCompressionWorkerRow({
         <span className="shrink-0 text-app-muted">{statusParts.join(" · ")}</span>
       </div>
       {secondaryText ? <div className={`mt-1 truncate ${worker.status === "failed" ? "text-app-danger" : "text-app-muted"}`}>{secondaryText}</div> : null}
-    </>
-  )
-  if (isInteractive && readableWorkerId && onOpenDetail) {
-    return (
-      <button
-        type="button"
-        onClick={() => onOpenDetail({ workerId: readableWorkerId, title: worker.name })}
-        className="min-w-0 rounded-lg border border-context-compression-border bg-summary-panel-body-bg px-2.5 py-2 text-left text-xs transition hover:border-context-compression-accent/50 hover:bg-context-compression-bg/70 focus:outline-none focus:ring-2 focus:ring-context-compression-accent/25"
-        title={`查看${worker.name}提取内容`}
-      >
-        {content}
-      </button>
-    )
-  }
-  return (
-    <div className="min-w-0 rounded-lg border border-context-compression-border bg-summary-panel-body-bg px-2.5 py-2 text-xs">
-      {content}
     </div>
   )
 }
@@ -1617,13 +1455,11 @@ function ContextCompressionSummaryDialog({
   markdown,
   status,
   errorMessage,
-  hasMarkdownReference,
   onClose,
 }: {
   markdown: string | null
   status: ContextCompressionMarkdownStatus
   errorMessage: string | null
-  hasMarkdownReference: boolean
   onClose: () => void
 }) {
   const trimmedMarkdown = markdown?.trim() ?? ""
@@ -1662,7 +1498,7 @@ function ContextCompressionSummaryDialog({
           {status === "loading" || status === "idle" ? (
             <div className="flex items-center gap-2 text-sm text-app-secondary">
               <Loader2 size={14} className="animate-spin text-context-compression-accent" />
-              {hasMarkdownReference ? "正在读取压缩摘要..." : "等待压缩摘要引用可读取..."}
+              正在读取压缩摘要...
             </div>
           ) : status === "failed" ? (
             <div className="rounded-xl border border-app-danger-border bg-app-danger-surface px-3 py-2 text-sm text-app-danger">
@@ -1673,67 +1509,6 @@ function ContextCompressionSummaryDialog({
           ) : (
             <div className="rounded-xl border border-app-border/80 bg-app-surface-muted/90 px-3 py-2 text-sm text-app-secondary">
               本次压缩暂无可展示的 Markdown 摘要。
-            </div>
-          )}
-        </div>
-      </section>
-    </div>,
-    document.body,
-  )
-}
-
-function ContextCompressionWorkerContentDialog({
-  selection,
-  content,
-  status,
-  errorMessage,
-  onClose,
-}: {
-  selection: ContextCompressionWorkerDetailSelection
-  content: string
-  status: ContextCompressionWorkerContentStatus
-  errorMessage: string | null
-  onClose: () => void
-}) {
-  const trimmedContent = content.trim()
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4" onClick={onClose}>
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-label={`${selection.title}提取内容`}
-        className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-app-border/80 bg-app-surface text-app-primary shadow-2xl"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <header className="flex items-center justify-between gap-3 border-b border-app-border/80 bg-app-bg px-4 py-3">
-          <div className="min-w-0">
-            <div className="text-sm font-semibold text-app-primary">{selection.title}</div>
-            <div className="mt-0.5 text-xs text-app-muted">分工提取内容</div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary focus:outline-none focus:ring-2 focus:ring-context-compression-accent/25"
-            aria-label="关闭分工提取内容"
-          >
-            <X size={16} />
-          </button>
-        </header>
-        <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
-          {status === "loading" || status === "idle" ? (
-            <div className="flex items-center gap-2 text-sm text-app-secondary">
-              <Loader2 size={14} className="animate-spin text-context-compression-accent" />
-              正在读取分工提取内容...
-            </div>
-          ) : status === "failed" ? (
-            <div className="rounded-xl border border-app-danger-border bg-app-danger-surface px-3 py-2 text-sm text-app-danger">
-              {errorMessage ?? "读取分工提取内容失败"}
-            </div>
-          ) : trimmedContent ? (
-            <MessageContent text={trimmedContent} format="markdown" />
-          ) : (
-            <div className="rounded-xl border border-app-border/80 bg-app-surface-muted/90 px-3 py-2 text-sm text-app-secondary">
-              该分工暂无可展示的提取内容。
             </div>
           )}
         </div>
@@ -1756,10 +1531,6 @@ function ContextCompressionStagePill({ label, active = false, completed = false 
       {label}
     </span>
   )
-}
-
-function contextCompressionReadableWorkerId(workerId: string): string | null {
-  return CONTEXT_COMPRESSION_SECTION_WORKER_ID_ALIASES[workerId] ?? null
 }
 
 function contextCompressionStatusIcon(status: ExecutionProcessContextCompressionView["status"]) {

@@ -1,10 +1,7 @@
-import { useQuery } from "@tanstack/react-query"
 import {
   Check,
   Clock,
   Copy,
-  Layers,
-  ListFilter,
   Maximize2,
   Minimize2,
   RefreshCw,
@@ -12,7 +9,12 @@ import {
 } from "lucide-react"
 import { memo, useMemo, useState, type ReactNode } from "react"
 
-import { fetchTaskNoteSnapshot, hasTaskNoteContent, type TaskNoteResponse } from "@/features/chat/api/taskNoteApi"
+import { useTaskNoteQuery } from "@/features/chat/hooks/useTaskNoteQuery"
+import {
+  buildTaskNoteView,
+  hasTaskNoteContent,
+  taskNoteErrorView,
+} from "@/features/chat/model/taskNoteView"
 import { useTaskNoteUiStore } from "@/features/chat/model/taskNoteUiStore"
 import { TaskNoteCollaborationSection } from "./TaskNoteCollaborationSection"
 import { TaskNoteDeliverySection } from "./TaskNoteDeliverySection"
@@ -43,12 +45,8 @@ export const TaskNotePanel = memo(function TaskNotePanel({
   const [copied, setCopied] = useState(false)
   const densityMode = useTaskNoteUiStore((s) => s.densityMode)
   const toggleDensityMode = useTaskNoteUiStore((s) => s.toggleDensityMode)
-  const selectedMissionId = useTaskNoteUiStore(
-    (s) => s.selectedMissionIdByAgent[agentInstanceId] ?? null,
-  )
-  const setSelectedMissionId = useTaskNoteUiStore((s) => s.setSelectedMissionId)
 
-  // 独立 Section 的展开/折叠状态：直接订阅 sectionCollapsed 对象以确保点击立即触发重新渲染
+  // 独立 Section 的展开/折叠状态
   const sectionCollapsed = useTaskNoteUiStore((s) => s.sectionCollapsed)
   const toggleSectionCollapsed = useTaskNoteUiStore((s) => s.toggleSectionCollapsed)
 
@@ -66,44 +64,19 @@ export const TaskNotePanel = memo(function TaskNotePanel({
 
   const hasValidTask = Boolean(taskId && taskId.trim().length > 0)
 
-  // 核心数据查询：staleTime 设为 Infinity，只在收到 SSE 通知时通过 invalidateQueries 主动刷新
+  // 核心数据查询 hook
   const {
     data,
     isLoading,
     isFetching,
     error,
     refetch,
-  } = useQuery({
-    queryKey: ["task-note", taskId, agentInstanceId],
-    queryFn: () => fetchTaskNoteSnapshot(taskId!, agentInstanceId),
-    enabled: hasValidTask,
-    staleTime: Infinity,
-    gcTime: 10 * 60 * 1000,
-    refetchOnWindowFocus: false,
-  })
+    errorKind,
+  } = useTaskNoteQuery(taskId, agentInstanceId)
 
-  const snapshot = data?.snapshot
-
-  // 当前 Mission 解析：若未选，默认优先选择第一个 in_progress 或 pending 的 mission
-  const missions = snapshot?.missions ?? []
-  const activeMission = useMemo(() => {
-    if (missions.length === 0) return null
-    if (selectedMissionId) {
-      const found = missions.find((m) => m.mission_id === selectedMissionId)
-      if (found) return found
-    }
-    const inProgress = missions.find((m) => m.status === "in_progress")
-    if (inProgress) return inProgress
-    return missions[0]
-  }, [missions, selectedMissionId])
-
-  // 当前生效的 missionId
-  const currentMissionId = activeMission?.mission_id ?? null
-
-  const hasAnySectionContent = useMemo(
-    () => hasTaskNoteContent(snapshot),
-    [snapshot]
-  )
+  // 派生统一视图模型
+  const view = useMemo(() => buildTaskNoteView(data), [data])
+  const hasAnySectionContent = useMemo(() => hasTaskNoteContent(data), [data])
 
   // 复制完整 Markdown
   const handleCopyMarkdown = async () => {
@@ -179,33 +152,37 @@ export const TaskNotePanel = memo(function TaskNotePanel({
               </span>
             </>
           )}
+
           {isFetching ? (
             <span title="正在拉取最新手记...">
               <RefreshCw size={11} className="animate-spin text-blue-500" />
             </span>
           ) : null}
+
+          {/* 整理中状态指示 (UI-5a) */}
+          {view.observing ? (
+            <span
+              className="flex shrink-0 items-center gap-1 text-[10px] text-blue-600 dark:text-blue-400"
+              title="后台正在整理工作手记"
+            >
+              <span className="inline-block size-1.5 rounded-full bg-blue-500 animate-pulse" />
+              整理中
+            </span>
+          ) : null}
+
+          {/* 更新时间戳 (UI-5b) */}
+          {view.updatedAtText ? (
+            <span
+              className="shrink-0 font-mono text-[10px] text-app-muted"
+              title={`手记版本 v${view.noteVersion}`}
+            >
+              更新于 {view.updatedAtText}
+            </span>
+          ) : null}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {/* 轻量多 Mission 选择器 */}
-          {missions.length > 1 ? (
-            <div className="flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 dark:bg-slate-800">
-              <ListFilter size={11} className="text-slate-500" />
-              <select
-                value={currentMissionId ?? ""}
-                onChange={(e) => setSelectedMissionId(agentInstanceId, e.target.value)}
-                className="bg-transparent text-[10px] font-medium text-slate-700 focus:outline-none dark:text-slate-200"
-              >
-                {missions.map((m) => (
-                  <option key={m.mission_id} value={m.mission_id}>
-                    {m.title}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : null}
-
-          {/* Compact / Expanded 展开密度切换按钮 (仅在存在手记内容时展示) */}
+          {/* Compact / Expanded 展开密度切换按钮 */}
           {hasAnySectionContent ? (
             <button
               type="button"
@@ -232,9 +209,9 @@ export const TaskNotePanel = memo(function TaskNotePanel({
         </div>
       </header>
 
-      {/* 滚动内容区 (文档流式排版) */}
+      {/* 滚动内容区 */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-2 text-app-primary">
-        {isLoading && !snapshot ? (
+        {isLoading && !data ? (
           <div className="flex flex-col gap-4 py-4 animate-pulse">
             <div className="h-4 w-1/3 rounded bg-app-shell/60" />
             <div className="h-3 w-3/4 rounded bg-app-shell/40" />
@@ -243,19 +220,27 @@ export const TaskNotePanel = memo(function TaskNotePanel({
             <div className="h-3 w-4/5 rounded bg-app-shell/40" />
           </div>
         ) : error ? (
-          <div className="border-l-2 border-rose-500 pl-3 py-2 text-xs text-rose-600 dark:text-rose-400">
-            <div className="font-semibold">无法加载 Task Note</div>
-            <div className="mt-0.5 text-[11px] opacity-90">
-              {error instanceof Error ? error.message : "请求失败"}
-            </div>
-            <button
-              type="button"
-              onClick={() => refetch()}
-              className="mt-2 rounded bg-app-shell/80 px-2 py-0.5 text-[10px] font-medium text-app-primary hover:bg-app-surface"
-            >
-              重试
-            </button>
-          </div>
+          (() => {
+            const ev = taskNoteErrorView(
+              errorKind ?? "other",
+              error instanceof Error ? error.message : "请求失败",
+            )
+            return (
+              <div className="border-l-2 border-rose-500 pl-3 py-2 text-xs text-rose-600 dark:text-rose-400">
+                <div className="font-semibold">{ev.title}</div>
+                <div className="mt-0.5 text-[11px] opacity-90">{ev.detail}</div>
+                {ev.retryable ? (
+                  <button
+                    type="button"
+                    onClick={() => refetch()}
+                    className="mt-2 rounded bg-app-shell/80 px-2 py-0.5 text-[10px] font-medium text-app-primary hover:bg-app-surface"
+                  >
+                    重试
+                  </button>
+                ) : null}
+              </div>
+            )
+          })()
         ) : !hasAnySectionContent ? (
           <div className="flex flex-1 min-h-0 flex-col items-center justify-center p-6 text-center text-slate-400 dark:text-slate-500">
             <div className="rounded-full bg-slate-100 p-3 dark:bg-slate-800">
@@ -272,7 +257,7 @@ export const TaskNotePanel = memo(function TaskNotePanel({
           <>
             {/* 章节 1：任务意图与需求规格 */}
             <TaskNoteMissionSection
-              mission={activeMission}
+              missions={view.missions}
               isCollapsed={isCollapsed("mission", false)}
               onToggleCollapse={() => handleToggleCollapse("mission", false)}
               densityMode={densityMode}
@@ -280,7 +265,8 @@ export const TaskNotePanel = memo(function TaskNotePanel({
 
             {/* 章节 2：执行进展与当前状态 */}
             <TaskNoteProgressSection
-              progress={snapshot?.progress ?? null}
+              progresses={view.progresses}
+              missionTitleById={view.missionTitleById}
               isCollapsed={isCollapsed("progress", false)}
               onToggleCollapse={() => handleToggleCollapse("progress", false)}
               densityMode={densityMode}
@@ -288,9 +274,10 @@ export const TaskNotePanel = memo(function TaskNotePanel({
 
             {/* 章节 3：技术方案与计划待办 */}
             <TaskNotePlanSection
-              solution={snapshot?.solution ?? null}
-              decisions={snapshot?.decisions ?? []}
-              todos={snapshot?.todos ?? []}
+              solutions={view.solutions}
+              decisions={view.decisions}
+              todos={view.todos}
+              missionTitleById={view.missionTitleById}
               isCollapsed={isCollapsed("plan", false)}
               onToggleCollapse={() => handleToggleCollapse("plan", false)}
               densityMode={densityMode}
@@ -298,9 +285,10 @@ export const TaskNotePanel = memo(function TaskNotePanel({
 
             {/* 章节 4：现场背景与避坑认知 */}
             <TaskNoteFactsSection
-              workspaceContexts={snapshot?.workspace_context ?? []}
-              discoveries={snapshot?.discoveries ?? []}
-              issues={snapshot?.issues ?? []}
+              workspaceContexts={view.workspaceContexts}
+              discoveries={view.discoveries}
+              issues={view.issues}
+              commandLineById={view.commandLineById}
               isCollapsed={isCollapsed("facts", densityMode === "compact")}
               onToggleCollapse={() => handleToggleCollapse("facts", densityMode === "compact")}
               densityMode={densityMode}
@@ -308,10 +296,11 @@ export const TaskNotePanel = memo(function TaskNotePanel({
 
             {/* 章节 5：交付产物与验证保障 */}
             <TaskNoteDeliverySection
-              artifacts={snapshot?.artifacts ?? []}
-              validations={snapshot?.validations ?? []}
-              externalStates={snapshot?.external_states ?? []}
-              commands={snapshot?.commands ?? []}
+              fileChanges={view.fileChanges}
+              otherArtifacts={view.otherArtifacts}
+              validations={view.validations}
+              externalStates={view.externalStates}
+              commandLineById={view.commandLineById}
               isCollapsed={isCollapsed("delivery", densityMode === "compact")}
               onToggleCollapse={() => handleToggleCollapse("delivery", densityMode === "compact")}
               densityMode={densityMode}
@@ -319,9 +308,9 @@ export const TaskNotePanel = memo(function TaskNotePanel({
 
             {/* 章节 6：协作网络与专线通信 */}
             <TaskNoteCollaborationSection
-              relationships={snapshot?.agent_relationships ?? []}
-              messages={snapshot?.agent_messages ?? []}
-              remoteMessages={snapshot?.remote_agent_messages ?? []}
+              relationships={view.relationships}
+              messages={view.agentMessages}
+              remoteMessages={view.remoteMessages}
               isCollapsed={isCollapsed("collaboration", false)}
               onToggleCollapse={() => handleToggleCollapse("collaboration", false)}
               densityMode={densityMode}

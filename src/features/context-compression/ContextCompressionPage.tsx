@@ -16,39 +16,38 @@ import { useAppNotification } from "@/shared/interaction/AppInteractionProvider"
 const MERMAID_SEQUENCE_CODE = `sequenceDiagram
     autonumber
     actor User as 用户 (User)
-    participant Engine as 业务引擎 (Business Agent)
+    participant Engine as 业务引擎主线程 (Business Agent)
     participant ConvDB as 会话存储 (Conversation DB)
     participant Slicer as 增量切片器 (Unit Slicer)
-    participant Observer as 上下文观察者 (Context Observer)
+    participant Observer as 上下文观察者线程 (Context Observer)
     participant NoteStore as Task Note 存储 (Note Store)
     participant Assembler as 上下文热组装 (Context Assembler)
 
-    Note over User,Engine: 1. 业务轮次执行阶段 (Business Execution)
+    Note over User,Engine: 1. 业务主线程轮次执行 (Business Execution)
     User->>Engine: 发送任务指令或业务对话
     Engine->>Engine: 执行业务 Tool Calls & 多轮交互
-    Engine->>ConvDB: 追加消息并持久化 task_note_tracking (Token/Index)
+    Engine->>ConvDB: 追加消息并更新持久化会话记录
     ConvDB-->>Engine: 消息持久化完成
 
-    Note over Engine,Slicer: 2. 物理断点切片判断 (80k Token / 步长门禁)
-    Engine->>Slicer: 检查增量状态 (当前消息 vs covered_until_message_id)
+    Note over Engine,Slicer: 2. 增量消息断点切片判断 (80k Token / 步长门禁)
+    Engine->>Slicer: 检查当前消息 vs covered_until_message_id
     alt 未达到切片阈值 (增量 < 80k Tokens)
         Slicer-->>Engine: 维持现有短尾历史，前台无感
     else 达到切片阈值 (增量 >= 80k Tokens 或指定步长)
         Slicer->>ConvDB: 拉取增量切片 [covered_until + 1, current_boundary]
         ConvDB-->>Slicer: 返回增量历史消息
         
-        Note over Slicer,Observer: 3. 异步后台触发观察者 (Async Observer Driving)
+        Note over Slicer,Observer: 3. 异步后台触发观察者线程 (Async Observer Driving)
         Slicer->>Observer: 派发异步任务: 增量切片 + 当前 Task Note 快照
-        Note over Observer: Observer 注入 system_note_update 提示词<br/>结合 5 大认知层级与 4 项原子工具分析切片
+        Note over Observer: Observer 独立后台运行<br/>结合 5 大认知层级与 4 项原子工具分析切片
         
         loop 观察者工具调用更新
             Observer->>NoteStore: task_note_record_event / add_fact / update_phase
             NoteStore-->>Observer: 确认更新局部状态
         end
         
-        Observer->>NoteStore: 提交版本推进 (Watermark 推进至 current_boundary)
-        NoteStore->>ConvDB: 同步会话断点 watermark 水位
-        NoteStore-->>Observer: Task Note 更新完成 (无感收敛)
+        Observer->>NoteStore: 生成并写入新快照 (更新 covered_until_message_id 断点)
+        NoteStore-->>Observer: Task Note 快照已持久化 (无感收敛)
     end
 
     Note over Engine,Assembler: 4. 业务上下文热替换 (Context Hot Replacement)
@@ -58,8 +57,8 @@ const MERMAID_SEQUENCE_CODE = `sequenceDiagram
         Engine->>Engine: 继续携带完整历史消息，无需替换 (无损精准交互)
     else 上下文总窗口 >= 压缩阈值 (触发瘦身门禁)
         Engine->>Assembler: 请求消费最新 Task Note 热替换
-        Assembler->>NoteStore: 读取最新已就绪的 Task Note (版本化结构化笔记)
-        NoteStore-->>Assembler: 返回 Task Note 结构化文本
+        Assembler->>NoteStore: 读取最新已就绪的 Task Note 快照
+        NoteStore-->>Assembler: 返回 Task Note 结构化快照文本
         Assembler->>ConvDB: 仅截取 covered_until_message_id 之后的短尾增量历史
         ConvDB-->>Assembler: 返回短尾增量消息
         Assembler->>Assembler: 动态注入 Task Note 系统段落 + 拼接短尾增量

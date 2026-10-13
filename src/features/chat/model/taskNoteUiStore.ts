@@ -7,13 +7,11 @@ type TaskNoteUiState = {
   activeTab: InspectorTab
   activeTabByAgent: Record<string, InspectorTab>
   densityMode: TaskNoteDensityMode
-  selectedMissionIdByAgent: Record<string, string | null>
   sectionCollapsed: Record<string, boolean>
   setActiveTab: (tab: InspectorTab, agentInstanceId?: string | null) => void
   getActiveTab: (agentInstanceId?: string | null) => InspectorTab
   setDensityMode: (mode: TaskNoteDensityMode) => void
   toggleDensityMode: () => void
-  setSelectedMissionId: (agentInstanceId: string, missionId: string | null) => void
   isSectionCollapsed: (key: string, defaultCollapsed?: boolean) => boolean
   toggleSectionCollapsed: (key: string, defaultCollapsed?: boolean) => void
 }
@@ -22,7 +20,6 @@ export const useTaskNoteUiStore = create<TaskNoteUiState>((set, get) => ({
   activeTab: "timeline",
   activeTabByAgent: {},
   densityMode: "compact",
-  selectedMissionIdByAgent: {},
   sectionCollapsed: {},
 
   setActiveTab: (tab, agentInstanceId) =>
@@ -44,14 +41,6 @@ export const useTaskNoteUiStore = create<TaskNoteUiState>((set, get) => ({
   toggleDensityMode: () =>
     set((state) => ({
       densityMode: state.densityMode === "compact" ? "expanded" : "compact",
-    })),
-
-  setSelectedMissionId: (agentInstanceId, missionId) =>
-    set((state) => ({
-      selectedMissionIdByAgent: {
-        ...state.selectedMissionIdByAgent,
-        [agentInstanceId]: missionId,
-      },
     })),
 
   isSectionCollapsed: (key, defaultCollapsed = false) => {

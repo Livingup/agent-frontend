@@ -69,6 +69,7 @@ export const KNOWN_AGENT_EVENT_TYPES = [
   "terminal.session.completed",
   "terminal.deleted",
   "frontend.debug.element.selected",
+  "task_note.updated",
 ] as const
 
 export type KnownAgentEventType = (typeof KNOWN_AGENT_EVENT_TYPES)[number]
@@ -552,6 +553,14 @@ export type FrontendDebugElementSelectedPayload = {
   debug_url: string
   selected_at: string
   element: FrontendDebugElementInfo
+}
+
+export type TaskNoteUpdatedPayload = {
+  task_id: string | null
+  agent_instance_id: string
+  scene_id?: string | null
+  tool_name: string
+  updated_at: string
 }
 
 export function isKnownAgentEventType(type: string): type is KnownAgentEventType {
