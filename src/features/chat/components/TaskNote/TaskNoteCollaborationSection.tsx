@@ -29,6 +29,8 @@ interface AgentCollaborationGroup {
   agentId: string
   agentType: "child" | "parent" | "remote" | "peer"
   status?: "unreleased" | "released"
+  delegationContent?: string | null
+  forkMessageId?: string | null
   messages: AgentMessageRecord[]
 }
 
@@ -54,12 +56,16 @@ export const TaskNoteCollaborationSection = memo(function TaskNoteCollaborationS
           agentId: id,
           agentType: rel.target_agent_type,
           status: rel.status,
+          delegationContent: rel.delegation_content,
+          forkMessageId: rel.fork_message_id,
           messages: [],
         })
       } else {
         const g = map.get(id)!
         g.agentType = rel.target_agent_type
         g.status = rel.status
+        g.delegationContent = rel.delegation_content
+        g.forkMessageId = rel.fork_message_id
       }
     }
 
@@ -191,6 +197,14 @@ export const TaskNoteCollaborationSection = memo(function TaskNoteCollaborationS
                   ) : null}
                 </div>
               </div>
+
+              {/* 委派任务描述 */}
+              {group.delegationContent ? (
+                <div className="rounded bg-app-shell/40 px-2.5 py-1.5 text-xs text-app-secondary">
+                  <span className="font-medium text-app-primary">委派任务：</span>
+                  <span>{group.delegationContent}</span>
+                </div>
+              ) : null}
 
               {/* 该 Agent 对象的专线通信消息线程 */}
               {group.messages.length > 0 ? (

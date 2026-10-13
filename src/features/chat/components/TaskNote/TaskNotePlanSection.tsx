@@ -154,11 +154,22 @@ export const TaskNotePlanSection = memo(function TaskNotePlanSection({
                 >
                   <div className="font-semibold text-app-primary">
                     {dec.decision_content}
+                    {dec.decision_status === "superseded" ? (
+                      <span className="ml-2 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-normal text-amber-600 dark:text-amber-400">
+                        已废弃
+                      </span>
+                    ) : null}
                   </div>
                   <div className="mt-0.5 text-xs text-app-secondary">
                     <span className="font-medium text-app-primary">采纳理由：</span>
                     <span>{dec.rationale}</span>
                   </div>
+                  {dec.superseded_reason ? (
+                    <div className="text-[11px] text-amber-600 dark:text-amber-400">
+                      <span className="font-medium">废弃理由：</span>
+                      <span>{dec.superseded_reason}</span>
+                    </div>
+                  ) : null}
                   {dec.alternatives ? (
                     <div className="text-[11px] text-app-muted">
                       <span className="font-medium">放弃备选：</span>

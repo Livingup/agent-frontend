@@ -64,6 +64,7 @@ export type DecisionItem = {
   alternatives?: string | null
   impact?: string | null
   decision_status: "active" | "superseded"
+  superseded_reason?: string | null
   created_at?: string
 }
 
@@ -197,6 +198,8 @@ export type AgentRelationshipItem = {
   agent_instance_id: string
   target_agent_type: "child" | "parent"
   target_agent_instance_id: string
+  delegation_content?: string | null
+  fork_message_id?: string | null
   status: "unreleased" | "released"
   created_at?: string
 }
@@ -230,6 +233,9 @@ export type TaskNoteWatermark = {
   covered_until_message_id: string | null
   note_version: number
   updated_at: string | null
+  agent_instance_id?: string
+  task_id?: string
+  inherited_processed?: boolean
 }
 
 export type TaskNoteUnbound = {
