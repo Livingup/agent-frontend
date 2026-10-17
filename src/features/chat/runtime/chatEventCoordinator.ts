@@ -35,6 +35,7 @@ import type {
   InteractionSelection,
 } from "@/features/chat/model/chatTypes"
 import { chatEventRouter } from "@/features/chat/runtime/chatEventRouter"
+import { isConversationRenderableMessage } from "@/features/chat/model/conversationProjection"
 import {
   buildAcceptedConversationMessage,
   buildAssistantConversationMessage,
@@ -185,7 +186,9 @@ class ChatEventCoordinator {
     this.sceneTransportGenerations.delete(sceneId)
     for (const scopeId of this.sceneScopeIds(sceneId)) {
       // Preserve an invalidated generation tombstone for late REST responses.
-      this.hydrationGenerations.set(scopeId, this.getHydrationGeneration(scopeId) + 1)
+      const nextGen = this.getHydrationGeneration(scopeId) + 1
+      this.hydrationGenerations.set(scopeId, nextGen)
+      chatEventRouter.invalidateConversationHistoryOrigin(scopeId, nextGen)
       this.scopeProjectionWatermarks.delete(scopeId)
       this.scopeHydrationBarriers.delete(scopeId)
       this.scopeHydrationBuffers.delete(scopeId)
@@ -223,6 +226,7 @@ class ChatEventCoordinator {
     if (!this.scopeHydrationBuffers.has(scopeId)) {
       this.scopeHydrationBuffers.set(scopeId, [])
     }
+    chatEventRouter.invalidateConversationHistoryOrigin(scopeId, nextGen)
     return nextGen
   }
 
@@ -232,8 +236,10 @@ class ChatEventCoordinator {
   public cancelHydration(scopeId: string, expectedGeneration?: number): boolean {
     const currentGeneration = this.getHydrationGeneration(scopeId)
     if (expectedGeneration !== undefined && expectedGeneration !== currentGeneration) return false
-    this.hydrationGenerations.set(scopeId, currentGeneration + 1)
+    const nextGen = currentGeneration + 1
+    this.hydrationGenerations.set(scopeId, nextGen)
     this.scopeHydrationBarriers.set(scopeId, false)
+    chatEventRouter.invalidateConversationHistoryOrigin(scopeId, nextGen)
     const scene = Object.values(useChatStore.getState().scenes).find((item) => scopeId.startsWith(`${item.sceneId}:`))
     const events = this.scopeHydrationBuffers.get(scopeId) ?? []
     const incremental = this.scopeIncrementalBuffers.get(scopeId)
@@ -284,6 +290,24 @@ class ChatEventCoordinator {
 
       try {
         chatTimelineDebug("coordinator.baseline_start", { sceneId, scopeId, agentInstanceId, requestGeneration, currentGeneration: currentGen })
+        // 提取原始 REST Baseline 证据（在 canonical 合并前）
+        const rawCount = batch.bubbles.length
+        let minRawSortOrder: number | null = null
+        let maxRawSortOrder: number | null = null
+        for (const bubble of batch.bubbles) {
+          if (typeof bubble.sort_order === "number" && Number.isFinite(bubble.sort_order) && bubble.sort_order > 0) {
+            if (minRawSortOrder === null || bubble.sort_order < minRawSortOrder) {
+              minRawSortOrder = bubble.sort_order
+            }
+            if (maxRawSortOrder === null || bubble.sort_order > maxRawSortOrder) {
+              maxRawSortOrder = bubble.sort_order
+            }
+          }
+        }
+        const baselineConversationMessages = batch.bubbles
+          .map(chatBubbleToMessage)
+          .filter(isConversationRenderableMessage)
+
         // Resolve durable bounds before merging newer local snapshots.
         let maxSortOrder = snapshotWatermark?.maxSortOrder ?? 0
         let maxBubbleCommSeq = 0
@@ -304,6 +328,13 @@ class ChatEventCoordinator {
           agentInstanceId, bubbles: merged.map((message) => conversationMessageToBubble(sceneId, message)),
         }], { mode: "baseline" })
         chatEventRouter.routeHydratedBatches(sceneId, [this.canonicalBatch(sceneId, batch, true)], "baseline", rootAgentInstanceId, tier)
+        chatEventRouter.routeConversationHistoryOrigin(scopeId, {
+          generation: currentGen,
+          rawCount,
+          minRawSortOrder,
+          maxRawSortOrder,
+          baselineConversationMessages,
+        })
         this.syncConversationControls(sceneId, agentInstanceId, rootAgentInstanceId, tier)
         const streamSeq = typeof snapshotWatermark?.maxSeq === "number"
           ? Math.max(this.getScopeWatermark(scopeId).lastAppliedSceneSeq, snapshotWatermark.maxSeq)
@@ -676,6 +707,7 @@ class ChatEventCoordinator {
         })),
       }]
       chatEventRouter.routeHydratedBatches(sceneId, batches, "baseline", rootAgentInstanceId, tier)
+      chatEventRouter.invalidateConversationHistoryOrigin(scopeId, this.getHydrationGeneration(scopeId))
     }
   }
 

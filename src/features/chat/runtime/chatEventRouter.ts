@@ -379,4 +379,20 @@ export const chatEventRouter = {
   ): void {
     this.routeConversationMessage(sceneId, agentInstanceId, rootAgentInstanceId, message, tier)
   },
+  routeConversationHistoryOrigin(
+    scopeId: string,
+    params: {
+      generation: number
+      rawCount: number
+      minRawSortOrder: number | null
+      maxRawSortOrder: number | null
+      baselineConversationMessages: ChatMessage[]
+    },
+  ): void {
+    useConversationUiStore.getState().recordHistoryOrigin(scopeId, params)
+  },
+  invalidateConversationHistoryOrigin(scopeId: string, generation: number): void {
+    useConversationUiStore.getState().invalidateHistoryOrigin(scopeId, generation)
+  },
 }
+

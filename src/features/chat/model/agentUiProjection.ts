@@ -23,8 +23,6 @@ export type AgentConversationProjection = {
   interactionResolutionByIdentity: Record<string, InteractionResolution>
   interactionSelectedOptionIdByIdentity: Record<string, string>
   visibleIdentityKey: string
-  hasMorePrevious?: boolean
-  isLoadingPrevious?: boolean
 }
 
 export type AgentTimelineProjection = {
@@ -78,8 +76,6 @@ export function buildAgentConversationProjection(
     interactionResolutionByIdentity: interactionProjection.resolutions,
     interactionSelectedOptionIdByIdentity: interactionProjection.selectedOptionIds,
     visibleIdentityKey: conversationVisibleIdentityKey(visibleMessages),
-    hasMorePrevious: true,
-    isLoadingPrevious: false,
   }
 }
 

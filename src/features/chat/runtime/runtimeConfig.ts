@@ -122,5 +122,12 @@ export const MAX_EXECUTION_MONITOR_BLOCKS = 20
 
 export const CHAT_DEBUG_STORAGE_KEY = "chat.debug"
 
+// ── 历史消息分页探测与加载 ─────────────────────────────────────────────
+
+export const CONVERSATION_HISTORY_PAGE_SIZE = 30
+export const CONVERSATION_HISTORY_SCAN_YIELD_EVERY = 5
+export const CONVERSATION_HISTORY_REQUEST_TIMEOUT_MS = 10_000
+export const CONVERSATION_HISTORY_RETRY_DELAY_MS = 1_000
+
 
 

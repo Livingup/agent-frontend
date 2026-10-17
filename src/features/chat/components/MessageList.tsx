@@ -9,13 +9,18 @@ import { HtmlDocumentContent, MessageContent } from "@/features/chat/components/
 import { createMarkdownRenderCacheKey, retainMarkdownRenderCacheKeys } from "@/features/chat/components/markdownRenderCache"
 import { MAX_CONVERSATION_VISIBLE_MESSAGES } from "@/features/chat/runtime/runtimeConfig"
 import { fileResourceContentUrl, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
-import { listSceneChatBubbles } from "@/features/chat/api/agentRuntimeApi"
 import { ResourceLocatorPanel, useResourceLocatorDetails } from "@/features/chat/components/ResourceLocatorPanel"
 import type { ChatMessage, InteractionSelection, QueuedUserMessage } from "@/features/chat/model/chatTypes"
 import { useAgentConversationProjection } from "@/features/chat/hooks/useAgentUiProjection"
-import { resolveAgentRuntimeState, useChatStore, chatBubbleToMessage, durableBubbleSortOrder, type AgentHydrationState } from "@/features/chat/model/chatStore"
+import { useConversationHistory } from "@/features/chat/hooks/useConversationHistory"
+import { resolveAgentRuntimeState, useChatStore, durableBubbleSortOrder, type AgentHydrationState } from "@/features/chat/model/chatStore"
 import { useConversationUiStore } from "@/features/chat/model/conversationUiStore"
-import { messageListHydrationPresentation } from "@/features/chat/model/messageListHydration"
+import {
+  conversationHistoryStatusPresentation,
+  messageListHydrationPresentation,
+  type ConversationHistoryStatusPresentation,
+} from "@/features/chat/model/messageListHydration"
+import type { ConversationHistoryView } from "@/features/chat/model/conversationHistory"
 import type { InteractionResolution } from "@/features/chat/model/agentUiProjection"
 import {
   conversationProjectionMessageIdentity,
@@ -72,13 +77,16 @@ type ToolCallDisplay = {
 
 export type MessageListPresentation = "desktop" | "mobile"
 
-type ConversationHeaderNoticeProps = {
-  isLoadingPrevious: boolean
-  hasMorePrevious: boolean
-  hiddenConversationMessageCount: number
-  onLoadMore: () => void
+export type MessageListContext = {
+  historyView: ConversationHistoryView
+  hydrationState: AgentHydrationState
+  probePresentation: ConversationHistoryStatusPresentation | null
+  onReveal: () => void
+  onRetry: () => void
+  retryPending: boolean
   hiddenNoticeWrapperClassName: string
   hiddenNoticeClassName: string
+  emptyPlaceholderClassName: string
 }
 
 export function resolveNextConversationFirstItemIndex(
@@ -146,6 +154,154 @@ export function shouldMaintainConversationBottomLock(params: {
   }
 }
 
+const MessageListHydrationNotice = memo(function MessageListHydrationNotice({
+  hydrationState,
+  compact = false,
+  presentation,
+  onRetry,
+  retryPending = false,
+}: {
+  hydrationState?: AgentHydrationState
+  compact?: boolean
+  presentation?: ConversationHistoryStatusPresentation
+  onRetry?: () => void
+  retryPending?: boolean
+}) {
+  const effectivePresentation = presentation ?? messageListHydrationPresentation(hydrationState ?? "ready")
+  return (
+    <div
+      role="status"
+      className={compact
+        ? "absolute left-1/2 top-3 z-20 flex max-w-[min(90%,38rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-slate-200/90 bg-white/95 px-3 py-1.5 text-xs text-slate-700 shadow-sm backdrop-blur"
+        : "max-w-md rounded-2xl border border-slate-200/90 bg-white/90 px-5 py-4 text-center shadow-sm"}
+    >
+      {effectivePresentation.isFailure
+        ? <XCircle size={compact ? 14 : 18} className="shrink-0 text-amber-600" />
+        : <Loader2 size={compact ? 14 : 18} className="shrink-0 animate-spin text-[#4f6f96]" />}
+      <div className={compact ? "flex items-center gap-2 truncate" : ""}>
+        <div className={compact ? "font-medium" : "font-semibold text-slate-950"}>
+          {effectivePresentation.title}
+        </div>
+        {!compact ? (
+          <div className="mt-1 text-sm text-slate-500">
+            {effectivePresentation.detail}
+          </div>
+        ) : null}
+        {effectivePresentation.canRetry && onRetry ? (
+          <button
+            type="button"
+            onClick={onRetry}
+            disabled={retryPending}
+            className={compact
+              ? "ml-1 inline-flex items-center gap-1 rounded-full border border-slate-200/90 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-900 focus:outline-none disabled:opacity-50"
+              : "mt-3 inline-flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/80 px-3.5 py-1 text-xs font-medium text-slate-700 shadow-[0_4px_14px_rgba(15,23,42,0.04)] transition hover:bg-white hover:text-slate-950 focus:outline-none disabled:opacity-50"}
+          >
+            {retryPending ? <Loader2 size={12} className="animate-spin text-[#4f6f96]" /> : null}
+            <span>重试</span>
+          </button>
+        ) : null}
+      </div>
+    </div>
+  )
+})
+
+const ConversationHeaderNotice = memo(function ConversationHeaderNotice({
+  context,
+}: {
+  context?: MessageListContext
+}) {
+  if (!context || context.historyView.header === "hidden") {
+    return null
+  }
+
+  const { historyView, onReveal, hiddenNoticeWrapperClassName, hiddenNoticeClassName } = context
+
+  if (historyView.header === "loading") {
+    return (
+      <div className={hiddenNoticeWrapperClassName}>
+        <div className={`${hiddenNoticeClassName} inline-flex items-center justify-center gap-2`}>
+          <Loader2 size={13} className="animate-spin text-[#4f6f96]" />
+          <span>正在加载更早历史消息...</span>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className={hiddenNoticeWrapperClassName}>
+      <button
+        type="button"
+        onClick={onReveal}
+        className={`${hiddenNoticeClassName} cursor-pointer transition hover:bg-white/90 hover:text-slate-700`}
+      >
+        {historyView.hiddenLocalCount > 0
+          ? `向上滚动加载更早 ${historyView.hiddenLocalCount} 条消息`
+          : "向上滚动查看历史消息"}
+      </button>
+    </div>
+  )
+})
+
+const MessageListEmptyPlaceholder = memo(function MessageListEmptyPlaceholder({
+  context,
+}: {
+  context?: MessageListContext
+}) {
+  if (!context) return null
+  const { historyView, hydrationState, onRetry, retryPending, emptyPlaceholderClassName } = context
+
+  if (historyView.emptyState === "restoring") {
+    return (
+      <div className={emptyPlaceholderClassName}>
+        <MessageListHydrationNotice hydrationState={hydrationState} />
+      </div>
+    )
+  }
+
+  if (historyView.emptyState === "checking") {
+    return (
+      <div className={emptyPlaceholderClassName}>
+        <MessageListHydrationNotice
+          presentation={conversationHistoryStatusPresentation("checking")}
+        />
+      </div>
+    )
+  }
+
+  if (historyView.emptyState === "failed") {
+    return (
+      <div className={emptyPlaceholderClassName}>
+        <MessageListHydrationNotice
+          presentation={conversationHistoryStatusPresentation("failed")}
+          onRetry={onRetry}
+          retryPending={retryPending}
+        />
+      </div>
+    )
+  }
+
+  return (
+    <div className={emptyPlaceholderClassName}>
+      <div className="max-w-md text-center">
+        <div className="text-lg font-semibold text-slate-950">Send your first message</div>
+        <div className="mt-2 text-sm text-slate-500">
+          The Agent instance is ready. Use the left tree to select project files; terminal output appears on the right.
+        </div>
+      </div>
+    </div>
+  )
+})
+
+const VIRTUOSO_COMPONENTS_WITH_HEADER = {
+  Header: ConversationHeaderNotice,
+  EmptyPlaceholder: MessageListEmptyPlaceholder,
+}
+
+const VIRTUOSO_COMPONENTS_WITHOUT_HEADER = {
+  Header: undefined,
+  EmptyPlaceholder: MessageListEmptyPlaceholder,
+}
+
 export const MessageList = memo(function MessageList({
   sceneId,
   agentInstanceId,
@@ -168,8 +324,6 @@ export const MessageList = memo(function MessageList({
     interactionResolutionByIdentity,
     interactionSelectedOptionIdByIdentity,
     visibleIdentityKey,
-    hasMorePrevious = true,
-    isLoadingPrevious = false,
     scopeId: scrollScopeId,
   } = useAgentConversationProjection(sceneId, agentInstanceId)
   const hydrationState = useChatStore((state) => (
@@ -381,95 +535,128 @@ export const MessageList = memo(function MessageList({
     }
   }, [cancelFollowToBottom, hasRecentUserUpwardInput, patchConversationScrollState, scrollScopeId])
 
-  const isLoadingPreviousRef = useRef(isLoadingPrevious)
-  isLoadingPreviousRef.current = isLoadingPrevious
-  const hasMorePreviousRef = useRef(hasMorePrevious)
-  hasMorePreviousRef.current = hasMorePrevious
+  const pendingAnchorAdjustmentRef = useRef<{
+    identity: string
+    targetTopOffset: number
+    rafId?: number
+    attemptCount: number
+  } | null>(null)
 
-  const loadPreviousMessages = useCallback(async () => {
-    if (isLoadingPreviousRef.current || !hasMorePreviousRef.current) return
+  const cancelAnchorAdjustment = useCallback(() => {
+    if (pendingAnchorAdjustmentRef.current?.rafId) {
+      cancelAnimationFrame(pendingAnchorAdjustmentRef.current.rafId)
+    }
+    pendingAnchorAdjustmentRef.current = null
+  }, [])
+
+  const beginHistoryReveal = useCallback(() => {
+    cancelFollowToBottom()
+    cancelAnchorAdjustment()
+    isAtBottomRef.current = false
+    setIsAtBottom(false)
+
+    const scroller = scrollerElementRef.current
+    if (!scroller) return
+
     const currentMessages = visibleMessagesRef.current
     if (currentMessages.length === 0) return
 
-    let minSortOrder: number | null = null
-    for (const msg of currentMessages) {
-      const so = durableBubbleSortOrder(msg)
-      if (so > 0) {
-        if (minSortOrder === null || so < minSortOrder) {
-          minSortOrder = so
-        }
-      }
-    }
+    const scrollerRect = scroller.getBoundingClientRect()
+    const itemElements = scroller.querySelectorAll("[data-index]")
+    let anchorIdentity: string | null = null
+    let anchorTopOffset = 0
 
-    if (minSortOrder === null) {
-      useConversationUiStore.getState().prependMessages(
-        scrollScopeId,
-        sceneId,
-        agentInstanceId ?? "",
-        [],
-        false,
-      )
-      return
-    }
-
-    useConversationUiStore.getState().setLoadingPrevious(scrollScopeId, true)
-    try {
-      let cursorSortOrder: number | null = minSortOrder
-      let collectedRenderableMessages: ChatMessage[] = []
-      let hasMore = true
-      let pageCount = 0
-
-      while (cursorSortOrder !== null && pageCount < 5) {
-        pageCount += 1
-        const result = await listSceneChatBubbles(sceneId, {
-          limit: 30,
-          before_sort_order: cursorSortOrder,
-          agent_instance_id: agentInstanceId ?? "",
-        })
-        const olderBubbles = result.messages ?? []
-        hasMore = olderBubbles.length >= 30
-        if (olderBubbles.length === 0) {
-          break
-        }
-        const mappedMessages = olderBubbles.map(chatBubbleToMessage)
-        const renderablePage = mappedMessages.filter(isConversationRenderableMessage)
-        if (renderablePage.length > 0) {
-          collectedRenderableMessages = renderablePage
-          break
-        }
-        if (!hasMore) {
-          break
-        }
-        let nextCursor: number | null = null
-        for (const msg of mappedMessages) {
-          const so = durableBubbleSortOrder(msg)
-          if (so > 0 && (nextCursor === null || so < nextCursor)) {
-            nextCursor = so
+    for (let i = 0; i < itemElements.length; i += 1) {
+      const el = itemElements[i] as HTMLElement
+      const rect = el.getBoundingClientRect()
+      if (rect.bottom > scrollerRect.top) {
+        const rawIndex = el.getAttribute("data-index")
+        if (rawIndex !== null) {
+          const itemIdx = Number(rawIndex) - firstItemIndexRef.current
+          if (itemIdx >= 0 && itemIdx < currentMessages.length) {
+            anchorIdentity = conversationProjectionMessageIdentity(currentMessages[itemIdx])
+            anchorTopOffset = rect.top - scrollerRect.top
+            break
           }
         }
-        if (nextCursor === null || nextCursor >= cursorSortOrder) {
-          break
-        }
-        cursorSortOrder = nextCursor
+      }
+    }
+
+    if (anchorIdentity) {
+      pendingAnchorAdjustmentRef.current = {
+        identity: anchorIdentity,
+        targetTopOffset: anchorTopOffset,
+        attemptCount: 0,
+      }
+    }
+  }, [cancelAnchorAdjustment, cancelFollowToBottom])
+
+  const {
+    view: historyView,
+    revealPrevious,
+    retryHistory,
+    isCommitting: isHistoryCommitting,
+    probeError: historyProbeError,
+  } = useConversationHistory({
+    sceneId,
+    agentInstanceId,
+    onBeforeReveal: beginHistoryReveal,
+  })
+
+  useLayoutEffect(() => {
+    const adjustment = pendingAnchorAdjustmentRef.current
+    if (!adjustment) return
+    const scroller = scrollerElementRef.current
+    if (!scroller) return
+
+    const attemptAdjustment = () => {
+      const currentAdjustment = pendingAnchorAdjustmentRef.current
+      if (!currentAdjustment) return
+      const currentScroller = scrollerElementRef.current
+      if (!currentScroller) return
+
+      const currentMessages = visibleMessagesRef.current
+      const messageIdx = currentMessages.findIndex(
+        (m) => conversationProjectionMessageIdentity(m) === currentAdjustment.identity,
+      )
+      if (messageIdx < 0) {
+        pendingAnchorAdjustmentRef.current = null
+        return
       }
 
-      useConversationUiStore.getState().prependMessages(
-        scrollScopeId,
-        sceneId,
-        agentInstanceId ?? "",
-        collectedRenderableMessages,
-        hasMore,
-      )
-    } catch (err) {
-      console.error("Failed to load previous chat messages", err)
-      useConversationUiStore.getState().setLoadingPrevious(scrollScopeId, false)
+      const scrollerRect = currentScroller.getBoundingClientRect()
+      const targetVirtualIndex = firstItemIndexRef.current + messageIdx
+      const targetEl = currentScroller.querySelector(`[data-index="${targetVirtualIndex}"]`) as HTMLElement | null
+
+      if (targetEl) {
+        const targetRect = targetEl.getBoundingClientRect()
+        const currentOffset = targetRect.top - scrollerRect.top
+        const diff = currentOffset - currentAdjustment.targetTopOffset
+        if (Math.abs(diff) > 2) {
+          currentScroller.scrollTop += diff
+        }
+        pendingAnchorAdjustmentRef.current = null
+      } else if (currentAdjustment.attemptCount < 2) {
+        currentAdjustment.attemptCount += 1
+        currentAdjustment.rafId = requestAnimationFrame(attemptAdjustment)
+      } else {
+        pendingAnchorAdjustmentRef.current = null
+      }
     }
-  }, [agentInstanceId, sceneId, scrollScopeId])
+
+    attemptAdjustment()
+
+    return () => {
+      if (pendingAnchorAdjustmentRef.current?.rafId) {
+        cancelAnimationFrame(pendingAnchorAdjustmentRef.current.rafId)
+      }
+    }
+  }, [visibleMessages])
 
   const handleStartReached = useCallback(() => {
     if (isAtBottomRef.current || restoreGenerationRef.current > 0) return
-    loadPreviousMessages()
-  }, [loadPreviousMessages])
+    revealPrevious()
+  }, [revealPrevious])
 
   const visibleMarkdownRenderCacheKeys = useMemo(() => collectVisibleMarkdownRenderCacheKeys(visibleMessages), [visibleMessages])
   useEffect(() => {
@@ -703,33 +890,37 @@ export const MessageList = memo(function MessageList({
   const scrollToBottomClassName = isMobilePresentation
     ? "absolute bottom-3 left-1/2 z-20 inline-flex size-9 -translate-x-1/2 items-center justify-center rounded-full border border-slate-200/80 bg-white/[0.94] text-slate-600 shadow-[0_8px_22px_rgba(15,23,42,0.10)] transition hover:-translate-y-0.5 hover:border-slate-300 hover:bg-white hover:text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#4f6f96]/30"
     : "absolute bottom-5 left-1/2 z-20 inline-flex size-10 -translate-x-1/2 items-center justify-center rounded-full border border-slate-200/90 bg-white/[0.92] text-slate-600 shadow-[0_12px_34px_rgba(15,23,42,0.14)] backdrop-blur transition hover:-translate-y-0.5 hover:border-slate-300 hover:bg-white hover:text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#4f6f96]/30"
-  const virtuosoComponents = useMemo(() => ({
-    Header: () => (
-      <ConversationHeaderNotice
-        isLoadingPrevious={isLoadingPrevious}
-        hasMorePrevious={hasMorePrevious}
-        hiddenConversationMessageCount={hiddenConversationMessageCount}
-        onLoadMore={loadPreviousMessages}
-        hiddenNoticeWrapperClassName={hiddenNoticeWrapperClassName}
-        hiddenNoticeClassName={hiddenNoticeClassName}
-      />
-    ),
-    EmptyPlaceholder: () => (
-      <MessageListEmptyPlaceholder
-        className={emptyPlaceholderClassName}
-        hydrationState={hydrationState}
-      />
-    ),
+  const probePresentation = historyProbeError
+    ? conversationHistoryStatusPresentation("probe_error")
+    : null
+
+  const messageListContext = useMemo<MessageListContext>(() => ({
+    historyView,
+    hydrationState,
+    probePresentation,
+    onReveal: revealPrevious,
+    onRetry: retryHistory,
+    retryPending: isHistoryCommitting,
+    hiddenNoticeWrapperClassName,
+    hiddenNoticeClassName,
+    emptyPlaceholderClassName,
   }), [
     emptyPlaceholderClassName,
-    hasMorePrevious,
-    hiddenConversationMessageCount,
     hiddenNoticeClassName,
     hiddenNoticeWrapperClassName,
+    historyView,
     hydrationState,
-    isLoadingPrevious,
-    loadPreviousMessages,
+    isHistoryCommitting,
+    probePresentation,
+    retryHistory,
+    revealPrevious,
   ])
+
+  const shouldShowHeader = visibleMessages.length > 0 && historyView.header !== "hidden"
+  const virtuosoComponents = shouldShowHeader
+    ? VIRTUOSO_COMPONENTS_WITH_HEADER
+    : VIRTUOSO_COMPONENTS_WITHOUT_HEADER
+
   const itemContent = useCallback((_: number, message: ChatMessage) => (
     <MessageItemView
       message={message}
@@ -744,12 +935,20 @@ export const MessageList = memo(function MessageList({
     <div ref={containerRef} className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {visibleMessages.length > 0 && hydrationState !== "ready" ? (
         <MessageListHydrationNotice hydrationState={hydrationState} compact />
+      ) : visibleMessages.length > 0 && historyView.showProbeError ? (
+        <MessageListHydrationNotice
+          compact
+          presentation={conversationHistoryStatusPresentation("probe_error")}
+          onRetry={retryHistory}
+          retryPending={isHistoryCommitting}
+        />
       ) : null}
       <Virtuoso
         key={`${sceneId}:${agentInstanceId ?? "all"}`}
         ref={virtuosoRef}
         scrollerRef={handleScrollerRef}
         data={visibleMessages}
+        context={messageListContext}
         firstItemIndex={firstItemIndex}
         startReached={handleStartReached}
         followOutput={followOutput}
@@ -875,106 +1074,7 @@ function messageContentMarkdownRenderCacheKey(message: ChatMessage, slot: string
   return createMarkdownRenderCacheKey({ ownerId: message.id, slot, text, inverted })
 }
 
-const ConversationHeaderNotice = memo(function ConversationHeaderNotice({
-  isLoadingPrevious,
-  hasMorePrevious,
-  hiddenConversationMessageCount,
-  onLoadMore,
-  hiddenNoticeWrapperClassName,
-  hiddenNoticeClassName,
-}: ConversationHeaderNoticeProps) {
-  if (isLoadingPrevious) {
-    return (
-      <div className={hiddenNoticeWrapperClassName}>
-        <div className={`${hiddenNoticeClassName} inline-flex items-center justify-center gap-2`}>
-          <Loader2 size={13} className="animate-spin text-[#4f6f96]" />
-          <span>正在加载更早历史消息...</span>
-        </div>
-      </div>
-    )
-  }
 
-  if (!hasMorePrevious) {
-    return (
-      <div className={hiddenNoticeWrapperClassName}>
-        <div className={hiddenNoticeClassName}>
-          已加载全部历史消息
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div className={hiddenNoticeWrapperClassName}>
-      <button
-        type="button"
-        onClick={onLoadMore}
-        className={`${hiddenNoticeClassName} cursor-pointer transition hover:bg-white/90 hover:text-slate-700`}
-      >
-        {hiddenConversationMessageCount > 0
-          ? `向上滚动加载更早 ${hiddenConversationMessageCount} 条消息`
-          : "向上滚动加载更早历史消息"}
-      </button>
-    </div>
-  )
-})
-
-const MessageListEmptyPlaceholder = memo(function MessageListEmptyPlaceholder({
-  className,
-  hydrationState,
-}: {
-  className: string
-  hydrationState: AgentHydrationState
-}) {
-  const presentation = messageListHydrationPresentation(hydrationState)
-  if (hydrationState !== "ready") {
-    return (
-      <div className={className}>
-        <MessageListHydrationNotice hydrationState={hydrationState} />
-      </div>
-    )
-  }
-  return (
-    <div className={className}>
-      <div className="max-w-md text-center">
-        <div className="text-lg font-semibold text-slate-950">{presentation.title}</div>
-        <div className="mt-2 text-sm text-slate-500">{presentation.detail}</div>
-      </div>
-    </div>
-  )
-})
-
-const MessageListHydrationNotice = memo(function MessageListHydrationNotice({
-  hydrationState,
-  compact = false,
-}: {
-  hydrationState: Exclude<AgentHydrationState, "ready">
-  compact?: boolean
-}) {
-  const presentation = messageListHydrationPresentation(hydrationState)
-  return (
-    <div
-      role="status"
-      className={compact
-        ? "absolute left-1/2 top-3 z-20 flex max-w-[min(90%,38rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-slate-200/90 bg-white/95 px-3 py-1.5 text-xs text-slate-700 shadow-sm backdrop-blur"
-        : "max-w-md rounded-2xl border border-slate-200/90 bg-white/90 px-5 py-4 text-center shadow-sm"}
-    >
-      {presentation.isFailure
-        ? <XCircle size={compact ? 14 : 18} className="shrink-0 text-amber-600" />
-        : <Loader2 size={compact ? 14 : 18} className="shrink-0 animate-spin text-[#4f6f96]" />}
-      <div className={compact ? "truncate" : ""}>
-        <div className={compact ? "font-medium" : "font-semibold text-slate-950"}>
-          {presentation.title}
-        </div>
-        {!compact ? (
-          <div className="mt-1 text-sm text-slate-500">
-            {presentation.detail}
-          </div>
-        ) : null}
-      </div>
-    </div>
-  )
-})
 
 function QueuedUserMessagePanel({ messages, onRecall }: { messages: QueuedUserMessage[]; onRecall: (message: QueuedUserMessage) => void }) {
   if (messages.length === 0) return null

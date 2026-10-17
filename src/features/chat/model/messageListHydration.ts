@@ -6,6 +6,7 @@ export type MessageListHydrationPresentation = {
   isFailure: boolean
   title: string
   detail: string
+  canRetry?: boolean
 }
 
 /**
@@ -49,7 +50,36 @@ export function messageListHydrationPresentation(
     title: "正在恢复历史记录",
     detail: "正在从 ChatBubble 权威存储恢复当前 Agent，请稍候。",
   }
+}export type ConversationHistoryStatusPresentation = {
+  title: string
+  detail: string
+  isFailure: boolean
+  canRetry: boolean
 }
 
-
-
+export function conversationHistoryStatusPresentation(
+  kind: "checking" | "failed" | "probe_error",
+): ConversationHistoryStatusPresentation {
+  if (kind === "checking") {
+    return {
+      title: "正在检查历史记录",
+      detail: "正在确认当前 Agent 的更早会话记录，请稍候。",
+      isFailure: false,
+      canRetry: false,
+    }
+  }
+  if (kind === "failed") {
+    return {
+      title: "历史记录检查失败",
+      detail: "无法确认当前 Agent 是否存在更早会话记录，请检查网络后重试。",
+      isFailure: true,
+      canRetry: true,
+    }
+  }
+  return {
+    title: "历史检查失败",
+    detail: "尚未确定是否有更早消息，点击可重试检查。",
+    isFailure: true,
+    canRetry: true,
+  }
+}

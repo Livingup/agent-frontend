@@ -1081,8 +1081,8 @@ test("Infinite prepend scroll: prependMessages expands visible messages, keeps s
   assert.equal(state.messages.length, 100)
   assert.equal(state.visibleMessages.length, 100)
   assert.equal(state.hiddenConversationMessageCount, 0)
-  assert.equal(state.hasMorePrevious, true)
-  assert.equal(state.isLoadingPrevious, false)
+  assert.ok(state.historyOrigin.revision > 0)
+  assert.equal(state.historyOrigin.knownEmpty, false)
 
   // 2. 向上加载 30 条更早的消息（sort_order 71 到 100）
   const olderMessages = Array.from({ length: 30 }, (_, i) => ({
@@ -1098,29 +1098,25 @@ test("Infinite prepend scroll: prependMessages expands visible messages, keeps s
     },
   }))
 
-  conversationStoreModule.useConversationUiStore.getState().setLoadingPrevious(scopeId, true)
-  assert.equal(getConvState().isLoadingPrevious, true)
-
-  conversationStoreModule.useConversationUiStore.getState().prependMessages(
+  const prependOk1 = conversationStoreModule.useConversationUiStore.getState().prependMessages(
     scopeId,
     FIXTURE_SCENE_ID,
     FIXTURE_ROOT_AGENT_ID,
     olderMessages,
-    true,
+    state.historyOrigin.revision,
     "hot",
   )
+  assert.equal(prependOk1, true)
   state = getConvState()
 
   // 断言：总消息 130 条，全部可见（没有被 100 条硬切断），第一条为最早的消息
   assert.equal(state.messages.length, 130)
   assert.equal(state.visibleMessages.length, 130)
   assert.equal(state.hiddenConversationMessageCount, 0)
-  assert.equal(state.isLoadingPrevious, false)
-  assert.equal(state.hasMorePrevious, true)
   assert.equal(state.messages[0].id, "msg-71")
   assert.equal(state.messages[129].id, "msg-200")
 
-  // 3. 再次加载更早的 10 条，且没有更多历史了（hasMore = false）
+  // 3. 再次加载更早的 10 条
   const oldestMessages = Array.from({ length: 10 }, (_, i) => ({
     id: `msg-${61 + i}`,
     role: "agent",
@@ -1133,19 +1129,19 @@ test("Infinite prepend scroll: prependMessages expands visible messages, keeps s
       metadata: { chat_bubble_sort_order: 61 + i },
     },
   }))
-  conversationStoreModule.useConversationUiStore.getState().prependMessages(
+  const prependOk2 = conversationStoreModule.useConversationUiStore.getState().prependMessages(
     scopeId,
     FIXTURE_SCENE_ID,
     FIXTURE_ROOT_AGENT_ID,
     oldestMessages,
-    false,
+    state.historyOrigin.revision,
     "hot",
   )
+  assert.equal(prependOk2, true)
   state = getConvState()
 
   assert.equal(state.messages.length, 140)
   assert.equal(state.visibleMessages.length, 140)
-  assert.equal(state.hasMorePrevious, false)
   assert.equal(state.messages[0].id, "msg-61")
 
   // 核心断言 4：右侧 Timeline 状态完全未受影响，保持独立隔离！

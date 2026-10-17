@@ -63,8 +63,6 @@ export const EMPTY_CONVERSATION_PROJECTION: AgentConversationProjection = Object
   interactionResolutionByIdentity: Object.freeze({}),
   interactionSelectedOptionIdByIdentity: Object.freeze({}),
   visibleIdentityKey: "",
-  hasMorePrevious: false,
-  isLoadingPrevious: false,
 })
 
 export function useAgentConversationProjection(
@@ -78,7 +76,13 @@ export function useAgentConversationProjection(
   const uiScope = useConversationUiStore((state) => state.scopes[scopeId])
 
   return useMemo(() => {
-    if (!uiScope) return EMPTY_CONVERSATION_PROJECTION
+    if (!uiScope) {
+      return {
+        ...EMPTY_CONVERSATION_PROJECTION,
+        scopeId,
+        rootAgentInstanceId,
+      }
+    }
     return {
       scopeId,
       rootAgentInstanceId,
@@ -91,8 +95,6 @@ export function useAgentConversationProjection(
       interactionResolutionByIdentity: uiScope.interactionResolutionByIdentity,
       interactionSelectedOptionIdByIdentity: uiScope.interactionSelectedOptionIdByIdentity,
       visibleIdentityKey: uiScope.visibleIdentityKey,
-      hasMorePrevious: uiScope.hasMorePrevious ?? true,
-      isLoadingPrevious: uiScope.isLoadingPrevious ?? false,
     }
   }, [rootAgentInstanceId, scopeId, uiScope])
 }

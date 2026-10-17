@@ -97,7 +97,7 @@ function conversationProjectionMessageScope(message: ChatMessage): string {
   return message.role
 }
 
-function conversationProjectionMessageAliases(message: ChatMessage): string[] {
+export function conversationProjectionMessageAliases(message: ChatMessage): string[] {
   const scope = conversationProjectionMessageScope(message)
   const aliases = [`${scope}:id:${message.id}`]
   if (message.clientMessageId) aliases.push(`${scope}:client:${message.clientMessageId}`)

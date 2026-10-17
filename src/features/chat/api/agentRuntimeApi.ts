@@ -790,7 +790,10 @@ export function listSceneChatBubbles(
   const url = `/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/chat-bubbles${
     queryString ? `?${queryString}` : ""
   }`
-  return requestJson<ListChatBubbleMessagesResponse>(url, { timeoutMs: options.timeoutMs })
+  return requestJson<ListChatBubbleMessagesResponse>(url, {
+    timeoutMs: options.timeoutMs,
+    signal: options.signal,
+  })
 }
 
 export function createSceneChatBubble(
