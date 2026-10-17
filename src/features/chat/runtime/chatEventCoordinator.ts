@@ -12,8 +12,8 @@
  * 4. 单批次闭环：在同一协调批次内完成 canonical 提交和 Router 分流派发，消除状态漂移。
  */
 
-import type { AgentEvent, TaskNoteUpdatedPayload } from "@/features/chat/model/agentEvents"
-import { taskNoteKeys } from "@/features/chat/api/taskNoteApi"
+import type { AgentEvent, FocusUpdatedPayload } from "@/features/chat/model/agentEvents"
+import { focusContextKeys } from "@/features/chat/api/focusContextApi"
 import { chatAgentRuntimeScopeId } from "@/features/chat/model/chatAgentScope"
 import { chatTimelineDebug } from "@/features/chat/runtime/chatTimelineDebug"
 import {
@@ -41,7 +41,6 @@ import {
   conversationMessageToCreateRequest,
   conversationMessageToBubble,
   conversationEventOwner,
-  buildContextCompressionConversationMessage,
   buildInteractionConversationMessage,
   buildInterruptedConversationMessage,
   buildLifecycleConversationMessage,
@@ -49,13 +48,11 @@ import {
   findOpenProjectedMessage,
 } from "@/features/chat/runtime/conversationEventProjector"
 import {
-  contextCompressionEventJobId,
   buildTaskBoundaryMetadata,
   taskBoundaryBubbleText,
   findExecutionProcessMessageForEvent,
   isExecutionProcessMessage,
   nextExecutionRound,
-  isContextCompressionEvent,
   isExecutionProcessEvent,
   isTaskBoundaryEvent,
   normalizeExecutionProcessMetadata,
@@ -65,7 +62,7 @@ import {
   type ExecutionProcessMetadata,
 } from "@/features/chat/runtime/executionProcess"
 import { queryClient } from "@/shared/api/queryClient"
-import { useTaskNoteUiStore } from "@/features/chat/model/taskNoteUiStore"
+import { useInspectorUiStore } from "@/features/chat/model/inspectorUiStore"
 
 export type ScopeWatermark = {
   lastAppliedSceneSeq: number
@@ -111,7 +108,7 @@ class ChatEventCoordinator {
   ) => void) | null = null
 
   // 8. Task Note SSE 更新防抖定时器
-  private taskNoteDebounceTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private focusDebounceTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
   public getSceneTransportReceivedCursor(sceneId: string): number {
     return this.sceneTransportReceivedCursors.get(sceneId) ?? 0
@@ -196,8 +193,8 @@ class ChatEventCoordinator {
       this.activeExecutionMetadataByScope.delete(scopeId)
     }
     this.sceneDeferredEvents.delete(sceneId)
-    for (const timer of this.taskNoteDebounceTimers.values()) clearTimeout(timer)
-    this.taskNoteDebounceTimers.clear()
+    for (const timer of this.focusDebounceTimers.values()) clearTimeout(timer)
+    this.focusDebounceTimers.clear()
   }
 
   public clearAll(): void {
@@ -212,8 +209,8 @@ class ChatEventCoordinator {
     this.sceneDeferredEvents.clear()
     this.activeExecutionMetadataByScope.clear()
     this.bubblePersistenceSink = null
-    for (const timer of this.taskNoteDebounceTimers.values()) clearTimeout(timer)
-    this.taskNoteDebounceTimers.clear()
+    for (const timer of this.focusDebounceTimers.values()) clearTimeout(timer)
+    this.focusDebounceTimers.clear()
   }
 
   /**
@@ -737,8 +734,7 @@ class ChatEventCoordinator {
     try {
       // 双消费边界：task.completed / task.failed
       if (isTaskBoundaryEvent(event) || event.type === "agent.task.completed" || event.type === "agent.task.failed" || event.type === "agent.task.cancelled") {
-        queryClient.removeQueries({ queryKey: taskNoteKeys.all })
-        void queryClient.invalidateQueries({ queryKey: taskNoteKeys.all, refetchType: "active" })
+        queryClient.removeQueries({ queryKey: focusContextKeys.all })
         const isFailed = event.type === "agent.task.failed"
         const isCancelled = event.type === "agent.task.cancelled"
         const boundaryStatus = isFailed ? "failed" : isCancelled ? "cancelled" : "completed"
@@ -928,13 +924,6 @@ class ChatEventCoordinator {
         const message = ledger?.messages.find((item) => item.id === projected.message.id) ?? projected.message
         chatEventRouter.routeInteractionRequested(sceneId, agentInstanceId, rootAgentInstanceId, message, ledger?.pendingInteraction ?? null, tier)
         this.persistConversationMessage(sceneId, message, event, "interaction bubble")
-      } else if (isContextCompressionEvent(event)) {
-        const current = findOpenProjectedMessage(useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scopeId]?.messages ?? [], "context_compression", contextCompressionEventJobId(event))
-        const message = buildContextCompressionConversationMessage(event, current)
-        if (!message) return true
-        useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, message)
-        chatEventRouter.routeConversationMessage(sceneId, agentInstanceId, rootAgentInstanceId, message, tier)
-        this.persistConversationMessage(sceneId, message, event, "context compression bubble")
       } else if (event.type === "agent.execution.interrupted") {
         this.activeExecutionMetadataByScope.delete(scopeId)
         const message = buildInterruptedConversationMessage(event)
@@ -951,39 +940,42 @@ class ChatEventCoordinator {
           useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, message)
           chatEventRouter.routeUserVisibleToolResult(sceneId, agentInstanceId, rootAgentInstanceId, message, tier)
         }
-      } else if (event.type === "task_note.updated") {
-        const eventPayload = event.payload as TaskNoteUpdatedPayload | undefined
+      } else if (event.type === "agent.focus.updated") {
+        const eventPayload = event.payload as FocusUpdatedPayload | undefined
         const eventTaskId = (eventPayload?.task_id as string) || (event.metadata?.task_id as string) || null
-        const activeInspectorTab = useTaskNoteUiStore.getState().getActiveTab(agentInstanceId)
+        const activeInspectorTab = useInspectorUiStore.getState().getActiveTab(agentInstanceId)
         const scene = useChatStore.getState().scenes[sceneId]
         const currentSelectedAgentInstanceId = scene
           ? scene.selectedAgentInstanceId ?? scene.agentInstance?.instance_id ?? scene.rootAgentInstanceId
           : null
 
-        const isCurrentlyViewingThisNote =
-          activeInspectorTab === "task_note" && currentSelectedAgentInstanceId === agentInstanceId
+        const isCurrentlyViewingThisFocus =
+          activeInspectorTab === "focus" && currentSelectedAgentInstanceId === agentInstanceId
 
-        if (isCurrentlyViewingThisNote) {
-          // 当前处于手记 Tab 且正看着这个 Agent：防抖 150ms 重新拉取快照
+        if (isCurrentlyViewingThisFocus) {
+          // 当前处于问题列表 Tab 且正看着这个 Agent：防抖 150ms 重新拉取快照
           const timerKey = `${eventTaskId ?? ""}:${agentInstanceId}`
-          const existingTimer = this.taskNoteDebounceTimers.get(timerKey)
+          const existingTimer = this.focusDebounceTimers.get(timerKey)
           if (existingTimer) {
             clearTimeout(existingTimer)
           }
-          this.taskNoteDebounceTimers.set(
+          this.focusDebounceTimers.set(
             timerKey,
             setTimeout(() => {
-              this.taskNoteDebounceTimers.delete(timerKey)
+              this.focusDebounceTimers.delete(timerKey)
+              const latestScene = useChatStore.getState().scenes[sceneId]
+              const selected = latestScene?.selectedAgentInstanceId ?? latestScene?.agentInstance?.instance_id ?? latestScene?.rootAgentInstanceId
+              const viewing = useInspectorUiStore.getState().getActiveTab(agentInstanceId) === "focus" && selected === agentInstanceId
               void queryClient.invalidateQueries({
-                queryKey: taskNoteKeys.detail(eventTaskId, agentInstanceId),
-                refetchType: "active",
+                queryKey: focusContextKeys.detail(eventTaskId, agentInstanceId),
+                refetchType: viewing ? "active" : "none",
               })
             }, 150),
           )
         } else {
           // 未在当前视野中（在 Timeline 或看着其他 Agent）：仅标记失效，坚决不发网络请求，坚决不加任何小圆点
           void queryClient.invalidateQueries({
-            queryKey: taskNoteKeys.detail(eventTaskId, agentInstanceId),
+            queryKey: focusContextKeys.detail(eventTaskId, agentInstanceId),
             refetchType: "none",
           })
         }

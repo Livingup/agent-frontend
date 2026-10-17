@@ -15,7 +15,7 @@
     "test:chat-agent-cache": "node --test scripts/chat-agent-cache-isolation.test.mjs scripts/chat-multi-agent-isolation.test.mjs",
     "test:chat-ui-isolation": "node --test scripts/chat-ui-isolation.test.mjs",
     "test:runtime-auth": "node --test scripts/runtime-auth-invalidation.test.mjs",
-    "test:task-note": "node --test scripts/task-note-view.test.mjs",
+    "test:focus-context": "node --test scripts/focus-context-view.test.mjs",
     "typecheck": "tsc -b"
   },
   "dependencies": {

@@ -11,12 +11,13 @@ src/shared/api/sseClient.ts                          [公共]
 src/shared/api/queryClient.ts                        [公共]
 src/features/chat/api/agentRuntimeApi.ts              [公共]
 scripts/runtime-auth-invalidation.test.mjs            [runtime-auth]
-src/features/chat/api/taskNoteApi.ts                  [task_note]
-src/features/chat/hooks/useTaskNoteQuery.ts           [task_note]
-src/features/chat/model/taskNote*.ts                  [task_note]
-src/features/chat/components/TaskNote/**             [task_note]
-src/features/context-compression/**                  [task_note]
-scripts/task-note-view.test.mjs                      [task_note]
+src/features/chat/api/focusContextApi.ts              [focus_context]
+src/features/chat/hooks/useFocusContextQuery.ts       [focus_context]
+src/features/chat/model/focusProblemView.ts           [focus_context]
+src/features/chat/components/FocusContext/**         [focus_context]
+src/features/context-compression/**                  [focus_context]
+scripts/focus-context-view.test.mjs                  [focus_context]
+src/features/chat/model/inspectorUiStore.ts           [公共]
 src/features/chat/runtime/chatEventCoordinator.ts     [公共]
 src/features/chat/components/TimelinePane.tsx         [公共]
 package.json                                        [公共]
@@ -26,12 +27,10 @@ package.json                                        [公共]
 ```text
 src/shared/runtime/RuntimeAuthGate.tsx                RUNTIME-AUTH-01
 src/features/chat/api/agentRuntimeApi.ts              [runtime-auth·心跳与通信流失效信号适配]
-src/features/chat/runtime/chatEventCoordinator.ts     TASK_NOTE-01 TASK_NOTE-03 [task_note·Note 缓存失效]
-src/features/chat/components/ChatPage.tsx             TASK_NOTE-03
-src/features/chat/components/TimelinePane.tsx         [task_note·Task Note Tab 容器]
-src/features/chat/hooks/useTaskNoteQuery.ts           TASK_NOTE-02 TASK_NOTE-05
-src/features/chat/api/taskNoteApi.ts                  TASK_NOTE-04
-src/features/chat/model/taskNoteArtifacts.ts          TASK_NOTE-06
-src/features/chat/components/TaskNote/TaskNoteMissionSection.tsx TASK_NOTE-07
-src/features/context-compression/contextCompressionApi.ts TASK_NOTE-08
+src/features/chat/runtime/chatEventCoordinator.ts     FOCUS_CONTEXT-01 FOCUS_CONTEXT-03 [focus_context·问题列表缓存失效]
+src/features/chat/components/ChatPage.tsx             FOCUS_CONTEXT-03
+src/features/chat/components/TimelinePane.tsx         [focus_context·问题列表 Tab 容器]
+src/features/chat/hooks/useFocusContextQuery.ts       FOCUS_CONTEXT-02 FOCUS_CONTEXT-05
+src/features/chat/api/focusContextApi.ts              FOCUS_CONTEXT-04
+src/features/context-compression/contextCompressionApi.ts FOCUS_CONTEXT-06
 ```

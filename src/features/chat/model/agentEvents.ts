@@ -38,26 +38,6 @@ export const KNOWN_AGENT_EVENT_TYPES = [
   "llm.tool_call.completed",
   "llm.response.started",
   "llm.response.completed",
-  "context_compression.started",
-  "context_compression.range_planned",
-  "context_compression.worker.queued",
-  "context_compression.worker.started",
-  "context_compression.worker.activity",
-  "context_compression.worker.progress",
-  "context_compression.worker.completed",
-  "context_compression.worker.failed",
-  "context_compression.worker.cancelled",
-  "context_compression.section.started",
-  "context_compression.section.completed",
-  "context_compression.assembly.started",
-  "context_compression.assembly.completed",
-  "context_compression.verification.started",
-  "context_compression.verification.completed",
-  "context_compression.conversation.rebind.completed",
-  "context_compression.completed",
-  "context_compression.failed",
-  "context_compression.cancelled",
-  "context_compression.skipped",
   "tool.call.started",
   "tool.call.progress",
   "tool.call.completed",
@@ -69,7 +49,7 @@ export const KNOWN_AGENT_EVENT_TYPES = [
   "terminal.session.completed",
   "terminal.deleted",
   "frontend.debug.element.selected",
-  "task_note.updated",
+  "agent.focus.updated",
 ] as const
 
 export type KnownAgentEventType = (typeof KNOWN_AGENT_EVENT_TYPES)[number]
@@ -555,12 +535,13 @@ export type FrontendDebugElementSelectedPayload = {
   element: FrontendDebugElementInfo
 }
 
-export type TaskNoteUpdatedPayload = {
-  task_id: string | null
+export type FocusUpdatedPayload = {
+  task_id: string
   agent_instance_id: string
-  scene_id?: string | null
-  tool_name: string
-  updated_at: string
+  conversation_id: string
+  problem_id: string
+  session_version: number
+  change: "focused" | "resolved" | "compaction_started" | "compaction_applied" | "compaction_failed"
 }
 
 export function isKnownAgentEventType(type: string): type is KnownAgentEventType {

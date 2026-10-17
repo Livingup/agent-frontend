@@ -4,15 +4,7 @@ import { attachmentToRequest } from "@/features/chat/api/fileResourceApi"
 import type { ChatBubbleMessageDto, CreateChatBubbleMessageRequest } from "@/features/chat/api/agentRuntimeApi"
 import { normalizeAttachmentList } from "@/features/chat/model/attachments"
 import {
-  buildInitialContextCompressionBubbleMetadata,
-  contextCompressionBubbleStatus,
-  contextCompressionBubbleText,
-  contextCompressionEventJobId,
-  findContextCompressionMessageByJob,
-  isContextCompressionEvent,
-  normalizeContextCompressionBubbleMetadata,
   normalizeExecutionProcessMetadata,
-  reduceContextCompressionBubbleMetadata,
 } from "@/features/chat/runtime/executionProcess"
 import {
   buildImageGenerationRequestPreview,
@@ -172,19 +164,6 @@ export function buildInterruptedConversationMessage(event: AgentEvent): ChatMess
   return message ? { ...message, status: "failed" } : null
 }
 
-export function buildContextCompressionConversationMessage(event: AgentEvent, current?: ChatMessage | null): ChatMessage | null {
-  const previous = normalizeContextCompressionBubbleMetadata(current?.content.metadata)
-  if (previous && event.seq < previous.compression.communication_seq) return null
-  const metadata = reduceContextCompressionBubbleMetadata(previous ?? buildInitialContextCompressionBubbleMetadata(event), event)
-  metadata.process_status = contextCompressionBubbleStatus(metadata)
-  metadata.communication_message_id = event.message_id
-  metadata.communication_seq = event.seq
-  metadata.updated_at = event.created_at
-  const message = messageBase(event, { text: contextCompressionBubbleText(metadata), text_format: "plain_text", channel: "tool", metadata })
-  return message ? { ...message, id: current?.id ?? `context-compression-${contextCompressionEventJobId(event)}`,
-    createdAt: current?.createdAt ?? event.created_at, status: contextCompressionBubbleStatus(metadata) } : null
-}
-
 export function buildUserVisibleToolConversationMessage(event: AgentEvent, messages: ChatMessage[] = []): ChatMessage | null {
   const metadata = buildUserVisibleToolResultMetadata(event)
   if (!metadata) return null
@@ -220,8 +199,6 @@ export function projectConversationEvent(event: AgentEvent, messages: ChatMessag
   if (event.type === "agent.lifecycle.message") return buildLifecycleConversationMessage(event)
   if (event.type === "agent.interaction.requested") return buildInteractionConversationMessage(event)?.message ?? null
   if (event.type === "agent.execution.interrupted") return buildInterruptedConversationMessage(event)
-  if (isContextCompressionEvent(event)) return buildContextCompressionConversationMessage(event,
-    findContextCompressionMessageByJob(messages, contextCompressionEventJobId(event), conversationEventOwner(event)))
   if (event.type === "tool.call.completed") return buildUserVisibleToolConversationMessage(event, messages)
   return null
 }

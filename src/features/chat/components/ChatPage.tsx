@@ -30,7 +30,7 @@ import {
 import { attachmentToRequest, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 import { listCommunicationMessages } from "@/features/chat/api/communicationApi"
 import type { AgentEvent } from "@/features/chat/model/agentEvents"
-import { taskNoteKeys } from "@/features/chat/api/taskNoteApi"
+import { focusContextKeys } from "@/features/chat/api/focusContextApi"
 import type { InteractionSelection, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
 import { loadWorkspaceTree, type WorkspaceTreeResponse } from "@/features/chat/api/workspacesApi"
 import { listRecentWorkspaces, openOrCreateProject, type Scene } from "@/features/chat/api/sceneApi"
@@ -1297,7 +1297,7 @@ export function ChatPage() {
           tone: "warning",
         })
       } else {
-        queryClient.removeQueries({ queryKey: taskNoteKeys.all })
+        queryClient.removeQueries({ queryKey: focusContextKeys.all })
       }
     },
     onError: (error) => {
