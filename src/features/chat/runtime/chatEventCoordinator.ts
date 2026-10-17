@@ -64,6 +64,7 @@ import {
 } from "@/features/chat/runtime/executionProcess"
 import { queryClient } from "@/shared/api/queryClient"
 import { useInspectorUiStore } from "@/features/chat/model/inspectorUiStore"
+import { useConversationUiStore } from "@/features/chat/model/conversationUiStore"
 
 export type ScopeWatermark = {
   lastAppliedSceneSeq: number
@@ -132,6 +133,7 @@ class ChatEventCoordinator {
     for (const scopeId of scopeIds) {
       // Keep a bumped generation tombstone so an in-flight baseline cannot become current again.
       this.hydrationGenerations.set(scopeId, this.getHydrationGeneration(scopeId) + 1)
+      chatEventRouter.invalidateConversationHistoryOrigin(scopeId, this.getHydrationGeneration(scopeId))
       this.scopeProjectionWatermarks.delete(scopeId)
       this.scopeHydrationBarriers.delete(scopeId)
       this.scopeHydrationBuffers.delete(scopeId)
@@ -160,6 +162,9 @@ class ChatEventCoordinator {
   private sceneScopeIds(sceneId: string): Set<string> {
     const prefix = `${sceneId}:`
     const scopeIds = new Set<string>()
+    for (const scope of Object.values(useConversationUiStore.getState().scopes)) {
+      if (scope.sceneId === sceneId) scopeIds.add(scope.scopeId)
+    }
     for (const scopeId of this.scopeProjectionWatermarks.keys()) if (scopeId.startsWith(prefix)) scopeIds.add(scopeId)
     for (const scopeId of this.hydrationGenerations.keys()) if (scopeId.startsWith(prefix)) scopeIds.add(scopeId)
     for (const scopeId of this.scopeHydrationBarriers.keys()) if (scopeId.startsWith(prefix)) scopeIds.add(scopeId)
@@ -214,6 +219,9 @@ class ChatEventCoordinator {
     this.bubblePersistenceSink = null
     for (const timer of this.focusDebounceTimers.values()) clearTimeout(timer)
     this.focusDebounceTimers.clear()
+    for (const scopeId of Object.keys(useConversationUiStore.getState().scopes)) {
+      chatEventRouter.invalidateConversationHistoryOrigin(scopeId, this.getHydrationGeneration(scopeId))
+    }
   }
 
   /**

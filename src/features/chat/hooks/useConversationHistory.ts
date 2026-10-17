@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState } from "react"
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 
 import {
@@ -8,7 +8,6 @@ import {
 } from "@/features/chat/api/conversationHistoryApi"
 import { chatAgentRuntimeScopeId } from "@/features/chat/model/chatAgentScope"
 import {
-  advanceConversationHistoryScan,
   deriveConversationHistoryView,
   isConversationHistoryTokenCurrent,
   selectUnseenConversationHistoryMessages,
@@ -21,120 +20,78 @@ import { resolveAgentRuntimeState, useChatStore } from "@/features/chat/model/ch
 import { useConversationUiStore } from "@/features/chat/model/conversationUiStore"
 import { chatEventCoordinator } from "@/features/chat/runtime/chatEventCoordinator"
 import {
+  CONVERSATION_HISTORY_PAGE_SIZE,
   CONVERSATION_HISTORY_RETRY_DELAY_MS,
   CONVERSATION_HISTORY_SCAN_YIELD_EVERY,
 } from "@/features/chat/runtime/runtimeConfig"
 
-type ScanInternalState = {
+type ScanState = {
+  sourceKey: string
   cursor: number | null
   upperSortOrder: number | null
   scannedPageCount: number
   yielded: boolean
   knowledge: HistoryKnowledge
-  candidateCount: number
   probeError: unknown | null
-  lastProcessedKey: string | null
 }
 
 type ScanAction =
-  | {
-      type: "reset"
-      cursor: number | null
-      upperSortOrder: number | null
-      knowledge: HistoryKnowledge
-    }
-  | {
-      type: "available"
-      upperSortOrder: number | null
-      candidateCount: number
-      processedKey: string
-    }
-  | {
-      type: "advance"
-      nextCursor: number | null
-      upperSortOrder: number | null
-      yield: boolean
-      processedKey: string
-    }
-  | {
-      type: "exhausted"
-      processedKey: string
-    }
-  | {
-      type: "error"
-      error: unknown
-      processedKey: string
-    }
-  | {
-      type: "retry"
-    }
-  | {
-      type: "resume_yield"
-    }
+  | { type: "reset"; state: ScanState }
+  | { type: "available"; sourceKey: string; upperSortOrder: number | null }
+  | { type: "advance"; sourceKey: string; cursor: number | null; upperSortOrder: number | null }
+  | { type: "exhausted"; sourceKey: string }
+  | { type: "error"; sourceKey: string; error: unknown }
+  | { type: "resume"; sourceKey: string }
 
-function scanReducer(state: ScanInternalState, action: ScanAction): ScanInternalState {
+function scanReducer(state: ScanState, action: ScanAction): ScanState {
+  if (action.type === "reset") return action.state
+  if (action.sourceKey !== state.sourceKey) return state
   switch (action.type) {
-    case "reset":
+    case "available":
+      return { ...state, knowledge: "available", upperSortOrder: action.upperSortOrder, probeError: null }
+    case "advance": {
+      const scannedPageCount = state.scannedPageCount + 1
       return {
+        ...state,
         cursor: action.cursor,
         upperSortOrder: action.upperSortOrder,
-        scannedPageCount: 0,
-        yielded: false,
-        knowledge: action.knowledge,
-        candidateCount: 0,
-        probeError: null,
-        lastProcessedKey: null,
-      }
-    case "available":
-      return {
-        ...state,
-        upperSortOrder: action.upperSortOrder ?? state.upperSortOrder,
-        knowledge: "available",
-        candidateCount: action.candidateCount,
-        probeError: null,
-        lastProcessedKey: action.processedKey,
-      }
-    case "advance":
-      return {
-        ...state,
-        cursor: action.nextCursor,
-        upperSortOrder: action.upperSortOrder ?? state.upperSortOrder,
-        scannedPageCount: action.yield ? 0 : state.scannedPageCount + 1,
-        yielded: action.yield,
         knowledge: "unknown",
-        candidateCount: 0,
         probeError: null,
-        lastProcessedKey: action.processedKey,
+        scannedPageCount: scannedPageCount % CONVERSATION_HISTORY_SCAN_YIELD_EVERY,
+        yielded: scannedPageCount >= CONVERSATION_HISTORY_SCAN_YIELD_EVERY,
       }
+    }
     case "exhausted":
-      return {
-        ...state,
-        cursor: null,
-        knowledge: "exhausted",
-        candidateCount: 0,
-        probeError: null,
-        lastProcessedKey: action.processedKey,
-      }
+      return { ...state, knowledge: "exhausted", probeError: null }
     case "error":
-      return {
-        ...state,
-        probeError: action.error,
-        lastProcessedKey: action.processedKey,
-      }
-    case "retry":
-      return {
-        ...state,
-        probeError: null,
-        lastProcessedKey: null,
-      }
-    case "resume_yield":
-      return {
-        ...state,
-        yielded: false,
-      }
-    default:
-      return state
+      return { ...state, probeError: action.error }
+    case "resume":
+      return { ...state, yielded: false }
   }
+}
+
+function isDocumentVisible(): boolean {
+  return typeof document === "undefined" || !document.hidden
+}
+
+// Re-read authoritative control-plane state at the point of every side effect.
+// A render snapshot alone cannot reject a click/response arriving during a tab switch.
+function readCurrentScope(token: ConversationHistorySourceToken) {
+  const state = useChatStore.getState()
+  const scene = state.scenes[token.sceneId]
+  const scope = useConversationUiStore.getState().scopes[token.scopeId]
+  if (
+    state.activeSceneId !== token.sceneId ||
+    !scene ||
+    (scene.selectedAgentInstanceId ?? scene.rootAgentInstanceId) !== token.resolvedAgentId ||
+    resolveAgentRuntimeState(scene, token.resolvedAgentId)?.hydrationState !== "ready" ||
+    !scope || scope.sceneId !== token.sceneId || scope.agentInstanceId !== token.resolvedAgentId ||
+    scope.historyOrigin.revision !== token.originRevision ||
+    scope.historyOrigin.hydrationGeneration !== token.generation ||
+    chatEventCoordinator.getHydrationGeneration(token.scopeId) !== token.generation ||
+    chatEventCoordinator.isScopeHydrating(token.scopeId)
+  ) return null
+  return scope
 }
 
 export function useConversationHistory(params: {
@@ -147,400 +104,261 @@ export function useConversationHistory(params: {
   revealPrevious: () => void
   retryHistory: () => void
   isCommitting: boolean
+  retryPending: boolean
   probeError: unknown | null
 } {
   const { sceneId, agentInstanceId, onBeforeReveal } = params
-  const sessionId = useId()
+  const instanceId = useId()
   const queryClient = useQueryClient()
-
-  const rootAgentInstanceId = useChatStore(
-    (state) => state.scenes[sceneId]?.rootAgentInstanceId ?? null,
+  const [selectionVersion, setSelectionVersion] = useState(0)
+  const sessionId = `${instanceId}:${selectionVersion}`
+  const rootAgentInstanceId = useChatStore((state) => state.scenes[sceneId]?.rootAgentInstanceId ?? null)
+  const resolvedAgentId = agentInstanceId ?? rootAgentInstanceId ?? ""
+  const scopeId = chatAgentRuntimeScopeId(sceneId, resolvedAgentId, rootAgentInstanceId)
+  const isSelected = useChatStore((state) =>
+    state.activeSceneId === sceneId &&
+    (state.scenes[sceneId]?.selectedAgentInstanceId ?? state.scenes[sceneId]?.rootAgentInstanceId) === resolvedAgentId,
   )
-  const resolvedAgentId = agentInstanceId || rootAgentInstanceId || ""
-  const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+  const hydrationState = useChatStore((state) =>
+    resolveAgentRuntimeState(state.scenes[sceneId], resolvedAgentId)?.hydrationState,
+  )
   const uiScope = useConversationUiStore((state) => state.scopes[scopeId])
-  const runtimeState = useChatStore((state) =>
-    resolveAgentRuntimeState(state.scenes[sceneId], agentInstanceId),
-  )
-
+  const hasHistoryScope = Boolean(uiScope)
   const origin = uiScope?.historyOrigin
   const originRevision = origin?.revision ?? 0
   const generation = chatEventCoordinator.getHydrationGeneration(scopeId)
-  const isHydrating = chatEventCoordinator.isScopeHydrating(scopeId)
-
-  const scopeReady = Boolean(
-    sceneId &&
-      resolvedAgentId &&
-      runtimeState?.hydrationState === "ready" &&
-      !isHydrating &&
-      uiScope &&
-      origin &&
-      origin.hydrationGeneration === generation,
-  )
-
-  const sourceToken = useMemo<ConversationHistorySourceToken>(
-    () => ({
-      sceneId,
-      resolvedAgentId,
-      scopeId,
-      originRevision,
-      generation,
-      sessionId,
-    }),
-    [generation, originRevision, resolvedAgentId, sceneId, scopeId, sessionId],
-  )
-
-  const sourceTokenRef = useRef(sourceToken)
+  const sourceToken = useMemo<ConversationHistorySourceToken>(() => ({
+    sceneId, resolvedAgentId, scopeId, originRevision, generation, sessionId,
+  }), [generation, originRevision, resolvedAgentId, sceneId, scopeId, sessionId])
+  const sourceKey = JSON.stringify(sourceToken)
+  const sourceTokenRef = useRef<ConversationHistorySourceToken | null>(sourceToken)
+  const renderedTokenRef = useRef(sourceToken)
+  renderedTokenRef.current = sourceToken
   sourceTokenRef.current = sourceToken
+  const mountedRef = useRef(false)
+  const sessionKey = useMemo(() => conversationHistoryKeys.session(
+    sceneId, resolvedAgentId, originRevision, sessionId,
+  ), [originRevision, resolvedAgentId, sceneId, sessionId])
+  const sessionKeyRef = useRef(sessionKey)
+  sessionKeyRef.current = sessionKey
 
-  const initialKnowledge: HistoryKnowledge = origin?.knownEmpty ? "exhausted" : "unknown"
-  const [scanState, dispatch] = useReducer(scanReducer, {
+  useLayoutEffect(() => {
+    mountedRef.current = true
+    sourceTokenRef.current = renderedTokenRef.current
+    // Invalidate synchronously, including A -> B -> A in one React batch.
+    const unsubscribe = useChatStore.subscribe((state, previous) => {
+      const selected = state.scenes[sceneId]?.selectedAgentInstanceId ?? state.scenes[sceneId]?.rootAgentInstanceId
+      const oldSelected = previous.scenes[sceneId]?.selectedAgentInstanceId ?? previous.scenes[sceneId]?.rootAgentInstanceId
+      if (state.activeSceneId === previous.activeSceneId && selected === oldSelected) return
+      sourceTokenRef.current = null
+      void queryClient.cancelQueries({ queryKey: sessionKeyRef.current })
+      setSelectionVersion((value) => value + 1)
+    })
+    return () => {
+      mountedRef.current = false
+      sourceTokenRef.current = null
+      unsubscribe()
+    }
+  }, [queryClient, sceneId])
+
+  const isCurrent = useCallback((expected: ConversationHistorySourceToken) => Boolean(
+    mountedRef.current && isDocumentVisible() && sourceTokenRef.current &&
+    isConversationHistoryTokenCurrent(expected, sourceTokenRef.current) && readCurrentScope(expected),
+  ), [])
+
+  const initialScan: ScanState = {
+    sourceKey,
     cursor: origin?.beforeSortOrder ?? null,
     upperSortOrder: origin?.upperSortOrder ?? null,
     scannedPageCount: 0,
     yielded: false,
-    knowledge: initialKnowledge,
-    candidateCount: 0,
+    knowledge: origin?.knownEmpty ? "exhausted" : "unknown",
     probeError: null,
-    lastProcessedKey: null,
-  })
+  }
+  const [storedScan, dispatch] = useReducer(scanReducer, initialScan)
+  // Reset during this component's render, before any effect/query can use the new
+  // owner with the previous owner's cursor. React discards this render's effects.
+  const scan = storedScan.sourceKey === sourceKey ? storedScan : initialScan
+  if (storedScan.sourceKey !== sourceKey) dispatch({ type: "reset", state: initialScan })
 
-  // 当 scopeId 或 origin.revision 发生变更时，重置扫描状态
-  const lastResetRef = useRef<{ scopeId: string; revision: number }>({
-    scopeId,
-    revision: originRevision,
-  })
+  const scopeReady = Boolean(isSelected && hydrationState === "ready" && readCurrentScope(sourceToken))
   useEffect(() => {
-    if (
-      lastResetRef.current.scopeId !== scopeId ||
-      lastResetRef.current.revision !== originRevision
-    ) {
-      lastResetRef.current = { scopeId, revision: originRevision }
-      dispatch({
-        type: "reset",
-        cursor: origin?.beforeSortOrder ?? null,
-        upperSortOrder: origin?.upperSortOrder ?? null,
-        knowledge: origin?.knownEmpty ? "exhausted" : "unknown",
-      })
-    }
-  }, [origin?.beforeSortOrder, origin?.knownEmpty, origin?.upperSortOrder, originRevision, scopeId])
+    const state = useChatStore.getState()
+    const scene = state.scenes[sceneId]
+    if (!resolvedAgentId || state.activeSceneId !== sceneId ||
+      (scene?.selectedAgentInstanceId ?? scene?.rootAgentInstanceId) !== resolvedAgentId ||
+      !resolveAgentRuntimeState(scene, resolvedAgentId)) return
+    useConversationUiStore.getState().ensureHistoryScope(
+      scopeId, sceneId, resolvedAgentId, chatEventCoordinator.getHydrationGeneration(scopeId),
+    )
+  }, [generation, hasHistoryScope, hydrationState, isSelected, resolvedAgentId, sceneId, scopeId])
 
-  // 保证缺失 uiScope 时由当前活跃面板 ensure
+  const [documentVisible, setDocumentVisible] = useState(isDocumentVisible)
   useEffect(() => {
-    if (!sceneId || !resolvedAgentId) return
-    if (!useConversationUiStore.getState().scopes[scopeId]) {
-      useConversationUiStore
-        .getState()
-        .ensureHistoryScope(scopeId, sceneId, resolvedAgentId, generation)
+    if (typeof document === "undefined") return
+    const onVisibilityChange = () => {
+      const visible = isDocumentVisible()
+      if (!visible) void queryClient.cancelQueries({ queryKey: sessionKeyRef.current })
+      setDocumentVisible(visible)
     }
-  }, [generation, resolvedAgentId, sceneId, scopeId])
+    document.addEventListener("visibilitychange", onVisibilityChange)
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange)
+  }, [queryClient])
 
-  // 前后台切屏暂停与恢复
-  const [isDocumentHidden, setIsDocumentHidden] = useState(
-    typeof document !== "undefined" ? document.hidden : false,
-  )
   useEffect(() => {
-    const handleVisibilityChange = () => {
-      setIsDocumentHidden(document.hidden)
-    }
-    document.addEventListener("visibilitychange", handleVisibilityChange)
-    return () => {
-      document.removeEventListener("visibilitychange", handleVisibilityChange)
-    }
-  }, [])
-
-  // 让出主线程调度
-  useEffect(() => {
-    if (!scanState.yielded) return
+    if (!scan.yielded || !scopeReady || !documentVisible) return
     const timer = setTimeout(() => {
-      dispatch({ type: "resume_yield" })
+      if (isCurrent(sourceToken)) dispatch({ type: "resume", sourceKey })
     }, 0)
     return () => clearTimeout(timer)
-  }, [scanState.yielded])
+  }, [documentVisible, isCurrent, scan.yielded, scopeReady, sourceKey, sourceToken])
 
-  const [isCommitting, setIsCommitting] = useState(false)
-  const commitLockRef = useRef(false)
-
-  // 单页 Query 探测
-  const queryPageKey = useMemo(
-    () =>
-      conversationHistoryKeys.page(
-        sceneId,
-        resolvedAgentId,
-        originRevision,
-        sessionId,
-        scanState.cursor,
-      ),
-    [originRevision, resolvedAgentId, scanState.cursor, sceneId, sessionId],
-  )
-  const queryKeyString = queryPageKey.join(":")
-
-  const shouldFetchQuery = Boolean(
-    scopeReady &&
-      scanState.knowledge === "unknown" &&
-      !scanState.yielded &&
-      !isDocumentHidden &&
-      !isCommitting,
-  )
-
-  const queryResult = useQuery<ConversationHistoryPage>({
+  const [committingKey, setCommittingKey] = useState<string | null>(null)
+  const commitLockRef = useRef<string | null>(null)
+  const retryLockRef = useRef<string | null>(null)
+  const [retryingKey, setRetryingKey] = useState<string | null>(null)
+  const isCommitting = committingKey === sourceKey
+  const queryPageKey = useMemo(() => conversationHistoryKeys.page(
+    sceneId, resolvedAgentId, originRevision, sessionId, scan.cursor,
+  ), [originRevision, resolvedAgentId, scan.cursor, sceneId, sessionId])
+  const pageKey = JSON.stringify(queryPageKey)
+  const query = useQuery<ConversationHistoryPage>({
     queryKey: queryPageKey,
-    queryFn: ({ signal }) =>
-      fetchConversationHistoryPage(sceneId, resolvedAgentId, scanState.cursor, signal),
-    enabled: shouldFetchQuery,
+    queryFn: ({ signal }) => {
+      if (!isCurrent(sourceToken)) throw new DOMException("History source is inactive", "AbortError")
+      return fetchConversationHistoryPage(sceneId, resolvedAgentId, scan.cursor, signal)
+    },
+    enabled: scopeReady && documentVisible && scan.knowledge === "unknown" &&
+      !scan.yielded && !scan.probeError && !isCommitting,
     staleTime: Infinity,
-    gcTime: 60_000,
+    gcTime: 0,
     refetchOnWindowFocus: false,
-    retry: (failureCount, error) => shouldRetryConversationHistoryQuery(failureCount, error),
+    retry: shouldRetryConversationHistoryQuery,
     retryDelay: CONVERSATION_HISTORY_RETRY_DELAY_MS,
   })
 
-  // 响应处理
-  useEffect(() => {
-    if (!scopeReady || isCommitting) return
-    if (!isConversationHistoryTokenCurrent(sourceTokenRef.current, sourceToken)) return
+  // Disabled candidate pages still have an observer. gcTime:0 reclaims only pages
+  // after their observer has moved; removing a page in old-effect cleanup can
+  // otherwise let the still-attached observer rebuild that stale cache entry.
+  useEffect(() => () => {
+    void queryClient.cancelQueries({ queryKey: sessionKey })
+    queueMicrotask(() => {
+      if (!mountedRef.current || JSON.stringify(sessionKeyRef.current) !== JSON.stringify(sessionKey)) {
+        queryClient.removeQueries({ queryKey: sessionKey })
+      }
+    })
+  }, [queryClient, sessionKey])
 
-    // 1. 错误分支
-    if (queryResult.isError) {
-      if (scanState.lastProcessedKey !== queryKeyString) {
-        dispatch({ type: "error", error: queryResult.error, processedKey: queryKeyString })
+  const currentPage = query.isSuccess && query.data?.requestedBeforeSortOrder === scan.cursor
+    ? query.data : null
+  const effectiveUpper = scan.upperSortOrder ?? currentPage?.maxSortOrder ?? null
+  // Evidence is derived from the latest work set, not cached in the scan reducer.
+  const candidates = useMemo(() => currentPage
+    ? selectUnseenConversationHistoryMessages(uiScope?.messages ?? [], currentPage.messages, effectiveUpper)
+    : [], [currentPage, effectiveUpper, uiScope?.messages])
+  const pageConsumedRef = useRef<string | null>(null)
+  const advance = useCallback((page: ConversationHistoryPage, upperSortOrder: number | null) => {
+    if (!isCurrent(sourceToken) || pageConsumedRef.current === pageKey) return
+    pageConsumedRef.current = pageKey
+    dispatch({ type: "advance", sourceKey, cursor: page.nextBeforeSortOrder, upperSortOrder })
+  }, [isCurrent, pageKey, sourceKey, sourceToken])
+
+  useEffect(() => {
+    if (!scopeReady || isCommitting || query.isFetching || !isCurrent(sourceToken)) return
+    if (query.isError) {
+      if (query.error?.name !== "AbortError" && scan.probeError !== query.error) {
+        dispatch({ type: "error", sourceKey, error: query.error })
       }
       return
     }
-
-    // 2. 成功分支
-    if (queryResult.isSuccess && queryResult.data) {
-      const pageData = queryResult.data
-      if (pageData.requestedBeforeSortOrder !== scanState.cursor) return
-      if (scanState.lastProcessedKey === queryKeyString) return
-
-      const latestStoreScope = useConversationUiStore.getState().scopes[scopeId]
-      const currentMessages = latestStoreScope?.messages ?? []
-      const effectiveUpper = scanState.upperSortOrder ?? pageData.maxSortOrder
-      const candidates = selectUnseenConversationHistoryMessages(
-        currentMessages,
-        pageData.messages,
-        effectiveUpper,
-      )
-
-      // 空列表自动首批恢复（补救首屏全为 timeline 的场景）
-      if (latestStoreScope && latestStoreScope.visibleMessages.length === 0 && candidates.length > 0) {
-        const prepended = useConversationUiStore
-          .getState()
-          .prependMessages(scopeId, sceneId, resolvedAgentId, candidates, originRevision)
-        if (prepended) {
-          queryClient.removeQueries({ queryKey: queryPageKey })
-          dispatch({
-            type: "advance",
-            nextCursor: pageData.nextBeforeSortOrder,
-            upperSortOrder: effectiveUpper,
-            yield: false,
-            processedKey: queryKeyString,
-          })
-          return
-        }
-      }
-
-      // 判定推进
-      const { decision, nextState } = advanceConversationHistoryScan(
-        {
-          sessionId,
-          scopeId,
-          originRevision,
-          hydrationGeneration: generation,
-          cursor: scanState.cursor,
-          upperSortOrder: effectiveUpper,
-          exhausted: false,
-          scannedPageCount: scanState.scannedPageCount,
-          yielded: scanState.yielded,
-        },
-        pageData,
-        candidates.length,
-      )
-
-      if (decision === "exhausted") {
-        queryClient.removeQueries({ queryKey: queryPageKey })
-        dispatch({ type: "exhausted", processedKey: queryKeyString })
-      } else if (decision === "available") {
-        // 保留该页 cache，供用户点击或滚动到顶时揭示
-        dispatch({
-          type: "available",
-          upperSortOrder: effectiveUpper,
-          candidateCount: candidates.length,
-          processedKey: queryKeyString,
-        })
-      } else if (decision === "advance") {
-        queryClient.removeQueries({ queryKey: queryPageKey })
-        const shouldYield = nextState.scannedPageCount >= CONVERSATION_HISTORY_SCAN_YIELD_EVERY
-        dispatch({
-          type: "advance",
-          nextCursor: nextState.cursor,
-          upperSortOrder: effectiveUpper,
-          yield: shouldYield,
-          processedKey: queryKeyString,
-        })
-      }
+    if (!currentPage || pageConsumedRef.current === pageKey || scan.knowledge === "exhausted") return
+    const currentScope = readCurrentScope(sourceToken)
+    if (!currentScope) return
+    const fresh = selectUnseenConversationHistoryMessages(currentScope.messages, currentPage.messages, effectiveUpper)
+    if (currentPage.rawCount === 0) {
+      dispatch({ type: "exhausted", sourceKey })
+    } else if (fresh.length === 0) {
+      advance(currentPage, effectiveUpper)
+    } else if (currentScope.visibleMessages.length === 0) {
+      if (useConversationUiStore.getState().prependMessages(
+        scopeId, sceneId, resolvedAgentId, fresh, originRevision,
+      )) advance(currentPage, effectiveUpper)
+    } else if (scan.knowledge !== "available" || scan.probeError || scan.upperSortOrder !== effectiveUpper) {
+      dispatch({ type: "available", sourceKey, upperSortOrder: effectiveUpper })
     }
   }, [
-    generation,
-    isCommitting,
-    originRevision,
-    queryClient,
-    queryKeyString,
-    queryPageKey,
-    queryResult.data,
-    queryResult.error,
-    queryResult.isError,
-    queryResult.isSuccess,
-    resolvedAgentId,
-    scanState.cursor,
-    scanState.lastProcessedKey,
-    scanState.scannedPageCount,
-    scanState.upperSortOrder,
-    scanState.yielded,
-    sceneId,
-    scopeId,
-    scopeReady,
-    sessionId,
-    sourceToken,
+    advance, candidates, currentPage, documentVisible, effectiveUpper, isCommitting, isCurrent,
+    originRevision, pageKey, query.error, query.isError, query.isFetching, resolvedAgentId,
+    scan.knowledge, scan.probeError, scan.upperSortOrder, sceneId, scopeId, scopeReady, sourceKey, sourceToken,
   ])
 
-  // 卸载与切页清理 session cache
-  useEffect(() => {
-    const sessionKey = conversationHistoryKeys.session(
-      sceneId,
-      resolvedAgentId,
-      originRevision,
-      sessionId,
-    )
-    return () => {
-      queryClient.cancelQueries({ queryKey: sessionKey })
-      queryClient.removeQueries({ queryKey: sessionKey })
-    }
-  }, [originRevision, queryClient, resolvedAgentId, sceneId, sessionId])
-
-  // 揭示操作
   const revealPrevious = useCallback(() => {
-    if (commitLockRef.current) return
-    commitLockRef.current = true
-
+    if (!isCurrent(sourceToken) || commitLockRef.current) return
+    const currentScope = readCurrentScope(sourceToken)
+    if (!currentScope || currentScope.visibleMessages.length === 0) return
+    commitLockRef.current = sourceKey
     try {
-      const currentScope = useConversationUiStore.getState().scopes[scopeId]
-      if (!currentScope || currentScope.historyOrigin.revision !== sourceTokenRef.current.originRevision) {
-        return
-      }
-
-      // 1. 优先本地展开
       if (currentScope.hiddenConversationMessageCount > 0) {
         onBeforeReveal?.()
-        useConversationUiStore
-          .getState()
-          .expandHistoryWindow(scopeId, 30, currentScope.historyOrigin.revision)
+        if (!isCurrent(sourceToken)) return
+        setCommittingKey(sourceKey)
+        useConversationUiStore.getState().expandHistoryWindow(
+          scopeId, CONVERSATION_HISTORY_PAGE_SIZE, originRevision,
+        )
         return
       }
-
-      // 2. 本地无隐藏，揭示服务端候选
-      if (scanState.knowledge === "available") {
-        const cachedPage = queryClient.getQueryData<ConversationHistoryPage>(queryPageKey)
-        if (!cachedPage) return
-
-        const freshCandidates = selectUnseenConversationHistoryMessages(
-          currentScope.messages,
-          cachedPage.messages,
-          scanState.upperSortOrder,
-        )
-
-        // 若因实时流更新导致候选已全在本地，推进 cursor 续查
-        if (freshCandidates.length === 0) {
-          queryClient.removeQueries({ queryKey: queryPageKey })
-          dispatch({
-            type: "advance",
-            nextCursor: cachedPage.nextBeforeSortOrder,
-            upperSortOrder: scanState.upperSortOrder,
-            yield: false,
-            processedKey: queryKeyString,
-          })
-          return
-        }
-
-        setIsCommitting(true)
-        onBeforeReveal?.()
-        const ok = useConversationUiStore
-          .getState()
-          .prependMessages(
-            scopeId,
-            sceneId,
-            resolvedAgentId,
-            freshCandidates,
-            currentScope.historyOrigin.revision,
-          )
-
-        queryClient.removeQueries({ queryKey: queryPageKey })
-        if (ok) {
-          dispatch({
-            type: "advance",
-            nextCursor: cachedPage.nextBeforeSortOrder,
-            upperSortOrder: scanState.upperSortOrder,
-            yield: false,
-            processedKey: queryKeyString,
-          })
-        }
-        setIsCommitting(false)
+      if (scan.knowledge !== "available" || pageConsumedRef.current === pageKey) return
+      const page = queryClient.getQueryData<ConversationHistoryPage>(queryPageKey)
+      if (!page || page.requestedBeforeSortOrder !== scan.cursor) return
+      const fresh = selectUnseenConversationHistoryMessages(currentScope.messages, page.messages, scan.upperSortOrder)
+      if (fresh.length === 0) {
+        advance(page, scan.upperSortOrder)
+        return
       }
+      onBeforeReveal?.()
+      if (!isCurrent(sourceToken)) return
+      setCommittingKey(sourceKey)
+      if (useConversationUiStore.getState().prependMessages(
+        scopeId, sceneId, resolvedAgentId, fresh, originRevision,
+      )) advance(page, scan.upperSortOrder)
     } finally {
-      commitLockRef.current = false
+      // Hold through this JS turn so click + startReached cannot reveal twice.
+      queueMicrotask(() => {
+        if (commitLockRef.current === sourceKey) commitLockRef.current = null
+        if (mountedRef.current) setCommittingKey((key) => key === sourceKey ? null : key)
+      })
     }
   }, [
-    onBeforeReveal,
-    queryClient,
-    queryKeyString,
-    queryPageKey,
-    resolvedAgentId,
-    scanState.knowledge,
-    scanState.upperSortOrder,
-    sceneId,
-    scopeId,
+    advance, isCurrent, onBeforeReveal, originRevision, pageKey, queryClient, queryPageKey,
+    resolvedAgentId, scan.cursor, scan.knowledge, scan.upperSortOrder, sceneId, scopeId, sourceKey, sourceToken,
   ])
 
-  // 重试操作
   const retryHistory = useCallback(() => {
-    dispatch({ type: "retry" })
-    queryResult.refetch()
-  }, [queryResult])
+    if (!isCurrent(sourceToken) || retryLockRef.current || !scan.probeError ||
+      queryClient.getQueryState(queryPageKey)?.fetchStatus === "fetching") return
+    retryLockRef.current = pageKey
+    setRetryingKey(pageKey)
+    void query.refetch({ cancelRefetch: false }).finally(() => {
+      if (retryLockRef.current === pageKey) retryLockRef.current = null
+      if (mountedRef.current) setRetryingKey((key) => key === pageKey ? null : key)
+    })
+  }, [isCurrent, pageKey, query.refetch, queryClient, queryPageKey, scan.probeError, sourceToken])
 
-  const visibleCount = uiScope?.visibleMessages.length ?? 0
-  const hiddenLocalCount = uiScope?.hiddenConversationMessageCount ?? 0
-
-  const view = useMemo(
-    () =>
-      deriveConversationHistoryView({
-        scopeReady,
-        visibleCount,
-        hiddenLocalCount,
-        knowledge: scanState.knowledge,
-        candidateCount: scanState.candidateCount,
-        queryPending: queryResult.isLoading,
-        queryError: Boolean(scanState.probeError),
-        commitPending: isCommitting,
-      }),
-    [
-      hiddenLocalCount,
-      isCommitting,
-      queryResult.isLoading,
-      scanState.candidateCount,
-      scanState.knowledge,
-      scanState.probeError,
-      scopeReady,
-      visibleCount,
-    ],
-  )
-
+  const knowledge: HistoryKnowledge = scan.knowledge === "available" && candidates.length === 0
+    ? "unknown" : scan.knowledge
+  const view = deriveConversationHistoryView({
+    scopeReady,
+    visibleCount: uiScope?.visibleMessages.length ?? 0,
+    hiddenLocalCount: uiScope?.hiddenConversationMessageCount ?? 0,
+    knowledge,
+    candidateCount: candidates.length,
+    queryPending: query.isFetching,
+    queryError: Boolean(scan.probeError),
+    commitPending: isCommitting,
+  })
   return {
-    view,
-    knowledge: scanState.knowledge,
-    revealPrevious,
-    retryHistory,
-    isCommitting,
-    probeError: scanState.probeError,
+    view, knowledge, revealPrevious, retryHistory, isCommitting,
+    retryPending: scopeReady && (query.isFetching || retryingKey === pageKey),
+    probeError: scan.probeError,
   }
 }

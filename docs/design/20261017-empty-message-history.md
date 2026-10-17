@@ -1,5 +1,7 @@
 # 20261017-empty-message-history
 
+> 后续执行记录（工作区未提交）：用户授权“好的，那么剩下的由你来修改吧。全权由你来修改。不用提交”后，已补齐本文件核验附录 D1～D7 的实现缺口并运行回归。当前修改、测试结果、实现细化与基线既有失败见 [执行与回归记录](../testing/20261017-empty-message-history-regression.md)。下文方案及针对 `495bf19` 的只读核验原文保留为当时记录，不代表后续执行状态。
+
 ## 0. 元信息
 
 - 仓库：`G:\project\agent\agent-frontend`，`master` @ 设计基线 `fc8b09c4df2e0a93f7fb42e4d35da93cc2914d80`。

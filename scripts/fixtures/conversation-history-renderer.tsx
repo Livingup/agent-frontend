@@ -1,0 +1,358 @@
+import React, { StrictMode } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { flushSync } from "react-dom"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { MemoryRouter } from "react-router-dom"
+import { useConversationHistory } from "@/features/chat/hooks/useConversationHistory"
+import { MessageList } from "@/features/chat/components/MessageList"
+import { useChatStore, chatBubbleToMessage } from "@/features/chat/model/chatStore"
+import { useConversationUiStore } from "@/features/chat/model/conversationUiStore"
+import { useTimelineUiStore } from "@/features/chat/model/timelineUiStore"
+import { chatEventCoordinator } from "@/features/chat/runtime/chatEventCoordinator"
+import "@/styles.css"
+
+const sceneId = "history-renderer-scene"
+const agentId = "history-renderer-agent"
+const scopeId = `${sceneId}:${agentId}`
+let root: Root | null = null
+let client: QueryClient
+let latest: ReturnType<typeof useConversationHistory> | null = null
+let hidden = false
+let ignoreAbort = false
+let requests: RequestRecord[] = []
+type RequestRecord = {cursor:number|null; signal:AbortSignal; resolve:(body:unknown,status?:number)=>void; reject:(reason:unknown)=>void; done:boolean}
+Object.defineProperty(document, "hidden", {configurable:true, get:()=>hidden})
+const delay = (ms=20) => new Promise((resolve)=>setTimeout(resolve,ms))
+async function nextFrame() {
+  await new Promise<void>((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(new Error("Renderer environment produced no animation frame within 5s")),5000)
+    requestAnimationFrame(()=>{clearTimeout(timer);resolve()})
+  })
+}
+function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message) }
+async function waitFor(test:()=>unknown, message:string, timeout=6000) {
+  const start=performance.now()
+  while (!test()) {
+    if (performance.now()-start>timeout) throw new Error(`${message}; state=${JSON.stringify(latest?.view)} requests=${JSON.stringify(requests.map(r=>({cursor:r.cursor,done:r.done,aborted:r.signal.aborted})))}`)
+    await delay(10)
+  }
+}
+function bubble(order:number, metadata:Record<string,unknown>={}) {
+  return {bubble_id:`history-${order}`, scene_id:sceneId, agent_instance_id:agentId, sort_order:order, role:"user",
+    status:"completed", interaction_options:[], interaction_state:"none",
+    text:`history-${order}`, text_format:"plain_text", channel:"web", created_at:"2026-10-17T00:00:00Z", updated_at:"2026-10-17T00:00:00Z", metadata}
+}
+function mockNetwork() {
+  window.fetch = ((_input:RequestInfo|URL, options?:RequestInit) => new Promise<Response>((resolve,reject)=>{
+    const url = new URL(String(_input), location.origin)
+    const raw = url.searchParams.get("before_sort_order")
+    const record:RequestRecord = {cursor:raw===null?null:Number(raw), signal:options?.signal as AbortSignal, done:false,
+      resolve(body,status=200) { record.done=true; resolve(new Response(JSON.stringify(body), {status})) },
+      reject(reason) { record.done=true; reject(reason) },
+    }
+    requests.push(record)
+    const abort=()=>{if(!ignoreAbort) record.reject(record.signal.reason ?? new DOMException("cancel","AbortError"))}
+    if(record.signal.aborted) abort(); else record.signal.addEventListener("abort",abort,{once:true})
+  })) as typeof fetch
+}
+function Probe(props:{scene?:string}) {
+  latest=useConversationHistory({sceneId:props.scene??sceneId,agentInstanceId:agentId})
+  return null
+}
+function render(layout=false, width=1024, height=768, scene=sceneId) {
+  root!.render(<StrictMode><QueryClientProvider client={client}>{layout
+    ? <MemoryRouter><div style={{width,height}}><MessageList sceneId={scene} agentInstanceId={agentId} submitDisabled={false} onSubmitUserMessage={()=>{}} onRecallQueuedUserMessage={()=>{}} presentation={width<600?"mobile":"desktop"}/></div></MemoryRouter>
+    : <Probe scene={scene}/>}</QueryClientProvider></StrictMode>)
+}
+async function setup(bubbles:any[]=[bubble(100)], options:{layout?:boolean;width?:number;height?:number;missingRuntime?:boolean;latestOrigin?:boolean;hydration?:string}={}) {
+  root?.unmount(); client?.clear(); root=null; latest=null
+  await delay()
+  hidden=false; ignoreAbort=false; requests=[]
+  useChatStore.getState().clearAllScenes(); useConversationUiStore.getState().clearAll(); useTimelineUiStore.getState().clearAll(); chatEventCoordinator.clearAll()
+  const store=useChatStore.getState()
+  store.openScene(sceneId,"History test")
+  store.setRootAgentInstanceId(sceneId,agentId)
+  store.setAgentInstance(sceneId,{instance_id:agentId,agent_definition_id:"test",status:"running"} as any)
+  const generation=chatEventCoordinator.beginHydration(scopeId)
+  chatEventCoordinator.dispatchBaselineHydration(sceneId,[{agentInstanceId:agentId,bubbles}],generation,agentId,"hot")
+  if(options.latestOrigin) useConversationUiStore.getState().invalidateHistoryOrigin(scopeId,generation)
+  if(options.missingRuntime || options.hydration) useChatStore.setState(state=>({scenes:{...state.scenes,[sceneId]:{...state.scenes[sceneId],agentRuntimeStates:options.missingRuntime?{}:{...state.scenes[sceneId].agentRuntimeStates,[scopeId]:{...state.scenes[sceneId].agentRuntimeStates[scopeId],hydrationState:options.hydration as any}}}}}))
+  client=new QueryClient({defaultOptions:{queries:{refetchOnWindowFocus:false}}})
+  mockNetwork()
+  root=createRoot(document.getElementById("fixture")!)
+  render(options.layout,options.width,options.height)
+  await delay(100)
+}
+async function pendingRequest(index:number) {
+  // StrictMode may start then cancel an initial request; only live requests count.
+  await waitFor(()=>requests.filter(r=>!r.signal.aborted).length>index, `request ${index}`)
+  return requests.filter(r=>!r.signal.aborted)[index]
+}
+const scope=()=>useConversationUiStore.getState().scopes[scopeId]
+const tests:Array<[string,()=>Promise<void>]> = []
+const test=(name:string,fn:()=>Promise<void>)=>tests.push([name,fn])
+
+test("D1: StrictMode Hook drops stale available immediately and continues without a click",async()=>{
+  await setup()
+  ;(await pendingRequest(0)).resolve({messages:[bubble(90)]})
+  await waitFor(()=>latest?.view.header==="load_more","confirmed header")
+  useConversationUiStore.getState().appendMessages(scopeId,sceneId,agentId,[chatBubbleToMessage(bubble(90))])
+  await waitFor(()=>latest?.view.header==="hidden","stale header hidden")
+  const next=await pendingRequest(1); assert(next.cursor===90,"continues from consumed raw cursor"); next.resolve({messages:[]})
+  await waitFor(()=>latest?.knowledge==="exhausted","exhausted")
+  assert(scope().messages.length===2,"real-time candidate is not duplicated")
+})
+
+test("D2: same-tick selection change blocks old local reveal and late responses",async()=>{
+  await setup(Array.from({length:150},(_,i)=>bubble(i+1)))
+  const old=latest!; const count=scope().loadedHistoryCount
+  ignoreAbort=true
+  const request=await pendingRequest(0)
+  useChatStore.getState().setActiveScene(null)
+  old.revealPrevious(); old.retryHistory()
+  assert(scope().loadedHistoryCount===count,"old local reveal rejected before rerender")
+  useChatStore.getState().setActiveScene(sceneId)
+  old.revealPrevious()
+  assert(scope().loadedHistoryCount===count,"A-B-A in same tick does not revive old callback")
+  request.resolve({messages:[bubble(0.5)]})
+  await delay(100)
+  assert(!scope().messages.some(m=>m.id==="history-0.5"),"late result not committed")
+  const live=requests.find(r=>!r.signal.aborted&&!r.done); assert(live,"fresh selection can resume scanning")
+  live.resolve({messages:[]})
+  await waitFor(()=>latest?.knowledge==="exhausted","new query completed")
+})
+
+test("D6: local history and remote error coexist; retry double click issues one request",async()=>{
+  await setup(Array.from({length:150},(_,i)=>bubble(i+1)))
+  ;(await pendingRequest(0)).resolve({detail:"retry fixture"},400)
+  await waitFor(()=>latest?.view.showProbeError,"error is visible alongside local history")
+  assert(latest!.view.canReveal,"local history remains operable")
+  const retry=latest!.retryHistory; const before=requests.length; retry(); retry()
+  await waitFor(()=>requests.length===before+1,"single retry request")
+  await waitFor(()=>latest?.retryPending,"retry disabled while fetching")
+  requests.at(-1)!.resolve({messages:[]})
+  await waitFor(()=>latest?.knowledge==="exhausted"&&!latest.retryPending,"retry success")
+  assert(!latest!.view.showProbeError,"success clears error")
+  const reveal=latest!.revealPrevious; reveal(); reveal()
+  await delay(50)
+  assert(scope().hiddenConversationMessageCount===20,"same-turn double reveal expands only 30")
+})
+
+test("D7: hiding document aborts in-flight request and resumes same cursor",async()=>{
+  await setup()
+  const first=await pendingRequest(0)
+  hidden=true; document.dispatchEvent(new Event("visibilitychange"))
+  assert(first.signal.aborted,"signal aborted synchronously")
+  await delay(50); assert(!latest!.probeError,"cancel is not failure")
+  hidden=false; document.dispatchEvent(new Event("visibilitychange"))
+  const resumed=await pendingRequest(0)
+  assert(resumed.cursor===first.cursor,"resume uses unconsumed cursor")
+  resumed.resolve({messages:[bubble(90)]})
+  await waitFor(()=>latest?.view.header==="load_more","resume available")
+  hidden=true; document.dispatchEvent(new Event("visibilitychange")); await delay()
+  hidden=false; document.dispatchEvent(new Event("visibilitychange")); await delay(50)
+  assert(latest!.view.header==="load_more","already confirmed page survives visibility change")
+})
+
+test("A4: six timeline pages do not exhaust and seventh dialog page becomes available",async()=>{
+  await setup([bubble(1000)])
+  for(let i=0;i<6;i++){const r=await pendingRequest(i); assert(r.cursor===1000-i*100,"strict cursor"); r.resolve({messages:[{...bubble(900-i*100,{bubble_kind:"execution_process"}),role:"agent"}]})}
+  ;(await pendingRequest(6)).resolve({messages:[bubble(300)]})
+  await waitFor(()=>latest?.view.header==="load_more","seventh page available")
+  assert(scope().messages.length===1,"precheck does not autoexpand nonempty history")
+  await waitFor(()=>client.getQueryCache().getAll().length===1, `single candidate cache: ${JSON.stringify(client.getQueryCache().getAll().map(q=>({key:q.queryKey,observers:q.getObserversCount(),hasData:!!q.state.data})))}`)
+})
+
+test("A5: timeline-only baseline recovers the first conversation page without empty Header",async()=>{
+  await setup([{...bubble(1000,{bubble_kind:"execution_process"}),role:"agent"}])
+  assert(latest!.view.header==="hidden"&&latest!.view.emptyState==="checking","not a welcome empty state")
+  ;(await pendingRequest(0)).resolve({messages:[bubble(900)]})
+  await waitFor(()=>scope().visibleMessages.length===1,"first dialog recovered")
+  ;(await pendingRequest(1)).resolve({messages:[]})
+  await waitFor(()=>latest?.knowledge==="exhausted","empty raw page ends scan")
+  assert(latest!.view.header==="hidden","no all-loaded header")
+})
+
+test("D3: source invalidation rejects old page and begins latest scan",async()=>{
+  await setup(); ignoreAbort=true
+  const old=await pendingRequest(0)
+  chatEventCoordinator.resetSceneTransportGeneration(sceneId)
+  await waitFor(()=>requests.some(r=>r.cursor===null&&!r.signal.aborted),"latest scan after reset")
+  old.resolve({messages:[bubble(90)]}); await delay(50)
+  assert(latest!.view.header==="hidden","stale candidate not displayed")
+  requests.find(r=>r.cursor===null&&!r.signal.aborted)!.resolve({messages:[]})
+  await waitFor(()=>latest?.knowledge==="exhausted","current source completes")
+})
+
+test("A7: clearing an active work set creates a new source and ignores its late failure",async()=>{
+  await setup(); ignoreAbort=true
+  const oldRequest=await pendingRequest(0)
+  const oldRevision=scope().historyOrigin.revision
+  useConversationUiStore.getState().clearScope(scopeId)
+  await waitFor(()=>scope()?.historyOrigin.revision>oldRevision,"active scope re-created with fresh revision")
+  const fresh=await pendingRequest(0)
+  assert(fresh!==oldRequest&&fresh.cursor===null,"new source starts from latest")
+  oldRequest.resolve({detail:"late failure"},400)
+  await delay(30)
+  assert(!latest!.probeError,"stale failure cannot overwrite new source")
+  fresh.resolve({messages:[]})
+  await waitFor(()=>latest?.view.emptyState==="ready_empty","new authoritative empty result completes")
+  assert(latest!.view.header==="hidden","cleared empty scope has no header")
+})
+
+test("D2: reuse mounted Hook while switching Scene does not strand its source token",async()=>{
+  await setup()
+  const other="history-renderer-other"
+  const store=useChatStore.getState(); store.openScene(other,"other"); store.setRootAgentInstanceId(other,agentId); store.setAgentInstance(other,{instance_id:agentId,agent_definition_id:"test",status:"running"} as any)
+  const gen=chatEventCoordinator.beginHydration(`${other}:${agentId}`)
+  chatEventCoordinator.dispatchBaselineHydration(other,[{agentInstanceId:agentId,bubbles:[{...bubble(200),scene_id:other}]}],gen,agentId)
+  render(false,1024,768,other)
+  await waitFor(()=>requests.some(r=>r.cursor===200&&!r.signal.aborted),"new scene starts at its own cursor")
+  requests.find(r=>r.cursor===200&&!r.signal.aborted)!.resolve({messages:[]})
+  await waitFor(()=>latest?.knowledge==="exhausted","reused Hook completes new scene")
+})
+
+const dimensions:Array<Record<string,unknown>>=[]
+test("A2 DOM: desktop/mobile empty state has no Header or overflow; missing/failed runtime is not welcome",async()=>{
+  for(const [width,height] of [[1024,768],[390,844]]) {
+    await setup([],{layout:true,width,height})
+    await waitFor(()=>document.querySelector('[data-testid="virtuoso-scroller"]'),"scroller mounted")
+    await delay(150)
+    const scroller=document.querySelector('[data-testid="virtuoso-scroller"]') as HTMLElement
+    assert(scroller.textContent?.includes("Send your first message"),"true empty welcome")
+    assert(!scroller.textContent?.includes("历史消息"),"no historical header")
+    const overflow=scroller.scrollHeight-scroller.clientHeight
+    dimensions.push({width,height,clientHeight:scroller.clientHeight,scrollHeight:scroller.scrollHeight,overflow})
+    assert(scroller.clientHeight>0&&overflow<=1,"empty viewport must not overflow")
+  }
+  await setup([],{layout:true,missingRuntime:true}); await delay(100)
+  assert(!document.body.textContent?.includes("Send your first message"),"missing runtime is not ready")
+  await setup([],{layout:true,hydration:"failed"}); await delay(100)
+  assert(document.body.textContent?.includes("历史记录恢复失败"),"baseline failure remains visible")
+})
+
+function firstVisible(scroller:HTMLElement) {
+  const rect=scroller.getBoundingClientRect()
+  return [...scroller.querySelectorAll('[data-testid="virtuoso-item-list"] > [data-index]')].find(el=>{const r=el.getBoundingClientRect();return r.bottom>rect.top&&r.top<rect.bottom}) as HTMLElement|undefined
+}
+async function scrollAndSettle(scroller:HTMLElement, top:number) {
+  await waitFor(()=>scroller.scrollHeight>top+scroller.clientHeight,"list has measured scroll extent")
+  scroller.dispatchEvent(new WheelEvent("wheel",{deltaY:-100,bubbles:true}))
+  scroller.scrollTop=top
+  await waitFor(()=>firstVisible(scroller),"visible message after scroll")
+  let stable=0, previous=""
+  for(let i=0;i<60&&stable<2;i++) {
+    await nextFrame()
+    const el=firstVisible(scroller)
+    const key=el?`${el.getAttribute("data-message-identity")}:${el.getBoundingClientRect().top}:${scroller.scrollTop}`:""
+    stable=key&&key===previous?stable+1:0; previous=key
+  }
+  assert(stable===2,"visible identity/offset stabilized")
+}
+
+async function settleReveal() {
+  for(let i=0;i<6;i++) await nextFrame()
+  await delay(50)
+}
+
+test("D5 DOM: local expansion preserves visible identity/offset with nonzero firstItemIndex",async()=>{
+  await setup(Array.from({length:150},(_,i)=>bubble(i+1)),{layout:true})
+  ;(await pendingRequest(0)).resolve({messages:[]})
+  const scroller=document.querySelector('[data-testid="virtuoso-scroller"]') as HTMLElement
+  await waitFor(()=>scroller.querySelector('[data-index]'),"items measured")
+  await scrollAndSettle(scroller,1000)
+  const before=firstVisible(scroller)!; assert(before,"visible anchor")
+  const identity=before.getAttribute("data-message-identity"); const offset=before.getBoundingClientRect().top-scroller.getBoundingClientRect().top
+  const button=[...scroller.querySelectorAll("button")].find(el=>el.textContent?.includes("向上滚动"))!
+  assert(button,"local reveal button"); button.click(); await settleReveal()
+  assert(scope().hiddenConversationMessageCount===20,"local expansion committed")
+  const after=[...scroller.querySelectorAll('[data-message-identity]')].find(el=>el.getAttribute("data-message-identity")===identity)
+  assert(after,"same message remains rendered")
+  const delta=after.getBoundingClientRect().top-scroller.getBoundingClientRect().top-offset
+  dimensions.push({case:"local-expand-anchor",delta})
+  assert(Math.abs(delta)<=2,`local expansion anchor drift ${delta}`)
+})
+
+test("D5 DOM: middle insertion is corrected even when firstItemIndex does not change",async()=>{
+  const bubbles=[bubble(10),...Array.from({length:39},(_,i)=>bubble(i+30))]
+  await setup(bubbles,{layout:true,latestOrigin:true})
+  ;(await pendingRequest(0)).resolve({messages:[bubble(20)]})
+  const scroller=document.querySelector('[data-testid="virtuoso-scroller"]') as HTMLElement
+  await waitFor(()=>[...scroller.querySelectorAll("button")].some(el=>el.textContent?.includes("向上滚动")),"remote reveal")
+  await scrollAndSettle(scroller,1000)
+  const before=firstVisible(scroller)!; const identity=before.getAttribute("data-message-identity"); const offset=before.getBoundingClientRect().top-scroller.getBoundingClientRect().top
+  ;[...scroller.querySelectorAll("button")].find(el=>el.textContent?.includes("向上滚动"))!.click()
+  await settleReveal()
+  assert(scope().messages.some(m=>m.id==="history-20"),"middle candidate was inserted")
+  const after=[...scroller.querySelectorAll('[data-message-identity]')].find(el=>el.getAttribute("data-message-identity")===identity)
+  assert(after,"middle insertion anchor retained")
+  const delta=after.getBoundingClientRect().top-scroller.getBoundingClientRect().top-offset
+  dimensions.push({case:"middle-insert-anchor",delta})
+  assert(Math.abs(delta)<=2,`middle insertion anchor drift ${delta}`)
+})
+
+test("D5 DOM: prepend into a short scrollable list preserves the same visible message",async()=>{
+  await setup(Array.from({length:7},(_,i)=>bubble(50+i)),{layout:true,height:480})
+  ;(await pendingRequest(0)).resolve({messages:[bubble(47),bubble(48),bubble(49)]})
+  const scroller=document.querySelector('[data-testid="virtuoso-scroller"]') as HTMLElement
+  await waitFor(()=>[...scroller.querySelectorAll("button")].some(el=>el.textContent?.includes("向上滚动")),"short-list reveal")
+  await scrollAndSettle(scroller,100)
+  const anchor=firstVisible(scroller)!
+  const identity=anchor.getAttribute("data-message-identity")
+  const offset=anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top
+  ;[...scroller.querySelectorAll("button")].find(el=>el.textContent?.includes("向上滚动"))!.click()
+  await settleReveal()
+  const after=[...scroller.querySelectorAll('[data-message-identity]')].find(el=>el.getAttribute("data-message-identity")===identity)
+  assert(after,"short-list anchor still rendered")
+  const delta=after.getBoundingClientRect().top-scroller.getBoundingClientRect().top-offset
+  dimensions.push({case:"short-prepend-anchor",delta})
+  assert(Math.abs(delta)<=2,`short-list prepend drift ${delta}`)
+})
+
+test("D5 DOM: new user scroll or same-scope hydration invalidates a pending anchor transaction",async()=>{
+  for(const cause of ["none","wheel","hydration"]) {
+    await setup([bubble(10),...Array.from({length:49},(_,i)=>bubble(i+30))],{layout:true,latestOrigin:true})
+    ;(await pendingRequest(0)).resolve({messages:[bubble(20)]})
+    const scroller=document.querySelector('[data-testid="virtuoso-scroller"]') as HTMLElement
+    await waitFor(()=>[...scroller.querySelectorAll("button")].some(el=>el.textContent?.includes("向上滚动")),"reveal before cancel")
+    await scrollAndSettle(scroller,1500)
+    const button=[...scroller.querySelectorAll("button")].find(el=>el.textContent?.includes("向上滚动"))!
+    const scrollTopProperty=Object.getOwnPropertyDescriptor(Element.prototype,"scrollTop")!
+    const anchorWrites:string[]=[]
+    Object.defineProperty(scroller,"scrollTop",{configurable:true,
+      get(){return scrollTopProperty.get!.call(scroller)},
+      set(value){
+        const stack=new Error().stack??""
+        if(stack.includes("attemptAdjustment")) anchorWrites.push(stack)
+        scrollTopProperty.set!.call(scroller,value)
+      },
+    })
+    flushSync(()=>button.click())
+    if(cause==="wheel") scroller.dispatchEvent(new WheelEvent("wheel",{deltaY:120,bubbles:true}))
+    else if(cause==="hydration") chatEventCoordinator.beginHydration(scopeId)
+    scroller.scrollTop=2000
+    await settleReveal()
+    if(cause==="none") assert(anchorWrites.length>0,"control: instrumentation observes active anchor adjustment")
+    else assert(anchorWrites.length===0, `${cause} must prevent writes from the old anchor transaction`)
+  }
+})
+
+test("A2 DOM: genuinely oversized empty-state content remains scrollable",async()=>{
+  await setup([],{layout:true,width:190,height:80})
+  const scroller=document.querySelector('[data-testid="virtuoso-scroller"]') as HTMLElement
+  await settleReveal()
+  assert(scroller.scrollHeight>scroller.clientHeight,"real content overflow is retained")
+  assert(getComputedStyle(scroller).overflowY==="auto","normal scrolling remains enabled")
+})
+
+async function run() {
+  const results=[]
+  for(const [name,fn] of tests){
+    console.log(`HISTORY_TEST_START ${name}`)
+    try {await fn();results.push({name,passed:true});console.log(`HISTORY_TEST_PASS ${name}`)}
+    catch(error){results.push({name,passed:false,error:error instanceof Error?error.stack:String(error)});console.error(`HISTORY_TEST_FAIL ${name}`,error)}
+  }
+  root?.unmount(); client?.clear()
+  ;(window as any).__historyTestResults={passed:results.filter(r=>r.passed).length,failed:results.filter(r=>!r.passed).length,results,dimensions}
+}
+void run().catch(error=>{(window as any).__historyTestResults={failed:1,error:String(error)}})

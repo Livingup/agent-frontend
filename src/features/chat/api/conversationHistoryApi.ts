@@ -117,6 +117,12 @@ export async function fetchConversationHistoryPage(
       )
     }
 
+    if (bubble.scene_id !== sceneId) {
+      throw new ConversationHistoryProtocolError(
+        `Bubble scene mismatch: expected=${sceneId} actual=${bubble.scene_id}`,
+      )
+    }
+
     const bubbleOwner =
       typeof bubble.agent_instance_id === "string"
         ? bubble.agent_instance_id.trim()

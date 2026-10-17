@@ -1,4 +1,4 @@
-import { Virtuoso, type ListRange, type SizeRange, type VirtuosoHandle } from "react-virtuoso"
+import { Virtuoso, type ItemProps, type ListRange, type SizeRange, type VirtuosoHandle } from "react-virtuoso"
 import { ArrowDown, ArrowRight, Check, CheckCircle2, Circle, Copy, FileText, Hourglass, ImageIcon, Loader2, X, XCircle } from "lucide-react"
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
@@ -13,6 +13,7 @@ import { ResourceLocatorPanel, useResourceLocatorDetails } from "@/features/chat
 import type { ChatMessage, InteractionSelection, QueuedUserMessage } from "@/features/chat/model/chatTypes"
 import { useAgentConversationProjection } from "@/features/chat/hooks/useAgentUiProjection"
 import { useConversationHistory } from "@/features/chat/hooks/useConversationHistory"
+import { chatEventCoordinator } from "@/features/chat/runtime/chatEventCoordinator"
 import { resolveAgentRuntimeState, useChatStore, durableBubbleSortOrder, type AgentHydrationState } from "@/features/chat/model/chatStore"
 import { useConversationUiStore } from "@/features/chat/model/conversationUiStore"
 import {
@@ -218,7 +219,7 @@ const ConversationHeaderNotice = memo(function ConversationHeaderNotice({
 
   if (historyView.header === "loading") {
     return (
-      <div className={hiddenNoticeWrapperClassName}>
+      <div data-conversation-history-header className={hiddenNoticeWrapperClassName}>
         <div className={`${hiddenNoticeClassName} inline-flex items-center justify-center gap-2`}>
           <Loader2 size={13} className="animate-spin text-[#4f6f96]" />
           <span>正在加载更早历史消息...</span>
@@ -228,7 +229,7 @@ const ConversationHeaderNotice = memo(function ConversationHeaderNotice({
   }
 
   return (
-    <div className={hiddenNoticeWrapperClassName}>
+    <div data-conversation-history-header className={hiddenNoticeWrapperClassName}>
       <button
         type="button"
         onClick={onReveal}
@@ -253,7 +254,7 @@ const MessageListEmptyPlaceholder = memo(function MessageListEmptyPlaceholder({
   if (historyView.emptyState === "restoring") {
     return (
       <div className={emptyPlaceholderClassName}>
-        <MessageListHydrationNotice hydrationState={hydrationState} />
+        <MessageListHydrationNotice hydrationState={hydrationState === "ready" ? "needs_hydration" : hydrationState} />
       </div>
     )
   }
@@ -292,12 +293,20 @@ const MessageListEmptyPlaceholder = memo(function MessageListEmptyPlaceholder({
   )
 })
 
+const ConversationListItem = memo(function ConversationListItem({
+  item, context: _context, ...props
+}: ItemProps<ChatMessage> & { context?: MessageListContext }) {
+  return <div {...props} data-message-identity={conversationProjectionMessageIdentity(item)} />
+})
+
 const VIRTUOSO_COMPONENTS_WITH_HEADER = {
+  Item: ConversationListItem,
   Header: ConversationHeaderNotice,
   EmptyPlaceholder: MessageListEmptyPlaceholder,
 }
 
 const VIRTUOSO_COMPONENTS_WITHOUT_HEADER = {
+  Item: ConversationListItem,
   Header: undefined,
   EmptyPlaceholder: MessageListEmptyPlaceholder,
 }
@@ -327,7 +336,7 @@ export const MessageList = memo(function MessageList({
     scopeId: scrollScopeId,
   } = useAgentConversationProjection(sceneId, agentInstanceId)
   const hydrationState = useChatStore((state) => (
-    resolveAgentRuntimeState(state.scenes[sceneId], agentInstanceId)?.hydrationState ?? "ready"
+    resolveAgentRuntimeState(state.scenes[sceneId], agentInstanceId)?.hydrationState ?? "needs_hydration"
   ))
   const savedScrollState = useChatPanelUiStore((state) => state.conversationScrollStates[scrollScopeId])
   const patchConversationScrollState = useChatPanelUiStore((state) => state.patchConversationScrollState)
@@ -415,6 +424,25 @@ export const MessageList = memo(function MessageList({
     })
   }, [])
 
+  const pendingAnchorAdjustmentRef = useRef<{
+    scopeId: string
+    revision: number
+    generation: number
+    identity: string
+    targetTopOffset: number
+    rafId?: number
+    attemptCount: number
+    layoutWaitFrames: number
+  } | null>(null)
+  const currentScrollScopeRef = useRef(scrollScopeId)
+  currentScrollScopeRef.current = scrollScopeId
+  const cancelAnchorAdjustment = useCallback(() => {
+    const rafId = pendingAnchorAdjustmentRef.current?.rafId
+    if (rafId !== undefined) cancelAnimationFrame(rafId)
+    pendingAnchorAdjustmentRef.current = null
+  }, [])
+  useLayoutEffect(() => () => cancelAnchorAdjustment(), [cancelAnchorAdjustment, scrollScopeId])
+
   const handleScrollerRef = useCallback((element: HTMLElement | Window | null) => {
     if (scrollerCleanupRef.current) {
       scrollerCleanupRef.current()
@@ -433,6 +461,7 @@ export const MessageList = memo(function MessageList({
     }
 
     const onWheel = (event: WheelEvent) => {
+      if (event.deltaY !== 0) cancelAnchorAdjustment()
       if (event.deltaY < 0) {
         markUserUpwardIntent()
       } else if (event.deltaY > 0) {
@@ -452,6 +481,9 @@ export const MessageList = memo(function MessageList({
     const onTouchMove = (event: TouchEvent) => {
       if (event.touches.length === 0) return
       const currentY = event.touches[0].clientY
+      if (lastTouchYRef.current !== null && Math.abs(currentY - lastTouchYRef.current) > 1) {
+        cancelAnchorAdjustment()
+      }
       if (lastTouchYRef.current !== null && currentY > lastTouchYRef.current + 1) {
         // 手指向下滑意味着内容向上滚动（查看更早历史消息）
         markUserUpwardIntent()
@@ -460,6 +492,9 @@ export const MessageList = memo(function MessageList({
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) {
+        cancelAnchorAdjustment()
+      }
       if (
         event.key === "ArrowUp"
         || event.key === "PageUp"
@@ -473,6 +508,7 @@ export const MessageList = memo(function MessageList({
     const onPointerDown = (event: PointerEvent) => {
       const rect = element.getBoundingClientRect()
       if (rect.right - event.clientX <= 24) {
+        cancelAnchorAdjustment()
         isPointerScrollActiveRef.current = true
         markUserUpwardIntent()
       }
@@ -533,21 +569,7 @@ export const MessageList = memo(function MessageList({
       window.removeEventListener("pointercancel", onPointerRelease)
       element.removeEventListener("scroll", onScroll)
     }
-  }, [cancelFollowToBottom, hasRecentUserUpwardInput, patchConversationScrollState, scrollScopeId])
-
-  const pendingAnchorAdjustmentRef = useRef<{
-    identity: string
-    targetTopOffset: number
-    rafId?: number
-    attemptCount: number
-  } | null>(null)
-
-  const cancelAnchorAdjustment = useCallback(() => {
-    if (pendingAnchorAdjustmentRef.current?.rafId) {
-      cancelAnimationFrame(pendingAnchorAdjustmentRef.current.rafId)
-    }
-    pendingAnchorAdjustmentRef.current = null
-  }, [])
+  }, [cancelAnchorAdjustment, cancelFollowToBottom, hasRecentUserUpwardInput, patchConversationScrollState, scrollScopeId])
 
   const beginHistoryReveal = useCallback(() => {
     cancelFollowToBottom()
@@ -562,31 +584,33 @@ export const MessageList = memo(function MessageList({
     if (currentMessages.length === 0) return
 
     const scrollerRect = scroller.getBoundingClientRect()
-    const itemElements = scroller.querySelectorAll("[data-index]")
+    const itemElements = scroller.querySelectorAll('[data-testid="virtuoso-item-list"] > [data-index]')
     let anchorIdentity: string | null = null
     let anchorTopOffset = 0
 
     for (let i = 0; i < itemElements.length; i += 1) {
       const el = itemElements[i] as HTMLElement
       const rect = el.getBoundingClientRect()
-      if (rect.bottom > scrollerRect.top) {
-        const rawIndex = el.getAttribute("data-index")
-        if (rawIndex !== null) {
-          const itemIdx = Number(rawIndex) - firstItemIndexRef.current
-          if (itemIdx >= 0 && itemIdx < currentMessages.length) {
-            anchorIdentity = conversationProjectionMessageIdentity(currentMessages[itemIdx])
-            anchorTopOffset = rect.top - scrollerRect.top
-            break
-          }
+      if (rect.bottom > scrollerRect.top && rect.top < scrollerRect.bottom) {
+        const identity = el.getAttribute("data-message-identity")
+        if (identity) {
+          anchorIdentity = identity
+          anchorTopOffset = rect.top - scrollerRect.top
+          break
         }
       }
     }
 
-    if (anchorIdentity) {
+    const origin = useConversationUiStore.getState().scopes[currentScrollScopeRef.current]?.historyOrigin
+    if (anchorIdentity && origin) {
       pendingAnchorAdjustmentRef.current = {
+        scopeId: currentScrollScopeRef.current,
+        revision: origin.revision,
+        generation: origin.hydrationGeneration,
         identity: anchorIdentity,
         targetTopOffset: anchorTopOffset,
         attemptCount: 0,
+        layoutWaitFrames: 0,
       }
     }
   }, [cancelAnchorAdjustment, cancelFollowToBottom])
@@ -595,13 +619,16 @@ export const MessageList = memo(function MessageList({
     view: historyView,
     revealPrevious,
     retryHistory,
-    isCommitting: isHistoryCommitting,
+    retryPending: isHistoryRetryPending,
     probeError: historyProbeError,
   } = useConversationHistory({
     sceneId,
     agentInstanceId,
     onBeforeReveal: beginHistoryReveal,
   })
+
+  const expectedHistoryHeaderRef = useRef(historyView.header !== "hidden")
+  expectedHistoryHeaderRef.current = visibleMessages.length > 0 && historyView.header !== "hidden"
 
   useLayoutEffect(() => {
     const adjustment = pendingAnchorAdjustmentRef.current
@@ -612,6 +639,15 @@ export const MessageList = memo(function MessageList({
     const attemptAdjustment = () => {
       const currentAdjustment = pendingAnchorAdjustmentRef.current
       if (!currentAdjustment) return
+      const origin = useConversationUiStore.getState().scopes[currentAdjustment.scopeId]?.historyOrigin
+      if (currentAdjustment.scopeId !== currentScrollScopeRef.current ||
+        origin?.revision !== currentAdjustment.revision ||
+        origin.hydrationGeneration !== currentAdjustment.generation ||
+        chatEventCoordinator.getHydrationGeneration(currentAdjustment.scopeId) !== currentAdjustment.generation ||
+        chatEventCoordinator.isScopeHydrating(currentAdjustment.scopeId)) {
+        cancelAnchorAdjustment()
+        return
+      }
       const currentScroller = scrollerElementRef.current
       if (!currentScroller) return
 
@@ -625,33 +661,47 @@ export const MessageList = memo(function MessageList({
       }
 
       const scrollerRect = currentScroller.getBoundingClientRect()
-      const targetVirtualIndex = firstItemIndexRef.current + messageIdx
-      const targetEl = currentScroller.querySelector(`[data-index="${targetVirtualIndex}"]`) as HTMLElement | null
+      const list = currentScroller.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]')
+      const targetEl = Array.from(list?.querySelectorAll<HTMLElement>('div[data-message-identity]') ?? [])
+        .find((element) => element.getAttribute("data-message-identity") === currentAdjustment.identity)
+      const headerPresent = Boolean(currentScroller.querySelector('[data-conversation-history-header]'))
+      const layoutReady = list && Number.parseFloat(list.style.marginTop || "0") === 0 &&
+        headerPresent === expectedHistoryHeaderRef.current &&
+        (!targetEl || Number(targetEl.getAttribute("data-index")) === messageIdx)
+      // Virtuoso unshift uses two frames of temporary margin/deviation. Those
+      // frames are not residual corrections; never counteract its own movement.
+      if (!layoutReady) {
+        currentAdjustment.layoutWaitFrames += 1
+        if (currentAdjustment.layoutWaitFrames < 8) {
+          currentAdjustment.rafId = requestAnimationFrame(attemptAdjustment)
+        } else cancelAnchorAdjustment()
+        return
+      }
 
+      currentAdjustment.attemptCount += 1
       if (targetEl) {
-        const targetRect = targetEl.getBoundingClientRect()
-        const currentOffset = targetRect.top - scrollerRect.top
+        const currentOffset = targetEl.getBoundingClientRect().top - scrollerRect.top
         const diff = currentOffset - currentAdjustment.targetTopOffset
-        if (Math.abs(diff) > 2) {
-          currentScroller.scrollTop += diff
-        }
-        pendingAnchorAdjustmentRef.current = null
+        if (Math.abs(diff) > 2) currentScroller.scrollTop += diff
       } else if (currentAdjustment.attemptCount < 2) {
-        currentAdjustment.attemptCount += 1
+        virtuosoRef.current?.scrollToIndex({ index: messageIdx, align: "start", behavior: "auto" })
+      }
+      if (currentAdjustment.attemptCount < 2) {
         currentAdjustment.rafId = requestAnimationFrame(attemptAdjustment)
       } else {
         pendingAnchorAdjustmentRef.current = null
       }
     }
 
-    attemptAdjustment()
+    // Virtuoso publishes its new data during its own layout effect. Measuring
+    // here reads old item DOM; wait for its commit before comparing identities.
+    adjustment.rafId = requestAnimationFrame(attemptAdjustment)
 
     return () => {
-      if (pendingAnchorAdjustmentRef.current?.rafId) {
-        cancelAnimationFrame(pendingAnchorAdjustmentRef.current.rafId)
-      }
+      const rafId = pendingAnchorAdjustmentRef.current?.rafId
+      if (rafId !== undefined) cancelAnimationFrame(rafId)
     }
-  }, [visibleMessages])
+  }, [cancelAnchorAdjustment, scrollScopeId, visibleMessages])
 
   const handleStartReached = useCallback(() => {
     if (isAtBottomRef.current || restoreGenerationRef.current > 0) return
@@ -900,7 +950,7 @@ export const MessageList = memo(function MessageList({
     probePresentation,
     onReveal: revealPrevious,
     onRetry: retryHistory,
-    retryPending: isHistoryCommitting,
+    retryPending: isHistoryRetryPending,
     hiddenNoticeWrapperClassName,
     hiddenNoticeClassName,
     emptyPlaceholderClassName,
@@ -910,7 +960,7 @@ export const MessageList = memo(function MessageList({
     hiddenNoticeWrapperClassName,
     historyView,
     hydrationState,
-    isHistoryCommitting,
+    isHistoryRetryPending,
     probePresentation,
     retryHistory,
     revealPrevious,
@@ -940,7 +990,7 @@ export const MessageList = memo(function MessageList({
           compact
           presentation={conversationHistoryStatusPresentation("probe_error")}
           onRetry={retryHistory}
-          retryPending={isHistoryCommitting}
+          retryPending={isHistoryRetryPending}
         />
       ) : null}
       <Virtuoso

@@ -136,7 +136,7 @@ export function deriveConversationHistoryView(params: {
 
   // 3. visibleCount > 0 且 scopeReady
   // 用户揭示操作正在原子提交且仍有可揭示项
-  if (commitPending) {
+  if (commitPending && (hiddenLocalCount > 0 || (knowledge === "available" && candidateCount > 0))) {
     return {
       header: "loading",
       canReveal: false,
@@ -153,7 +153,7 @@ export function deriveConversationHistoryView(params: {
       canReveal: true,
       hiddenLocalCount,
       emptyState: null,
-      showProbeError: false,
+      showProbeError: queryError,
     }
   }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import path from "node:path"
-import { after, before, beforeEach, test } from "node:test"
+import { after, afterEach, before, beforeEach, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
 import { createServer } from "vite"
@@ -15,6 +15,9 @@ let conversationStoreModule
 let coordinatorModule
 let routerModule
 let historyModelModule
+let historyApiModule
+let httpModule
+const originalFetch = globalThis.fetch
 
 before(async () => {
   viteServer = await createServer({
@@ -28,6 +31,8 @@ before(async () => {
   coordinatorModule = await viteServer.ssrLoadModule("/src/features/chat/runtime/chatEventCoordinator.ts")
   routerModule = await viteServer.ssrLoadModule("/src/features/chat/runtime/chatEventRouter.ts")
   historyModelModule = await viteServer.ssrLoadModule("/src/features/chat/model/conversationHistory.ts")
+  historyApiModule = await viteServer.ssrLoadModule("/src/features/chat/api/conversationHistoryApi.ts")
+  httpModule = await viteServer.ssrLoadModule("/src/shared/api/httpClient.ts")
 })
 
 beforeEach(() => {
@@ -35,6 +40,8 @@ beforeEach(() => {
   conversationStoreModule.useConversationUiStore.getState().clearAll()
   coordinatorModule.chatEventCoordinator.clearAll()
 })
+
+afterEach(() => { globalThis.fetch = originalFetch })
 
 after(async () => {
   await viteServer?.close()
@@ -133,6 +140,11 @@ test("T03, T04, T05: deriveConversationHistoryView shows load_more only when ver
   })
   assert.equal(viewExhausted.header, "hidden")
   assert.equal(viewExhausted.canReveal, false)
+  const viewLastCommit = deriveConversationHistoryView({
+    scopeReady: true, visibleCount: 30, hiddenLocalCount: 0, knowledge: "unknown",
+    candidateCount: 0, queryPending: false, queryError: false, commitPending: true,
+  })
+  assert.equal(viewLastCommit.header, "hidden", "commit activity is not evidence of more history")
 })
 
 test("T06 & A4: advanceConversationHistoryScan advances cursor monotonically and yields after threshold", () => {
@@ -297,4 +309,115 @@ test("T01, T11 & A5: Coordinator baseline records knownEmpty for empty batches a
   convState = conversationStoreModule.useConversationUiStore.getState().scopes[scopeId]
   assert.ok(convState.historyOrigin.revision > oldRev, "Revision must increment on clearScene invalidation")
   assert.equal(convState.historyOrigin.knownEmpty, false, "Invalidated origin must not be knownEmpty")
+})
+
+function historyBubble(order, overrides = {}) {
+  return {
+    bubble_id: `bubble-${order}`, scene_id: FIXTURE_SCENE_ID, agent_instance_id: FIXTURE_ROOT_AGENT_ID,
+    sort_order: order, role: "user", status: "completed", interaction_options: [], interaction_state: "none",
+    text: `history ${order}`, text_format: "plain_text", channel: "web",
+    created_at: "2026-10-17T00:00:00Z", updated_at: "2026-10-17T00:00:00Z", metadata: {}, ...overrides,
+  }
+}
+
+test("D3: transport reset invalidates ensure-only scope; clearAll uses actual generation zero", () => {
+  setupScene()
+  const scopeId = `${FIXTURE_SCENE_ID}:${FIXTURE_ROOT_AGENT_ID}`
+  const ui = conversationStoreModule.useConversationUiStore.getState()
+  ui.ensureHistoryScope(scopeId, FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, 0)
+  const initial = conversationStoreModule.useConversationUiStore.getState().scopes[scopeId].historyOrigin
+  coordinatorModule.chatEventCoordinator.resetSceneTransportGeneration(FIXTURE_SCENE_ID)
+  const reset = conversationStoreModule.useConversationUiStore.getState().scopes[scopeId].historyOrigin
+  assert.ok(reset.revision > initial.revision)
+  assert.equal(reset.hydrationGeneration, coordinatorModule.chatEventCoordinator.getHydrationGeneration(scopeId))
+  assert.equal(reset.hydrationGeneration, 1)
+  coordinatorModule.chatEventCoordinator.clearAll()
+  const cleared = conversationStoreModule.useConversationUiStore.getState().scopes[scopeId].historyOrigin
+  assert.equal(cleared.hydrationGeneration, 0)
+  assert.ok(cleared.revision > reset.revision)
+  assert.equal(cleared.knownEmpty, false)
+  assert.equal(ui.expandHistoryWindow(scopeId, 30, initial.revision), false)
+})
+
+test("D3: setScopeState replacement with a durable gap invalidates coverage; alias upgrade does not", () => {
+  setupScene()
+  const scopeId = `${FIXTURE_SCENE_ID}:${FIXTURE_ROOT_AGENT_ID}`
+  const ui = conversationStoreModule.useConversationUiStore.getState()
+  const messages = [historyBubble(10, {client_message_id:"alias-10"}), historyBubble(20)].map(storeModule.chatBubbleToMessage)
+  ui.hydrateScope(scopeId, FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, messages, [], null)
+  ui.recordHistoryOrigin(scopeId, {generation:0, rawCount:2, minRawSortOrder:10, maxRawSortOrder:20, baselineConversationMessages:messages})
+  const original = conversationStoreModule.useConversationUiStore.getState().scopes[scopeId]
+  ui.setScopeState(scopeId, {...original, messages: [{...messages[0], id:"durable-renamed"}, messages[1]]})
+  let replaced = conversationStoreModule.useConversationUiStore.getState().scopes[scopeId]
+  assert.equal(replaced.historyOrigin.beforeSortOrder, 10)
+  assert.ok(replaced.historyOrigin.revision > original.historyOrigin.revision)
+  ui.setScopeState(scopeId, {...replaced, messages:[messages[1]]})
+  replaced = conversationStoreModule.useConversationUiStore.getState().scopes[scopeId]
+  assert.equal(replaced.historyOrigin.beforeSortOrder, null)
+  assert.equal(replaced.historyOrigin.knownEmpty, false)
+  assert.equal(replaced.historyOrigin.upperSortOrder, 20)
+  ui.clearScope(scopeId)
+  assert.equal(ui.prependMessages(scopeId, FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, messages, replaced.historyOrigin.revision), false)
+  assert.equal(conversationStoreModule.useConversationUiStore.getState().scopes[scopeId], undefined)
+})
+
+test("D6: a local expansion entry and a remote failure are independently visible", () => {
+  const view = historyModelModule.deriveConversationHistoryView({scopeReady:true, visibleCount:100, hiddenLocalCount:20, knowledge:"unknown", candidateCount:0, queryPending:false, queryError:true, commitPending:false})
+  assert.equal(view.header, "load_more")
+  assert.equal(view.canReveal, true)
+  assert.equal(view.showProbeError, true)
+})
+
+test("D4: API rejects malformed pages, wrong Scene/Agent and non-decreasing cursor", async () => {
+  const invalid = [
+    {messages:null},
+    {messages:[historyBubble(9, {scene_id:"other-scene"})]},
+    {messages:[historyBubble(9, {scene_id:undefined})]},
+    {messages:[historyBubble(9, {agent_instance_id:"other-agent"})]},
+    {messages:[historyBubble(10)]},
+    {messages:[historyBubble(0)]},
+  ]
+  for (const body of invalid) {
+    globalThis.fetch = async () => new Response(JSON.stringify(body), {status:200})
+    await assert.rejects(historyApiModule.fetchConversationHistoryPage(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, 10, new AbortController().signal), historyApiModule.ConversationHistoryProtocolError)
+  }
+})
+
+test("API retains raw cursor for timeline-only pages and validates request parameters", async () => {
+  globalThis.fetch = async (url, options) => {
+    const parsed = new URL(url, "http://localhost")
+    assert.equal(parsed.searchParams.get("before_sort_order"), "100")
+    assert.equal(parsed.searchParams.get("agent_instance_id"), FIXTURE_ROOT_AGENT_ID)
+    assert.equal(parsed.searchParams.get("limit"), "30")
+    assert.ok(options.signal instanceof AbortSignal)
+    return new Response(JSON.stringify({messages:[historyBubble(90, {role:"agent", metadata:{bubble_kind:"execution_process"}})]}), {status:200})
+  }
+  const page = await historyApiModule.fetchConversationHistoryPage(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, 100, new AbortController().signal)
+  assert.equal(page.rawCount, 1)
+  assert.equal(page.nextBeforeSortOrder, 90)
+  assert.equal(page.messages.length, 0)
+  globalThis.fetch = async () => new Response(JSON.stringify({messages:[]}), {status:200})
+  const empty = await historyApiModule.fetchConversationHistoryPage(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, 90, new AbortController().signal)
+  assert.equal(empty.rawCount, 0)
+  assert.equal(empty.nextBeforeSortOrder, null)
+})
+
+test("API forwards Abort; only transient failures retry once", async () => {
+  let signal
+  globalThis.fetch = (_url, options) => new Promise((_resolve, reject) => {
+    signal = options.signal
+    signal.addEventListener("abort", () => reject(signal.reason), {once:true})
+  })
+  const controller = new AbortController()
+  const request = historyApiModule.fetchConversationHistoryPage(FIXTURE_SCENE_ID, FIXTURE_ROOT_AGENT_ID, 100, controller.signal)
+  controller.abort(new DOMException("cancel", "AbortError"))
+  await assert.rejects(request, {name:"AbortError"})
+  assert.equal(signal.aborted, true)
+  const retry = historyApiModule.shouldRetryConversationHistoryQuery
+  assert.equal(retry(0, new httpModule.HttpError("expired",401,{})), false)
+  assert.equal(retry(0, new httpModule.HttpError("temporary",503,{})), true)
+  assert.equal(retry(1, new httpModule.HttpError("temporary",503,{})), false)
+  assert.equal(retry(0, new DOMException("cancel","AbortError")), false)
+  assert.equal(retry(0, new historyApiModule.ConversationHistoryProtocolError("invalid")), false)
+  assert.equal(retry(0, new TypeError("network")), true)
 })

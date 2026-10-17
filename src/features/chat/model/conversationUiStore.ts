@@ -277,11 +277,24 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
 
   setScopeState: (scopeId, scopeState) =>
     set((state) => {
+      const previous = state.scopes[scopeId]
+      const evicted = detectEvictedDurableMessages(previous?.messages ?? [], scopeState.messages)
+      const maxKnownSortOrder = Math.max(
+        previous?.historyOrigin.upperSortOrder ?? 0,
+        scopeState.historyOrigin.upperSortOrder ?? 0,
+        ...((previous?.messages ?? []).map(durableBubbleSortOrder)),
+        ...scopeState.messages.map(durableBubbleSortOrder),
+      )
       const nextScope: ConversationScopeUiState = {
         ...scopeState,
         historyOrigin: {
           ...scopeState.historyOrigin,
           revision: allocateConversationHistoryRevision(),
+          ...(evicted ? {
+            beforeSortOrder: null,
+            upperSortOrder: maxKnownSortOrder > 0 ? maxKnownSortOrder : null,
+            knownEmpty: false,
+          } : {}),
         },
       }
       return {
