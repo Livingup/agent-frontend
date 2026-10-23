@@ -1,0 +1,7 @@
+# Agent 执行 agent_execution
+
+## 需求约束
+- AGENT_EXECUTION-01 同一 scene 内多个 Agent 实例必须按 metadata.agent_instance_id 隔离展示；scene 级 runStatus 不得作为各 Agent 状态的兜底。
+- AGENT_EXECUTION-02 工具调用仅限在 Runtime 推送完整 tool_call_started 后展示，不得渲染未完成的 LLM tool_use。
+- AGENT_EXECUTION-03 生命周期消息仅限通过 agent_lifecycle 派生的 lifecycle_frontend_message 与 ask_user_requested 进入主对话区。
+- AGENT_EXECUTION-04 LLM 与工具执行状态及执行气泡必须由 chatEventCoordinator 与 executionProcess 统一聚合；ChatPage 不得重复聚合。
