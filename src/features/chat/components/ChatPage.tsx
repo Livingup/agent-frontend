@@ -2318,13 +2318,33 @@ export function ChatPage() {
                       isSwitching={switchPolicyMutation.isPending}
                       error={switchPolicyMutation.error instanceof Error ? switchPolicyMutation.error.message : null}
                       onBeforeOpen={refetchChatConfigOptions}
-                      onSwitch={(policyGroupId) =>
+                      onSwitch={async (policyGroupId) => {
+                        if (!activeSceneId) return
+                        const currentPolicy = availablePolicies.find((p) => p.policy_group_id === candidate.llm_policy_group_id)
+                        const targetPolicy = availablePolicies.find((p) => p.policy_group_id === policyGroupId)
+                        if (currentPolicy?.enable_openai_responses_compact) {
+                          const isTargetCompact = Boolean(targetPolicy?.enable_openai_responses_compact)
+                          if (!isTargetCompact) {
+                            const runtimeState = getAgentRuntimeState(activeSceneId, candidate.instance_id)
+                            const hasMessages = (runtimeState?.messages?.length ?? 0) > 0
+                            if (hasMessages) {
+                              await confirm({
+                                title: "无法切换策略组",
+                                description: "当前会话已存在消息，且当前使用的是已开启 OpenAI Responses 云端上下文压缩的策略组。由于历史上下文中可能包含云端专有的压缩密文状态，不支持中途切换到未开启云端压缩的策略组。请清空当前会话消息后再切换，或切换到同样开启了云端压缩的策略组。",
+                                confirmLabel: "我知道了",
+                                cancelLabel: "关闭",
+                                tone: "warning",
+                              })
+                              return
+                            }
+                          }
+                        }
                         switchPolicyMutation.mutate({
-                          sceneId: activeSceneId!,
+                          sceneId: activeSceneId,
                           instanceId: candidate.instance_id,
                           llmPolicyGroupId: policyGroupId,
                         })
-                      }
+                      }}
                         />
                       </>
                     )}

@@ -35,6 +35,7 @@ export type LlmProviderModelBinding = {
   api_base_url: string | null
   custom_headers: Record<string, string>
   api_keys: LlmApiKey[]
+  support_openai_responses_compact?: boolean
 }
 
 export type LlmProviderDefinition = {
@@ -66,6 +67,7 @@ export type LlmExecutionPolicy = {
   enabled: boolean
   unsupported_input_modality_strategy: string
   candidates: LlmExecutionPolicyCandidate[]
+  enable_openai_responses_compact?: boolean
 }
 
 export type LlmModelMetadataBody = Omit<LlmModelMetadata, "model_id" | "source">

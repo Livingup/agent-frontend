@@ -719,6 +719,7 @@ function PolicyEditor({
   const [description, setDescription] = useState(original?.description ?? "")
   const [group, setGroup] = useState(original?.group ?? "default")
   const [enabled, setEnabled] = useState(original?.enabled ?? true)
+  const [enableOpenAiResponsesCompact, setEnableOpenAiResponsesCompact] = useState(original?.enable_openai_responses_compact ?? false)
   const defaultUnsupportedInputModalityStrategy = DEFAULT_UNSUPPORTED_INPUT_MODALITY_STRATEGY
   const [unsupportedInputModalityStrategy, setUnsupportedInputModalityStrategy] = useState(() =>
     normalizeUnsupportedInputModalityStrategy(original?.unsupported_input_modality_strategy, unsupportedInputModalityStrategies, defaultUnsupportedInputModalityStrategy),
@@ -745,8 +746,8 @@ function PolicyEditor({
   })
 
   function addCandidate() {
-    const provider = providers.find((item) => item.models.length > 0) ?? providers[0]
-    const binding = provider?.models[0]
+    const provider = providers.find((item) => (item.models ?? []).some((m) => !enableOpenAiResponsesCompact || m.support_openai_responses_compact)) ?? providers[0]
+    const binding = (provider?.models ?? []).find((m) => !enableOpenAiResponsesCompact || m.support_openai_responses_compact) ?? provider?.models[0]
     const nextRow: PolicyCandidateRow = {
       uiId: crypto.randomUUID(),
       id: createUniqueCandidateId(provider?.provider_id ?? "provider", binding?.id ?? "model", candidates),
@@ -782,12 +783,23 @@ function PolicyEditor({
         description: description.trim() || null,
         group: group.trim(),
         enabled,
+        enable_openai_responses_compact: enableOpenAiResponsesCompact,
         unsupported_input_modality_strategy: normalizeUnsupportedInputModalityStrategy(
           unsupportedInputModalityStrategy,
           unsupportedInputModalityStrategies,
           defaultUnsupportedInputModalityStrategy,
         ),
         candidates: normalizePolicyCandidates(candidates, providers),
+      }
+      if (enableOpenAiResponsesCompact) {
+        for (const candidate of candidates) {
+          if (!candidate.enabled) continue
+          const prov = providers.find((p) => p.provider_id === candidate.provider_id)
+          const bind = prov?.models.find((b) => b.id === candidate.model_binding_id)
+          if (bind && !bind.support_openai_responses_compact) {
+            throw new Error(`策略组已开启云端上下文压缩，候选模型「${candidate.provider_id}/${candidate.model_binding_id}」未标记支持该特性`)
+          }
+        }
       }
       saveMut.mutate({ id: policyGroupId.trim(), body })
     } catch (error) {
@@ -808,7 +820,18 @@ function PolicyEditor({
             <TextField label="名称" value={name} onChange={setName} />
             <SelectField label="输入模态不兼容处理" value={unsupportedInputModalityStrategy} onChange={setUnsupportedInputModalityStrategy} options={unsupportedInputModalityStrategyOptions} required />
           </div>
-          <CheckField label="启用" checked={enabled} onChange={setEnabled} />
+          <div className="flex flex-wrap items-center gap-6">
+            <CheckField label="启用" checked={enabled} onChange={setEnabled} />
+            <div className="flex items-center gap-2">
+              <CheckField
+                label="开启 OpenAI Responses 云端上下文压缩"
+                checked={enableOpenAiResponsesCompact}
+                onChange={setEnableOpenAiResponsesCompact}
+                disabled={!isCreate}
+              />
+              {!isCreate && <span className="text-xs text-app-muted">（创建后不可更改）</span>}
+            </div>
+          </div>
           <MultilineField label="描述" value={description} onChange={setDescription} />
         </ProviderEditorBlock>
         <ProviderEditorBlock title="候选服务商-模型">
@@ -821,7 +844,8 @@ function PolicyEditor({
           <div className="space-y-3">
             {candidates.map((candidate, index) => {
               const provider = providers.find((item) => item.provider_id === candidate.provider_id)
-              const bindingOptions = (provider?.models ?? []).map((binding) => ({ value: binding.id, label: binding.id }))
+              const availableModels = (provider?.models ?? []).filter((b) => !enableOpenAiResponsesCompact || b.support_openai_responses_compact)
+              const bindingOptions = availableModels.map((binding) => ({ value: binding.id, label: binding.id }))
               return (
                 <div
                   key={candidate.uiId}
@@ -997,6 +1021,7 @@ type BindingRow = Omit<LlmProviderModelBinding, "custom_headers" | "api_keys" | 
   custom_request_params: string | null
   custom_headers: KeyValueRow[]
   api_keys: ApiKeyRow[]
+  support_openai_responses_compact?: boolean
 }
 type PolicyCandidateRow = LlmExecutionPolicyCandidate & { uiId: string }
 
@@ -1010,6 +1035,7 @@ function ProviderEditorBlock({ title, children }: { title: string; children: Rea
 }
 
 function BindingEditor({ managedCodex, rows, models, modelById, apiFormats, onChange }: { managedCodex: boolean; rows: BindingRow[]; models: LlmModelMetadata[]; modelById: Map<string, LlmModelMetadata>; apiFormats: string[]; onChange: (rows: BindingRow[]) => void }) {
+  const confirm = useAppConfirm()
   const [selectedUiId, setSelectedUiId] = useState(rows[0]?.uiId ?? "")
   const selectedRow = rows.find((row) => row.uiId === selectedUiId) ?? rows[0]
   const selectableApiFormats = managedCodex ? [CODEX_API_FORMAT] : apiFormats.filter((item) => item !== CODEX_API_FORMAT)
@@ -1029,6 +1055,7 @@ function BindingEditor({ managedCodex, rows, models, modelById, apiFormats, onCh
       api_base_url: null,
       custom_headers: [],
       api_keys: [],
+      support_openai_responses_compact: false,
     }
     setSelectedUiId(nextRow.uiId)
     onChange([...rows, nextRow])
@@ -1090,10 +1117,50 @@ function BindingEditor({ managedCodex, rows, models, modelById, apiFormats, onCh
                   {managedCodex ? (
                     <TextField label="API 协议" value={CODEX_API_FORMAT} onChange={() => undefined} disabled mono required />
                   ) : (
-                    <SelectField label="API 协议" value={selectedRow.api_format} onChange={(value) => patchSelected({ api_format: value })} options={selectableApiFormats.map((item) => ({ value: item, label: item }))} required error={selectedApiFormatError} />
+                    <SelectField label="API 协议" value={selectedRow.api_format} onChange={(value) => {
+                      const patch: Partial<BindingRow> = { api_format: value }
+                      if (value !== "openai_responses") {
+                        patch.support_openai_responses_compact = false
+                      }
+                      patchSelected(patch)
+                    }} options={selectableApiFormats.map((item) => ({ value: item, label: item }))} required error={selectedApiFormatError} />
                   )}
                 </div>
-                {!managedCodex && <TextField label="专属 Base URL（不填则使用服务商的 base url）" value={selectedRow.api_base_url ?? ""} onChange={(value) => patchSelected({ api_base_url: value || null })} mono />}
+                {!managedCodex && (
+                  <div className="space-y-3">
+                    <TextField label="专属 Base URL（不填则使用服务商的 base url）" value={selectedRow.api_base_url ?? ""} onChange={(value) => patchSelected({ api_base_url: value || null })} mono />
+                    <div className="rounded border border-app-border/80 bg-app-surface/60 p-3">
+                      <div className="flex flex-col gap-1.5">
+                        <CheckField
+                          label="支持 OpenAI Responses 云端上下文压缩"
+                          checked={Boolean(selectedRow.support_openai_responses_compact)}
+                          disabled={selectedRow.api_format !== "openai_responses"}
+                          onChange={async (nextChecked) => {
+                            if (nextChecked) {
+                              const confirmed = await confirm({
+                                title: "风险提示",
+                                description: "⚠️ 风险提示：该功能依赖底层服务商原生支持 OpenAI Responses 协议的流内压缩（compaction_trigger）。请确认当前渠道为 OpenAI 官方直连或经实测支持该特性的兼容代理，否则可能在触发上下文压缩时发生报错。如果不清楚，请不要勾选！",
+                                confirmLabel: "确认支持",
+                                cancelLabel: "取消",
+                                tone: "warning",
+                              })
+                              if (confirmed) {
+                                patchSelected({ support_openai_responses_compact: true })
+                              }
+                            } else {
+                              patchSelected({ support_openai_responses_compact: false })
+                            }
+                          }}
+                        />
+                        <div className="text-xs text-app-muted">
+                          {selectedRow.api_format !== "openai_responses"
+                            ? "仅当 API 协议为 openai_responses 时可选此项。"
+                            : "表示该模型服务商支持在请求末尾注入 compaction_trigger 进行云端原生无状态压缩。"}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
                 <div className="grid grid-cols-1 gap-3">
                   <JsonTemplateField field="tool_choice" apiFormat={managedCodex ? CODEX_API_FORMAT : selectedRow.api_format} label="Tool Choice JSON" value={selectedRow.tool_choice ?? ""} onChange={(value) => patchSelected({ tool_choice: value || null })} required error={selectedToolChoiceError} />
                   <JsonTemplateField field="thinking" apiFormat={managedCodex ? CODEX_API_FORMAT : selectedRow.api_format} label="Thinking JSON" value={selectedRow.thinking ?? ""} onChange={(value) => patchSelected({ thinking: value || null })} required error={selectedThinkingError} />
@@ -1371,10 +1438,10 @@ function FieldBlock({ label, children }: { label: string; children: ReactNode })
   )
 }
 
-function CheckField({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
+function CheckField({ label, checked, onChange, disabled }: { label: string; checked: boolean; onChange: (value: boolean) => void; disabled?: boolean }) {
   return (
-    <label className="inline-flex items-center gap-2">
-      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+    <label className={`inline-flex items-center gap-2 text-xs text-app-primary ${disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}>
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} className="rounded border-app-border text-app-accent focus:ring-app-accent" />
       {label}
     </label>
   )
@@ -1455,6 +1522,7 @@ function bindingToRow(binding: LlmProviderModelBinding): BindingRow {
     api_base_url: binding.api_base_url ?? null,
     custom_headers: objectToRows(binding.custom_headers),
     api_keys: (binding.api_keys ?? []).map((item) => ({ ...item, uiId: crypto.randomUUID() })),
+    support_openai_responses_compact: binding.support_openai_responses_compact ?? false,
   }
 }
 
@@ -1482,6 +1550,7 @@ function normalizeBindings(rows: BindingRow[], managedCodex = false) {
       api_base_url: managedCodex ? null : row.api_base_url?.trim() || null,
       custom_headers: rowsToObject(row.custom_headers),
       api_keys: managedCodex ? [] : normalizeApiKeys(row.api_keys),
+      support_openai_responses_compact: !managedCodex && row.api_format.trim() === "openai_responses" ? Boolean(row.support_openai_responses_compact) : false,
     }
   })
 }
@@ -1709,7 +1778,12 @@ function PolicyCardSummary({
 
 function PolicyCardMeta({ policy }: { policy: LlmExecutionPolicy }) {
   return (
-    <div className="flex flex-wrap gap-1.5">
+    <div className="flex flex-wrap gap-1.5 items-center">
+      {policy.enable_openai_responses_compact && (
+        <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-medium text-emerald-600">
+          云端压缩
+        </span>
+      )}
       {policy.candidates.slice(0, 4).map((candidate) => (
         <span key={candidate.id} className="max-w-full truncate rounded border border-app-border/80 bg-app-surface/80 px-1.5 py-0.5 font-mono text-[11px] text-app-secondary">
           {candidate.provider_id}/{candidate.model_binding_id}
@@ -1729,6 +1803,11 @@ function BindingMeta({ binding, model }: { binding: BindingRow; model?: LlmModel
           <span>最大输出 {fmt(model.max_output_tokens)}</span>
           <span>压缩阈值 {fmtOptional(model.compression_threshold)}</span>
           <ModelModalityIcons modalities={model.supported_input_modalities} />
+          {binding.support_openai_responses_compact && (
+            <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[11px] font-medium text-sky-600">
+              支持云端压缩
+            </span>
+          )}
         </>
       ) : binding.model_id ? (
         <span className="font-medium text-amber-700">模型定义不存在</span>
