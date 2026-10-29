@@ -3,11 +3,13 @@ import { requestJson } from "@/shared/api/httpClient"
 export type ContextCompressionSettings = {
   enabled: boolean
   llm_policy_group_id: string | null
+  openai_responses_compaction_policy_group_id: string | null
   updated_at: string | null
 }
 
 export type ContextCompressionSettingsUpdateBody = {
   llm_policy_group_id?: string | null
+  openai_responses_compaction_policy_group_id?: string | null
 }
 
 export type InnerBrainPromptDetail = {

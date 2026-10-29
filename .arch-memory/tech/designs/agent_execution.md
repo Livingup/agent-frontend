@@ -13,3 +13,4 @@
 - 方案：运行时策略切换在会话存在历史消息且为云端压缩策略时，前置弹窗拦截切至非云端压缩策略（依据 AGENT_EXECUTION-05）。
 - 不变量：task_boundary 只由 chatEventRouter 分流，左右两侧各自消费专用 DTO（→ mechanisms/runtime-event-stream）。
 - 禁止：ChatPage 不得本地重复聚合执行气泡。
+- 方案：上下文压缩页面（ContextCompressionPage）支持配置全局 OpenAI Responses 原生云端流内压缩策略组（openai_responses_compaction_policy_group_id），仅展示已开启云端压缩的策略组供选择；云端压缩执行过程通过 llm.request.* 事件流自动投影至右侧边栏 LLM TimeLine 实时展示（依据 AGENT_EXECUTION-06）。
