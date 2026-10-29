@@ -6,8 +6,11 @@ export function useFocusContextQuery(taskId?: string | null, agentInstanceId?: s
     queryKey: focusContextKeys.detail(taskId, agentInstanceId),
     queryFn: () => fetchFocusSnapshot(taskId!, agentInstanceId!),
     enabled: Boolean(taskId?.trim() && agentInstanceId),
-    staleTime: Infinity, gcTime: 10 * 60 * 1000,
-    refetchOnWindowFocus: false, retry: shouldRetryFocusContextQuery,
+    staleTime: 5000,
+    refetchOnMount: true,
+    gcTime: 10 * 60 * 1000,
+    refetchOnWindowFocus: false,
+    retry: shouldRetryFocusContextQuery,
   })
   return { ...query, errorKind: query.error ? classifyFocusContextError(query.error) : null }
 }

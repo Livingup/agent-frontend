@@ -711,6 +711,7 @@ function PolicyEditor({
   queryKeys: LlmRegistryQueryKeys
   onClose: () => void
 }) {
+  const confirm = useAppConfirm()
   const qc = useQueryClient()
   const original = editing.original
   const isCreate = editing.mode === "create"
@@ -743,6 +744,15 @@ function PolicyEditor({
       qc.invalidateQueries({ queryKey: queryKeys.policies })
       onClose()
     },
+    onError: async (error) => {
+      await confirm({
+        title: "保存失败",
+        description: error instanceof Error ? error.message : String(error),
+        confirmLabel: "我知道了",
+        cancelLabel: "关闭",
+        tone: "danger",
+      })
+    },
   })
 
   function addCandidate() {
@@ -773,11 +783,21 @@ function PolicyEditor({
     setCandidates(next)
   }
 
-  function handleSave() {
+  async function handleSave() {
     setLocalError("")
     try {
       if (!policyGroupId.trim()) throw new Error("策略组 ID 不能为空")
       if (!group.trim()) throw new Error("分组不能为空")
+      if (enableOpenAiResponsesCompact) {
+        for (const candidate of candidates) {
+          if (!candidate.enabled) continue
+          const prov = providers.find((p) => p.provider_id === candidate.provider_id)
+          const bind = prov?.models.find((b) => b.id === candidate.model_binding_id)
+          if (bind && !bind.support_openai_responses_compact) {
+            throw new Error(`策略组已开启云端上下文压缩，候选模型「${candidate.provider_id}/${candidate.model_binding_id}」未标记支持该特性。请移除该候选或更换为已支持云端压缩的模型。`)
+          }
+        }
+      }
       const body: LlmExecutionPolicyBody = {
         name: name.trim() || null,
         description: description.trim() || null,
@@ -791,26 +811,23 @@ function PolicyEditor({
         ),
         candidates: normalizePolicyCandidates(candidates, providers),
       }
-      if (enableOpenAiResponsesCompact) {
-        for (const candidate of candidates) {
-          if (!candidate.enabled) continue
-          const prov = providers.find((p) => p.provider_id === candidate.provider_id)
-          const bind = prov?.models.find((b) => b.id === candidate.model_binding_id)
-          if (bind && !bind.support_openai_responses_compact) {
-            throw new Error(`策略组已开启云端上下文压缩，候选模型「${candidate.provider_id}/${candidate.model_binding_id}」未标记支持该特性`)
-          }
-        }
-      }
       saveMut.mutate({ id: policyGroupId.trim(), body })
     } catch (error) {
-      setLocalError(error instanceof Error ? error.message : String(error))
+      const errorMsg = error instanceof Error ? error.message : String(error)
+      await confirm({
+        title: "无法保存策略组",
+        description: errorMsg,
+        confirmLabel: "我知道了",
+        cancelLabel: "关闭",
+        tone: "warning",
+      })
     }
   }
 
   return (
     <DetailLayout
       title={isCreate ? "新增执行策略组" : original?.policy_group_id}
-      actions={<EditorActions saving={saveMut.isPending} error={localError || mutationError(saveMut.error)} onCancel={onClose} onSave={handleSave} />}
+      actions={<EditorActions saving={saveMut.isPending} error="" onCancel={onClose} onSave={handleSave} />}
     >
       <div className="space-y-5">
         <ProviderEditorBlock title="策略组基础配置">
@@ -880,7 +897,8 @@ function PolicyEditor({
                       value={candidate.provider_id}
                       onChange={(providerId) => {
                         const nextProvider = providers.find((item) => item.provider_id === providerId)
-                        const nextBindingId = nextProvider?.models[0]?.id ?? ""
+                        const nextModels = (nextProvider?.models ?? []).filter((b) => !enableOpenAiResponsesCompact || b.support_openai_responses_compact)
+                        const nextBindingId = nextModels[0]?.id ?? nextProvider?.models[0]?.id ?? ""
                         patchCandidate(candidate.uiId, { provider_id: providerId, model_binding_id: nextBindingId })
                       }}
                       options={providerOptions}

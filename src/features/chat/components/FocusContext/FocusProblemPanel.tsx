@@ -11,7 +11,14 @@ export const FocusProblemPanel = memo(function FocusProblemPanel({ taskId, agent
   return <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-app-bg text-app-primary">
     <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-app-border/80 bg-app-shell/70 px-3">
       {headerLeading ?? <span className="text-xs font-semibold">问题列表</span>}
-      {isFetching && <RefreshCw size={12} className="animate-spin text-app-muted" aria-label="刷新中" />}
+      <button
+        type="button"
+        onClick={() => void refetch()}
+        title="刷新问题列表"
+        className="rounded p-1 text-app-muted transition-colors hover:text-app-primary"
+      >
+        <RefreshCw size={12} className={isFetching ? "animate-spin text-app-accent" : ""} aria-label="刷新" />
+      </button>
     </header>
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
       {!taskId?.trim() ? <p className="text-xs text-app-muted">任务会期尚未开始</p>
