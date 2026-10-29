@@ -110,7 +110,7 @@ src/features/chat/hooks/useChatBubblePersistence.ts   TECH-03
 src/features/chat/runtime/conversationEventProjector.ts [conversation_message·事件到会话消息投影]
 src/features/chat/runtime/agentScopedChatBubbleRehydration.ts [conversation_message·按 Agent 恢复已持久化气泡]
 src/features/chat/components/MessageList.tsx          COMMUNICATION-03
-src/features/chat/components/ChatPage.tsx             SCENE-01 SCENE-02 FOCUS_CONTEXT-03
+src/features/chat/components/ChatPage.tsx             SCENE-01 SCENE-02 FOCUS_CONTEXT-03 AGENT_EXECUTION-05
 src/features/chat/sceneClaimRegistry.ts               SCENE-03
 src/features/chat/hooks/useFocusContextQuery.ts       FOCUS_CONTEXT-02 FOCUS_CONTEXT-05
 src/features/chat/api/focusContextApi.ts              FOCUS_CONTEXT-04
@@ -124,7 +124,7 @@ src/features/tools/ImageGenerationLlmRegistryPanel.tsx IMAGE_GENERATION-01 IMAGE
 src/features/tools/ToolsPage.tsx                      WEB_TOOLS-01 [tool·工具目录与设置容器]
 src/features/lacp/LacpPage.tsx                        LACP-01
 src/features/chat/components/LacpInstanceRegistrationToggle.tsx LACP-02
-src/features/llm/LlmPage.tsx                          LLM-01
+src/features/llm/LlmPage.tsx                          LLM-01 LLM-04 LLM-05
 src/features/llm/CodexAccountPanel.tsx                LLM-02 LLM-03
 src/features/logs/LogsPage.tsx                        LOGS-01 LOGS-03 LOGS-04
 src/features/mcp/McpPage.tsx                          MCP-01

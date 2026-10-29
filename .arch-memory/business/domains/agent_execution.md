@@ -5,3 +5,4 @@
 - AGENT_EXECUTION-02 工具调用仅限在 Runtime 推送完整 tool_call_started 后展示，不得渲染未完成的 LLM tool_use。
 - AGENT_EXECUTION-03 生命周期消息仅限通过 agent_lifecycle 派生的 lifecycle_frontend_message 与 ask_user_requested 进入主对话区。
 - AGENT_EXECUTION-04 LLM 与工具执行状态及执行气泡必须由 chatEventCoordinator 与 executionProcess 统一聚合；ChatPage 不得重复聚合。
+- AGENT_EXECUTION-05 当前会话已有消息且当前使用的是开启云端上下文压缩的策略组时，聊天界面运行时策略切换必须前置拦截切换到非云端压缩策略。
