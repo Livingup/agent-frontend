@@ -2243,6 +2243,9 @@ function updateAgentInstanceStatus(
     return { ...state, runStatus: syncSceneRunStatus ? status : state.runStatus }
   }
 
+  const isTerminal = status === "completed" || status === "failed" || status === "cancelled" || status === "released"
+  const isRoot = agentInstanceId === state.rootAgentInstanceId
+
   const currentInstance = state.agentInstances[agentInstanceId]
   const agentInstances = currentInstance
     ? {
@@ -2250,6 +2253,7 @@ function updateAgentInstanceStatus(
         [agentInstanceId]: {
           ...currentInstance,
           status,
+          conversation_id: isTerminal && isRoot ? null : currentInstance.conversation_id,
         },
       }
     : state.agentInstances
@@ -2257,6 +2261,7 @@ function updateAgentInstanceStatus(
     ? {
         ...state.agentInstance,
         status,
+        conversation_id: isTerminal && isRoot ? null : state.agentInstance.conversation_id,
       }
     : state.agentInstance
 
