@@ -1,6 +1,7 @@
 # Runtime 交付 runtime-delivery
 
 - 方案：三端一次只面向一个被选中的 Runtime base URL；认证与引导由 RuntimeAuthGate 统一承载。
+- 方案：桌面端安装包发布脚本（package-win.mjs）自动化构建外部 SDK（louyi-codex 与 multi-protocol-llm-client）Wheel 并安装，联动后端 PyInstaller 编排 Sidecar 二进制交付。
 - 方案：普通 REST 使用 Bearer Authorization；query-string token 仅限 EventSource、文件下载、sendBeacon/detach 等无法携带 header 的浏览器 API。
 - 方案：release 浏览器使用 window.location.origin 作为 Runtime API base；Vite /api proxy 与 localStorage 保存地址只属于开发与诊断路径。
 - 方案：packaged Electron 主进程从 userData/runtime-config/agent_runtime.yaml 派生 Runtime base URL，等待 /api/health ready 后创建主窗口，并通过 preload 暴露只读 URL。
