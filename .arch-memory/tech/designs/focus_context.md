@@ -1,7 +1,7 @@
 # focus_context · 技术设计
 
 ## 问题列表读取与刷新
-- 方案：问题列表是服务端状态，放在 TanStack Query（key ["focus-context", taskId, agentInstanceId]，staleTime=Infinity，gcTime 10 分钟，依据 FOCUS_CONTEXT-02）；Inspector Tab 是客户端状态，放在 inspectorUiStore；防抖定时器放在 chatEventCoordinator
+- 方案：问题列表采用按任务与 Agent 隔离的 TanStack Query 缓存，5 秒内视为新鲜，挂载时刷新过期数据；Inspector Tab 使用独立客户端状态，事件防抖由协调器承载（依据 FOCUS_CONTEXT-02）。
 - 方案：只发一次请求（offset=0、limit=500），total 大于已返回条数时底部提示截断数量，不做翻页
 - 方案：agent.focus.updated 在用户正看该 Agent 问题列表 Tab 时按 taskId:agentId 防抖 150ms 后重拉，其他情况只标记失效（FOCUS_CONTEXT-01）
 - 方案：视图模型按 parent_id 组树、深度优先、同级保持创建顺序，parent_id 找不到的当作根节点；状态与整理文案在 focusProblemView 生成

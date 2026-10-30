@@ -9,8 +9,10 @@
 - 方案：tool_call_started 到达后才创建工具活动；llm.content.delta 只更新既有气泡或调试流，不作为工具调用渲染依据（依据 AGENT_EXECUTION-02）。
 - 方案：agent_lifecycle 派生的 lifecycle_frontend_message 与 ask_user_requested 进入左侧会话；其余生命周期事件只更新状态（依据 AGENT_EXECUTION-03）。
 - 方案：执行气泡与 LLM、工具状态由 executionProcess 统一生成，ChatPage 通过 bubblePersistenceSink 接入持久化 Outbox，不保留本地增量水合旁路（依据 AGENT_EXECUTION-04）。
-- 方案：右侧边栏问题列表（Focus Problem）通过 useFocusContextQuery 挂载刷新（staleTime: 5s, refetchOnMount: true）与事件驱动失效结合，保留生命周期与业务状态展示（依据 AGENT_EXECUTION-04）。
 - 方案：运行时策略切换在会话存在历史消息且为云端压缩策略时，前置弹窗拦截切至非云端压缩策略（依据 AGENT_EXECUTION-05）。
 - 不变量：task_boundary 只由 chatEventRouter 分流，左右两侧各自消费专用 DTO（→ mechanisms/runtime-event-stream）。
 - 禁止：ChatPage 不得本地重复聚合执行气泡。
-- 方案：上下文压缩页面（ContextCompressionPage）支持配置全局 OpenAI Responses 原生云端流内压缩策略组（openai_responses_compaction_policy_group_id），仅展示已开启云端压缩的策略组供选择；云端压缩执行过程通过 llm.request.* 事件流自动投影至右侧边栏 LLM TimeLine 实时展示（依据 AGENT_EXECUTION-06）。
+
+## 云端压缩配置与展示
+- 方案：全局云端压缩策略在上下文压缩设置页单独选择，候选仅展示已开启云端压缩的策略组（依据 AGENT_EXECUTION-06）。
+- 方案：云端压缩复用现有执行气泡与右侧 LLM TimeLine 投影，采用独立用途标识和专属状态文案，不维护另一套压缩运行态（依据 AGENT_EXECUTION-06）。

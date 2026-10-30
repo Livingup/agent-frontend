@@ -73,6 +73,8 @@ src/features/logs/**                                  [logs_management]
 src/features/memory/**                                [workspace]
 src/features/settings/SettingsPage.tsx                [cloud_user_config]
 src/features/settings/settingsApi.ts                  [公共]
+src/features/context-compression/ContextCompressionPage.tsx [agent_execution、focus_context]
+src/features/context-compression/contextCompressionApi.ts [agent_execution、focus_context]
 src/features/context-compression/**                   [focus_context]
 src/features/studio/studioApi.ts                      [公共]
 electron/**                                           [公共]
@@ -103,7 +105,8 @@ src/features/chat/model/conversationUiStore.ts        COMMUNICATION-04 → mecha
 src/features/chat/hooks/useAgentUiProjection.ts       [agent_execution·按 Agent scope 投影]
 src/features/chat/model/agentUiProjection.ts          AGENT_EXECUTION-01
 src/features/chat/model/timelineUiStore.ts            AGENT_EXECUTION-01
-src/features/chat/runtime/executionProcess.ts         AGENT_EXECUTION-04
+src/features/chat/runtime/executionProcess.ts         AGENT_EXECUTION-04 [agent_execution·执行聚合与云端压缩用途投影]
+src/features/chat/components/ExecutionMonitorPanel.tsx [agent_execution·LLM 与工具流水及云端压缩专属展示]
 src/features/chat/runtime/chatBubblePersistenceQueue.ts TECH-03
 src/features/chat/runtime/chatBubblePersistenceOutbox.ts TECH-03
 src/features/chat/hooks/useChatBubblePersistence.ts   TECH-03
