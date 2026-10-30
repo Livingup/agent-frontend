@@ -173,12 +173,26 @@ function ExecutionMonitorTaskBoundaryView({ block }: { block: ExecutionMonitorTa
 }
 
 function ExecutionMonitorIteration({ iteration, isCompression }: { iteration: ExecutionProcessIterationView; isCompression?: boolean }) {
+  const isCompleted = iteration.llm?.status === "completed"
+  const isFailed = iteration.llm?.status === "failed" || iteration.llm?.status === "cancelled"
   return (
     <section className="min-w-0">
       {iteration.llm ? <LlmTimelineRow llm={iteration.llm} /> : null}
       {isCompression ? (
-        <div className="ml-2 mt-1.5 flex items-center gap-1.5 rounded border border-sky-500/20 bg-sky-500/10 px-2.5 py-1.5 text-[11px] text-sky-700 dark:text-sky-300">
-          <span>🗜️ 历史上下文已完成流内压缩与密文快照重装</span>
+        <div className={`ml-2 mt-1.5 flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ${
+          isCompleted
+            ? "border-sky-500/20 bg-sky-500/10 text-sky-700 dark:text-sky-300"
+            : isFailed
+              ? "border-amber-500/20 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+              : "border-sky-500/20 bg-sky-500/5 text-sky-600/80 dark:text-sky-400/80"
+        }`}>
+          <span>
+            {isCompleted
+              ? "历史上下文已完成流内压缩与密文快照重装"
+              : isFailed
+                ? "云端压缩请求未成功"
+                : "正在执行 OpenAI 云端流内压缩，等待密文快照..."}
+          </span>
         </div>
       ) : null}
       {iteration.tools.length > 0 ? (
