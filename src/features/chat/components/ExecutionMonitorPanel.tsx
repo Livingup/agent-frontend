@@ -190,7 +190,7 @@ function ExecutionMonitorIteration({ iteration, isCompression }: { iteration: Ex
             {isCompleted
               ? "历史上下文已完成流内压缩与密文快照重装"
               : isFailed
-                ? "云端压缩请求未成功"
+                ? "云端压缩请求未成功，已自动降级跳过压缩继续执行"
                 : "正在执行 OpenAI 云端流内压缩，等待密文快照..."}
           </span>
         </div>
