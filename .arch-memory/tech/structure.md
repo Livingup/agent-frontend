@@ -114,7 +114,8 @@ src/features/chat/components/ChatPage.tsx             SCENE-01 SCENE-02 FOCUS_CO
 src/features/chat/sceneClaimRegistry.ts               SCENE-03
 src/features/chat/hooks/useFocusContextQuery.ts       FOCUS_CONTEXT-02 FOCUS_CONTEXT-05
 src/features/chat/api/focusContextApi.ts              FOCUS_CONTEXT-04
-src/features/context-compression/contextCompressionApi.ts FOCUS_CONTEXT-06
+src/features/context-compression/contextCompressionApi.ts FOCUS_CONTEXT-06 AGENT_EXECUTION-06
+src/features/context-compression/ContextCompressionPage.tsx AGENT_EXECUTION-06 [agent_execution·全局云端流内压缩策略组配置面板]
 src/features/chat/model/attachments.ts                FILE_RESOURCE-01 FILE_RESOURCE-02
 src/features/chat/components/TerminalPanel.tsx        TERMINAL-01
 src/features/chat/components/terminalXtermPresentation.ts TECH-02 TECH-04
