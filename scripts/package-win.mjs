@@ -13,6 +13,9 @@ const pythonCommand = process.env.PYTHON || "python"
 const louyiSourceRoot = process.env.SPREAD_AI_LOUYI_SOURCE_DIR
   ? path.resolve(process.env.SPREAD_AI_LOUYI_SOURCE_DIR)
   : path.resolve(workspaceRoot, "..", "louyi")
+const llmSdkSourceRoot = process.env.SPREAD_AI_LLM_SDK_SOURCE_DIR
+  ? path.resolve(process.env.SPREAD_AI_LLM_SDK_SOURCE_DIR)
+  : path.resolve(workspaceRoot, "..", "llm-sdk", "pythonsdk")
 const resourcesRoot = path.join(projectRoot, "build-resources")
 const backendOutputDir = path.join(resourcesRoot, "backend")
 const runtimeConfigDir = path.join(resourcesRoot, "runtime-config")
@@ -78,6 +81,22 @@ try {
   run(pythonCommand, ["-m", "pip", "install", "--force-reinstall", "--no-deps", path.join(wheelDir, wheels[0])], { cwd: runtimeRoot })
 } finally {
   await fs.rm(wheelDir, { recursive: true, force: true })
+}
+
+const llmSdkPyproject = path.join(llmSdkSourceRoot, "pyproject.toml")
+if (!fsSync.existsSync(llmSdkPyproject)) {
+  throw new Error(`multi-protocol-llm-client source repository not found at ${llmSdkSourceRoot}. Set SPREAD_AI_LLM_SDK_SOURCE_DIR to the current SDK source checkout.`)
+}
+const llmSdkWheelDir = await fs.mkdtemp(path.join(os.tmpdir(), "spread-ai-llmsdk-wheel-"))
+try {
+  run(pythonCommand, ["-m", "pip", "wheel", ".", "--no-deps", "--wheel-dir", llmSdkWheelDir], { cwd: llmSdkSourceRoot })
+  const wheels = (await fs.readdir(llmSdkWheelDir)).filter((name) => /^multi_protocol_llm_client-.*\.whl$/i.test(name))
+  if (wheels.length !== 1) {
+    throw new Error(`Expected exactly one multi-protocol-llm-client wheel in ${llmSdkWheelDir}, found ${wheels.length}.`)
+  }
+  run(pythonCommand, ["-m", "pip", "install", "--force-reinstall", "--no-deps", path.join(llmSdkWheelDir, wheels[0])], { cwd: runtimeRoot })
+} finally {
+  await fs.rm(llmSdkWheelDir, { recursive: true, force: true })
 }
 
 run(pythonCommand, ["-m", "pip", "install", "-e", "."], { cwd: runtimeRoot })
