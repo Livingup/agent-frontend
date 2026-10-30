@@ -131,13 +131,23 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
 })
 
 function ExecutionMonitorBlockView({ block }: { block: ExecutionMonitorExecutionBlock }) {
+  const isCompression = block.iteration.llm?.purpose === "context_compression" || block.iteration.llm?.id.includes("compact")
   return (
-    <div className="border-b border-app-border/70 py-2 last:border-b-0">
+    <div className={`border-b border-app-border/70 py-2 last:border-b-0 ${isCompression ? "rounded-md bg-sky-500/5 px-1 my-0.5" : ""}`}>
       <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-[10px] uppercase tracking-[0.14em] text-app-subtle">
-        <span>Execution · 第 {block.round} 轮</span>
+        <div className="flex items-center gap-1.5">
+          {isCompression ? (
+            <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-semibold tracking-normal normal-case text-sky-600 border border-sky-500/30 dark:text-sky-400">
+              OpenAI 云端压缩
+            </span>
+          ) : (
+            <span>Execution</span>
+          )}
+          <span>· 第 {block.round} 轮</span>
+        </div>
         <span>{formatTime(block.createdAt)}</span>
       </div>
-      <ExecutionMonitorIteration iteration={block.iteration} />
+      <ExecutionMonitorIteration iteration={block.iteration} isCompression={isCompression} />
     </div>
   )
 }
@@ -162,10 +172,15 @@ function ExecutionMonitorTaskBoundaryView({ block }: { block: ExecutionMonitorTa
   )
 }
 
-function ExecutionMonitorIteration({ iteration }: { iteration: ExecutionProcessIterationView }) {
+function ExecutionMonitorIteration({ iteration, isCompression }: { iteration: ExecutionProcessIterationView; isCompression?: boolean }) {
   return (
     <section className="min-w-0">
       {iteration.llm ? <LlmTimelineRow llm={iteration.llm} /> : null}
+      {isCompression ? (
+        <div className="ml-2 mt-1.5 flex items-center gap-1.5 rounded border border-sky-500/20 bg-sky-500/10 px-2.5 py-1.5 text-[11px] text-sky-700 dark:text-sky-300">
+          <span>🗜️ 历史上下文已完成流内压缩与密文快照重装</span>
+        </div>
+      ) : null}
       {iteration.tools.length > 0 ? (
         <div className="ml-2 border-l border-dashed border-app-border/80 pl-2">
           {iteration.tools.map((tool) => (

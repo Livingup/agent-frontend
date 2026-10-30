@@ -296,6 +296,7 @@ export type ExecutionProcessLlmMetadata = {
   attempt_count?: number
   communication_message_id: string
   communication_seq: number
+  purpose?: string
 }
 
 export type ExecutionProcessToolMetadata = {
@@ -456,6 +457,7 @@ export type ExecutionProcessLlmView = {
   latestOutputKind?: "text" | "tool"
   attemptLabel?: string
   llmRequestId?: string
+  purpose?: string
 }
 
 export type ExecutionProcessToolView = {
@@ -944,10 +946,12 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
   if (event.type === "llm.request.started") {
     const payload = event.payload as LlmRequestStartedPayload
     const llmId = llmIdFromPayload(event, payload)
+    const purpose = payload.purpose ?? (llmId.includes("compact") ? "context_compression" : undefined)
+    const defaultLabel = purpose === "context_compression" ? "OpenAI 云端压缩中..." : "开始请求LLM等待响应..."
     return upsertExecutionProcessLlm(metadata, {
       id: llmId,
       status: "waiting",
-      label: "开始请求LLM等待响应...",
+      label: payload.label ?? defaultLabel,
       model_alias: payload.model_alias,
       response_started: false,
       started_at: event.created_at,
@@ -960,6 +964,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       attempt_count: payload.attempt_count,
       communication_message_id: event.message_id,
       communication_seq: event.seq,
+      purpose,
     })
   }
   if (event.type === "llm.response.started") {
@@ -1223,10 +1228,12 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
     const payload = event.payload as LlmResponseCompletedPayload
     const llmId = llmIdFromPayload(event, payload)
     const currentLlm = findExecutionProcessLlm(metadata, llmId)
+    const purpose = payload.purpose ?? currentLlm?.purpose ?? (llmId.includes("compact") ? "context_compression" : undefined)
+    const defaultLabel = purpose === "context_compression" ? "OpenAI 云端压缩完成" : "响应结束"
     return upsertExecutionProcessLlm(metadata, {
       id: llmId,
       status: "completed",
-      label: "响应结束",
+      label: payload.label ?? defaultLabel,
       model_alias: payload.model_alias,
       response_started: true,
       completed_at: event.created_at,
@@ -1246,6 +1253,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       attempt_count: payload.attempt_count,
       communication_message_id: event.message_id,
       communication_seq: event.seq,
+      purpose,
     })
   }
   if (event.type === "llm.request.failed") {
@@ -2234,19 +2242,32 @@ function parseExecutionProcessLlm(value: unknown): ExecutionProcessLlmView | und
   const apiKeyIndex = numberValue(llm.api_key_index)
   const apiKeyLabel = textValue(llm.api_key_label)
   const retryIndex = numberValue(llm.retry_index)
+  const purpose = textValue(llm.purpose) ?? (id.includes("compact") ? "context_compression" : undefined)
+  let label = llmLabelFromState({
+    status,
+    responseStarted,
+    thinkingStarted,
+    thinkingCompleted,
+    contentStarted,
+    contentCompleted,
+    latestOutputKind,
+    tokenUsage,
+  })
+  if (purpose === "context_compression") {
+    if (status === "completed") {
+      label = textValue(llm.label) ?? "OpenAI 云端压缩完成"
+    } else if (status === "failed") {
+      label = "OpenAI 云端压缩失败"
+    } else if (status === "cancelled") {
+      label = "OpenAI 云端压缩已取消"
+    } else {
+      label = "OpenAI 云端压缩中..."
+    }
+  }
   return {
     id,
     status,
-    label: llmLabelFromState({
-      status,
-      responseStarted,
-      thinkingStarted,
-      thinkingCompleted,
-      contentStarted,
-      contentCompleted,
-      latestOutputKind,
-      tokenUsage,
-    }),
+    label,
     modelAlias: textValue(llm.model_alias) ?? undefined,
     durationMs: numberValue(llm.duration_ms),
     errorMessage: textValue(llm.error_message) ?? undefined,
@@ -2258,6 +2279,7 @@ function parseExecutionProcessLlm(value: unknown): ExecutionProcessLlmView | und
     latestOutputKind,
     attemptLabel: llmAttemptLabel(apiKeyIndex, apiKeyLabel, retryIndex),
     llmRequestId: textValue(llm.llm_request_id) ?? undefined,
+    purpose,
   }
 }
 

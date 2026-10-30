@@ -142,6 +142,8 @@ export type LlmRequestStartedPayload = {
   attempt_count?: number
   tool_count: number
   api_key_count: number
+  purpose?: string
+  label?: string
 }
 
 export type TokenUsage = {
@@ -173,12 +175,16 @@ export type LlmResponseCompletedPayload = {
   call_duration_ms?: number
   token_usage?: TokenUsage
   context_window_max?: number
+  purpose?: string
+  label?: string
 }
 
 export type LlmRequestFailedPayload = {
   llm_call_id?: string
   llm_request_id?: string
   candidate_index?: number
+  purpose?: string
+  label?: string
   provider_id?: string
   binding_id?: string
   model_id?: string
