@@ -5,8 +5,9 @@ export type FocusProblemDto = {
   problem_id: string
   title: string
   parent_id: string | null
-  state: "open" | "closed"
-  outcome: "solved" | "unsolvable" | "obsolete" | null
+  state: "open" | "shelved" | "closed"
+  outcome: "solved" | "unsolvable" | "obsolete" | "shelved" | null
+  conclusion?: string | null
   compaction: "none" | "pending" | "running" | "applied" | "failed"
   tokens_before: number | null
   tokens_after: number | null

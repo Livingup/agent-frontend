@@ -32,7 +32,7 @@ export function ContextCompressionPage() {
             active={activeTab === "system_spec"}
             onClick={() => setActiveTab("system_spec")}
           >
-            内脑系统提示词
+            自定义压缩系统提示词 (T0/T1/T2)
           </CompressionMainTabButton>
         </div>
       </div>
@@ -70,7 +70,7 @@ function CompressionMainTabButton({
   )
 }
 
-/** 上下文压缩与内脑模型策略面板 */
+/** 上下文压缩策略面板 */
 function InnerBrainPolicyPanel() {
   const queryClient = useQueryClient()
   const { notify } = useAppNotification()
@@ -87,30 +87,19 @@ function InnerBrainPolicyPanel() {
   const settings = settingsQuery.data
   const policies = policiesQuery.data ?? []
 
-  const [selectedPolicyId, setSelectedPolicyId] = useState<string>("")
   const [selectedOpenAiCompactPolicyId, setSelectedOpenAiCompactPolicyId] = useState<string>("")
   const [isDirty, setIsDirty] = useState(false)
 
   useEffect(() => {
     if (settings) {
-      setSelectedPolicyId(settings.llm_policy_group_id ?? "")
       setSelectedOpenAiCompactPolicyId(settings.openai_responses_compaction_policy_group_id ?? "")
       setIsDirty(false)
     }
   }, [settings])
 
-  const handleSelectPolicy = (value: string) => {
-    setSelectedPolicyId(value)
-    setIsDirty(
-      value !== (settings?.llm_policy_group_id ?? "") ||
-      selectedOpenAiCompactPolicyId !== (settings?.openai_responses_compaction_policy_group_id ?? "")
-    )
-  }
-
   const handleSelectOpenAiCompactPolicy = (value: string) => {
     setSelectedOpenAiCompactPolicyId(value)
     setIsDirty(
-      selectedPolicyId !== (settings?.llm_policy_group_id ?? "") ||
       value !== (settings?.openai_responses_compaction_policy_group_id ?? "")
     )
   }
@@ -141,27 +130,10 @@ function InnerBrainPolicyPanel() {
 
   const handleSave = () => {
     saveMutation.mutate({
-      llm_policy_group_id: selectedPolicyId ? selectedPolicyId : null,
+      llm_policy_group_id: null,
       openai_responses_compaction_policy_group_id: selectedOpenAiCompactPolicyId ? selectedOpenAiCompactPolicyId : null,
     })
   }
-
-  // 内脑整理策略选项（全部策略）
-  const policyOptions: DarkSelectOption[] = useMemo(() => {
-    const list: DarkSelectOption[] = [
-      {
-        value: "",
-        label: "未配置（使用业务 Agent 的执行策略组）",
-      },
-    ]
-    policies.forEach((p) => {
-      list.push({
-        value: p.policy_group_id,
-        label: `${p.name || p.policy_group_id} (${p.policy_group_id})`,
-      })
-    })
-    return list
-  }, [policies])
 
   // OpenAI 云端流内压缩策略选项（仅过滤开启了云端压缩的策略组）
   const openAiCompactPolicyOptions: DarkSelectOption[] = useMemo(() => {
@@ -191,7 +163,7 @@ function InnerBrainPolicyPanel() {
             上下文压缩策略配置
           </h2>
           <p className="mt-1 text-xs text-app-muted">
-            配置内脑问题整理模型以及全局 OpenAI Responses 原生云端流内压缩策略组。
+            配置全局 OpenAI Responses 原生云端流内压缩策略组，并查看自定义上下文压缩（T0 / T1 / T2）的模型跟随规则。
           </p>
         </div>
         <button
@@ -233,33 +205,36 @@ function InnerBrainPolicyPanel() {
         </div>
       </div>
 
-      {/* 模块二：内脑本地整理模型策略 */}
+      {/* 模块二：自定义上下文压缩（T0 / T1 / T2）模型跟随策略说明 */}
       <div className="space-y-3 rounded-xl border border-app-border/80 bg-app-surface/50 p-5">
         <div>
           <h3 className="text-sm font-semibold text-app-primary">
-            内脑本地整理模型策略
+            自定义上下文压缩模型策略（T0 / T1 / T2 自动跟随以命中缓存）
           </h3>
           <p className="mt-1 text-xs text-app-muted leading-relaxed">
-            配置内脑后台 Worker 对已解决焦点问题进行局部切片整理与剪枝写回时所使用的 LLM 执行策略组。
+            针对未启用云端流内压缩的模型渠道，系统采用三级自定义上下文压缩架构。为确保压缩分支会话最大化命中主会话的 Prompt Cache，自定义压缩不单独配置外部模型策略组，而是默认跟随对应 Agent 当前正在使用的模型策略与工具定义全集：
           </p>
         </div>
-        <div className="pt-2">
-          <label className="block text-xs font-medium text-app-secondary mb-1.5">
-            内脑 LLM 服务商策略
-          </label>
-          <DarkSelect
-            value={selectedPolicyId}
-            onChange={handleSelectPolicy}
-            options={policyOptions}
-            placeholder="选择策略..."
-          />
-        </div>
+        <ul className="space-y-2 pt-1 text-xs text-app-secondary leading-relaxed list-disc pl-5">
+          <li>
+            <span className="font-medium text-app-primary">T0 父会话上下文提炼（context_extractor）</span>：
+            创建子 Agent 时，若父会话历史达到 20k tokens 阈值，自动跟随<span className="font-medium text-app-primary">父 Agent 当前使用的模型策略</span>，直接复用父会话历史前缀缓存提炼子任务背景。
+          </li>
+          <li>
+            <span className="font-medium text-app-primary">T1 问题段读写压缩（context_read_extractor）</span>：
+            问题段调用 <code className="text-[11px] bg-app-bg px-1 py-0.5 rounded">resolve</code> 闭合后，自动跟随<span className="font-medium text-app-primary">当前 Agent 使用的模型策略</span>，对段内读调用进行异步提炼并合入 <code className="text-[11px] bg-app-bg px-1 py-0.5 rounded">file_modify</code> 累积净变化。
+          </li>
+          <li>
+            <span className="font-medium text-app-primary">T2 全局高水位压缩（context_compactor）</span>：
+            全部 T1 完成后上下文仍达到 350k tokens 高水位时，阻塞主会话并自动跟随<span className="font-medium text-app-primary">当前 Agent 使用的模型策略</span>，对已终结问题、挂起问题已闭合段及历史通信执行压缩裁剪至 200k 目标预算。
+          </li>
+        </ul>
       </div>
     </div>
   )
 }
 
-/** 内脑系统提示词只读视图 */
+/** 自定义压缩系统提示词只读视图 */
 function SystemSpecPanel() {
   const promptQuery = useQuery({
     queryKey: ["context-compression", "inner-brain-prompt"],

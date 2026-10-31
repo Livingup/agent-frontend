@@ -5,7 +5,7 @@ export type FocusProblemNode = {
   compactionText: string | null; tokensText: string | null; errorText: string | null
 }
 export type FocusProblemListView = { nodes: FocusProblemNode[]; total: number; hiddenCount: number }
-const outcomes = { solved: "已解决", unsolvable: "无法解决", obsolete: "已过时" }
+const outcomes = { solved: "已解决", unsolvable: "无法解决", obsolete: "已过时", shelved: "已挂起" }
 const compactions = { none: null, pending: "待整理", running: "整理中", applied: "已整理", failed: "整理失败" }
 
 export function buildFocusProblemListView(snapshot?: FocusSnapshotDto): FocusProblemListView {
@@ -24,7 +24,7 @@ export function buildFocusProblemListView(snapshot?: FocusSnapshotDto): FocusPro
     seen.add(p.problem_id)
     nodes.push({
       problemId: p.problem_id, title: p.title, depth,
-      statusText: p.state === "open" ? "进行中" : p.outcome ? outcomes[p.outcome] : "已关闭",
+      statusText: p.state === "open" ? "进行中" : p.state === "shelved" ? "已挂起" : p.outcome ? outcomes[p.outcome] : "已关闭",
       compactionText: compactions[p.compaction],
       tokensText: p.tokens_before != null && p.tokens_after != null ? `${p.tokens_before}→${p.tokens_after} tokens` : null,
       errorText: p.error || null,
