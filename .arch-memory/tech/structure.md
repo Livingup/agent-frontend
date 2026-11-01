@@ -105,8 +105,8 @@ src/features/chat/model/conversationUiStore.ts        COMMUNICATION-04 → mecha
 src/features/chat/hooks/useAgentUiProjection.ts       [agent_execution·按 Agent scope 投影]
 src/features/chat/model/agentUiProjection.ts          AGENT_EXECUTION-01
 src/features/chat/model/timelineUiStore.ts            AGENT_EXECUTION-01
-src/features/chat/runtime/executionProcess.ts         AGENT_EXECUTION-04 [agent_execution·执行聚合与云端压缩用途投影]
-src/features/chat/components/ExecutionMonitorPanel.tsx [agent_execution·LLM 与工具流水及云端压缩专属展示]
+src/features/chat/runtime/executionProcess.ts         AGENT_EXECUTION-04 FOCUS_CONTEXT-08 [agent_execution·执行聚合；focus_context·压缩类型解析与状态文案]
+src/features/chat/components/ExecutionMonitorPanel.tsx FOCUS_CONTEXT-08 [agent_execution·LLM 与工具流水；focus_context·云端压缩与 T2 全局压缩标识展示]
 src/features/chat/runtime/chatBubblePersistenceQueue.ts TECH-03
 src/features/chat/runtime/chatBubblePersistenceOutbox.ts TECH-03
 src/features/chat/hooks/useChatBubblePersistence.ts   TECH-03
@@ -116,7 +116,7 @@ src/features/chat/components/MessageList.tsx          COMMUNICATION-03
 src/features/chat/components/ChatPage.tsx             SCENE-01 SCENE-02 FOCUS_CONTEXT-03 AGENT_EXECUTION-05
 src/features/chat/sceneClaimRegistry.ts               SCENE-03
 src/features/chat/hooks/useFocusContextQuery.ts       FOCUS_CONTEXT-02 FOCUS_CONTEXT-05
-src/features/chat/api/focusContextApi.ts              FOCUS_CONTEXT-04
+src/features/chat/api/focusContextApi.ts              FOCUS_CONTEXT-04 FOCUS_CONTEXT-07 [focus_context·问题与分段结论历史 DTO]
 src/features/context-compression/contextCompressionApi.ts FOCUS_CONTEXT-06 AGENT_EXECUTION-06
 src/features/context-compression/ContextCompressionPage.tsx AGENT_EXECUTION-06 [agent_execution·全局云端流内压缩策略组配置面板]
 src/features/chat/model/attachments.ts                FILE_RESOURCE-01 FILE_RESOURCE-02

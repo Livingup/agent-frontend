@@ -7,3 +7,5 @@
 - FOCUS_CONTEXT-04 Agent 实例不存在（404）时，问题列表不得自动重试，不得提供重试入口；认证失效时不得重试。
 - FOCUS_CONTEXT-05 taskId 为空时，问题列表不得发请求。
 - FOCUS_CONTEXT-06 内脑系统提示词在前端仅限只读展示。
+- FOCUS_CONTEXT-07 问题列表必须完整展示问题当前结论，并支持查看历史分段结论历史（conclusion_history）。
+- FOCUS_CONTEXT-08 LLM Timeline 与执行监控面板必须区分并展示不同压缩类别（OpenAI 云端压缩与 T2 全局压缩）。

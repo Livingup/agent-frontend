@@ -108,6 +108,24 @@ describe("focusProblemView: buildFocusProblemListView", () => {
     assert.deepEqual(view.nodes.map((n) => n.errorText), [null, null, "hash mismatch"])
   })
 
+  test("latest conclusion and earlier segment conclusions belong to their problem", () => {
+    const view = viewModule.buildFocusProblemListView(snapshot([
+      problem({
+        problem_id: "P1", state: "closed", outcome: "solved", conclusion: "Completed A",
+        conclusion_history: [{ segment_id: "seg-1", outcome: "shelved", conclusion: "Paused A" }],
+      }),
+      problem({ problem_id: "P2", state: "shelved", outcome: "shelved", conclusion: "Paused B" }),
+      problem({ problem_id: "P3", state: "open", conclusion: "Earlier progress" }),
+      problem({ problem_id: "P4", state: "open" }),
+    ]))
+    assert.deepEqual(view.nodes.map((n) => n.conclusionText), ["Completed A", "Paused B", "Earlier progress", null])
+    assert.deepEqual(view.nodes.map((n) => n.conclusionLabel), ["最终结论", "阶段结论", "上次阶段结论", null])
+    assert.deepEqual(view.nodes[0].conclusionHistory, [
+      { segmentId: "seg-1", outcomeText: "已挂起", conclusion: "Paused A" },
+    ])
+    assert.deepEqual(view.nodes[1].conclusionHistory, [])
+  })
+
   test("total beyond returned page produces hiddenCount", () => {
     const problems = Array.from({ length: 500 }, (_, index) => problem({ problem_id: `P${index + 1}` }))
     const view = viewModule.buildFocusProblemListView(snapshot(problems, 600))

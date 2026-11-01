@@ -8,10 +8,14 @@ import { useAgentTimelineProjection } from "@/features/chat/hooks/useAgentUiProj
 import { chatTimelineDebug } from "@/features/chat/runtime/chatTimelineDebug"
 import { MAX_EXECUTION_MONITOR_BLOCKS } from "@/features/chat/runtime/runtimeConfig"
 import {
+  compressionBadgeLabel,
+  compressionBannerText,
   isExecutionProcessMessage,
   isTaskBoundaryMessage,
   parseExecutionProcessIterations,
   parseTaskBoundary,
+  resolveCompressionKind,
+  type CompressionKind,
   type ExecutionProcessIterationView,
   type ExecutionProcessLlmView,
   type ExecutionProcessToolView,
@@ -131,14 +135,15 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
 })
 
 function ExecutionMonitorBlockView({ block }: { block: ExecutionMonitorExecutionBlock }) {
-  const isCompression = block.iteration.llm?.purpose === "context_compression" || block.iteration.llm?.id.includes("compact")
+  const compressionKind = resolveCompressionKind(block.iteration.llm?.purpose)
+  const isCompression = compressionKind !== null
   return (
     <div className={`border-b border-app-border/70 py-2 last:border-b-0 ${isCompression ? "rounded-md bg-sky-500/5 px-1 my-0.5" : ""}`}>
       <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-[10px] uppercase tracking-[0.14em] text-app-subtle">
         <div className="flex items-center gap-1.5">
-          {isCompression ? (
+          {compressionKind ? (
             <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-semibold tracking-normal normal-case text-sky-600 border border-sky-500/30 dark:text-sky-400">
-              OpenAI 云端压缩
+              {compressionBadgeLabel(compressionKind)}
             </span>
           ) : (
             <span>Execution</span>
@@ -147,7 +152,7 @@ function ExecutionMonitorBlockView({ block }: { block: ExecutionMonitorExecution
         </div>
         <span>{formatTime(block.createdAt)}</span>
       </div>
-      <ExecutionMonitorIteration iteration={block.iteration} isCompression={isCompression} />
+      <ExecutionMonitorIteration iteration={block.iteration} compressionKind={compressionKind} />
     </div>
   )
 }
@@ -172,13 +177,13 @@ function ExecutionMonitorTaskBoundaryView({ block }: { block: ExecutionMonitorTa
   )
 }
 
-function ExecutionMonitorIteration({ iteration, isCompression }: { iteration: ExecutionProcessIterationView; isCompression?: boolean }) {
+function ExecutionMonitorIteration({ iteration, compressionKind }: { iteration: ExecutionProcessIterationView; compressionKind?: CompressionKind | null }) {
   const isCompleted = iteration.llm?.status === "completed"
   const isFailed = iteration.llm?.status === "failed" || iteration.llm?.status === "cancelled"
   return (
     <section className="min-w-0">
-      {iteration.llm ? <LlmTimelineRow llm={iteration.llm} /> : null}
-      {isCompression ? (
+      {iteration.llm ? <LlmTimelineRow llm={iteration.llm} hideContentHint={!!compressionKind} /> : null}
+      {compressionKind === "cloud" ? (
         <div className={`ml-2 mt-1.5 flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ${
           isCompleted
             ? "border-sky-500/20 bg-sky-500/10 text-sky-700 dark:text-sky-300"
@@ -187,11 +192,7 @@ function ExecutionMonitorIteration({ iteration, isCompression }: { iteration: Ex
               : "border-sky-500/20 bg-sky-500/5 text-sky-600/80 dark:text-sky-400/80"
         }`}>
           <span>
-            {isCompleted
-              ? "历史上下文已完成流内压缩与密文快照重装"
-              : isFailed
-                ? "云端压缩请求未成功，已自动降级跳过压缩继续执行"
-                : "正在执行 OpenAI 云端流内压缩，等待密文快照..."}
+            {compressionBannerText(isCompleted ? "completed" : isFailed ? "failed" : "running")}
           </span>
         </div>
       ) : null}
@@ -206,7 +207,7 @@ function ExecutionMonitorIteration({ iteration, isCompression }: { iteration: Ex
   )
 }
 
-function LlmTimelineRow({ llm }: { llm: ExecutionProcessLlmView }) {
+function LlmTimelineRow({ llm, hideContentHint }: { llm: ExecutionProcessLlmView; hideContentHint?: boolean }) {
   const durationLabel = llm.durationMs !== undefined ? formatDuration(llm.durationMs) : null
   return (
     <div className="flex min-w-0 items-start gap-1.5 rounded px-1 py-1 text-xs text-app-secondary">
@@ -225,7 +226,7 @@ function LlmTimelineRow({ llm }: { llm: ExecutionProcessLlmView }) {
         <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-app-muted">
           {llm.attemptLabel ? <span>{llm.attemptLabel}</span> : null}
           {llm.llmRequestId ? <LlmRequestIdChip requestId={llm.llmRequestId} /> : null}
-          {llm.contentStarted ? <span>· 正文在左侧</span> : null}
+          {llm.contentStarted && !hideContentHint ? <span>· 正文在左侧</span> : null}
         </div>
         {llm.errorMessage ? <div className="mt-0.5 break-words text-[11px] text-app-danger">{llm.errorMessage}</div> : null}
       </div>

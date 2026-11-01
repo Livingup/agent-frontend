@@ -1,6 +1,11 @@
 import { HttpError, requestJson } from "@/shared/api/httpClient"
 import { isRuntimeAuthInvalidError } from "@/shared/api/runtimeAuthInvalidation"
 
+export type FocusConclusionHistoryDto = {
+  segment_id: string
+  outcome: "solved" | "unsolvable" | "obsolete" | "shelved"
+  conclusion: string
+}
 export type FocusProblemDto = {
   problem_id: string
   title: string
@@ -8,6 +13,7 @@ export type FocusProblemDto = {
   state: "open" | "shelved" | "closed"
   outcome: "solved" | "unsolvable" | "obsolete" | "shelved" | null
   conclusion?: string | null
+  conclusion_history?: FocusConclusionHistoryDto[]
   compaction: "none" | "pending" | "running" | "applied" | "failed"
   tokens_before: number | null
   tokens_after: number | null

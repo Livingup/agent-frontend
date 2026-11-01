@@ -460,6 +460,58 @@ export type ExecutionProcessLlmView = {
   purpose?: string
 }
 
+export type CompressionKind = "cloud" | "t2"
+
+const COMPRESSION_LLM_LABELS: Record<CompressionKind, { running: string; completed: string; failed: string; cancelled: string }> = {
+  cloud: {
+    running: "OpenAI 云端压缩中...",
+    completed: "OpenAI 云端压缩完成",
+    failed: "OpenAI 云端压缩失败",
+    cancelled: "OpenAI 云端压缩已取消",
+  },
+  t2: {
+    running: "T2 全局压缩中...",
+    completed: "T2 全局压缩完成",
+    failed: "T2 全局压缩失败",
+    cancelled: "T2 全局压缩已取消",
+  },
+}
+
+const COMPRESSION_BADGE_LABELS: Record<CompressionKind, string> = {
+  cloud: "OpenAI 云端压缩",
+  t2: "T2 全局压缩",
+}
+
+const COMPRESSION_BANNER_TEXTS: Record<"cloud", { running: string; completed: string; failed: string }> = {
+  cloud: {
+    running: "正在执行 OpenAI 云端流内压缩，等待密文快照...",
+    completed: "历史上下文已完成流内压缩与密文快照重装",
+    failed: "云端压缩请求未成功，已自动降级跳过压缩继续执行",
+  },
+}
+
+export function resolveCompressionKind(purpose?: string | null): CompressionKind | null {
+  if (purpose === "t2_context_compaction") return "t2"
+  if (purpose === "context_compression") return "cloud"
+  return null
+}
+
+export function compressionLlmLabel(kind: CompressionKind, status: string, explicitLabel?: string | null): string {
+  const labels = COMPRESSION_LLM_LABELS[kind]
+  if (status === "completed") return explicitLabel ?? labels.completed
+  if (status === "failed") return labels.failed
+  if (status === "cancelled") return labels.cancelled
+  return labels.running
+}
+
+export function compressionBadgeLabel(kind: CompressionKind): string {
+  return COMPRESSION_BADGE_LABELS[kind]
+}
+
+export function compressionBannerText(state: "running" | "completed" | "failed"): string {
+  return COMPRESSION_BANNER_TEXTS.cloud[state]
+}
+
 export type ExecutionProcessToolView = {
   toolCallId: string
   toolName: string
@@ -947,7 +999,8 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
     const payload = event.payload as LlmRequestStartedPayload
     const llmId = llmIdFromPayload(event, payload)
     const purpose = payload.purpose ?? (llmId.includes("compact") ? "context_compression" : undefined)
-    const defaultLabel = purpose === "context_compression" ? "OpenAI 云端压缩中..." : "开始请求LLM等待响应..."
+    const compressionKind = resolveCompressionKind(purpose)
+    const defaultLabel = compressionKind ? COMPRESSION_LLM_LABELS[compressionKind].running : "开始请求LLM等待响应..."
     return upsertExecutionProcessLlm(metadata, {
       id: llmId,
       status: "waiting",
@@ -1229,7 +1282,8 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
     const llmId = llmIdFromPayload(event, payload)
     const currentLlm = findExecutionProcessLlm(metadata, llmId)
     const purpose = payload.purpose ?? currentLlm?.purpose ?? (llmId.includes("compact") ? "context_compression" : undefined)
-    const defaultLabel = purpose === "context_compression" ? "OpenAI 云端压缩完成" : "响应结束"
+    const compressionKind = resolveCompressionKind(purpose)
+    const defaultLabel = compressionKind ? COMPRESSION_LLM_LABELS[compressionKind].completed : "响应结束"
     return upsertExecutionProcessLlm(metadata, {
       id: llmId,
       status: "completed",
@@ -2253,16 +2307,9 @@ function parseExecutionProcessLlm(value: unknown): ExecutionProcessLlmView | und
     latestOutputKind,
     tokenUsage,
   })
-  if (purpose === "context_compression") {
-    if (status === "completed") {
-      label = textValue(llm.label) ?? "OpenAI 云端压缩完成"
-    } else if (status === "failed") {
-      label = "OpenAI 云端压缩失败"
-    } else if (status === "cancelled") {
-      label = "OpenAI 云端压缩已取消"
-    } else {
-      label = "OpenAI 云端压缩中..."
-    }
+  const compressionKind = resolveCompressionKind(purpose)
+  if (compressionKind) {
+    label = compressionLlmLabel(compressionKind, status, textValue(llm.label))
   }
   return {
     id,

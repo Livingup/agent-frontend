@@ -1,7 +1,9 @@
 import type { FocusContextErrorKind, FocusProblemDto, FocusSnapshotDto } from "@/features/chat/api/focusContextApi"
 
+export type FocusConclusionNode = { segmentId: string; outcomeText: string; conclusion: string }
 export type FocusProblemNode = {
   problemId: string; title: string; depth: number; statusText: string
+  conclusionText: string | null; conclusionLabel: string | null; conclusionHistory: FocusConclusionNode[]
   compactionText: string | null; tokensText: string | null; errorText: string | null
 }
 export type FocusProblemListView = { nodes: FocusProblemNode[]; total: number; hiddenCount: number }
@@ -25,6 +27,11 @@ export function buildFocusProblemListView(snapshot?: FocusSnapshotDto): FocusPro
     nodes.push({
       problemId: p.problem_id, title: p.title, depth,
       statusText: p.state === "open" ? "进行中" : p.state === "shelved" ? "已挂起" : p.outcome ? outcomes[p.outcome] : "已关闭",
+      conclusionText: p.conclusion || null,
+      conclusionLabel: p.conclusion ? p.state === "open" ? "上次阶段结论" : p.state === "shelved" ? "阶段结论" : "最终结论" : null,
+      conclusionHistory: (p.conclusion_history ?? []).map((entry) => ({
+        segmentId: entry.segment_id, outcomeText: outcomes[entry.outcome], conclusion: entry.conclusion,
+      })),
       compactionText: compactions[p.compaction],
       tokensText: p.tokens_before != null && p.tokens_after != null ? `${p.tokens_before}→${p.tokens_after} tokens` : null,
       errorText: p.error || null,

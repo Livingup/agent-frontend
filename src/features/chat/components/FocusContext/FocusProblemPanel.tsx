@@ -1,7 +1,45 @@
-import { memo, useMemo, type ReactNode } from "react"
-import { RefreshCw } from "lucide-react"
+import { memo, useMemo, useState, type ReactNode } from "react"
+import { ChevronDown, RefreshCw } from "lucide-react"
 import { useFocusContextQuery } from "@/features/chat/hooks/useFocusContextQuery"
-import { buildFocusProblemListView, focusContextErrorView } from "@/features/chat/model/focusProblemView"
+import { buildFocusProblemListView, focusContextErrorView, type FocusProblemNode } from "@/features/chat/model/focusProblemView"
+
+function FocusProblemConclusion({ node }: { node: FocusProblemNode }) {
+  const [conclusionExpanded, setConclusionExpanded] = useState(false)
+  const [historyExpanded, setHistoryExpanded] = useState(false)
+  const conclusion = node.conclusionText
+  const canExpandConclusion = Boolean(conclusion && (conclusion.length > 160 || conclusion.split("\n").length > 3))
+  return <>
+    {conclusion ? <section className="mt-1.5 border-l-2 border-app-border/80 pl-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] text-app-muted">{node.conclusionLabel}</span>
+        {canExpandConclusion ? <button
+          type="button"
+          onClick={() => setConclusionExpanded((value) => !value)}
+          aria-expanded={conclusionExpanded}
+          className="shrink-0 text-[10px] text-app-muted transition-colors hover:text-app-primary"
+        >{conclusionExpanded ? "收起" : "展开"}</button> : null}
+      </div>
+      <p className={`mt-0.5 whitespace-pre-wrap break-words text-[11px] leading-5 text-app-primary ${conclusionExpanded ? "" : "line-clamp-3"}`}>{conclusion}</p>
+    </section> : null}
+    {node.conclusionHistory.length > 0 ? <div className="mt-1">
+      <button
+        type="button"
+        onClick={() => setHistoryExpanded((value) => !value)}
+        aria-expanded={historyExpanded}
+        className="flex items-center gap-1 text-[10px] text-app-muted transition-colors hover:text-app-primary"
+      >
+        历史结论 · {node.conclusionHistory.length}
+        <ChevronDown size={11} className={historyExpanded ? "rotate-180" : ""} />
+      </button>
+      {historyExpanded ? <ol className="mt-1.5 space-y-2 border-l border-app-border/80 pl-2">
+        {node.conclusionHistory.map((entry) => <li key={entry.segmentId}>
+          <span className="text-[10px] text-app-muted">{entry.outcomeText}</span>
+          <p className="whitespace-pre-wrap break-words text-[11px] leading-5 text-app-primary">{entry.conclusion}</p>
+        </li>)}
+      </ol> : null}
+    </div> : null}
+  </>
+}
 
 type Props = { taskId?: string | null; agentInstanceId: string; headerLeading?: ReactNode }
 export const FocusProblemPanel = memo(function FocusProblemPanel({ taskId, agentInstanceId, headerLeading }: Props) {
@@ -34,6 +72,7 @@ export const FocusProblemPanel = memo(function FocusProblemPanel({ taskId, agent
             <span className="break-words text-xs text-app-primary">{node.title}</span>
             <span className="text-[10px] text-app-muted">{node.statusText}</span>
           </div>
+          <FocusProblemConclusion node={node} />
           {node.compactionText && <span className="mr-2 text-[10px] text-app-muted">{node.compactionText}</span>}
           {node.tokensText && <span className="text-[10px] text-app-muted">{node.tokensText}</span>}
           {node.errorText && <p className="break-words text-[11px] text-rose-600">{node.errorText}</p>}
