@@ -139,6 +139,8 @@ export type LogsCleanupCategory =
   | "llm_http_trace"
   | "context_compression_archive"
   | "terminal_history"
+  | "agent_trace_markdown"
+  | "agent_execution_loop_log"
 
 export type LogsLifecycleFilter = "ended_tasks" | "archived_scenes"
 

@@ -14,6 +14,35 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 // 安全提示开关，避免控制台被反复打印的 CSP / unsafe-eval 警告淹没。
 process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = "true"
 
+// 必须定义在 appendEarlyElectronMainLog 首次调用之前：const 处于 TDZ 时会在主进程加载阶段抛 ReferenceError。
+const ELECTRON_MAIN_LOG_MAX_BYTES = 10 * 1024 * 1024
+const ELECTRON_MAIN_LOG_MAX_FILES = 5
+const LLM_STREAM_LOG_MAX_BYTES = 10 * 1024 * 1024
+const LLM_STREAM_LOG_MAX_FILES = 5
+
+function rotateLogFileSync(filePath, maxBytes, maxFiles) {
+  let size = 0
+  try {
+    size = fsSync.statSync(filePath).size
+  } catch {
+    return
+  }
+  if (size < maxBytes) return
+  for (let index = maxFiles - 1; index >= 1; index -= 1) {
+    const from = `${filePath}.${index}`
+    const to = `${filePath}.${index + 1}`
+    try {
+      if (index === maxFiles - 1 && fsSync.existsSync(to)) fsSync.unlinkSync(to)
+      if (fsSync.existsSync(from)) fsSync.renameSync(from, to)
+    } catch {
+    }
+  }
+  try {
+    fsSync.renameSync(filePath, `${filePath}.1`)
+  } catch {
+  }
+}
+
 function earlyElectronMainLogFilePath() {
   const appDataRoot = process.env.APPDATA || process.cwd()
   const userDataName = process.env.ELECTRON_RENDERER_URL ? "spread-ai-web-dev" : "spread-ai-web"
@@ -36,10 +65,12 @@ function appendEarlyElectronMainLog(message, error = null) {
     ].filter(Boolean).join(" ")
     const filePath = earlyElectronMainLogFilePath()
     fsSync.mkdirSync(path.dirname(filePath), { recursive: true })
+    rotateLogFileSync(filePath, ELECTRON_MAIN_LOG_MAX_BYTES, ELECTRON_MAIN_LOG_MAX_FILES)
     fsSync.appendFileSync(filePath, `${line}\n`, "utf8")
     if (error) {
       const errorFilePath = earlyElectronErrorLogFilePath()
       fsSync.mkdirSync(path.dirname(errorFilePath), { recursive: true })
+      rotateLogFileSync(errorFilePath, ELECTRON_MAIN_LOG_MAX_BYTES, ELECTRON_MAIN_LOG_MAX_FILES)
       fsSync.appendFileSync(errorFilePath, `${line}\n`, "utf8")
     }
   } catch {
@@ -192,10 +223,12 @@ function appendElectronMainLog(message, error = null) {
     ].filter(Boolean).join(" ")
     const filePath = electronMainLogFilePath()
     fsSync.mkdirSync(path.dirname(filePath), { recursive: true })
+    rotateLogFileSync(filePath, ELECTRON_MAIN_LOG_MAX_BYTES, ELECTRON_MAIN_LOG_MAX_FILES)
     fsSync.appendFileSync(filePath, `${line}\n`, "utf8")
     if (error) {
       const errorFilePath = electronErrorLogFilePath()
       fsSync.mkdirSync(path.dirname(errorFilePath), { recursive: true })
+      rotateLogFileSync(errorFilePath, ELECTRON_MAIN_LOG_MAX_BYTES, ELECTRON_MAIN_LOG_MAX_FILES)
       fsSync.appendFileSync(errorFilePath, `${line}\n`, "utf8")
     }
   } catch {
@@ -255,18 +288,18 @@ async function flushNetworkLogQueue() {
   }
 }
 
-async function rotateNetworkLogIfNeeded(filePath) {
+async function rotateLogIfNeeded(filePath, maxBytes, maxFiles) {
   let stat = null
   try {
     stat = await fs.stat(filePath)
   } catch {
     return
   }
-  if (stat.size < NETWORK_LOG_MAX_BYTES) return
-  for (let index = NETWORK_LOG_MAX_FILES - 1; index >= 1; index -= 1) {
+  if (stat.size < maxBytes) return
+  for (let index = maxFiles - 1; index >= 1; index -= 1) {
     const from = `${filePath}.${index}`
     const to = `${filePath}.${index + 1}`
-    if (index === NETWORK_LOG_MAX_FILES - 1) {
+    if (index === maxFiles - 1) {
       await removeFileIfExists(to)
     }
     if (fsSync.existsSync(from)) {
@@ -274,6 +307,10 @@ async function rotateNetworkLogIfNeeded(filePath) {
     }
   }
   await fs.rename(filePath, `${filePath}.1`).catch(() => undefined)
+}
+
+async function rotateNetworkLogIfNeeded(filePath) {
+  await rotateLogIfNeeded(filePath, NETWORK_LOG_MAX_BYTES, NETWORK_LOG_MAX_FILES)
 }
 
 function sanitizeNetworkRecord(value) {
@@ -1902,6 +1939,7 @@ app.whenReady().then(async () => {
     if (typeof line !== "string") return { ok: false, error: "line must be string" }
     const filePath = llmStreamLogFilePath()
     await fs.mkdir(path.dirname(filePath), { recursive: true })
+    await rotateLogIfNeeded(filePath, LLM_STREAM_LOG_MAX_BYTES, LLM_STREAM_LOG_MAX_FILES)
     await fs.appendFile(filePath, `${line}\n`, "utf8")
     return { ok: true, filePath }
   })

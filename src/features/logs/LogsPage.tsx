@@ -82,6 +82,8 @@ const CLEANUP_CATEGORY_OPTIONS: Array<{ value: LogsCleanupCategory; label: strin
   { value: "llm_http_trace", label: "LLM HTTP Trace" },
   { value: "context_compression_archive", label: "Context Compression archive" },
   { value: "terminal_history", label: "Terminal history" },
+  { value: "agent_trace_markdown", label: "Agent Trace Markdown" },
+  { value: "agent_execution_loop_log", label: "Agent execution-loop log" },
 ]
 
 export function LogsPage() {
@@ -588,7 +590,7 @@ function LogsCleanupPanel() {
             </div>
             <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">
               <div className="flex items-center gap-2 font-semibold text-amber-950"><ShieldAlert size={14} className="text-amber-700" />受保护存储不会删除</div>
-              <div className="mt-1 text-amber-900">Conversation history / Agent Trace Markdown / File resources/archive</div>
+              <div className="mt-1 text-amber-900">Conversation history / File resources/archive</div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
