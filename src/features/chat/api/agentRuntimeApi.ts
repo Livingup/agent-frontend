@@ -360,6 +360,7 @@ export type LacpSettingsResponse = {
   registry_url: string
   api_key?: string | null
   api_key_configured: boolean
+  auto_register_definition_ids: string[]
   db_path: string
   updated_at?: string | null
 }
@@ -368,6 +369,7 @@ export type LacpSettingsUpdateRequest = {
   enabled: boolean
   registry_url: string
   api_key?: string | null
+  auto_register_definition_ids?: string[] | null
 }
 
 export type AttachSceneRequest = {
