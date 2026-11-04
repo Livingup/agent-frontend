@@ -25,6 +25,10 @@ import {
   getSystemSettings,
   updateCloudUserConfigDatabaseSettings,
   updateObjectStorageSettings,
+  getLlmClientSettings,
+  updateLlmClientSettings,
+  type LlmClientSettings,
+  type LlmClientSettingsBody,
   type CloudUserConfigDatabaseSettings,
   type CloudUserConfigDatabaseSettingsBody,
   type ObjectStorageSettings,
@@ -199,6 +203,16 @@ export function SettingsPage() {
       queryClient.setQueryData(["settings", "object-storage"], next)
     },
   })
+  const llmClientSettingsQuery = useQuery({
+    queryKey: ["settings", "llm-client"],
+    queryFn: getLlmClientSettings,
+  })
+  const llmClientSettingsMutation = useMutation({
+    mutationFn: updateLlmClientSettings,
+    onSuccess: (next) => {
+      queryClient.setQueryData(["settings", "llm-client"], next)
+    },
+  })
 
   return (
     <div className="h-full overflow-auto px-8 py-7">
@@ -219,6 +233,12 @@ export function SettingsPage() {
         objectStorageSaving={objectStorageMutation.isPending}
         objectStorageSaveError={objectStorageMutation.error}
         onSaveObjectStorage={(body) => objectStorageMutation.mutate(body)}
+        llmClientSettings={llmClientSettingsQuery.data}
+        llmClientSettingsLoading={llmClientSettingsQuery.isLoading}
+        llmClientSettingsError={llmClientSettingsQuery.error}
+        llmClientSettingsSaving={llmClientSettingsMutation.isPending}
+        llmClientSettingsSaveError={llmClientSettingsMutation.error}
+        onSaveLlmClientSettings={(body) => llmClientSettingsMutation.mutate(body)}
       />
 
       <FrontendWebEntryReferenceCard />
@@ -334,6 +354,12 @@ function UserSettingsPanel({
   objectStorageSaving,
   objectStorageSaveError,
   onSaveObjectStorage,
+  llmClientSettings,
+  llmClientSettingsLoading,
+  llmClientSettingsError,
+  llmClientSettingsSaving,
+  llmClientSettingsSaveError,
+  onSaveLlmClientSettings,
 }: {
   databaseSettings: CloudUserConfigDatabaseSettings | undefined
   databaseSettingsLoading: boolean
@@ -347,6 +373,12 @@ function UserSettingsPanel({
   objectStorageSaving: boolean
   objectStorageSaveError: unknown
   onSaveObjectStorage: (body: ObjectStorageSettingsBody) => void
+  llmClientSettings: LlmClientSettings | undefined
+  llmClientSettingsLoading: boolean
+  llmClientSettingsError: unknown
+  llmClientSettingsSaving: boolean
+  llmClientSettingsSaveError: unknown
+  onSaveLlmClientSettings: (body: LlmClientSettingsBody) => void
 }) {
   return (
     <section className="mb-7 space-y-5">
@@ -365,6 +397,14 @@ function UserSettingsPanel({
         saving={objectStorageSaving}
         saveError={objectStorageSaveError}
         onSave={onSaveObjectStorage}
+      />
+      <LlmClientRuntimeSettingsCard
+        settings={llmClientSettings}
+        isLoading={llmClientSettingsLoading}
+        error={llmClientSettingsError}
+        saving={llmClientSettingsSaving}
+        saveError={llmClientSettingsSaveError}
+        onSave={onSaveLlmClientSettings}
       />
     </section>
   )
@@ -1162,4 +1202,114 @@ function expandTildePath(path: string, homeDir: string | undefined) {
   const relativePath = path.slice(2)
   if (homeDir.includes("\\")) return `${homeDir}\\${relativePath.replace(/[\\/]+/g, "\\")}`
   return `${homeDir}/${relativePath.replace(/[\\/]+/g, "/")}`
+}
+
+
+function LlmClientRuntimeSettingsCard({
+  settings,
+  isLoading,
+  error,
+  saving,
+  saveError,
+  onSave,
+}: {
+  settings: LlmClientSettings | undefined
+  isLoading: boolean
+  error: unknown
+  saving: boolean
+  saveError: unknown
+  onSave: (body: LlmClientSettingsBody) => void
+}) {
+  const [timeoutMinutes, setTimeoutMinutes] = useState("20")
+  const [successMessage, setSuccessMessage] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!settings) return
+    setTimeoutMinutes(String(settings.response_header_timeout_minutes || 20))
+    setSuccessMessage(null)
+  }, [settings])
+
+  const parsedTimeout = Number(timeoutMinutes.trim())
+  const isValid = Number.isInteger(parsedTimeout) && parsedTimeout > 0 && parsedTimeout <= 1440
+  const validationError = !isValid ? "超时时间必须是 1 到 1440 之间的正整数（分钟）。" : null
+
+  const dirty = settings
+    ? Number(timeoutMinutes.trim()) !== settings.response_header_timeout_minutes
+    : false
+
+  if (isLoading) return <LoadingCard label="正在加载 LLM 运行偏好设置" />
+  if (error || !settings) return <ErrorCard title="LLM 运行偏好设置加载失败" error={error} />
+
+  const handleSave = () => {
+    if (!isValid) return
+    onSave({ response_header_timeout_minutes: parsedTimeout })
+    setSuccessMessage("设置已成功保存并同步至云端。")
+  }
+
+  return (
+    <section className="rounded-2xl border border-app-border/80 bg-app-surface/80">
+      <div className="flex items-start justify-between gap-4 border-b border-app-border/80 px-5 py-4">
+        <div>
+          <h2 className="text-lg font-semibold text-app-primary">LLM 请求通用运行设置</h2>
+          <p className="mt-1 text-sm leading-6 text-app-secondary">
+            配置全局 LLM 模型调用的网络与传输超时。设置将保存至用户共享配置（PostgreSQL）中，跨设备共享生效。
+          </p>
+        </div>
+        <StatusPill ok={true} okLabel="已就绪" failLabel="未生效" />
+      </div>
+
+      <div className="grid gap-4 p-5 md:grid-cols-2">
+        <SettingsField
+          label="首包响应等待超时（分钟）"
+          hint="等待 LLM 服务商返回第一行响应头（TTFT）的最大允许时长。默认 20 分钟。"
+        >
+          <input
+            type="number"
+            min={1}
+            max={1440}
+            value={timeoutMinutes}
+            onChange={(e) => {
+              setTimeoutMinutes(e.target.value)
+              setSuccessMessage(null)
+            }}
+            placeholder="20"
+            className={inputClassName}
+          />
+        </SettingsField>
+
+        <ReadonlySettingsValue
+          label="配置权威状态"
+          value={settings.updated_at ? `上次更新于 ${settings.updated_at}` : "默认值生效中 (20 分钟)"}
+        />
+      </div>
+
+      {successMessage ? (
+        <div className="px-5 pb-2">
+          <div className="mb-2 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
+            <CheckCircle2 size={13} className="mt-0.5 shrink-0" />
+            {successMessage}
+          </div>
+        </div>
+      ) : null}
+
+      <div className="border-t border-app-border/80 px-5 py-4">
+        {validationError && dirty ? <InlineMessage tone="warn" text={validationError} /> : null}
+        {saveError ? <InlineMessage tone="error" text={saveError instanceof Error ? saveError.message : "保存失败。"} /> : null}
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={!dirty || saving || Boolean(validationError)}
+            onClick={handleSave}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-xs font-medium text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+            保存设置
+          </button>
+          <span className="min-w-0 truncate text-xs text-app-muted">
+            存储位置：<span className="font-mono">postgresql:cloud_user_config_items/llm_client.runtime_settings/default</span>
+          </span>
+        </div>
+      </div>
+    </section>
+  )
 }

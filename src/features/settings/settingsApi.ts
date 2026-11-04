@@ -674,3 +674,24 @@ export function updateWebToolsSettings(body: WebToolsSettingsBody) {
     body,
   })
 }
+
+
+export type LlmClientSettings = {
+  response_header_timeout_minutes: number
+  updated_at?: string | null
+}
+
+export type LlmClientSettingsBody = {
+  response_header_timeout_minutes: number
+}
+
+export function getLlmClientSettings() {
+  return requestJson<LlmClientSettings>("/api/llm-client/settings")
+}
+
+export function updateLlmClientSettings(body: LlmClientSettingsBody) {
+  return requestJson<LlmClientSettings>("/api/llm-client/settings", {
+    method: "PUT",
+    body,
+  })
+}
