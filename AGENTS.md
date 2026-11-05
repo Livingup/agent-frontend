@@ -64,7 +64,9 @@ HTTP/Electron delivery
 - **共享业务层必须唯一**：API client、DTO、Zustand store、TanStack Query key、Chat event reducer、Scene Presence、RuntimeAuthGate、资源 CRUD 和设置读写不得按端复制。新增端不能新增另一套 `mobile/*` 业务 API、另一套路由语义或另一套事件 reducer。
 - **端差异层必须可定位**：平台判断集中在 `runtimeAccess.ts`、AppShell、共享 layout primitives 或明确命名的 presentation adapter 中。禁止在业务服务、API client、持久化队列、scene reducer 中散落 `isMobile` 特判。
 - **页面可有端变体，但业务不可分叉**：当 PC 与移动的信息架构确实不同，页面组件可以拆成 `DesktopXxxView` / `MobileXxxView` 或等价 view adapter；它们必须复用同一个 feature hook、query、mutation、DTO、权限判断和错误处理。
-- **移动端是单列控制台，不是缩小桌面**：`mobile-web` 的默认产品形态是“单列任务控制与资源管理台”：优先当前场景、任务状态、消息、Composer、关键停止/确认动作、资源列表和详情 drill-down；桌面三栏并列的工作目录、终端、执行监控、资源详情要通过 sheet、drawer、独立 route 或分步 drill-down 展开。
+- **移动端是以 Chat 为核心的单列控制台，不是缩小桌面**：`mobile-web` 的默认产品形态优先当前场景、任务状态、消息、Composer 和关键停止/确认动作；桌面三栏并列的工作目录、终端和执行监控通过 Chat 内部触摸 tab、sheet、drawer 或分步 drill-down 展开。
+- **移动导航当前只开放对话**：Mobile Web 不展示 Agent、MCP、Skill、Memory、LLM、Compression、LACP、Tools、Settings、log 及其配置二级导航，只保留 Chat、Scene Tabs、新对话、账号信息和退出登录；只剩 Chat 一个一级入口时不渲染主菜单按钮。配置导航由 AppShell 导航模型统一按端提供，不得仅通过 CSS 留下不可见但可聚焦的链接。此规则只隐藏入口，不改变现有 route、guard 或权限语义。
+- **Shell 组合边界**：AppShell 只选择 `DesktopShellHeader` / `MobileShellHeader` 并保留路由、Git footer、Electron drag 与 Chat 常驻；两端通过 `ShellHeaderActions` / `ShellAccountMenu` 共享新窗口、分栏开关和账号退出。Mobile Header 不接收配置导航数据，桌面导航完整；账号和菜单状态属于对应展示组件，不回到 AppShell 集中。
 - **PC Web 与 Electron 壳内 Web 同属桌面工作站**：两者可共享桌面级多栏工作台、顶部一级导航和高信息密度，桌面使用顶部一级导航，不再包含应用级全局左 rail；桌面多栏、Chat 工作目录树、局部业务侧栏仍可保留。Electron 额外拥有窗口拖拽、多窗口、托盘和 preload 桥，但这些能力只能存在于 Shell/desktop adapter，不能成为普通 PC Web 的业务前提。其它多端共享业务约束不变。
 
 ### 三端共享层：必须保持一致
@@ -82,15 +84,17 @@ HTTP/Electron delivery
 | --- | --- | --- | --- | --- |
 | Shell 容器 | Electron 窗口、系统托盘、多窗口、preload 桥、桌面调试日志 | 浏览器标签页、HTTP served SPA、普通浏览器存储与网络限制 | 手机浏览器视口、触摸输入、安全区、软键盘、移动后台限制 | Shell 只能适配平台能力，不能改写业务路由、Runtime/session 语义或事件 reducer。 |
 | 布局骨架 | 可使用固定工作台框架、顶部一级导航（无全局左 rail）、顶部窗口/账号区、可拖拽分栏 | 可使用桌面浏览器工作台布局，但不得依赖 Electron preload | 单列/分步/抽屉/sheet 优先，禁止把桌面三栏工作台等比例缩小 | 布局分叉集中在 AppShell、共享 layout primitives 和 view adapter，不散落到业务服务层。 |
-| 导航 chrome | 可使用桌面窗口标题栏、安全拖拽区、新窗口/PDF 辅助窗口 | 使用浏览器常规导航语境，不显示桌面窗口控制 | 使用顶部轻量导航、底部/横向业务切换、局部返回和详情 drill-down | 导航位置可变，但 route identity、deep link、返回语义和 active 状态必须保持可解释。 |
+| 导航 chrome | 可使用桌面窗口标题栏、安全拖拽区、新窗口/PDF 辅助窗口 | 使用浏览器常规导航语境，不显示桌面窗口控制 | 只展示 Chat/Scene Tabs、新对话和账号入口，不展示系统配置及诊断菜单 | 导航位置可变，但 route identity、deep link、返回语义和 active 状态必须保持可解释；隐藏入口不等于路由权限控制。 |
 | 交互模型 | 鼠标、键盘、多窗口、拖拽分栏、高信息密度 | 鼠标、键盘、浏览器多标签页 | 触摸目标、软键盘、安全区、窄屏滚动、低信息密度 | 平台交互可变，但任务提交、中断、确认、详情查看、保存/取消和错误恢复语义必须共享。 |
 | 信息密度 | 全量桌面工作站，Chat/终端/目录/监控可并列 | 接近桌面工作站，宽度不足时渐进降级 | 单列任务控制台，次要面板按需进入 | Mobile 可以改变并列方式和入口顺序，不能减少核心任务控制和状态恢复能力。 |
 
 ### Mobile-web 基线产品形态
 
-`mobile-web` 的当前基线形态定为**单列任务控制与资源管理台**，不是独立业务前端，也不是桌面工作站的缩小版。实现移动能力时遵守以下规则：
+`mobile-web` 的当前基线形态定为**以 Chat 对话为核心的单列任务控制台**，不是独立业务前端，也不是桌面工作站的缩小版。系统配置和诊断页面暂不向移动导航暴露入口。实现移动能力时遵守以下规则：
 
 - **Chat 移动基线**：默认显示当前 scene 消息流、任务状态、Composer 和关键动作。工作目录树、场景列表、终端、执行监控、附件、工具详情通过 sheet/drawer/route drill-down 展开；打开这些辅助面板不得卸载 Chat scene runtime owner。
+- **执行监控移动基线**：移动“执行”面板必须复用 `TimelinePane`，提供与桌面一致的 `LLM TimeLine / 问题列表` 双 Tab、同一 task/Agent 上下文和 FocusProblemPanel；不得直接以只有时间线的 `ExecutionMonitorPanel` 替代整个巡检容器。
+- **工作区触摸交互**：移动目录树滚动容器必须允许双向 pan，长文件名通过横向滚动查看。移动端除桌面 HTML5 drag 外必须提供复制按钮和长按复制到对话；移动超过阈值时取消长按以避免滚动误触，复制由共享父层写入当前 Agent 的 Composer draft 并切回聊天，不依赖剪贴板权限或第二套草稿。
 - **终端移动基线**：终端输出可以作为独立 route、bottom sheet 或全屏 panel 展示，不要求与消息流并列；终端 session、stream buffer 和停止/复制等操作语义必须与桌面共享。
 - **资源管理移动基线**：列表页使用单列搜索/过滤/卡片；详情页通过 drill-down 打开并提供返回列表语义；桌面 master-detail 的左侧压缩列表只在宽度足够时出现。
 - **表单移动基线**：表单控件单列排列，底部主操作可 sticky 或紧跟内容；软键盘出现时不能遮住当前输入和主操作；保存、取消、跳过、重试语义与桌面一致。
@@ -128,6 +132,9 @@ HTTP/Electron delivery
 - **事件一致性**：SSE/运行时事件必须维护按场景的 sequence cursor，支持 `after_seq` replay、gap 检测和 snapshot resync。事件 reducer 必须幂等，重复事件、重连事件和后台恢复事件不能造成重复 UI 或错误状态。
 - **状态更新批处理**：高频事件不得逐条触发大范围 Zustand/React 更新。需要先在本地队列或缓冲区聚合，再按前台/后台节奏 flush；超过安全阈值时才强制 flush，避免主线程长任务和输入阻塞。
 - **订阅粒度最小化**：组件只能订阅自己真正需要的 store slice。禁止在大父组件中订阅大型对象或高频变化字段后向整棵树传递。新增 UI 时优先把订阅下沉到子组件，并使用稳定 selector、浅比较或局部 memo 降低重渲染面积。
+- **纯规则唯一实现**：Agent panel 有效状态/released 判定、Workspace tree 合并和按 Agent pending 计数等不依赖 React、DOM 或请求的纯规则统一放在 `features/chat/model/`；ChatPage 与后续 Desktop/Mobile View 必须复用，不得各自保留第二份业务判定。
+- **共享用例组合入口**：配置查询、Workspace、桌面布局和发送/撤回/策略切换/中断/完成任务由 `useChatPageController` 组合专用 Hooks；Desktop/Mobile View 不得分别创建业务 mutation 或第二套 pending 状态。Scene attach/recovery 继续复用 `useSceneCommunication` 与共享父层，不因视图拆分重复 attach、heartbeat 或持久化订阅。
+- **双视图组合边界**：ChatPage 只创建一个 controller，并以 `chatViewTypes.ts` 的低频页面数据和稳定动作驱动 `DesktopChatView` / `MobileChatView`；两端复用 `ChatAgentHeader`、`ChatWorkspacePanel`、`ChatAgentComposer`。View 不直接创建 query/mutation、Scene communication 或 attach；WorkspacePicker、Project/Scene/Attach fallback 与 Scene Tabs portal 留在共享父层。
 - **Chat 页面常驻**：Chat 主工作台、终端面板、Composer、事件流和本地队列不能因为切换到设置/资源管理页面而被卸载。非 Chat 路由应隐藏 ChatPage，而不是销毁运行中的对话上下文。移动端若使用单列/分步 Chat，也必须保持 ChatPage 或等价 scene runtime owner 常驻，不能因打开资源页或详情页丢失事件流。
 - **终端输出专用通道**：命令输出流必须按 `terminal_session_id` 进入终端展示通道，不进入 Markdown 聊天气泡。高频输出应通过 xterm/presentation buffer 增量写入，不允许把每一行终端输出都变成 React 节点或全局状态大数组。
 - **持久化队列**：ChatBubble 创建和 patch 必须走按 scene 串行的持久化队列，具备 timeout、有限 retry、场景清理取消和 resync 协调能力。禁止无序 fire-and-forget 写入导致乱序覆盖、重复写或后台恢复不一致。

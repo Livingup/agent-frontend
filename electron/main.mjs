@@ -1126,12 +1126,18 @@ async function loadPackagedRuntimeStartupMetadata() {
 
 function createPackagedBackendEnvironment(logFiles, rawConfigYaml) {
   const env = { ...process.env }
+  const runtimeLogLevel = typeof process.env.SPREAD_AI_RUNTIME_LOG_LEVEL === "string"
+    ? process.env.SPREAD_AI_RUNTIME_LOG_LEVEL.trim()
+    : ""
   delete env.ELECTRON_RUN_AS_NODE
   for (const key of Object.keys(env)) {
     if (key.startsWith("SPREAD_AI_") || key.startsWith("VITE_")) delete env[key]
   }
   for (const key of extractYamlEnvironmentPlaceholderKeys(rawConfigYaml)) {
     delete env[key]
+  }
+  if (runtimeLogLevel) {
+    env.SPREAD_AI_RUNTIME_LOG_LEVEL = runtimeLogLevel
   }
   env.SPREAD_AI_DESKTOP_BACKEND_STDOUT_LOG = logFiles.stdoutPath
   env.SPREAD_AI_DESKTOP_BACKEND_STDERR_LOG = logFiles.stderrPath

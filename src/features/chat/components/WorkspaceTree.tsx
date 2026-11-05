@@ -1,15 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react"
-import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen, Loader2, RefreshCw, Search, X } from "lucide-react"
+import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react"
+import type { WorkspaceNode } from "@/features/chat/model/workspaceTree"
+import { ChevronDown, ChevronRight, Copy, FileText, Folder, FolderOpen, Loader2, RefreshCw, Search, X } from "lucide-react"
 
 const WORKSPACE_FILE_DRAG_MIME = "application/x-spread-ai-workspace-files"
 
-export type WorkspaceNode = {
-  name: string
-  path: string
-  type: "folder" | "file"
-  children?: WorkspaceNode[]
-  children_loaded?: boolean
-}
+export type { WorkspaceNode } from "@/features/chat/model/workspaceTree"
 
 export type WorkspaceTreeStatus = "empty" | "loading" | "ready" | "error"
 
@@ -30,6 +25,7 @@ export function WorkspaceTree({
   onSelectNode,
   onLoadDirectory,
   onOpenNode,
+  onCopyPaths,
 }: {
   workspaceName: string | null
   workspacePath: string | null
@@ -44,6 +40,7 @@ export function WorkspaceTree({
   onSelectNode?: (node: WorkspaceNode) => void
   onLoadDirectory?: (node: WorkspaceNode) => void
   onOpenNode?: (node: WorkspaceNode) => void
+  onCopyPaths?: (paths: string[]) => void
 }) {
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => collectInitiallyExpandedPaths(nodes))
   const [selectedFilePaths, setSelectedFilePaths] = useState<Set<string>>(() => new Set())
@@ -258,7 +255,7 @@ export function WorkspaceTree({
           </div>
         ) : null}
       </div>
-      <div className="min-h-0 flex-1 touch-pan-y overflow-auto overscroll-contain">
+      <div className="min-h-0 flex-1 touch-pan-x touch-pan-y overflow-auto overscroll-contain">
         <div className="min-w-max px-2 pb-3 pt-1 text-sm">
           {status === "empty" ? (
             <div className="px-2 py-8 text-xs leading-5 text-slate-500">Open a workspace to initialize the file tree.</div>
@@ -289,6 +286,7 @@ export function WorkspaceTree({
                     onNodeDoubleClick={onOpenNode ? handleNodeDoubleClick : undefined}
                     onFolderToggle={handleFolderToggle}
                     onFileDragStart={handleFileDragStart}
+                    onCopyPaths={onCopyPaths}
                   />
                 ))}
               </div>
@@ -313,6 +311,7 @@ function TreeNode({
   onNodeDoubleClick,
   onFolderToggle,
   onFileDragStart,
+  onCopyPaths,
 }: {
   node: WorkspaceNode
   depth: number
@@ -326,6 +325,7 @@ function TreeNode({
   onNodeDoubleClick?: (node: WorkspaceNode, event: MouseEvent<HTMLButtonElement>) => void
   onFolderToggle: (node: WorkspaceNode, event: MouseEvent<HTMLButtonElement>) => void
   onFileDragStart: (node: WorkspaceNode, event: DragEvent<HTMLButtonElement>) => void
+  onCopyPaths?: (paths: string[]) => void
 }) {
   const isFolder = node.type === "folder"
   const isOpen = isFolder && expandedPaths.has(node.path)
@@ -334,12 +334,46 @@ function TreeNode({
   const isLoadingChildren = isFolder && loadingDirectoryPaths.has(node.path)
   const loadError = isFolder ? directoryLoadErrors[node.path] : undefined
   const isFolderToggleDisabled = isFolder && Boolean(highlightQuery)
+  const touchCopyTimerRef = useRef<number | null>(null)
+  const touchCopyStartRef = useRef<{ x: number; y: number } | null>(null)
+  const suppressTouchClickRef = useRef(false)
+
+  useEffect(() => () => {
+    if (touchCopyTimerRef.current !== null) window.clearTimeout(touchCopyTimerRef.current)
+  }, [])
+
+  const copyPathsToComposer = () => {
+    if (isFolder || !onCopyPaths) return
+    const paths = selectedFilePaths.has(node.path) ? Array.from(selectedFilePaths) : [node.path]
+    onCopyPaths(paths)
+  }
+  const cancelTouchCopy = () => {
+    if (touchCopyTimerRef.current !== null) window.clearTimeout(touchCopyTimerRef.current)
+    touchCopyTimerRef.current = null
+    touchCopyStartRef.current = null
+  }
+  const handleTouchPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (isFolder || !onCopyPaths || event.pointerType !== "touch") return
+    cancelTouchCopy()
+    touchCopyStartRef.current = { x: event.clientX, y: event.clientY }
+    touchCopyTimerRef.current = window.setTimeout(() => {
+      suppressTouchClickRef.current = true
+      touchCopyTimerRef.current = null
+      touchCopyStartRef.current = null
+      copyPathsToComposer()
+    }, 550)
+  }
+  const handleTouchPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const start = touchCopyStartRef.current
+    if (!start) return
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) cancelTouchCopy()
+  }
 
   return (
     <div>
       <div
         className={[
-          "group flex h-7 w-full items-center gap-1 rounded-md pr-2 text-[13px] transition",
+          `group flex ${onCopyPaths ? "h-10" : "h-7"} w-full items-center gap-1 rounded-md pr-2 text-[13px] transition`,
           isMultiSelected
             ? "bg-white/90 text-slate-950 shadow-sm ring-1 ring-[#4f6f96]/35"
             : isSelected
@@ -366,12 +400,25 @@ function TreeNode({
         ) : <span className="size-5 shrink-0" />}
         <button
           type="button"
-          title={node.path}
+          title={onCopyPaths && !isFolder ? `${node.path}\n长按复制路径到对话` : node.path}
           aria-pressed={isSelected}
           draggable={!isFolder}
-          onClick={(event) => onNodeClick(node, event)}
+          onClick={(event) => {
+            if (suppressTouchClickRef.current) {
+              suppressTouchClickRef.current = false
+              event.preventDefault()
+              event.stopPropagation()
+              return
+            }
+            onNodeClick(node, event)
+          }}
           onDoubleClick={onNodeDoubleClick ? (event) => onNodeDoubleClick(node, event) : undefined}
           onDragStart={!isFolder ? (event) => onFileDragStart(node, event) : undefined}
+          onPointerDown={handleTouchPointerDown}
+          onPointerMove={handleTouchPointerMove}
+          onPointerUp={cancelTouchCopy}
+          onPointerCancel={cancelTouchCopy}
+          onContextMenu={onCopyPaths && !isFolder ? (event) => event.preventDefault() : undefined}
           className={[
             "flex h-full min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-left focus-visible:outline-none",
             !isFolder ? "cursor-grab active:cursor-grabbing" : "",
@@ -382,6 +429,21 @@ function TreeNode({
             {isFolder || !highlightQuery ? node.name : <HighlightedFileName name={node.name} normalizedQuery={highlightQuery} />}
           </span>
         </button>
+        {!isFolder && onCopyPaths ? (
+          <button
+            type="button"
+            title={`复制 ${node.name} 路径到对话`}
+            aria-label={`复制 ${node.name} 路径到对话`}
+            onClick={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+              copyPathsToComposer()
+            }}
+            className="inline-flex size-9 shrink-0 items-center justify-center rounded-md text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-app-accent/35"
+          >
+            <Copy size={15} />
+          </button>
+        ) : null}
       </div>
       {isOpen ? (
         <div>
@@ -411,6 +473,7 @@ function TreeNode({
               onNodeDoubleClick={onNodeDoubleClick}
               onFolderToggle={onFolderToggle}
               onFileDragStart={onFileDragStart}
+              onCopyPaths={onCopyPaths}
             />
           ))}
         </div>

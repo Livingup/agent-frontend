@@ -16,6 +16,12 @@
     "test:chat-ui-isolation": "node --test scripts/chat-ui-isolation.test.mjs",
     "test:runtime-auth": "node --test scripts/runtime-auth-invalidation.test.mjs",
     "test:focus-context": "node --test scripts/focus-context-view.test.mjs",
+    "test:app-shell-navigation": "node --test scripts/app-shell-navigation.test.mjs",
+    "test:chat-page-rules": "node --test scripts/chat-page-rules.test.mjs",
+    "test:chat-layout": "node --test scripts/chat-layout.test.mjs",
+    "test:chat-view-composition": "node --test scripts/chat-view-composition.test.mjs",
+    "test:mobile-chat-interactions": "node --test scripts/mobile-chat-interactions.test.mjs",
+    "test:packaged-backend-env": "node --test scripts/packaged-backend-env.test.mjs",
     "typecheck": "tsc -b"
   },
   "dependencies": {

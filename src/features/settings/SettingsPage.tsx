@@ -23,6 +23,8 @@ import {
   getCloudUserConfigDatabaseSettings,
   getObjectStorageSettings,
   getSystemSettings,
+  getLanAccessSettings,
+  updateLanAccessSettings,
   updateCloudUserConfigDatabaseSettings,
   updateObjectStorageSettings,
   getLlmClientSettings,
@@ -41,6 +43,8 @@ import {
   getFrontendWebEntryReference,
   restartRuntimeFromDesktop,
 } from "@/shared/api/runtimeAccess"
+import { LanAccessCard } from "@/features/settings/components/LanAccessCard"
+import { useAppConfirm } from "@/shared/interaction/AppInteractionProvider"
 
 type ConfigRecord = Record<string, unknown>
 type FieldKind = "text" | "number" | "path" | "url" | "provider" | "secret"
@@ -184,7 +188,20 @@ const SERVICE_DOMAINS: ServiceDomainDefinition[] = [
 
 export function SettingsPage() {
   const queryClient = useQueryClient()
+  const confirm = useAppConfirm()
+  const [lanAccessDraft, setLanAccessDraft] = useState<boolean | null>(null)
   const systemSettingsQuery = useQuery({ queryKey: ["settings", "system-settings"], queryFn: getSystemSettings })
+  const lanAccessQuery = useQuery({ queryKey: ["settings", "lan-access"], queryFn: getLanAccessSettings })
+  const lanAccessMutation = useMutation({
+    mutationFn: updateLanAccessSettings,
+    onSuccess: (next) => {
+      queryClient.setQueryData(["settings", "lan-access"], next)
+      setLanAccessDraft(next.enabled)
+    },
+  })
+  useEffect(() => {
+    if (lanAccessQuery.data) setLanAccessDraft(lanAccessQuery.data.enabled)
+  }, [lanAccessQuery.data])
   const databaseSettingsQuery = useQuery({
     queryKey: ["settings", "cloud-user-config-database"],
     queryFn: getCloudUserConfigDatabaseSettings,
@@ -214,6 +231,38 @@ export function SettingsPage() {
     },
   })
 
+  const handleSaveLanAccess = () => {
+    const nextEnabled = lanAccessDraft ?? lanAccessQuery.data?.enabled ?? false
+    void lanAccessMutation
+      .mutateAsync({ enabled: nextEnabled })
+      .then((next) => {
+        void confirm({
+          title: "已保存，需要重启后端程序",
+          description: [
+            `局域网访问已${next.enabled ? "开启" : "关闭"}，配置已写入 ${next.config_path}。`,
+            `新的监听地址 ${next.configured_host} 只在后端程序（spread-ai-runtime）重启后生效；当前进程仍在监听 ${next.active_host}。`,
+            next.enabled
+              ? "重启后，同一局域网内的手机等设备即可用本机 IP 访问。"
+              : "重启前，局域网设备仍可能连得上当前进程。"
+          ].join("\n"),
+          confirmLabel: "知道了",
+          cancelLabel: "关闭",
+          tone: "warning",
+          dismissOnBackdrop: false,
+        })
+      })
+      .catch(() => undefined)
+  }
+
+  const lanAccessErrorMessage =
+    lanAccessMutation.error instanceof Error
+      ? lanAccessMutation.error.message
+      : lanAccessQuery.error instanceof Error
+        ? lanAccessQuery.error.message
+        : lanAccessQuery.error
+          ? "加载局域网访问设置失败"
+          : null
+
   return (
     <div className="h-full overflow-auto px-8 py-7">
       <header className="mb-7">
@@ -242,6 +291,21 @@ export function SettingsPage() {
       />
 
       <FrontendWebEntryReferenceCard />
+
+      <LanAccessCard
+        enabled={lanAccessDraft ?? lanAccessQuery.data?.enabled ?? false}
+        savedEnabled={lanAccessQuery.data?.enabled ?? false}
+        activeHost={lanAccessQuery.data?.active_host ?? "127.0.0.1"}
+        configuredHost={lanAccessQuery.data?.configured_host ?? "127.0.0.1"}
+        servicePort={lanAccessQuery.data?.service_port ?? 8000}
+        configPath={lanAccessQuery.data?.config_path ?? ""}
+        restartRequired={lanAccessQuery.data?.restart_required ?? false}
+        loading={lanAccessQuery.isLoading}
+        saving={lanAccessMutation.isPending}
+        error={lanAccessErrorMessage}
+        onChange={setLanAccessDraft}
+        onSave={handleSaveLanAccess}
+      />
 
       <SystemSettingsPanel
         data={systemSettingsQuery.data}

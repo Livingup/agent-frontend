@@ -1,5 +1,5 @@
 import { requestJson } from "@/shared/api/httpClient"
-import type { WorkspaceNode } from "@/features/chat/components/WorkspaceTree"
+import type { WorkspaceTreeSnapshot } from "@/features/chat/model/workspaceTree"
 
 export type WorkspaceTreeRequest = {
   directory_path: string
@@ -7,11 +7,7 @@ export type WorkspaceTreeRequest = {
   max_entries_per_directory?: number
 }
 
-export type WorkspaceTreeResponse = {
-  name: string
-  path: string
-  children: WorkspaceNode[]
-}
+export type WorkspaceTreeResponse = WorkspaceTreeSnapshot
 
 export type WorkspaceGitStatusRequest = {
   workspace_path: string

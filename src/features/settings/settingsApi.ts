@@ -452,6 +452,32 @@ export function updateSkillSettings(body: { skills_dir: string }) {
   })
 }
 
+export type LanAccessSettings = {
+  enabled: boolean
+  configured_host: string
+  configured_host_token: string
+  active_host: string
+  service_port: number
+  config_path: string
+  restart_required: boolean
+  updated_at: string | null
+}
+
+export type LanAccessSettingsBody = {
+  enabled: boolean
+}
+
+export function getLanAccessSettings() {
+  return requestJson<LanAccessSettings>("/api/machine-network/lan-access")
+}
+
+export function updateLanAccessSettings(body: LanAccessSettingsBody) {
+  return requestJson<LanAccessSettings>("/api/machine-network/lan-access", {
+    method: "PUT",
+    body,
+  })
+}
+
 export function getLlmRegistryMetadata() {
   return requestJson<LlmRegistryMetadata>("/api/llm-registry/metadata")
 }
