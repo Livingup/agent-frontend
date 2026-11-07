@@ -97,14 +97,26 @@ export function buildAgentTimelineProjection(
   }
 }
 
+export type AgentTerminalProjectionSource = Pick<SceneSlice, "sceneId" | "rootAgentInstanceId" | "agentRuntimeStates"> | {
+  scopeId: string
+  rootAgentInstanceId: string | null
+  terminalSessions: TerminalSession[]
+}
+
 export function buildAgentTerminalProjection(
-  scene: Pick<SceneSlice, "sceneId" | "rootAgentInstanceId" | "agentRuntimeStates"> | null | undefined,
+  scene: AgentTerminalProjectionSource | null | undefined,
   sceneId: string,
   agentInstanceId: string | null | undefined,
  ): AgentTerminalProjection {
+  const directSnapshot = scene && "terminalSessions" in scene ? scene : null
   const rootAgentInstanceId = scene?.rootAgentInstanceId ?? null
-  const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
-  const terminalSessions = resolveAgentRuntimeState(scene, agentInstanceId)?.terminalSessions ?? []
+  const scopeId = directSnapshot?.scopeId ?? chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+  const terminalSessions = directSnapshot?.terminalSessions
+    ?? resolveAgentRuntimeState(
+      scene as Pick<SceneSlice, "sceneId" | "rootAgentInstanceId" | "agentRuntimeStates"> | null | undefined,
+      agentInstanceId,
+    )?.terminalSessions
+    ?? []
   return {
     scopeId,
     rootAgentInstanceId,

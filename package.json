@@ -22,6 +22,9 @@
     "test:chat-view-composition": "node --test scripts/chat-view-composition.test.mjs",
     "test:mobile-chat-interactions": "node --test scripts/mobile-chat-interactions.test.mjs",
     "test:packaged-backend-env": "node --test scripts/packaged-backend-env.test.mjs",
+    "test:chat-stream-performance": "node --test scripts/chat-stream-performance.test.mjs",
+    "test:chat-rendering-performance": "node --test scripts/chat-rendering-performance.test.mjs",
+    "test:chat-request-policies": "node --test scripts/chat-request-policies.test.mjs",
     "test:performance-monitoring": "node --test scripts/performance-monitoring.test.mjs scripts/performance-log-writer.test.mjs",
     "typecheck": "tsc -b"
   },

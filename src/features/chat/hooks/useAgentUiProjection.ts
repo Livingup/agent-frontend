@@ -17,37 +17,26 @@ import {
   type ExecutionMonitorBlock,
 } from "@/features/chat/model/timelineUiStore"
 
-type AgentScopeProjectionSnapshot = {
-  sceneId: string
+const EMPTY_TERMINAL_SESSIONS: AgentRuntimeState["terminalSessions"] = []
+
+export type AgentTerminalProjectionSnapshot = {
   rootAgentInstanceId: string | null
   scopeId: string
-  runtimeState: AgentRuntimeState | null
+  terminalSessions: AgentRuntimeState["terminalSessions"]
 } | null
 
-function selectAgentScopeSnapshot(
+export function selectAgentTerminalProjectionSnapshot(
   state: { scenes: Record<string, SceneSlice> },
   sceneId: string,
   agentInstanceId: string | null | undefined,
-): AgentScopeProjectionSnapshot {
+): AgentTerminalProjectionSnapshot {
   const slice = state.scenes[sceneId]
   if (!slice) return null
   const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, slice.rootAgentInstanceId)
   return {
-    sceneId: slice.sceneId,
     rootAgentInstanceId: slice.rootAgentInstanceId,
     scopeId,
-    runtimeState: slice.agentRuntimeStates[scopeId] ?? null,
-  }
-}
-
-function toProjectionSource(snapshot: AgentScopeProjectionSnapshot) {
-  if (!snapshot) return null
-  return {
-    sceneId: snapshot.sceneId,
-    rootAgentInstanceId: snapshot.rootAgentInstanceId,
-    agentRuntimeStates: snapshot.runtimeState
-      ? { [snapshot.scopeId]: snapshot.runtimeState }
-      : {},
+    terminalSessions: slice.agentRuntimeStates[scopeId]?.terminalSessions ?? EMPTY_TERMINAL_SESSIONS,
   }
 }
 
@@ -153,10 +142,12 @@ export function useAgentTerminalProjection(
   sceneId: string,
   agentInstanceId: string | null | undefined,
 ) {
-  const snapshot = useChatStore(useShallow((state) => selectAgentScopeSnapshot(state, sceneId, agentInstanceId)))
+  const snapshot = useChatStore(useShallow((state) =>
+    selectAgentTerminalProjectionSnapshot(state, sceneId, agentInstanceId),
+  ))
 
   return useMemo(
-    () => buildAgentTerminalProjection(toProjectionSource(snapshot), sceneId, agentInstanceId),
+    () => buildAgentTerminalProjection(snapshot, sceneId, agentInstanceId),
     [agentInstanceId, sceneId, snapshot],
   )
 }

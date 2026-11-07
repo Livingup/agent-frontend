@@ -6,6 +6,7 @@ import {
   setLacpInstanceRegistration,
   type LacpRegistrationResponse,
 } from "@/features/chat/api/agentRuntimeApi"
+import { lacpRegistrationRefetchInterval } from "@/features/chat/model/lacpPolling"
 
 export function LacpInstanceRegistrationToggle({
   instanceId,
@@ -18,7 +19,8 @@ export function LacpInstanceRegistrationToggle({
     queryKey,
     queryFn: () => getLacpInstanceRegistration(instanceId),
     enabled: Boolean(instanceId),
-    refetchInterval: 3000,
+    refetchInterval: (query) => lacpRegistrationRefetchInterval(query.state.data),
+    refetchIntervalInBackground: false,
   })
   const mutation = useMutation({
     mutationFn: (enabled: boolean) => setLacpInstanceRegistration(instanceId, enabled),
@@ -30,7 +32,10 @@ export function LacpInstanceRegistrationToggle({
 
   const registration = registrationQuery.data
   const isEnabled = Boolean(registration?.enabled)
-  const isBusy = registrationQuery.isFetching || mutation.isPending || registration?.status === "registering"
+  const isBusy = registrationQuery.isFetching
+    || mutation.isPending
+    || registration?.status === "registering"
+    || registration?.status === "unregistering"
   const view = lacpRegistrationView(registration)
   const nextEnabled = !isEnabled
   const errorText = mutation.error instanceof Error ? mutation.error.message : null

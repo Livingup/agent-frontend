@@ -195,6 +195,49 @@ test("content delta snapshots defer durable outbox writes to one cadence flush",
   )
 })
 
+test("pending content delta materializes the latest Outbox snapshot without network dispatch", async (t) => {
+  const storage = installLocalStorage(t)
+  const queue = queueModule.createChatBubblePersistenceQueue({
+    timeoutMs: 1_000,
+    retryLimit: 0,
+    retryDelayMs: 1,
+  })
+  t.after(() => queue.clearAll())
+
+  let networkCalls = 0
+  const materialize = () => {
+    const entry = outboxModule.saveChatBubblePersistenceSnapshot(
+      "scene-materialize",
+      "content delta",
+      executionBubble("bubble-materialize", 50, "latest partial"),
+      "2026-01-01T00:00:00.000Z",
+    )
+    return {
+      id: `outbox:${entry.snapshotId}`,
+      run: async () => { networkCalls += 1 },
+    }
+  }
+  queue.enqueueLatest({
+    id: "content-delta-materialize",
+    key: "bubble-materialize",
+    sceneId: "scene-materialize",
+    label: "content delta",
+    delayMs: 1_000,
+    materialize,
+    run: async () => { networkCalls += 100 },
+  })
+
+  queue.materializePending()
+  queue.materializePending()
+
+  assert.equal(storage.setItemCalls, 1)
+  assert.equal(networkCalls, 0)
+  assert.deepEqual(
+    outboxModule.listChatBubblePersistenceSnapshots("scene-materialize").map((entry) => entry.body.text),
+    ["latest partial"],
+  )
+})
+
 test("terminal snapshot is durable immediately and recoverable before forced dispatch ACK", async (t) => {
   const storage = installLocalStorage(t)
   const queue = queueModule.createChatBubblePersistenceQueue({

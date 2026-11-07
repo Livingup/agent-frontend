@@ -48,7 +48,7 @@ import {
 
 const BOTTOM_VISIBILITY_THRESHOLD_PX = 96
 const USER_UPWARD_INPUT_WINDOW_MS = 650
-const VIRTUOSO_INCREASE_VIEWPORT_BY = { top: 900, bottom: 1200 }
+const VIRTUOSO_INCREASE_VIEWPORT_BY = { top: 400, bottom: 600 }
 const COPY_FEEDBACK_DURATION_MS = 1200
 const INITIAL_TOP_INDEX = 100_000
 const CHAT_SURFACE_CARD_CLASS = "min-w-0 rounded-2xl border border-slate-200/80 bg-white/[0.88] text-slate-950 shadow-[0_14px_38px_rgba(15,23,42,0.07)] backdrop-blur"
@@ -338,7 +338,10 @@ export const MessageList = memo(function MessageList({
   const hydrationState = useChatStore((state) => (
     resolveAgentRuntimeState(state.scenes[sceneId], agentInstanceId)?.hydrationState ?? "needs_hydration"
   ))
-  const savedScrollState = useChatPanelUiStore((state) => state.conversationScrollStates[scrollScopeId])
+  const savedScrollState = useMemo(
+    () => useChatPanelUiStore.getState().conversationScrollStates[scrollScopeId],
+    [scrollScopeId],
+  )
   const patchConversationScrollState = useChatPanelUiStore((state) => state.patchConversationScrollState)
   const removeConversationScrollState = useChatPanelUiStore((state) => state.removeConversationScrollState)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -1119,9 +1122,20 @@ function collectVisibleMarkdownRenderCacheKeys(messages: ChatMessage[]): string[
   })
 }
 
+const markdownRenderCacheKeyVariantsByMessage = new WeakMap<ChatMessage, Map<string, string | null>>()
+
 function messageContentMarkdownRenderCacheKey(message: ChatMessage, slot: string, text: string, inverted = false): string | null {
   if (message.content.text_format !== "markdown" || text.length === 0) return null
-  return createMarkdownRenderCacheKey({ ownerId: message.id, slot, text, inverted })
+  const variant = `${slot}:${inverted ? "inverted" : "normal"}`
+  let variants = markdownRenderCacheKeyVariantsByMessage.get(message)
+  if (!variants) {
+    variants = new Map()
+    markdownRenderCacheKeyVariantsByMessage.set(message, variants)
+  }
+  if (variants.has(variant)) return variants.get(variant) ?? null
+  const cacheKey = createMarkdownRenderCacheKey({ ownerId: message.id, slot, text, inverted })
+  variants.set(variant, cacheKey)
+  return cacheKey
 }
 
 

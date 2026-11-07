@@ -1843,8 +1843,23 @@ export function mergeHydratedMessages(
   hydratedMessages: ChatMessage[],
   mode: ChatBubbleHydrationMode,
 ): ChatMessage[] {
-  let messages = mode === "baseline" ? [] : collapseMessageAliases(existingMessages)
-  for (const hydratedMessage of collapseMessageAliases(hydratedMessages)) {
+  const collapsedHydratedMessages = collapseMessageAliases(hydratedMessages)
+  if (mode !== "baseline") {
+    // Incremental writes always start from the canonical state produced by an earlier
+    // baseline/incremental merge. Do not collapse that already-canonical collection again
+    // for every token delta. Live execution updates almost always hit the tail, so reverse
+    // lookup is O(1) in the hot path and O(n) only for a genuinely older message.
+    let messages = existingMessages
+    for (const hydratedMessage of collapsedHydratedMessages) {
+      messages = mergeIncrementalMessageAtStableOccurrence(messages, hydratedMessage)
+    }
+    return collapsedHydratedMessages.every((message) => message.content.metadata?.bubble_kind === "execution_process")
+      ? messages
+      : reconcileAnsweredInteractions(messages)
+  }
+
+  let messages: ChatMessage[] = []
+  for (const hydratedMessage of collapsedHydratedMessages) {
     const identityKeys = new Set(messageIdentityKeys(hydratedMessage))
     const answered = existingMessages.find((message) =>
       message.interactionState === "answered"
@@ -1855,8 +1870,21 @@ export function mergeHydratedMessages(
       : hydratedMessage)
   }
   messages = reconcileAnsweredInteractions(messages)
-  if (mode !== "baseline") return messages
   return restoreExecutionRounds([...messages].sort(compareDurableBubbleBaselineOrder))
+}
+
+function mergeIncrementalMessageAtStableOccurrence(
+  messages: ChatMessage[],
+  hydratedMessage: ChatMessage,
+): ChatMessage[] {
+  const hydratedIdentityKeys = new Set(messageIdentityKeys(hydratedMessage))
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (!messageIdentityKeys(messages[index]).some((key) => hydratedIdentityKeys.has(key))) continue
+    const nextMessages = messages.slice()
+    nextMessages[index] = mergeHydratedMessageSnapshot(nextMessages[index], hydratedMessage)
+    return nextMessages
+  }
+  return [...messages, hydratedMessage]
 }
 
 export function reconcileQueuedUserMessages(queued: QueuedUserMessage[], messages: ChatMessage[]): QueuedUserMessage[] {

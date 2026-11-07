@@ -28,11 +28,22 @@ export function createMarkdownRenderCacheKey({
   ].join(":")
 }
 
+export function getCachedMarkdownRenderCacheHtml(cacheKey: string): string | null {
+  return markdownRenderCache.get(cacheKey)?.html ?? null
+}
+
 export function getOrCreateMarkdownRenderCacheHtml(cacheKey: string, renderHtml: () => string): string {
   const existing = markdownRenderCache.get(cacheKey)
   if (existing) return existing.html
+  return setMarkdownRenderCacheHtml(cacheKey, renderHtml())
+}
 
-  const html = renderHtml()
+export function setMarkdownRenderCacheHtml(cacheKey: string, html: string): string {
+  const existing = markdownRenderCache.get(cacheKey)
+  if (existing) {
+    clearMarkdownRenderCacheEntry(existing)
+    markdownRenderCache.delete(cacheKey)
+  }
   const timeoutId = typeof window === "undefined"
     ? null
     : window.setTimeout(() => {

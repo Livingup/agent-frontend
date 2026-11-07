@@ -1,4 +1,4 @@
-import { useMutation } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
@@ -463,6 +463,22 @@ export function ChatPage() {
     }
   }, [markBackendUnhealthy, updateCommunicationHealthState])
 
+  const queryClient = useQueryClient()
+  const gitStatusRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const scheduleWorkspaceGitStatusRefresh = useCallback(() => {
+    if (gitStatusRefreshTimerRef.current) return
+    gitStatusRefreshTimerRef.current = setTimeout(() => {
+      gitStatusRefreshTimerRef.current = null
+      void queryClient.invalidateQueries({ queryKey: ["workspace", "git-status"] })
+    }, 1_500)
+  }, [queryClient])
+  useEffect(() => () => {
+    if (gitStatusRefreshTimerRef.current) {
+      clearTimeout(gitStatusRefreshTimerRef.current)
+      gitStatusRefreshTimerRef.current = null
+    }
+  }, [])
+
   // 通信运行时（SSE + heartbeat + gap replay + re-attach）由 useSceneCommunication 抽取的 manager 统一管理。
   // 该 hook 提供稳定的 manager 引用；unmount 时自动释放所有 SseClient / setInterval / setTimeout / buffer / cursor / workspace 映射。
   // requestReattach 通过 ref 延迟绑定，事件投影与持久化统一由 Coordinator 接入。
@@ -470,6 +486,9 @@ export function ChatPage() {
     appendEvents: (sceneId, events) => {
       const rootAgentId = useChatStore.getState().scenes[sceneId]?.rootAgentInstanceId ?? null
       chatEventCoordinator.dispatchLiveEvents(sceneId, events, rootAgentId)
+      if (events.some((event) => event.type === "tool.call.completed" || event.type === "terminal.command.completed")) {
+        scheduleWorkspaceGitStatusRefresh()
+      }
     },
     requestReattach: (sceneId, reason) => restoreSceneCommunicationRef.current(sceneId, reason),
     updateCommunicationHealth: (sceneId, updater) => updateCommunicationHealthState(sceneId, updater),
@@ -487,6 +506,24 @@ export function ChatPage() {
         bootId: generation.bootId ?? undefined,
       })
       useChatStore.getState().resetSceneTransportState(sceneId)
+    },
+    onLacpUpdated: (payload) => {
+      if (payload.status && typeof payload.status === "object") {
+        queryClient.setQueryData(["chat", "lacp-status"], payload.status)
+      } else {
+        void queryClient.invalidateQueries({ queryKey: ["chat", "lacp-status"] })
+      }
+      if (
+        payload.registration &&
+        typeof payload.registration === "object" &&
+        typeof payload.registration.instance_id === "string" &&
+        payload.registration.instance_id.trim()
+      ) {
+        queryClient.setQueryData(
+          ["chat", "lacp-instance-registration", payload.registration.instance_id],
+          payload.registration,
+        )
+      }
     },
   })
 
@@ -1210,12 +1247,19 @@ export function ChatPage() {
     if (!bubbleId) {
       throw new Error("Chat Bubble persistence outbox requires bubble_id")
     }
-    // Keep the latest complete projection only in the queue until its 120ms cadence fires.
-    // This avoids parsing/stringifying the complete accumulated content on every token delta.
+    // Keep the latest complete projection in the queue until its coalesced cadence fires.
+    // materialize also lets pagehide/unmount persist this snapshot without a new request.
     const agentScopeKey = chatBubbleRequestAgentInstanceId(body)
     if (!agentScopeKey) {
       console.warn("[chat] drop content-delta persistence: missing agent owner", sceneId, bubbleId)
       return
+    }
+    const materialize = () => {
+      const entry = saveChatBubblePersistenceSnapshot(sceneId, label, body, createdAt)
+      return {
+        id: `outbox:${entry.snapshotId}`,
+        run: (signal: AbortSignal) => persistChatBubblePersistenceSnapshot(entry, signal),
+      }
     }
     chatBubblePersistence.enqueueLatest({
       id: `content-delta:${agentScopeKey}:${eventMessageId}`,
@@ -1223,10 +1267,8 @@ export function ChatPage() {
       sceneId,
       label,
       delayMs: CHAT_BUBBLE_CONTENT_DELTA_PERSIST_DELAY_MS,
-      run: (signal) => {
-        const entry = saveChatBubblePersistenceSnapshot(sceneId, label, body, createdAt)
-        return persistChatBubblePersistenceSnapshot(entry, signal)
-      },
+      materialize,
+      run: (signal) => materialize().run(signal),
     })
   }
 
@@ -1431,7 +1473,8 @@ export function ChatPage() {
     if (!activeSceneId || !agentInstance || normalizedPaths.length === 0) return
     const scene = useChatStore.getState().scenes[activeSceneId]
     const scopedDraft = scene?.composerDraftsByAgentInstanceId?.[agentInstance.instance_id]
-    const currentDraft = scopedDraft ?? (scene?.rootAgentInstanceId === agentInstance.instance_id ? scene.composerDraft : "")
+    const persistedDraft = scopedDraft ?? (scene?.rootAgentInstanceId === agentInstance.instance_id ? scene.composerDraft : "")
+    const currentDraft = composerTextAreaRef.current?.value ?? persistedDraft
     const result = insertTextBlockAtRange(currentDraft, normalizedPaths.join("\n"), currentDraft.length, currentDraft.length)
     useChatStore.getState().setComposerDraft(activeSceneId, result.text, agentInstance.instance_id)
     showMobileSendDiagnostic(`已将 ${normalizedPaths.length} 个文件路径复制到对话输入框。`)

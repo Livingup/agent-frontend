@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { useCallback, useMemo } from "react"
 
 import { getLacpClientStatus } from "@/features/chat/api/agentRuntimeApi"
+import { lacpStatusRefetchInterval } from "@/features/chat/model/lacpPolling"
 import { listLlmExecutionPolicies } from "@/features/settings/settingsApi"
 import { listAgents } from "@/features/studio/studioApi"
 
@@ -25,7 +26,8 @@ export function useChatConfigOptions() {
   const lacpStatusQuery = useQuery({
     queryKey: ["chat", "lacp-status"],
     queryFn: getLacpClientStatus,
-    refetchInterval: 3000,
+    refetchInterval: (query) => lacpStatusRefetchInterval(query.state.data),
+    refetchIntervalInBackground: false,
   })
   return { availableAgents, availablePolicies, lacpStatusQuery, refetchChatConfigOptions }
 }

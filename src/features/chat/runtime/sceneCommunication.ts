@@ -25,10 +25,12 @@
 
 import { performanceMonitor } from "@/shared/performance/performanceMonitor"
 import {
+  COMMUNICATION_SSE_LACP_UPDATED_EVENT_TYPE,
   createAgentCommunicationClient,
   sceneHeartbeat,
   SCENE_HEARTBEAT_INTERVAL_MS,
   type HeartbeatResult,
+  type LacpRealtimeUpdatePayload,
 } from "@/features/chat/api/agentRuntimeApi"
 import {
   CommunicationGapUnrecoverableError,
@@ -112,6 +114,8 @@ export type SceneCommunicationCallbacks = {
   chatDebug: (label: string, payload?: unknown) => void
   /** 后端通讯代数重置（boot_id 变更等）时的回调，用于通知 Coordinator 同步 transport 代数。 */
   onGenerationReset?: (sceneId: string, generation: { bootId?: string | null }) => void
+  /** 后端通过 stream-scene 瞬态控制帧推送 LACP 全局状态或实例注册状态变更。 */
+  onLacpUpdated?: (payload: LacpRealtimeUpdatePayload) => void
 }
 
 /**
@@ -254,13 +258,19 @@ export function createSceneCommunicationManager(
 
   function recordSseActivity(sceneId: string, activity: SseActivity): void {
     if (activity.kind === "ping") {
-      const bootId = runtimeBootIdFromActivityData(activity.data)
-      if (bootId) {
-        const previousBootId = communicationBootId.get(sceneId)
-        if (previousBootId && previousBootId !== bootId) {
-          void handleBackendGenerationReset(sceneId, "boot_id_mismatch", { bootId })
-        } else if (!previousBootId) {
-          communicationBootId.set(sceneId, bootId)
+      if (activity.eventType === COMMUNICATION_SSE_LACP_UPDATED_EVENT_TYPE) {
+        if (activity.data && typeof activity.data === "object" && !Array.isArray(activity.data)) {
+          callbacks.onLacpUpdated?.(activity.data as LacpRealtimeUpdatePayload)
+        }
+      } else {
+        const bootId = runtimeBootIdFromActivityData(activity.data)
+        if (bootId) {
+          const previousBootId = communicationBootId.get(sceneId)
+          if (previousBootId && previousBootId !== bootId) {
+            void handleBackendGenerationReset(sceneId, "boot_id_mismatch", { bootId })
+          } else if (!previousBootId) {
+            communicationBootId.set(sceneId, bootId)
+          }
         }
       }
     }

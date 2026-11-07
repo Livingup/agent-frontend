@@ -15,7 +15,7 @@ import {
 } from "@/features/chat/api/fileResourceApi"
 import { CopyablePreviewImage } from "@/features/chat/components/CopyablePreviewImage"
 import { ResourceLocatorPanel, useResourceLocatorDetails } from "@/features/chat/components/ResourceLocatorPanel"
-import { useChatStore } from "@/features/chat/model/chatStore"
+import { useComposerDraft } from "@/features/chat/hooks/useComposerDraft"
 import { insertTextBlockAtRange } from "@/features/chat/model/composerText"
 import { createClientId } from "@/shared/utils/clientId"
 
@@ -77,13 +77,7 @@ export const Composer = memo(function Composer({
   onDiagnostic?: (message: string) => void
 }) {
   const composerScopeId = agentInstanceId ?? sceneId
-  const value = useChatStore((state) => {
-    const slice = state.scenes[sceneId]
-    if (!slice) return ""
-    if (!agentInstanceId) return slice.composerDraft
-    return slice.composerDraftsByAgentInstanceId?.[agentInstanceId] ?? ""
-  })
-  const setComposerDraft = useChatStore((state) => state.setComposerDraft)
+  const { value, updateDraft, replaceDraft, readDraft, flushDraft } = useComposerDraft(sceneId, agentInstanceId)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const textAreaRef = useRef<HTMLTextAreaElement | null>(null)
   const setTextAreaElement = useCallback((element: HTMLTextAreaElement | null) => {
@@ -116,24 +110,8 @@ export const Composer = memo(function Composer({
   const sendDisabled = Boolean(sendDisabledReason)
   const isMobilePresentation = presentation === "mobile"
 
-  const readCurrentDraft = () => {
-    const slice = useChatStore.getState().scenes[sceneId]
-    if (!slice) return ""
-    if (!agentInstanceId) return slice.composerDraft
-    return slice.composerDraftsByAgentInstanceId?.[agentInstanceId] ?? ""
-  }
-
-  const updateComposerDraft = (nextValue: string, source: "input" | "change") => {
-    if (readCurrentDraft() === nextValue) return
-    setComposerDraft(sceneId, nextValue, agentInstanceId)
-    onDebug?.("composer.draft.change", {
-      sceneId,
-      agentInstanceId: agentInstanceId ?? null,
-      composerScopeId,
-      presentation,
-      source,
-      draftLength: nextValue.trim().length,
-    })
+  const updateComposerDraft = (nextValue: string) => {
+    updateDraft(nextValue)
   }
 
   const applyAttachments = (updater: (current: ComposerAttachment[]) => ComposerAttachment[]) => {
@@ -169,22 +147,6 @@ export const Composer = memo(function Composer({
     }
   }, [])
 
-  useEffect(() => {
-    onDebug?.("composer.state", {
-      sceneId,
-      agentInstanceId: agentInstanceId ?? null,
-      composerScopeId,
-      presentation,
-      draftLength: trimmedValue.length,
-      attachmentCount: attachments.length,
-      readyAttachmentCount: readyAttachments.length,
-      isUploading,
-      disabled: Boolean(disabled),
-      sendDisabled,
-      sendDisabledReason,
-    })
-  }, [agentInstanceId, attachments.length, composerScopeId, disabled, isUploading, onDebug, presentation, readyAttachments.length, sceneId, sendDisabled, sendDisabledReason, trimmedValue.length])
-
   const submit = (source: "button" | "keyboard" = "button") => {
     const text = value.trim()
     const debugPayload = {
@@ -210,7 +172,7 @@ export const Composer = memo(function Composer({
     }
     onSubmit(text, readyAttachments)
     onDebug?.("composer.submit.dispatched", debugPayload)
-    setComposerDraft(sceneId, "", agentInstanceId)
+    replaceDraft("")
     clearAttachments()
   }
 
@@ -242,7 +204,7 @@ export const Composer = memo(function Composer({
     const selectionStart = textAreaRef.current?.selectionStart ?? value.length
     const selectionEnd = textAreaRef.current?.selectionEnd ?? value.length
     const result = insertTextBlockAtRange(value, text, selectionStart, selectionEnd)
-    setComposerDraft(sceneId, result.text, agentInstanceId)
+    replaceDraft(result.text)
     window.requestAnimationFrame(() => {
       textAreaRef.current?.focus()
       textAreaRef.current?.setSelectionRange(result.cursorPosition, result.cursorPosition)
@@ -256,10 +218,7 @@ export const Composer = memo(function Composer({
     const selectionEnd = textAreaRef.current?.selectionEnd ?? initialDraft.length
     const references = await Promise.all(files.map(fileToTextReference))
     const insertedText = references.map((reference) => reference.text).join("\n")
-    const latestSlice = useChatStore.getState().scenes[sceneId]
-    const latestDraft = scopedAgentInstanceId
-      ? latestSlice?.composerDraftsByAgentInstanceId?.[scopedAgentInstanceId] ?? ""
-      : latestSlice?.composerDraft ?? ""
+    const latestDraft = readDraft()
     const useOriginalSelection = latestDraft === initialDraft
     const result = insertTextBlockAtRange(
       latestDraft,
@@ -267,7 +226,7 @@ export const Composer = memo(function Composer({
       useOriginalSelection ? selectionStart : latestDraft.length,
       useOriginalSelection ? selectionEnd : latestDraft.length,
     )
-    setComposerDraft(sceneId, result.text, scopedAgentInstanceId)
+    replaceDraft(result.text)
     if (references.some((reference) => !reference.uri)) {
       showNotice(FILE_URI_FALLBACK_NOTICE)
     }
@@ -673,8 +632,9 @@ export const Composer = memo(function Composer({
         <textarea
           ref={setTextAreaElement}
           value={value}
-          onInput={(event) => updateComposerDraft(event.currentTarget.value, "input")}
-          onChange={(event) => updateComposerDraft(event.currentTarget.value, "change")}
+          onInput={(event) => updateComposerDraft(event.currentTarget.value)}
+          onChange={(event) => updateComposerDraft(event.currentTarget.value)}
+          onBlur={flushDraft}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           disabled={disabled}

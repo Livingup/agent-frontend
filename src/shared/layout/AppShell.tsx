@@ -87,7 +87,9 @@ export function AppShell() {
     enabled: Boolean(currentWorkspacePath),
     retry: false,
     staleTime: 5_000,
-    refetchInterval: hasOpenedProject ? 10_000 : false,
+    refetchInterval: hasOpenedProject ? 30_000 : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   })
   const workspaceGitStatusItems = getWorkspaceGitStatusViewItems(workspaceGitStatusQuery.data)
   const workspaceGitStatusTitle = workspaceGitStatusItems.length

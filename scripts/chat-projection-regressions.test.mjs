@@ -177,6 +177,51 @@ test("older communication snapshot cannot overwrite a newer hydrated bubble", ()
   assert.equal(message.content.metadata.chat_bubble_sort_order, 99)
 })
 
+test("execution-only incremental merge performs one tail lookup plus one immutable array copy", () => {
+  const existingMessages = Array.from({ length: 80 }, (_, index) => chatMessageFromBubble(chatBubble({
+    id: `canonical-${index}`,
+    seq: index + 1,
+    sortOrder: index + 1,
+    text: `canonical ${index}`,
+  })))
+  const tail = chatMessageFromBubble(chatBubble({
+    id: "execution-tail",
+    seq: 200,
+    sortOrder: 200,
+    text: "before delta",
+    bubbleKind: "execution_process",
+  }))
+  existingMessages.push(tail)
+  let numericReads = 0
+  const observedMessages = new Proxy(existingMessages, {
+    get(target, property, receiver) {
+      if (typeof property === "string" && /^\d+$/.test(property)) numericReads += 1
+      return Reflect.get(target, property, receiver)
+    },
+  })
+  const incoming = {
+    ...tail,
+    status: "streaming",
+    content: {
+      ...tail.content,
+      text: "after delta",
+      metadata: { ...tail.content.metadata, communication_seq: 201 },
+    },
+  }
+
+  const merged = storeModule.mergeHydratedMessages(observedMessages, [incoming], "incremental")
+
+  assert.equal(
+    numericReads,
+    existingMessages.length + 1,
+    "a tail update reads the tail once and copies the array once; it must not run alias reconciliation over history",
+  )
+  assert.equal(merged.length, existingMessages.length)
+  assert.equal(merged[0], existingMessages[0])
+  assert.equal(merged.at(-1).content.text, "after delta")
+  assert.equal(merged.at(-1).content.metadata.communication_seq, 201)
+})
+
 test("context compression locator ignores unrelated tail bubbles and resolves the exact job", () => {
   const target = chatMessageFromBubble(chatBubble({
     id: "context-compression-job-a",

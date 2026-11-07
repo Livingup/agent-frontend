@@ -1,10 +1,11 @@
 import ReactMarkdown, { type Components } from "react-markdown"
-import { memo, useEffect, useMemo, useRef, type MouseEvent } from "react"
-import { renderToStaticMarkup } from "react-dom/server"
+import { memo, useEffect, useMemo, useRef, useState, type MouseEvent } from "react"
 import remarkGfm from "remark-gfm"
 
 import { localImageFileContentUrl } from "@/features/chat/api/fileResourceApi"
-import { getOrCreateMarkdownRenderCacheHtml } from "@/features/chat/components/markdownRenderCache"
+import { getCachedMarkdownRenderCacheHtml, getOrCreateMarkdownRenderCacheHtml, setMarkdownRenderCacheHtml } from "@/features/chat/components/markdownRenderCache"
+import { renderStaticMarkdownHtml } from "@/features/chat/components/markdownStaticRenderer"
+import { renderMarkdownHtmlInWorker } from "@/features/chat/runtime/markdownRenderWorkerClient"
 import type { TextFormat } from "@/features/chat/model/agentEvents"
 import { performanceMonitor } from "@/shared/performance/performanceMonitor"
 
@@ -17,6 +18,15 @@ type MessageContentProps = {
 
 const BROWSER_URL_PROTOCOLS = new Set(["http:", "https:", "mailto:"])
 const MARKDOWN_REMARK_PLUGINS = [remarkGfm]
+const LONG_MARKDOWN_WORKER_THRESHOLD = 8_192
+const LONG_MARKDOWN_WORKER_DELAY_MS = 80
+
+/** 仅用于性能埋点的长度分桶；进入本路径的文本已不小于 Worker 阈值。 */
+function longMarkdownLengthBucket(text: string): string {
+  if (text.length < 10_240) return "8k-10k"
+  if (text.length < 102_400) return "10k-100k"
+  return ">=100k"
+}
 
 const markdownComponents: Components = {
   a({ href, children, node: _node, ...props }) {
@@ -94,10 +104,13 @@ export const MessageContent = memo(function MessageContent({ text, format, inver
     ? "prose-stream prose prose-invert max-w-none text-sm leading-6 text-white prose-p:my-2 prose-ul:my-2 prose-li:my-1 prose-strong:text-white prose-code:text-slate-100 prose-a:text-white hover:prose-a:text-white"
     : "html-document"
   if (markdownCacheKey) {
+    if (text.length >= LONG_MARKDOWN_WORKER_THRESHOLD) {
+      return <DeferredWorkerMarkdownContent text={text} markdownCacheKey={markdownCacheKey} className={markdownClassName} />
+    }
     const cachedHtml = getOrCreateMarkdownRenderCacheHtml(markdownCacheKey, () =>
       performanceMonitor.measureSync("markdown.render_static", {
         text_length_bucket: text.length < 1_024 ? "<1k" : text.length < 10_240 ? "1k-10k" : text.length < 102_400 ? "10k-100k" : ">=100k",
-      }, () => renderMarkdownHtml(text)),
+      }, () => renderStaticMarkdownHtml(text)),
     )
     return <HtmlDocumentContent html={cachedHtml} className={markdownClassName} />
   }
@@ -110,12 +123,45 @@ export const MessageContent = memo(function MessageContent({ text, format, inver
   )
 })
 
-function renderMarkdownHtml(text: string): string {
-  return renderToStaticMarkup(
-    <ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} skipHtml components={markdownComponents}>
-      {text}
-    </ReactMarkdown>,
-  )
+function DeferredWorkerMarkdownContent({ text, markdownCacheKey, className }: { text: string; markdownCacheKey: string; className: string }) {
+  const [workerResult, setWorkerResult] = useState<{ cacheKey: string; html: string } | null>(null)
+  const cachedHtml = getCachedMarkdownRenderCacheHtml(markdownCacheKey)
+
+  useEffect(() => {
+    if (getCachedMarkdownRenderCacheHtml(markdownCacheKey)) return
+    let cancelled = false
+    const timerId = window.setTimeout(() => {
+      const startedAt = performance.now()
+      void renderMarkdownHtmlInWorker(text).then((html) => {
+        setMarkdownRenderCacheHtml(markdownCacheKey, html)
+        performanceMonitor.observe("span", "markdown.render_worker", performance.now() - startedAt, {
+          text_length_bucket: longMarkdownLengthBucket(text),
+        })
+        if (!cancelled) setWorkerResult({ cacheKey: markdownCacheKey, html })
+      }).catch((error: unknown) => {
+        if (cancelled) return
+        console.warn("[chat] Markdown Worker rendering failed; falling back to the main thread", error)
+        try {
+          const html = getOrCreateMarkdownRenderCacheHtml(markdownCacheKey, () =>
+            performanceMonitor.measureSync("markdown.render_static_fallback", {
+              text_length_bucket: longMarkdownLengthBucket(text),
+            }, () => renderStaticMarkdownHtml(text)),
+          )
+          setWorkerResult({ cacheKey: markdownCacheKey, html })
+        } catch (fallbackError) {
+          console.warn("[chat] Markdown fallback rendering failed; keeping plain text visible", fallbackError)
+        }
+      })
+    }, LONG_MARKDOWN_WORKER_DELAY_MS)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timerId)
+    }
+  }, [markdownCacheKey, text])
+
+  const html = cachedHtml ?? (workerResult?.cacheKey === markdownCacheKey ? workerResult.html : null)
+  if (html !== null) return <HtmlDocumentContent html={html} className={className} />
+  return <pre className={`${className} whitespace-pre-wrap`}>{text}</pre>
 }
 
 /**

@@ -37,6 +37,8 @@ export type ChatBubbleLatestPersistenceTask = {
   /** coalesced flush 延迟；终态可使用 force 立即入队。 */
   delayMs: number
   force?: boolean
+  /** 将尚未节拍到期的完整快照同步写入 durable Outbox，并替换为可直接投递的任务。 */
+  materialize?: () => { id: string; run: (signal: AbortSignal) => Promise<void> }
 }
 
 type LatestTaskState = {
@@ -74,6 +76,8 @@ export type ChatBubblePersistenceQueue = {
   clearScene: (sceneId: string) => void
   /** 清空所有 scene 的队列（unmount 时调用，确保不残留 AbortController/Map）。 */
   clearAll: () => void
+  /** 仅固化所有 latest pending 的 Outbox 快照，不改变串行调度或发起额外网络请求。 */
+  materializePending: () => void
 }
 
 export function createChatBubblePersistenceQueue(options: ChatBubblePersistenceQueueOptions): ChatBubblePersistenceQueue {
@@ -116,6 +120,21 @@ export function createChatBubblePersistenceQueue(options: ChatBubblePersistenceQ
     taskIdsByScene.clear()
     controllersByScene.clear()
     runningScenes.clear()
+  }
+
+  function materializePending(): void {
+    for (const states of latestStatesByScene.values()) {
+      for (const state of states.values()) {
+        const latest = state.latest
+        if (!latest?.materialize) continue
+        try {
+          const materialized = latest.materialize()
+          state.latest = { ...latest, ...materialized, materialize: undefined }
+        } catch (error) {
+          console.warn(`[chat] materialize ${latest.label} failed:`, error)
+        }
+      }
+    }
   }
 
   function enqueue(task: ChatBubblePersistenceTask): void {
@@ -248,7 +267,7 @@ export function createChatBubblePersistenceQueue(options: ChatBubblePersistenceQ
     }
   }
 
-  return { enqueue, enqueueLatest, clearScene, clearAll }
+  return { enqueue, enqueueLatest, clearScene, clearAll, materializePending }
 }
 
 function sleep(ms: number): Promise<void> {

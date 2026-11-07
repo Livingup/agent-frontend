@@ -531,21 +531,22 @@ class ChatEventCoordinator {
       return
     }
 
+    // One transport batch must also be one canonical Store transaction. The reducer
+    // already preserves terminal-output coalescing and ignores events at/below lastSeq,
+    // so retrying a deferred suffix remains idempotent even after a projection failure.
+    const canonicalEvents = readyEvents.filter((event) => event.seq > this.getSceneAppliedCursor(sceneId))
+    if (canonicalEvents.length > 0) {
+      useChatStore.getState().appendEvents(sceneId, canonicalEvents)
+    }
+
     for (let index = 0; index < readyEvents.length; index += 1) {
       const event = readyEvents[index]
-      // Keep the dedicated terminal reducer's existing batch path.
       if (event.type.startsWith("terminal.")) {
-        const terminalBatch = [event]
-        while (readyEvents[index + 1]?.type.startsWith("terminal.")) terminalBatch.push(readyEvents[++index])
-        useChatStore.getState().appendEvents(sceneId, terminalBatch)
-        this.sceneAppliedCursors.set(sceneId, Math.max(this.getSceneAppliedCursor(sceneId), terminalBatch[terminalBatch.length - 1].seq))
+        this.sceneAppliedCursors.set(sceneId, Math.max(this.getSceneAppliedCursor(sceneId), event.seq))
         continue
       }
-      if (event.seq > this.getSceneAppliedCursor(sceneId)) {
-        useChatStore.getState().appendEvents(sceneId, [event])
-        this.sceneAppliedCursors.set(sceneId, event.seq)
-      }
       const projected = this.projectSingleLiveEvent(sceneId, event, rootAgentInstanceId, tier)
+      if (projected) this.sceneAppliedCursors.set(sceneId, Math.max(this.getSceneAppliedCursor(sceneId), event.seq))
       if (!projected) {
         chatTimelineDebug("coordinator.projection_failed", { sceneId, scopeId: chatAgentRuntimeScopeId(sceneId, conversationEventOwner(event), rootAgentInstanceId), seq: event.seq, eventType: event.type, retryReadyCount: readyEvents.length - index, deferredCount: deferredEvents.length })
         const retryEvents = Array.from(new Map(
