@@ -16,6 +16,7 @@ import type { AgentEvent, FocusUpdatedPayload } from "@/features/chat/model/agen
 import { focusContextKeys } from "@/features/chat/api/focusContextApi"
 import { chatAgentRuntimeScopeId } from "@/features/chat/model/chatAgentScope"
 import { chatTimelineDebug } from "@/features/chat/runtime/chatTimelineDebug"
+import { performanceMonitor } from "@/shared/performance/performanceMonitor"
 import {
   useChatStore,
   chatBubbleToMessage,
@@ -841,7 +842,9 @@ class ChatEventCoordinator {
         chatTimelineDebug("coordinator.execution_match", { sceneId, scopeId, agentInstanceId, seq: event.seq, eventType: event.type, hasActiveAggregation: Boolean(active), hasHistoricalBubble: Boolean(previousExecutionMessage), historicalBubbleId: previousExecutionMessage?.id ?? "", canonicalMessageCount: canonicalMessages.length })
         const seed = active
           ?? (previousExecutionMessage ? normalizeExecutionProcessMetadata(previousExecutionMessage.content.metadata) : normalizeExecutionProcessMetadata({}))
-        const reduced = reduceExecutionProcessMetadata(seed, event)
+        const reduced = performanceMonitor.measureSync("chat.execution.reduce", {
+          scene_id: sceneId, agent_instance_id: agentInstanceId, event_type: event.type, has_active_aggregation: Boolean(active),
+        }, () => reduceExecutionProcessMetadata(seed, event))
         if (previousExecutionMessage) {
           const previousMetadata = previousExecutionMessage.content.metadata ?? {}
           const previousRound = previousMetadata.execution_round

@@ -7,6 +7,7 @@ import https from "node:https"
 import { createServer } from "node:net"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { createElectronMainPerformanceRecorder, createPerformanceLogWriter } from "./performanceLog.mjs"
 
 // 这是开发者本地自用的 Agent 工作台，渲染端只加载我们自己仓库里的前端源码，
 // 不会执行任何第三方网页脚本；CSP / eval 等限制对该使用场景没有实际收益，
@@ -136,6 +137,8 @@ const NETWORK_REST_WARN_MS = 1000
 const NETWORK_REST_ERROR_MS = 3000
 const NETWORK_SSE_OPEN_WARN_MS = 3000
 const NETWORK_MAX_STRING_LENGTH = 500
+const PERFORMANCE_LOG_MAX_BYTES = 10 * 1024 * 1024
+const PERFORMANCE_LOG_MAX_FILES = 5
 const PROXY_REST_HEALTH_TIMEOUT_MS = 5000
 const PROXY_REST_CONTROL_TIMEOUT_MS = 15000
 const PROXY_REST_DEFAULT_TIMEOUT_MS = 65000
@@ -202,6 +205,25 @@ function networkLogFilePath() {
   }
   return path.join(userDataPath, "logs", "network-electron.jsonl")
 }
+
+function performanceLogFilePath() {
+  let userDataPath
+  try {
+    userDataPath = app.getPath("userData")
+  } catch {
+    userDataPath = path.join(process.env.APPDATA || process.cwd(), "spread-ai-web")
+  }
+  return path.join(userDataPath, "logs", "frontend-performance.jsonl")
+}
+
+const performanceLogWriter = createPerformanceLogWriter({
+  filePath: performanceLogFilePath(),
+  rotateLogIfNeeded: (filePath) => rotateLogIfNeeded(filePath, PERFORMANCE_LOG_MAX_BYTES, PERFORMANCE_LOG_MAX_FILES),
+  onError: (error) => appendElectronMainLog("performance log flush failed", error),
+})
+const electronMainPerformanceRecorder = createElectronMainPerformanceRecorder({
+  writer: performanceLogWriter, app, BrowserWindow,
+})
 
 function electronErrorLogFilePath() {
   let userDataPath
@@ -1950,11 +1972,13 @@ app.whenReady().then(async () => {
     return { ok: true, filePath }
   })
   ipcMain.handle("spread:append-network-log", (_event, records) => recordRendererNetworkEvents(records))
+  ipcMain.handle("spread:append-performance-log", (_event, records) => performanceLogWriter.append(records))
   ipcMain.handle("spread:restart-runtime", () => restartPackagedBackendForBootstrap())
   ipcMain.on("spread:get-runtime-api-base-url", (event) => {
     event.returnValue = desktopApiBaseUrl()
   })
   startNetworkSnapshotTimer()
+  electronMainPerformanceRecorder.start()
   createRuntimeTray()
   try {
     await ensurePackagedBackendStarted()
@@ -1988,6 +2012,7 @@ app.on("before-quit", (event) => {
   explicitQuitRequested = true
   stopNetworkSnapshotTimer()
   void flushNetworkLogQueue()
+  void electronMainPerformanceRecorder.stop()
   if (!app.isPackaged || devServerUrl || packagedBackendCleanupFinished) return
 
   event.preventDefault()

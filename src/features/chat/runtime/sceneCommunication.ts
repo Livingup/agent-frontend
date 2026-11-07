@@ -23,6 +23,7 @@
  *   cleanupScene / cleanupAll 提供综合清理入口。
  */
 
+import { performanceMonitor } from "@/shared/performance/performanceMonitor"
 import {
   createAgentCommunicationClient,
   sceneHeartbeat,
@@ -523,7 +524,12 @@ export function createSceneCommunicationManager(
     if (!events || events.length === 0) return
     pendingEventsByScene.delete(sceneId)
     callbacks.chatDebug("flush pending events", { sceneId, count: events.length })
-    callbacks.appendEvents(sceneId, events)
+    const context = { scene_id: sceneId, event_count: events.length, background: callbacks.isLifecycleBackground() }
+    const firstEventTimestamp = Date.parse(events[0]?.created_at ?? "")
+    if (Number.isFinite(firstEventTimestamp)) {
+      performanceMonitor.observe("stream", "chat.event.age_on_flush", Math.max(0, Date.now() - firstEventTimestamp), context)
+    }
+    performanceMonitor.measureSync("chat.scene.append_events", context, () => callbacks.appendEvents(sceneId, events))
   }
 
   function schedulePendingEventFlush(sceneId: string): void {
@@ -539,6 +545,10 @@ export function createSceneCommunicationManager(
     const existingEvents = pendingEventsByScene.get(sceneId) ?? []
     existingEvents.push(event)
     pendingEventsByScene.set(sceneId, existingEvents)
+    performanceMonitor.increment("chat.sse.events", {
+      scene_id: sceneId, event_type: event.type, agent_instance_id: event.metadata.agent_instance_id,
+    })
+    performanceMonitor.observe("stream", "chat.sse.pending_depth", existingEvents.length, { scene_id: sceneId }, "count")
     if (existingEvents.length >= MAX_PENDING_EVENTS_PER_SCENE) {
       flushPendingEvents(sceneId)
       return
@@ -695,6 +705,8 @@ export function createSceneCommunicationManager(
       return
     }
     replayingScenes.add(sceneId)
+    const replayStartedAt = performance.now()
+    performanceMonitor.record("stream", "chat.sse.gap_replay.started", { context: { scene_id: sceneId, after_seq: afterSeq } })
     callbacks.updateCommunicationHealth(sceneId, (current) => ({
       ...current,
       sseStatus: keepUsableSseStatus(current, "reconnecting"),
@@ -727,6 +739,9 @@ export function createSceneCommunicationManager(
           throw new Error(`communication replay incomplete: expected ${lastAppliedSeq + 1}, buffered ${nextBufferedSeq}`)
         }
       }
+      performanceMonitor.record("stream", "chat.sse.gap_replay.completed", {
+        duration_ms: performance.now() - replayStartedAt, context: { scene_id: sceneId, after_seq: afterSeq, replay_count: orderedEvents.length },
+      })
       settleRecoveredCommunication(sceneId, { markClean: true })
       callbacks.updateCommunicationHealth(sceneId, (current) => ({
         ...current,
@@ -738,6 +753,10 @@ export function createSceneCommunicationManager(
       }))
     } catch (error) {
       console.warn("[chat] communication gap replay failed:", error)
+      performanceMonitor.record("stream", "chat.sse.gap_replay.failed", {
+        duration_ms: performance.now() - replayStartedAt, severity: "error",
+        context: { scene_id: sceneId, after_seq: afterSeq, error_message: error instanceof Error ? error.message : String(error) },
+      })
       if (error instanceof CommunicationGapUnrecoverableError) {
         await handleBackendGenerationReset(sceneId, "communication_gap_unrecoverable", {
           lastSeq: error.ringLastSeq,

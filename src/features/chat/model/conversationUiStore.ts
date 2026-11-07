@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { performanceMonitor } from "@/shared/performance/performanceMonitor"
 
 import type {
   ChatMessage,
@@ -526,7 +527,9 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
     }),
 
   appendMessages: (scopeId, sceneId, agentInstanceId, newMessages, tier = "hot") =>
-    set((state) => {
+    set((state) => performanceMonitor.measureSync("chat.conversation.append", {
+      scope_id: scopeId, scene_id: sceneId, agent_instance_id: agentInstanceId, message_count: newMessages?.length ?? 0,
+    }, () => {
       if (!newMessages || newMessages.length === 0) return state
       const existing = state.scopes[scopeId]
       const currentMessages = existing?.messages ?? []
@@ -568,7 +571,7 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
           [scopeId]: nextScope,
         },
       }
-    }),
+    })),
 
   updatePendingInteraction: (scopeId, pendingInteraction) =>
     set((state) => {

@@ -3,6 +3,7 @@ import { memo } from "react"
 import { MessageList, type MessageListPresentation } from "@/features/chat/components/MessageList"
 import type { InteractionSelection, QueuedUserMessage } from "@/features/chat/model/chatTypes"
 import type { UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
+import { PerformanceProfiler } from "@/shared/performance/PerformanceProfiler"
 
 export type ConversationPaneProps = {
   sceneId: string
@@ -34,14 +35,16 @@ export const ConversationPane = memo(function ConversationPane({
 }: ConversationPaneProps) {
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      <MessageList
-        sceneId={sceneId}
-        agentInstanceId={agentInstanceId}
-        onSubmitUserMessage={onSubmitUserMessage}
-        onRecallQueuedUserMessage={onRecallQueuedUserMessage}
-        submitDisabled={submitDisabled}
-        presentation={presentation}
-      />
+      <PerformanceProfiler id="chat.conversation" context={{ scene_id: sceneId, agent_instance_id: agentInstanceId }}>
+        <MessageList
+          sceneId={sceneId}
+          agentInstanceId={agentInstanceId}
+          onSubmitUserMessage={onSubmitUserMessage}
+          onRecallQueuedUserMessage={onRecallQueuedUserMessage}
+          submitDisabled={submitDisabled}
+          presentation={presentation}
+        />
+      </PerformanceProfiler>
     </div>
   )
 })

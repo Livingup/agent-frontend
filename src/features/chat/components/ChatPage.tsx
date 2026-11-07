@@ -35,6 +35,8 @@ import { MessageList } from "@/features/chat/components/MessageList"
 import { chatAgentRuntimeScopeId } from "@/features/chat/model/chatAgentScope"
 import { chatEventCoordinator } from "@/features/chat/runtime/chatEventCoordinator"
 import { chatTimelineDebug } from "@/features/chat/runtime/chatTimelineDebug"
+import { collectChatPerformanceGauges } from "@/features/chat/runtime/chatPerformanceMetrics"
+import { performanceMonitor } from "@/shared/performance/performanceMonitor"
 import { DesktopChatView } from "@/features/chat/components/DesktopChatView"
 import { MobileChatView } from "@/features/chat/components/MobileChatView"
 import type { ChatViewProps, MobileChatPanel } from "@/features/chat/components/chatViewTypes"
@@ -288,6 +290,7 @@ export function ChatPage() {
   const isMobileLayout = useIsMobileRuntimeLayout()
   const [mobileSendDiagnostic, setMobileSendDiagnostic] = useState<string | null>(null)
   const mobileSendDiagnosticTimerRef = useRef<number | null>(null)
+  useEffect(() => performanceMonitor.registerGaugeProvider("chat", collectChatPerformanceGauges), [])
   const recordMobileChatDebugLog = useCallback((label: string, payload?: unknown) => {
     chatDebug(label, payload)
   }, [])

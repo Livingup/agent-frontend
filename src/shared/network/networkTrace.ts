@@ -1,6 +1,6 @@
 type NetworkLayer = "renderer"
 
-type RendererNetworkEvent = {
+export type RendererNetworkEvent = {
   layer: NetworkLayer
   type: string
   trace_id: string
@@ -37,6 +37,7 @@ const NETWORK_LOG_MIN_SAMPLE_INTERVAL_MS = 10_000
 
 const rendererNetworkEvents: RendererNetworkEvent[] = []
 const pendingNetworkLogRecords: RendererNetworkEvent[] = []
+const rendererNetworkEventListeners = new Set<(record: RendererNetworkEvent) => void>()
 let flushTimer: ReturnType<typeof setTimeout> | null = null
 let lastSampledSuccessAt = 0
 let droppedRendererNetworkLogRecords = 0
@@ -44,6 +45,11 @@ let droppedRendererNetworkLogRecords = 0
 export function createNetworkTraceId(prefix = "net") {
   const random = Math.random().toString(36).slice(2, 10)
   return `${prefix}-${Date.now().toString(36)}-${random}`
+}
+
+export function subscribeRendererNetworkEvents(listener: (record: RendererNetworkEvent) => void): () => void {
+  rendererNetworkEventListeners.add(listener)
+  return () => rendererNetworkEventListeners.delete(listener)
 }
 
 export function networkOperationFromPath(path: string): string {
@@ -108,6 +114,13 @@ export function recordRendererNetworkEvent(event: Omit<RendererNetworkEvent, "la
     ...event,
     layer: "renderer",
     timestamp: new Date().toISOString(),
+  }
+  for (const listener of rendererNetworkEventListeners) {
+    try {
+      listener(record)
+    } catch (error) {
+      console.warn("[network] renderer event listener failed", error)
+    }
   }
   rendererNetworkEvents.push(record)
   while (rendererNetworkEvents.length > MAX_RENDERER_NETWORK_EVENTS) rendererNetworkEvents.shift()

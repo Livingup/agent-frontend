@@ -6,6 +6,7 @@ import remarkGfm from "remark-gfm"
 import { localImageFileContentUrl } from "@/features/chat/api/fileResourceApi"
 import { getOrCreateMarkdownRenderCacheHtml } from "@/features/chat/components/markdownRenderCache"
 import type { TextFormat } from "@/features/chat/model/agentEvents"
+import { performanceMonitor } from "@/shared/performance/performanceMonitor"
 
 type MessageContentProps = {
   text: string
@@ -93,7 +94,11 @@ export const MessageContent = memo(function MessageContent({ text, format, inver
     ? "prose-stream prose prose-invert max-w-none text-sm leading-6 text-white prose-p:my-2 prose-ul:my-2 prose-li:my-1 prose-strong:text-white prose-code:text-slate-100 prose-a:text-white hover:prose-a:text-white"
     : "html-document"
   if (markdownCacheKey) {
-    const cachedHtml = getOrCreateMarkdownRenderCacheHtml(markdownCacheKey, () => renderMarkdownHtml(text))
+    const cachedHtml = getOrCreateMarkdownRenderCacheHtml(markdownCacheKey, () =>
+      performanceMonitor.measureSync("markdown.render_static", {
+        text_length_bucket: text.length < 1_024 ? "<1k" : text.length < 10_240 ? "1k-10k" : text.length < 102_400 ? "10k-100k" : ">=100k",
+      }, () => renderMarkdownHtml(text)),
+    )
     return <HtmlDocumentContent html={cachedHtml} className={markdownClassName} />
   }
   return (

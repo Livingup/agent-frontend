@@ -3,6 +3,7 @@ import { memo, type CSSProperties } from "react"
 import { ExecutionMonitorPanel } from "@/features/chat/components/ExecutionMonitorPanel"
 import { FocusProblemPanel } from "@/features/chat/components/FocusContext/FocusProblemPanel"
 import { useInspectorUiStore } from "@/features/chat/model/inspectorUiStore"
+import { PerformanceProfiler } from "@/shared/performance/PerformanceProfiler"
 
 export type TimelinePaneProps = {
   sceneId: string
@@ -80,21 +81,26 @@ export const TimelinePane = memo(function TimelinePane({
       style={panelStyle}
       aria-label="Agent 巡检监控面板"
     >
-      {activeTab === "focus" && agentInstanceId ? (
-        <FocusProblemPanel
-          taskId={taskId}
-          agentInstanceId={agentInstanceId}
-          headerLeading={tabSwitcher}
-        />
-      ) : (
-        <ExecutionMonitorPanel
-          sceneId={sceneId}
-          agentInstanceId={agentInstanceId}
-          hasTerminalPanel={hasTerminalPanel}
-          presentation="full"
-          headerLeading={tabSwitcher}
-        />
-      )}
+      <PerformanceProfiler
+        id="chat.inspector"
+        context={{ scene_id: sceneId, agent_instance_id: agentInstanceId, active_tab: activeTab }}
+      >
+        {activeTab === "focus" && agentInstanceId ? (
+          <FocusProblemPanel
+            taskId={taskId}
+            agentInstanceId={agentInstanceId}
+            headerLeading={tabSwitcher}
+          />
+        ) : (
+          <ExecutionMonitorPanel
+            sceneId={sceneId}
+            agentInstanceId={agentInstanceId}
+            hasTerminalPanel={hasTerminalPanel}
+            presentation="full"
+            headerLeading={tabSwitcher}
+          />
+        )}
+      </PerformanceProfiler>
     </aside>
   )
 })

@@ -1,4 +1,5 @@
 import { appendRuntimeAccessToken } from "@/shared/api/runtimeAccess"
+import { performanceMonitor } from "@/shared/performance/performanceMonitor"
 import {
   afterSeqFromUrl,
   appendNetworkTraceQuery,
@@ -270,7 +271,10 @@ export class SseClient<TEvent> {
         after_seq: afterSeq,
       })
     }
-    this.options.onEvent(JSON.parse(message.data) as TEvent)
+    const parsed = performanceMonitor.measureSync("sse.json.parse", {
+      event_type: eventType ?? "message", data_bytes: message.data.length,
+    }, () => JSON.parse(message.data) as TEvent)
+    this.options.onEvent(parsed)
   }
 
   private recordActivity(kind: SseActivityKind, details: { eventType?: string; lastEventId?: string; readyState?: number; data?: unknown } = {}) {

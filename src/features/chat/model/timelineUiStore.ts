@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { performanceMonitor } from "@/shared/performance/performanceMonitor"
 
 import type { SceneCacheTier } from "@/features/chat/model/chatStore"
 import {
@@ -231,7 +232,9 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
     persistedRound,
     tier = "hot",
   ) =>
-    set((state) => {
+    set((state) => performanceMonitor.measureSync("chat.timeline.upsert", {
+      scope_id: scopeId, scene_id: sceneId, agent_instance_id: agentInstanceId, iteration_count: iterations.length,
+    }, () => {
       const existing = state.scopes[scopeId]
       if (!existing) {
         chatTimelineDebug("timeline_store.upsert_initial", { sceneId, scopeId, agentInstanceId, sourceMessageId, iterationCount: iterations.length, persistedRound: persistedRound ?? null })
@@ -397,7 +400,7 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
           },
         },
       }
-    }),
+    })),
 
   clearScope: (scopeId) =>
     set((state) => {

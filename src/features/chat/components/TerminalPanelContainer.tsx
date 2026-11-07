@@ -4,12 +4,9 @@ import { deleteSceneTerminal } from "@/features/chat/api/agentRuntimeApi"
 import { TerminalPanel } from "@/features/chat/components/TerminalPanel"
 import { useAgentTerminalProjection } from "@/features/chat/hooks/useAgentUiProjection"
 import { useChatStore } from "@/features/chat/model/chatStore"
+import { PerformanceProfiler } from "@/shared/performance/PerformanceProfiler"
 
-/**
- * 把 chatStore 当前 scene 的 terminalSessions 与 close-terminal mutation 接到
- * TerminalPanel 上。单独成文件保留 sceneId/workspacePath 入参，让 ChatPage 主体
- * 不再耦合 deleteSceneTerminal API。
- */
+/** 把 chatStore 当前 scene 的 terminalSessions 与 close-terminal mutation 接到 TerminalPanel 上。 */
 export function TerminalPanelContainer({
   sceneId,
   workspacePath,
@@ -28,14 +25,14 @@ export function TerminalPanelContainer({
     removeTerminalSessions(sceneId, agentInstanceId, terminalId)
   }, [agentInstanceId, removeTerminalSessions, sceneId, workspacePath])
   return (
-    <TerminalPanel
-      key={terminalScopeId}
-      terminalScopeId={terminalScopeId}
-      sessions={terminalSessions}
-      onCloseTerminal={workspacePath ? handleCloseTerminal : undefined}
-    />
+    <PerformanceProfiler id="chat.terminal" context={{ scene_id: sceneId, agent_instance_id: agentInstanceId }}>
+      <TerminalPanel
+        key={terminalScopeId}
+        terminalScopeId={terminalScopeId}
+        sessions={terminalSessions}
+        onCloseTerminal={workspacePath ? handleCloseTerminal : undefined}
+      />
+    </PerformanceProfiler>
   )
 }
-
-
 

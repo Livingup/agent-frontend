@@ -22,6 +22,7 @@
     "test:chat-view-composition": "node --test scripts/chat-view-composition.test.mjs",
     "test:mobile-chat-interactions": "node --test scripts/mobile-chat-interactions.test.mjs",
     "test:packaged-backend-env": "node --test scripts/packaged-backend-env.test.mjs",
+    "test:performance-monitoring": "node --test scripts/performance-monitoring.test.mjs scripts/performance-log-writer.test.mjs",
     "typecheck": "tsc -b"
   },
   "dependencies": {
@@ -38,6 +39,7 @@
     "react-router-dom": "^6.28.0",
     "react-virtuoso": "^4.12.3",
     "remark-gfm": "^4.0.0",
+    "web-vitals": "^5.3.0",
     "zustand": "^5.0.1"
   },
   "devDependencies": {

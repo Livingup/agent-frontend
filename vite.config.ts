@@ -13,6 +13,9 @@ export default defineConfig(({ mode }) => {
     root: projectRoot,
     envDir: projectRoot,
     plugins: [react()],
+    define: {
+      __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? "unknown"),
+    },
     css: {
       postcss: {
         plugins: [
@@ -22,7 +25,12 @@ export default defineConfig(({ mode }) => {
       },
     },
     resolve: {
-      alias: { "@": path.resolve(projectRoot, "src") },
+      alias: {
+        "@": path.resolve(projectRoot, "src"),
+        ...(mode === "production" ? {
+          "react-dom/client": path.resolve(projectRoot, "src/shared/performance/reactDomProfilingClient.ts"),
+        } : {}),
+      },
     },
     server: {
       port: 5173,

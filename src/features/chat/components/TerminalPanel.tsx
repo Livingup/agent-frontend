@@ -1,6 +1,7 @@
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal as XtermTerminal } from "@xterm/xterm"
 import "@xterm/xterm/css/xterm.css"
+import { performanceMonitor } from "@/shared/performance/performanceMonitor"
 import clsx from "clsx"
 import { X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react"
@@ -114,14 +115,25 @@ export function TerminalPanel({
     }
 
     const runtime = ensureXtermRuntime(activeKey, runtimeMap)
-    const chunks = buildTerminalPlaybackChunks(activePane)
+    const terminalContext = { terminal_id: activePane.terminalId, session_count: activePane.sessions.length }
+    const chunks = performanceMonitor.measureSync("terminal.playback.build", terminalContext, () => buildTerminalPlaybackChunks(activePane))
     const currentChunkIds = new Set(chunks.map((chunk) => chunk.id))
     pruneWrittenChunkIds(runtime.writtenChunkIds, currentChunkIds)
-    for (const chunk of chunks) {
-      if (runtime.writtenChunkIds.has(chunk.id)) continue
-      runtime.terminal.write(chunk.text)
-      runtime.writtenChunkIds.add(chunk.id)
-    }
+    const chunksToWrite = chunks.filter((chunk) => !runtime.writtenChunkIds.has(chunk.id))
+    const writeStartedAt = performance.now()
+    performanceMonitor.measureSync("terminal.xterm.enqueue", { ...terminalContext, chunk_count: chunksToWrite.length }, () => {
+      for (const [index, chunk] of chunksToWrite.entries()) {
+        if (index === chunksToWrite.length - 1) {
+          runtime.terminal.write(chunk.text, () => {
+            performanceMonitor.observe("render", "terminal.xterm.flush_latency", performance.now() - writeStartedAt, terminalContext)
+          })
+        } else {
+          runtime.terminal.write(chunk.text)
+        }
+        runtime.writtenChunkIds.add(chunk.id)
+      }
+    })
+    performanceMonitor.increment("terminal.xterm.chunks_written", terminalContext, chunksToWrite.length, "render")
   }, [activePane, panes, terminalScopeId])
 
   useEffect(() => {

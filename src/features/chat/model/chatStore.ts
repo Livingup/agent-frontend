@@ -5,6 +5,7 @@ import type { AgentContextUsage, AgentParentChildRelationResponse, AgentRuntimeI
 import type { UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 import { normalizeAttachmentList, requestAttachmentToUiAttachment } from "@/features/chat/model/attachments"
 import { createClientId } from "@/shared/utils/clientId"
+import { performanceMonitor } from "@/shared/performance/performanceMonitor"
 import type {
   AgentEvent,
   AskUserRequestedPayload,
@@ -538,14 +539,22 @@ export const useChatStore = create<ChatStore>((set) => ({
       ),
     ),
   appendProjectedMessage: (sceneId, agentInstanceId, message) =>
-    set((state) =>
-      patchSlice(state, sceneId, (slice) => appendMessage(slice, { ...message, agentInstanceId })),
-    ),
+    performanceMonitor.measureSync("chat.store.append_projected_message", {
+      scene_id: sceneId,
+      agent_instance_id: agentInstanceId,
+      bubble_kind: typeof message.content.metadata?.bubble_kind === "string" ? message.content.metadata.bubble_kind : undefined,
+    }, () => {
+      set((state) =>
+        patchSlice(state, sceneId, (slice) => appendMessage(slice, { ...message, agentInstanceId })),
+      )
+    }),
   appendEvent: (sceneId, event) =>
     set((state) => patchSlice(state, sceneId, (slice) => normalizeSceneSlice(reduceAgentEvent(slice, event)))),
   appendEvents: (sceneId, events) => {
     if (events.length === 0) return
-    set((state) => patchSlice(state, sceneId, (slice) => normalizeSceneSlice(reduceAgentEvents(slice, events))))
+    performanceMonitor.measureSync("chat.store.append_events", { scene_id: sceneId, event_count: events.length }, () => {
+      set((state) => patchSlice(state, sceneId, (slice) => normalizeSceneSlice(reduceAgentEvents(slice, events))))
+    })
   },
   resetSceneTransportState: (sceneId, streamId) =>
     set((state) => patchSlice(state, sceneId, (slice) => ({

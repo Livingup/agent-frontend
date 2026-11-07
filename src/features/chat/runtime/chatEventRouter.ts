@@ -27,16 +27,20 @@ import {
 } from "@/features/chat/runtime/executionProcess"
 import { userVisibleToolResultKindFromPreview } from "@/features/chat/runtime/userVisibleToolResults"
 import { chatTimelineDebug } from "@/features/chat/runtime/chatTimelineDebug"
+import { performanceMonitor } from "@/shared/performance/performanceMonitor"
 
 function parseExecutionProcessIterations(metadata: Record<string, unknown>) {
-  return parseStoredExecutionIterations(metadata).map((iteration) => ({
-    ...iteration,
-    tools: iteration.tools.map((tool) => {
-      if (!userVisibleToolResultKindFromPreview(tool.uiPreview, tool.resultPreview, tool.toolName)) return tool
-      const { resultPreview: _result, uiPreview: _ui, ...process } = tool
-      return process
-    }),
-  }))
+  const iterationCount = Array.isArray(metadata.iterations) ? metadata.iterations.length : 0
+  return performanceMonitor.measureSync("chat.execution.route_parse", { iteration_count: iterationCount }, () =>
+    parseStoredExecutionIterations(metadata).map((iteration) => ({
+      ...iteration,
+      tools: iteration.tools.map((tool) => {
+        if (!userVisibleToolResultKindFromPreview(tool.uiPreview, tool.resultPreview, tool.toolName)) return tool
+        const { resultPreview: _result, uiPreview: _ui, ...process } = tool
+        return process
+      }),
+    })),
+  )
 }
 
 export function executionRoundFromMetadata(metadata: Record<string, unknown> | undefined): number | undefined {
@@ -170,8 +174,10 @@ export const chatEventRouter = {
     rootAgentInstanceId: string | null,
     tier: SceneCacheTier = "hot",
   ): void {
-    for (const batch of batches) {
-      const agentInstanceId = batch.agentInstanceId?.trim()
+    const bubbleCount = batches.reduce((total, batch) => total + batch.bubbles.length, 0)
+    performanceMonitor.measureSync("chat.hydration.route", { scene_id: sceneId, mode, bubble_count: bubbleCount }, () => {
+      for (const batch of batches) {
+        const agentInstanceId = batch.agentInstanceId?.trim()
       if (!agentInstanceId) continue
       const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
 
@@ -247,7 +253,8 @@ export const chatEventRouter = {
           }
         }
       }
-    }
+      }
+    })
   },
 
   /**

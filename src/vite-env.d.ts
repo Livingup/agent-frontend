@@ -1,5 +1,14 @@
 /// <reference types="vite/client" />
 
+declare const __APP_VERSION__: string
+
+declare module "react-dom/profiling" {
+  export * from "react-dom"
+  export { createRoot, hydrateRoot } from "react-dom/client"
+  import ReactDOM from "react-dom"
+  export default ReactDOM
+}
+
 type SpreadDesktopPathOperationResult = {
   ok: boolean
   error?: string
@@ -17,6 +26,7 @@ interface SpreadDesktopBridge {
   getFileUri?: (file: File) => string | null | Promise<string | null>
   appendLlmStreamLog?: (line: string) => Promise<unknown>
   appendNetworkLog?: (records: unknown) => Promise<unknown>
+  appendPerformanceLog?: (records: unknown) => Promise<{ ok?: boolean; error?: string; queued?: number }>
   getRuntimeApiBaseUrl?: () => string | null
 }
 
