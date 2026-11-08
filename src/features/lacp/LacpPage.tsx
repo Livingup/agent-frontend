@@ -289,7 +289,8 @@ function StatusDot({ tone }: { tone: "ok" | "pending" | "danger" | "neutral" }) 
 function lacpStatusView(status: LacpClientStatusResponse | undefined): { label: string; detail: string; tone: "ok" | "pending" | "danger" | "neutral" } {
   if (!status) return { label: "未知", detail: "尚未读取 LACP 状态。", tone: "neutral" }
   if (!status.enabled) return { label: "未启用", detail: "LACP 客户端未启用。", tone: "neutral" }
-  if (status.connected) return { label: "已连接", detail: `已注册 ${status.registered_count}/${status.registration_count} 个实例。`, tone: "ok" }
-  if (status.last_error) return { label: "连接异常", detail: status.last_error, tone: "danger" }
-  return { label: "连接中", detail: status.reconnect_attempt > 0 ? `正在第 ${status.reconnect_attempt} 次重连。` : "正在连接 Registry。", tone: "pending" }
+  if (status.connected) return { label: "已连接", detail: `当前有效注册 ${status.registered_count} / 期望注册 ${status.registration_count} 个实例。`, tone: "ok" }
+  if (status.last_error) return { label: "连接异常", detail: `${status.last_error} 当前有效注册 0 / 期望注册 ${status.registration_count} 个实例。`, tone: "danger" }
+  const connectingDetail = status.reconnect_attempt > 0 ? `正在第 ${status.reconnect_attempt} 次重连。` : "正在连接 Registry。"
+  return { label: "连接中", detail: `${connectingDetail} 当前有效注册 0 / 期望注册 ${status.registration_count} 个实例。`, tone: "pending" }
 }

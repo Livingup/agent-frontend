@@ -352,7 +352,9 @@ export type LacpClientStatusResponse = {
   last_connected_at?: string | null
   last_disconnected_at?: string | null
   reconnect_attempt: number
+  /** 本地期望注册数；不含 disabled 及重连对账后识别的孤儿记录。 */
   registration_count: number
+  /** 当前 WebSocket 上已确认的有效注册数；断线为 0。 */
   registered_count: number
 }
 

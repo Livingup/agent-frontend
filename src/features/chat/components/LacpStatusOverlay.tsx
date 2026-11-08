@@ -55,22 +55,22 @@ function lacpStatusView(status: LacpClientStatusResponse | null | undefined): {
   if (status.connected) {
     return {
       label: "已连接",
-      detail: `LACP WebSocket 已连接，已注册 ${status.registered_count}/${status.registration_count} 个实例。`,
+      detail: `LACP WebSocket 已连接，当前有效注册 ${status.registered_count} / 期望注册 ${status.registration_count} 个实例。`,
       tone: "ok",
     }
   }
   if (status.last_error) {
     return {
       label: "连接异常",
-      detail: `LACP WebSocket 连接异常：${status.last_error}`,
+      detail: `LACP WebSocket 连接异常：${status.last_error}；当前有效注册 0 / 期望注册 ${status.registration_count} 个实例。`,
       tone: "danger",
     }
   }
   return {
     label: "连接中",
     detail: status.reconnect_attempt > 0
-      ? `LACP WebSocket 正在第 ${status.reconnect_attempt} 次重连。`
-      : "LACP WebSocket 正在连接。",
+      ? `LACP WebSocket 正在第 ${status.reconnect_attempt} 次重连；当前有效注册 0 / 期望注册 ${status.registration_count} 个实例。`
+      : `LACP WebSocket 正在连接；当前有效注册 0 / 期望注册 ${status.registration_count} 个实例。`,
     tone: "pending",
     isBusy: true,
   }
