@@ -77,7 +77,10 @@ export function useSendChatMessage({
       })
       showMobileSendDiagnostic(data.queued_for_later ? "消息已进入待发送队列。" : "消息已提交。")
       if (data.root_agent_instance) {
-        setAgentInstance(variables.sceneId, data.root_agent_instance, { syncRunStatus: false })
+        const rootInstance = !data.queued_for_later && (data.root_agent_instance.status === "ready" || data.root_agent_instance.status === "paused")
+          ? { ...data.root_agent_instance, status: "running" }
+          : data.root_agent_instance
+        setAgentInstance(variables.sceneId, rootInstance, { syncRunStatus: false })
       }
       setStreamId(variables.sceneId, data.communication_stream_id)
       chatEventCoordinator.setSceneTransportGeneration(variables.sceneId, { streamId: data.communication_stream_id })

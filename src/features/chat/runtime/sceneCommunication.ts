@@ -57,10 +57,6 @@ import {
 } from "@/features/chat/runtime/runtimeConfig"
 import type { SseActivity, SseClient } from "@/shared/api/sseClient"
 
-type SpreadDesktopBridge = {
-  appendLlmStreamLog?: (line: string) => Promise<unknown>
-}
-
 const FRONTEND_LLM_STREAM_LOG_EVENT_TYPES = new Set([
   "llm.request.started",
   "llm.request.failed",
@@ -579,7 +575,6 @@ export function createSceneCommunicationManager(
     llmStreamEventCounts.set(streamKey, eventIndex)
     const line = `[chat][llm-stream] llm_request_id=${llmRequestId ?? llmLogId} ${String(eventIndex).padStart(3, "0")} ${event.type} - ${llmStreamEventDescription(event.type, payload)}`
     console.debug(line)
-    appendLlmStreamLogToTempFile(line)
     if (
       event.type === "llm.response.completed" ||
       event.type === "llm.request.failed" ||
@@ -635,15 +630,6 @@ export function createSceneCommunicationManager(
       default:
         return "LLM 事件"
     }
-  }
-
-  function appendLlmStreamLogToTempFile(line: string): void {
-    if (typeof window === "undefined") return
-    const bridge = (window as Window & { spreadDesktop?: SpreadDesktopBridge }).spreadDesktop
-    if (!bridge?.appendLlmStreamLog) return
-    void bridge.appendLlmStreamLog(line).catch((error) => {
-      console.warn("[chat][llm-stream] write temp log failed:", error)
-    })
   }
 
   // -------------------------------------------------------------------

@@ -1,5 +1,6 @@
 import { Composer } from "@/features/chat/components/Composer"
 import type { ChatViewProps } from "@/features/chat/components/chatViewTypes"
+import { useIsAgentTimelineRunning } from "@/features/chat/hooks/useAgentUiProjection"
 import { effectiveAgentPanelStatus, isReleasedChildAgentPanel } from "@/features/chat/model/agentPanelRules"
 
 export function ChatAgentComposer({
@@ -17,8 +18,9 @@ export function ChatAgentComposer({
   presentation,
 }: ChatViewProps & { presentation: "desktop" | "mobile" }) {
   if (!activeSceneId || !agentInstance) return null
+  const isTimelineRunning = useIsAgentTimelineRunning(activeSceneId, agentInstance.instance_id)
   const isReleasedChildAgent = isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations)
-  const status = effectiveAgentPanelStatus(agentInstance, rootAgentInstanceId, parentChildRelations)
+  const status = effectiveAgentPanelStatus(agentInstance, rootAgentInstanceId, parentChildRelations, isTimelineRunning)
   return (
     <Composer
       sceneId={activeSceneId}

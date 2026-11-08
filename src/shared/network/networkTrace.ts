@@ -21,26 +21,10 @@ export type RendererNetworkEvent = {
   after_seq?: number
 }
 
-type SpreadDesktopNetworkBridge = {
-  appendNetworkLog?: (records: RendererNetworkEvent[]) => Promise<unknown>
-}
-
-type NetworkWindow = Window & {
-  spreadDesktop?: SpreadDesktopNetworkBridge
-}
-
 const MAX_RENDERER_NETWORK_EVENTS = 500
-const NETWORK_LOG_BATCH_SIZE = 50
-const MAX_PENDING_NETWORK_LOG_RECORDS = 1000
-const NETWORK_LOG_FLUSH_INTERVAL_MS = 1000
-const NETWORK_LOG_MIN_SAMPLE_INTERVAL_MS = 10_000
 
 const rendererNetworkEvents: RendererNetworkEvent[] = []
-const pendingNetworkLogRecords: RendererNetworkEvent[] = []
 const rendererNetworkEventListeners = new Set<(record: RendererNetworkEvent) => void>()
-let flushTimer: ReturnType<typeof setTimeout> | null = null
-let lastSampledSuccessAt = 0
-let droppedRendererNetworkLogRecords = 0
 
 export function createNetworkTraceId(prefix = "net") {
   const random = Math.random().toString(36).slice(2, 10)
@@ -124,66 +108,10 @@ export function recordRendererNetworkEvent(event: Omit<RendererNetworkEvent, "la
   }
   rendererNetworkEvents.push(record)
   while (rendererNetworkEvents.length > MAX_RENDERER_NETWORK_EVENTS) rendererNetworkEvents.shift()
-  if (!shouldPersistRecord(record)) return
-  if (pendingNetworkLogRecords.length >= MAX_PENDING_NETWORK_LOG_RECORDS) {
-    pendingNetworkLogRecords.shift()
-    droppedRendererNetworkLogRecords += 1
-  }
-  pendingNetworkLogRecords.push(record)
-  if (pendingNetworkLogRecords.length >= NETWORK_LOG_BATCH_SIZE) {
-    void flushNetworkLogRecords()
-    return
-  }
-  scheduleNetworkLogFlush()
 }
 
 export function flushNetworkLogRecords() {
-  if (flushTimer !== null) {
-    clearTimeout(flushTimer)
-    flushTimer = null
-  }
-  if (pendingNetworkLogRecords.length === 0) return Promise.resolve()
-  const bridge = typeof window !== "undefined"
-    ? (window as NetworkWindow).spreadDesktop
-    : undefined
-  if (!bridge?.appendNetworkLog) {
-    pendingNetworkLogRecords.length = 0
-    return Promise.resolve()
-  }
-  const records = pendingNetworkLogRecords.splice(0, NETWORK_LOG_BATCH_SIZE)
-  if (droppedRendererNetworkLogRecords > 0) {
-    records.push({
-      layer: "renderer",
-      type: "network.renderer_log_dropped",
-      trace_id: createNetworkTraceId("renderer"),
-      timestamp: new Date().toISOString(),
-      error_type: "queue_full",
-      message_count: droppedRendererNetworkLogRecords,
-    })
-    droppedRendererNetworkLogRecords = 0
-  }
-  return bridge.appendNetworkLog(records).catch(() => undefined)
-}
-
-function scheduleNetworkLogFlush() {
-  if (flushTimer !== null) return
-  flushTimer = setTimeout(() => {
-    void flushNetworkLogRecords()
-  }, NETWORK_LOG_FLUSH_INTERVAL_MS)
-}
-
-function shouldPersistRecord(record: RendererNetworkEvent): boolean {
-  if (record.type.includes("error") || record.type.includes("timeout") || record.type.includes("close")) return true
-  if (record.duration_ms !== undefined && record.duration_ms >= 1000) return true
-  if (record.operation === "health" || record.operation === "attach") return true
-  if (record.request_type === "sse") return true
-  if (!record.type.endsWith("success")) return true
-  const now = Date.now()
-  if (now - lastSampledSuccessAt >= NETWORK_LOG_MIN_SAMPLE_INTERVAL_MS) {
-    lastSampledSuccessAt = now
-    return true
-  }
-  return false
+  return Promise.resolve()
 }
 
 function safePathname(input: string): string {

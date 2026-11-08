@@ -1,45 +1,21 @@
 type ChatTimelineDebugPayload = Record<string, unknown>
-type ChatTimelineDebugWindow = Window & {
-  spreadDesktop?: {
-    appendLlmStreamLog?: (line: string) => Promise<unknown>
-  }
-}
 
 const PREFIX = "[chat-debug][timeline-recovery]"
 const MAX_BUFFERED_LINES = 200
-const FLUSH_DELAY_MS = 250
-let bufferedLines: string[] = []
-let flushTimer: ReturnType<typeof setTimeout> | null = null
+const recentTimelineDebugLines: string[] = []
 
 export function chatTimelineDebug(stage: string, payload: ChatTimelineDebugPayload = {}): void {
   const safePayload = sanitizePayload(payload)
   const line = `${PREFIX} ${stage} ${JSON.stringify(safePayload)}`
   if (typeof console !== "undefined") console.debug(line)
-  bufferedLines.push(`${new Date().toISOString()} ${line}`)
-  if (bufferedLines.length >= MAX_BUFFERED_LINES) {
-    void flushChatTimelineDebug()
-    return
-  }
-  if (flushTimer === null) {
-    flushTimer = setTimeout(() => {
-      flushTimer = null
-      void flushChatTimelineDebug()
-    }, FLUSH_DELAY_MS)
+  recentTimelineDebugLines.push(`${new Date().toISOString()} ${line}`)
+  while (recentTimelineDebugLines.length > MAX_BUFFERED_LINES) {
+    recentTimelineDebugLines.shift()
   }
 }
 
 export async function flushChatTimelineDebug(): Promise<void> {
-  if (flushTimer !== null) {
-    clearTimeout(flushTimer)
-    flushTimer = null
-  }
-  if (bufferedLines.length === 0) return
-  const lines = bufferedLines.splice(0, MAX_BUFFERED_LINES)
-  if (typeof window === "undefined") return
-  const bridge = (window as ChatTimelineDebugWindow).spreadDesktop
-  if (!bridge?.appendLlmStreamLog) return
-  await Promise.all(lines.map((line) => bridge.appendLlmStreamLog!(line).catch(() => undefined)))
-  if (bufferedLines.length > 0) void flushChatTimelineDebug()
+  return Promise.resolve()
 }
 
 function sanitizePayload(payload: ChatTimelineDebugPayload): ChatTimelineDebugPayload {

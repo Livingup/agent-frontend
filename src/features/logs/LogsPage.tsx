@@ -81,6 +81,7 @@ const CLEANUP_CATEGORY_OPTIONS: Array<{ value: LogsCleanupCategory; label: strin
   { value: "chat_bubbles", label: "Chat Bubbles" },
   { value: "llm_http_trace", label: "LLM HTTP Trace" },
   { value: "context_compression_archive", label: "Context Compression archive" },
+  { value: "focus_context", label: "Focus context (T1/T2 snapshots)" },
   { value: "terminal_history", label: "Terminal history" },
   { value: "agent_trace_markdown", label: "Agent Trace Markdown" },
   { value: "agent_execution_loop_log", label: "Agent execution-loop log" },

@@ -29,8 +29,6 @@ contextBridge.exposeInMainWorld("spreadDesktop", {
   openSystemPath: (targetPath) => ipcRenderer.invoke("spread:open-system-path", targetPath),
   revealSystemPath: (targetPath) => ipcRenderer.invoke("spread:reveal-system-path", targetPath),
   getFileUri,
-  appendLlmStreamLog: (line) => ipcRenderer.invoke("spread:append-llm-stream-log", line),
-  appendNetworkLog: (records) => ipcRenderer.invoke("spread:append-network-log", records),
   appendPerformanceLog: (records) => ipcRenderer.invoke("spread:append-performance-log", records),
   restartRuntime: () => ipcRenderer.invoke("spread:restart-runtime"),
   getRuntimeApiBaseUrl: () => ipcRenderer.sendSync("spread:get-runtime-api-base-url"),

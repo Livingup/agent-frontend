@@ -28,8 +28,12 @@ export function effectiveAgentPanelStatus(
   instance: AgentPanelInstance | null,
   rootAgentInstanceId: string | null,
   relations: readonly AgentPanelRelation[] = [],
+  isExecuting = false,
 ): string {
   const status = instance?.status ?? "created"
+  if (isExecuting && !isReleasedAgentStatus(status)) {
+    return "running"
+  }
   if (!instance || instance.instance_id === rootAgentInstanceId) return status
   if (isReleasedChildRelation(relations, instance.instance_id)) {
     return isReleasedAgentStatus(status) ? status : "released"

@@ -51,7 +51,7 @@ function blockQuotaForTier(tier: SceneCacheTier): number {
   return TIMELINE_HOT_RETAINED_BLOCKS
 }
 
-function isBlockRunning(block: ExecutionMonitorBlock): boolean {
+export function isBlockRunning(block: ExecutionMonitorBlock): boolean {
   if (block.kind === "task_boundary") return false
   const iter = block.iteration
   if (iter.llm?.status === "thinking" || iter.llm?.status === "waiting") return true

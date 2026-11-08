@@ -138,6 +138,7 @@ export type LogsCleanupCategory =
   | "chat_bubbles"
   | "llm_http_trace"
   | "context_compression_archive"
+  | "focus_context"
   | "terminal_history"
   | "agent_trace_markdown"
   | "agent_execution_loop_log"
@@ -492,7 +493,7 @@ function phaseValue(value: unknown, status: LogsCleanupJobStatus): LogsCleanupJo
 }
 
 function categoryValue(value: unknown): LogsCleanupCategory | null {
-  return value === "communication_messages" || value === "chat_bubbles" || value === "llm_http_trace" || value === "context_compression_archive" || value === "terminal_history" ? value : null
+  return value === "communication_messages" || value === "chat_bubbles" || value === "llm_http_trace" || value === "context_compression_archive" || value === "focus_context" || value === "terminal_history" ? value : null
 }
 
 function categoriesValue(value: unknown): LogsCleanupCategory[] {

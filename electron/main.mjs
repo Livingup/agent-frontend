@@ -18,8 +18,6 @@ process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = "true"
 // 必须定义在 appendEarlyElectronMainLog 首次调用之前：const 处于 TDZ 时会在主进程加载阶段抛 ReferenceError。
 const ELECTRON_MAIN_LOG_MAX_BYTES = 10 * 1024 * 1024
 const ELECTRON_MAIN_LOG_MAX_FILES = 5
-const LLM_STREAM_LOG_MAX_BYTES = 10 * 1024 * 1024
-const LLM_STREAM_LOG_MAX_FILES = 5
 
 function rotateLogFileSync(filePath, maxBytes, maxFiles) {
   let size = 0
@@ -93,7 +91,6 @@ const isDebugMode = process.env.ELECTRON_DEBUG_MODE === "1" || Boolean(devServer
 if (devServerUrl) {
   app.setPath("userData", path.join(app.getPath("appData"), "spread-ai-web-dev"))
 }
-const llmStreamLogFilePath = () => path.join(app.getPath("temp"), "spread-ai", "llm-stream.log")
 const packagedRoot = app.isPackaged ? path.dirname(process.execPath) : projectRoot
 const appIconPath = app.isPackaged
   ? path.join(process.resourcesPath, "icons", "icon.png")
@@ -158,11 +155,6 @@ const PROXY_HOP_BY_HOP_HEADERS = new Set([
 
 let activeProxyRestRequests = 0
 let activeProxySseStreams = 0
-let networkLogQueue = []
-let networkLogFlushTimer = null
-let networkLogFlushInFlight = false
-let networkSnapshotTimer = null
-let droppedNetworkLogRecords = 0
 const restHttpAgent = new http.Agent({ keepAlive: true, maxSockets: PROXY_REST_MAX_SOCKETS })
 const restHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: PROXY_REST_MAX_SOCKETS })
 const sseHttpAgent = new http.Agent({ keepAlive: true, maxSockets: PROXY_SSE_MAX_SOCKETS })
@@ -194,16 +186,6 @@ function electronMainLogFilePath() {
     userDataPath = path.join(process.env.APPDATA || process.cwd(), "spread-ai-web")
   }
   return path.join(userDataPath, "logs", "electron-main.log")
-}
-
-function networkLogFilePath() {
-  let userDataPath
-  try {
-    userDataPath = app.getPath("userData")
-  } catch {
-    userDataPath = path.join(process.env.APPDATA || process.cwd(), "spread-ai-web")
-  }
-  return path.join(userDataPath, "logs", "network-electron.jsonl")
 }
 
 function performanceLogFilePath() {
@@ -258,56 +240,27 @@ function appendElectronMainLog(message, error = null) {
 }
 
 function recordNetworkEvent(event) {
-  const record = sanitizeNetworkRecord({
-    ...event,
+  if (!event || typeof event !== "object") return
+  const type = String(event.type || "")
+  const durationMs = typeof event.duration_ms === "number" ? event.duration_ms : undefined
+  const status = typeof event.status === "number" ? event.status : undefined
+  const isError = Boolean(event.error_type) || type.includes("error") || type.includes("failed") || type.includes("timeout") || (status !== undefined && status >= 400)
+  const isSlow = durationMs !== undefined && durationMs >= 1000
+  if (!isError && !isSlow) return
+  const record = sanitizeNetworkRecord(event)
+  performanceLogWriter.append([{
+    schema_version: 1,
     timestamp: new Date().toISOString(),
-    pid: process.pid,
-  })
-  if (networkLogQueue.length >= NETWORK_LOG_QUEUE_MAX_RECORDS) {
-    networkLogQueue.shift()
-    droppedNetworkLogRecords += 1
-  }
-  networkLogQueue.push(record)
-  if (networkLogQueue.length >= NETWORK_LOG_BATCH_SIZE) {
-    void flushNetworkLogQueue()
-    return
-  }
-  scheduleNetworkLogFlush()
-}
-
-function recordRendererNetworkEvents(records) {
-  if (!Array.isArray(records)) return { ok: false, error: "records must be array" }
-  for (const item of records.slice(0, NETWORK_LOG_BATCH_SIZE)) {
-    if (!item || typeof item !== "object") continue
-    recordNetworkEvent({ ...item, source: "renderer" })
-  }
-  return { ok: true }
-}
-
-function scheduleNetworkLogFlush() {
-  if (networkLogFlushTimer !== null) return
-  networkLogFlushTimer = setTimeout(() => {
-    networkLogFlushTimer = null
-    void flushNetworkLogQueue()
-  }, NETWORK_LOG_FLUSH_INTERVAL_MS)
-  networkLogFlushTimer.unref?.()
-}
-
-async function flushNetworkLogQueue() {
-  if (networkLogFlushInFlight || networkLogQueue.length === 0) return
-  networkLogFlushInFlight = true
-  const records = networkLogQueue.splice(0, NETWORK_LOG_BATCH_SIZE)
-  try {
-    const filePath = networkLogFilePath()
-    await fs.mkdir(path.dirname(filePath), { recursive: true })
-    await rotateNetworkLogIfNeeded(filePath)
-    await fs.appendFile(filePath, records.map((record) => JSON.stringify(record)).join("\n") + "\n", "utf8")
-  } catch (error) {
-    appendElectronMainLog("network log flush failed", error)
-  } finally {
-    networkLogFlushInFlight = false
-    if (networkLogQueue.length > 0) scheduleNetworkLogFlush()
-  }
+    source: "electron-main",
+    category: "network",
+    name: isError ? "electron.proxy.failed" : "electron.proxy.slow",
+    severity: isError ? "error" : "warning",
+    trace_id: record.trace_id,
+    duration_ms: durationMs,
+    value: durationMs ?? (status ?? 1),
+    unit: durationMs !== undefined ? "ms" : "count",
+    context: record,
+  }])
 }
 
 async function rotateLogIfNeeded(filePath, maxBytes, maxFiles) {
@@ -329,10 +282,6 @@ async function rotateLogIfNeeded(filePath, maxBytes, maxFiles) {
     }
   }
   await fs.rename(filePath, `${filePath}.1`).catch(() => undefined)
-}
-
-async function rotateNetworkLogIfNeeded(filePath) {
-  await rotateLogIfNeeded(filePath, NETWORK_LOG_MAX_BYTES, NETWORK_LOG_MAX_FILES)
 }
 
 function sanitizeNetworkRecord(value) {
@@ -357,29 +306,6 @@ function sanitizeNetworkString(value) {
   return trimmed
     .replace(/([?&](?:api[_-]?key|token|access_token|refresh_token|key)=)[^&]+/gi, "$1<redacted>")
     .replace(/(authorization\s*[:=]\s*)[^,\s]+/gi, "$1<redacted>")
-}
-
-function startNetworkSnapshotTimer() {
-  if (networkSnapshotTimer !== null) return
-  networkSnapshotTimer = setInterval(() => {
-    recordNetworkEvent({
-      layer: "electron",
-      type: "network.snapshot",
-      active_rest: activeProxyRestRequests,
-      active_sse: activeProxySseStreams,
-      queued_records: networkLogQueue.length,
-      dropped_records: droppedNetworkLogRecords,
-      backend_base_url: packagedBackendBaseUrl,
-      backend_pid: packagedBackendProcess?.pid ?? null,
-    })
-  }, NETWORK_SNAPSHOT_INTERVAL_MS)
-  networkSnapshotTimer.unref?.()
-}
-
-function stopNetworkSnapshotTimer() {
-  if (networkSnapshotTimer === null) return
-  clearInterval(networkSnapshotTimer)
-  networkSnapshotTimer = null
 }
 
 protocol.registerSchemesAsPrivileged([
@@ -1963,21 +1889,11 @@ app.whenReady().then(async () => {
       return { ok: false, error: desktopPathOperationError(error, "failed to reveal targetPath") }
     }
   })
-  ipcMain.handle("spread:append-llm-stream-log", async (_event, line) => {
-    if (typeof line !== "string") return { ok: false, error: "line must be string" }
-    const filePath = llmStreamLogFilePath()
-    await fs.mkdir(path.dirname(filePath), { recursive: true })
-    await rotateLogIfNeeded(filePath, LLM_STREAM_LOG_MAX_BYTES, LLM_STREAM_LOG_MAX_FILES)
-    await fs.appendFile(filePath, `${line}\n`, "utf8")
-    return { ok: true, filePath }
-  })
-  ipcMain.handle("spread:append-network-log", (_event, records) => recordRendererNetworkEvents(records))
   ipcMain.handle("spread:append-performance-log", (_event, records) => performanceLogWriter.append(records))
   ipcMain.handle("spread:restart-runtime", () => restartPackagedBackendForBootstrap())
   ipcMain.on("spread:get-runtime-api-base-url", (event) => {
     event.returnValue = desktopApiBaseUrl()
   })
-  startNetworkSnapshotTimer()
   electronMainPerformanceRecorder.start()
   createRuntimeTray()
   try {
@@ -2010,8 +1926,6 @@ app.on("before-quit", (event) => {
     `before-quit received cleanupStarted=${packagedBackendCleanupStarted} cleanupFinished=${packagedBackendCleanupFinished}`,
   )
   explicitQuitRequested = true
-  stopNetworkSnapshotTimer()
-  void flushNetworkLogQueue()
   void electronMainPerformanceRecorder.stop()
   if (!app.isPackaged || devServerUrl || packagedBackendCleanupFinished) return
 

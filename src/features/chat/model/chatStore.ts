@@ -330,14 +330,18 @@ export const useChatStore = create<ChatStore>((set) => ({
             contextWindowMax: contextUsage ? snapshotContextWindow : slice.contextWindowMax,
           }
         }
-        const agentInstances = { ...slice.agentInstances, [instance.instance_id]: instance }
+        const existingInstance = slice.agentInstances[instance.instance_id]
+        const resolvedInstance = existingInstance?.status === "running" && (instance.status === "ready" || instance.status === "paused")
+          ? { ...instance, status: "running" }
+          : instance
+        const agentInstances = { ...slice.agentInstances, [instance.instance_id]: resolvedInstance }
         const agentInstanceOrder = slice.agentInstanceOrder.includes(instance.instance_id)
           ? slice.agentInstanceOrder
           : [...slice.agentInstanceOrder, instance.instance_id]
         const selectedAgentInstanceId = slice.selectedAgentInstanceId && agentInstances[slice.selectedAgentInstanceId]
           ? slice.selectedAgentInstanceId
           : instance.instance_id
-        const selectedAgentInstance = agentInstances[selectedAgentInstanceId] ?? instance
+        const selectedAgentInstance = agentInstances[selectedAgentInstanceId] ?? resolvedInstance
         const nextSlice = {
           ...slice,
           taskId: instance.task_id ?? slice.taskId,
@@ -1312,7 +1316,13 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
     baseState.taskId = event.metadata.task_id
   }
 
-  if (event.type === "agent.task.started") {
+  if (
+    event.type === "agent.task.started"
+    || event.type === "agent.task.resumed"
+    || event.type === "llm.request.started"
+    || event.type === "llm.response.started"
+    || event.type === "tool.call.started"
+  ) {
     return updateAgentInstanceStatus(baseState, eventAgentInstanceId, "running")
   }
 

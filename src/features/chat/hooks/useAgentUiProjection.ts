@@ -13,6 +13,7 @@ import {
 } from "@/features/chat/model/agentUiProjection"
 import { useConversationUiStore } from "@/features/chat/model/conversationUiStore"
 import {
+  isBlockRunning,
   useTimelineUiStore,
   type ExecutionMonitorBlock,
 } from "@/features/chat/model/timelineUiStore"
@@ -159,4 +160,17 @@ export function useAgentConversationVisibleIdentity(
   const rootAgentInstanceId = useChatStore((state) => state.scenes[sceneId]?.rootAgentInstanceId ?? null)
   const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
   return useConversationUiStore((state) => state.scopes[scopeId]?.visibleIdentityKey ?? "")
+}
+
+export function useIsAgentTimelineRunning(
+  sceneId: string,
+  agentInstanceId: string | null | undefined,
+): boolean {
+  const rootAgentInstanceId = useChatStore((state) => state.scenes[sceneId]?.rootAgentInstanceId ?? null)
+  const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
+  return useTimelineUiStore((state) => {
+    const blocks = state.scopes[scopeId]?.blocks ?? []
+    const lastBlock = blocks[blocks.length - 1]
+    return lastBlock ? isBlockRunning(lastBlock) : false
+  })
 }
