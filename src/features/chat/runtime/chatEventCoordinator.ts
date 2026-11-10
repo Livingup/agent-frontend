@@ -59,6 +59,7 @@ import {
   isTaskBoundaryEvent,
   normalizeExecutionProcessMetadata,
   reduceExecutionProcessMetadata,
+  executionProcessEventLlmId,
   executionProcessStatus,
   executionProcessText,
   type ExecutionProcessMetadata,
@@ -66,6 +67,28 @@ import {
 import { queryClient } from "@/shared/api/queryClient"
 import { useInspectorUiStore } from "@/features/chat/model/inspectorUiStore"
 import { useConversationUiStore } from "@/features/chat/model/conversationUiStore"
+
+const COALESCIBLE_EXECUTION_PHASE_EVENTS = new Set([
+  "llm.thinking.started",
+  "llm.thinking.completed",
+  "llm.content.started",
+  "llm.content.completed",
+])
+
+/**
+ * Only adjacent phase markers from one Agent and one real LLM call may share a projection commit.
+ * Missing request/call IDs deliberately disable grouping instead of guessing execution ownership.
+ */
+function executionPhaseProjectionGroupKey(event: AgentEvent): string | null {
+  if (!COALESCIBLE_EXECUTION_PHASE_EVENTS.has(event.type)) return null
+  const agentInstanceId = conversationEventOwner(event)
+  if (!agentInstanceId) return null
+  const llmId = executionProcessEventLlmId(event)
+  if (!llmId) return null
+  const payload = event.payload as Record<string, unknown> | undefined
+  if (!payload?.llm_call_id && !payload?.llm_request_id) return null
+  return `${agentInstanceId}:${llmId}`
+}
 
 export type ScopeWatermark = {
   lastAppliedSceneSeq: number
@@ -545,8 +568,20 @@ class ChatEventCoordinator {
         this.sceneAppliedCursors.set(sceneId, Math.max(this.getSceneAppliedCursor(sceneId), event.seq))
         continue
       }
-      const projected = this.projectSingleLiveEvent(sceneId, event, rootAgentInstanceId, tier)
-      if (projected) this.sceneAppliedCursors.set(sceneId, Math.max(this.getSceneAppliedCursor(sceneId), event.seq))
+      let groupEnd = index + 1
+      const groupKey = executionPhaseProjectionGroupKey(event)
+      const scopeId = chatAgentRuntimeScopeId(sceneId, conversationEventOwner(event), rootAgentInstanceId)
+      if (groupKey && event.seq > this.getScopeWatermark(scopeId).lastAppliedSceneSeq) {
+        while (groupEnd < readyEvents.length
+          && executionPhaseProjectionGroupKey(readyEvents[groupEnd]) === groupKey) {
+          groupEnd += 1
+        }
+      }
+      const projected = this.projectSingleLiveEvent(
+        sceneId, event, rootAgentInstanceId, tier, readyEvents.slice(index, groupEnd),
+      )
+      const projectedEvent = readyEvents[groupEnd - 1]
+      if (projected) this.sceneAppliedCursors.set(sceneId, Math.max(this.getSceneAppliedCursor(sceneId), projectedEvent.seq))
       if (!projected) {
         chatTimelineDebug("coordinator.projection_failed", { sceneId, scopeId: chatAgentRuntimeScopeId(sceneId, conversationEventOwner(event), rootAgentInstanceId), seq: event.seq, eventType: event.type, retryReadyCount: readyEvents.length - index, deferredCount: deferredEvents.length })
         const retryEvents = Array.from(new Map(
@@ -555,6 +590,7 @@ class ChatEventCoordinator {
         this.sceneDeferredEvents.set(sceneId, retryEvents)
         break
       }
+      index = groupEnd - 1
     }
   }
 
@@ -750,13 +786,14 @@ class ChatEventCoordinator {
   }
 
   /**
-   * 将单条确认后的 live 事件投射到目标 UI Store。
+   * 将单条事件或一个已验证边界的执行阶段事件组投射到目标 UI Store。
    */
   private projectSingleLiveEvent(
     sceneId: string,
     event: AgentEvent,
     rootAgentInstanceId: string | null,
     tier: SceneCacheTier,
+    eventGroup: AgentEvent[] = [event],
   ): boolean {
     const payload = event.payload as Record<string, unknown> | undefined
     const agentInstanceId = conversationEventOwner(event)
@@ -837,15 +874,25 @@ class ChatEventCoordinator {
 
       // 2. 实时执行过程事件（llm.*, tool.call.*, agent.tool.*）
       if (isExecutionProcessEvent(event)) {
+        const executionEvents = eventGroup.length > 0 ? eventGroup : [event]
+        const lastEvent = executionEvents[executionEvents.length - 1]
         const active = this.activeExecutionMetadataByScope.get(scopeId)
+        const activeBubbleId = (active as Record<string, unknown> | undefined)?.bubble_id
         const canonicalMessages = useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scopeId]?.messages ?? []
-        const previousExecutionMessage = findExecutionProcessMessageForEvent(canonicalMessages, event)
-        chatTimelineDebug("coordinator.execution_match", { sceneId, scopeId, agentInstanceId, seq: event.seq, eventType: event.type, hasActiveAggregation: Boolean(active), hasHistoricalBubble: Boolean(previousExecutionMessage), historicalBubbleId: previousExecutionMessage?.id ?? "", canonicalMessageCount: canonicalMessages.length })
+        const canUseActiveIdentity = Boolean(active && typeof activeBubbleId === "string" && activeBubbleId)
+        const previousExecutionMessage = canUseActiveIdentity ? null : performanceMonitor.measureSync("chat.execution.lookup", {
+          scene_id: sceneId, agent_instance_id: agentInstanceId, event_type: event.type, event_count: executionEvents.length,
+        }, () => findExecutionProcessMessageForEvent(canonicalMessages, event))
+        const hasExistingExecutionBubble = canUseActiveIdentity || Boolean(previousExecutionMessage)
+        chatTimelineDebug("coordinator.execution_match", { sceneId, scopeId, agentInstanceId, seq: event.seq, eventType: event.type, eventCount: executionEvents.length, hasActiveAggregation: Boolean(active), hasHistoricalBubble: Boolean(previousExecutionMessage), historicalBubbleId: previousExecutionMessage?.id ?? "", canonicalMessageCount: canonicalMessages.length })
         const seed = active
           ?? (previousExecutionMessage ? normalizeExecutionProcessMetadata(previousExecutionMessage.content.metadata) : normalizeExecutionProcessMetadata({}))
-        const reduced = performanceMonitor.measureSync("chat.execution.reduce", {
-          scene_id: sceneId, agent_instance_id: agentInstanceId, event_type: event.type, has_active_aggregation: Boolean(active),
-        }, () => reduceExecutionProcessMetadata(seed, event))
+        let reduced = seed
+        for (const executionEvent of executionEvents) {
+          reduced = performanceMonitor.measureSync("chat.execution.reduce", {
+            scene_id: sceneId, agent_instance_id: agentInstanceId, event_type: executionEvent.type, has_active_aggregation: Boolean(active), projection_event_count: executionEvents.length,
+          }, () => reduceExecutionProcessMetadata(reduced, executionEvent))
+        }
         if (previousExecutionMessage) {
           const previousMetadata = previousExecutionMessage.content.metadata ?? {}
           const previousRound = previousMetadata.execution_round
@@ -853,51 +900,60 @@ class ChatEventCoordinator {
             reduced.execution_round = previousRound
           }
           ;(reduced as Record<string, unknown>).bubble_id = previousExecutionMessage.id
+        } else if (canUseActiveIdentity) {
+          ;(reduced as Record<string, unknown>).bubble_id = activeBubbleId
         } else if (!(reduced as Record<string, unknown>).bubble_id) {
           const previousTimeline = [...canonicalMessages].reverse().find((message) =>
             isExecutionProcessMessage(message) || message.content.metadata?.bubble_kind === "task_boundary",
           )
           reduced.execution_round = reduced.execution_round ?? nextExecutionRound(previousTimeline)
         }
-        this.activeExecutionMetadataByScope.set(scopeId, reduced)
 
         const status = executionProcessStatus(reduced)
         reduced.process_status = status
-        reduced.communication_message_id = event.message_id
-        reduced.communication_seq = event.seq
-        reduced.updated_at = event.created_at
+        reduced.communication_message_id = lastEvent.message_id
+        reduced.communication_seq = lastEvent.seq
+        reduced.updated_at = lastEvent.created_at
         reduced.agent_instance_id = agentInstanceId
 
         const bubbleId = (reduced as Record<string, unknown>).bubble_id as string | undefined
           ?? `execution-process-${event.message_id}`
         ;(reduced as Record<string, unknown>).bubble_id = bubbleId
+        this.activeExecutionMetadataByScope.set(scopeId, reduced)
+        performanceMonitor.observe("stream", "chat.execution.projection_group_size", executionEvents.length, {
+          scene_id: sceneId, agent_instance_id: agentInstanceId,
+        }, "count")
 
         const execBubble: ChatBubbleMessageDto = {
           bubble_id: bubbleId,
           scene_id: sceneId,
           agent_instance_id: agentInstanceId,
-          task_id: (event.metadata.task_id as string) ?? null,
-          conversation_id: (event.metadata.conversation_id as string) ?? null,
+          task_id: (lastEvent.metadata.task_id as string) ?? null,
+          conversation_id: (lastEvent.metadata.conversation_id as string) ?? null,
           role: "agent",
           status,
           text: executionProcessText(reduced),
           text_format: "plain_text",
           channel: "tool",
           client_message_id: null,
-          backend_message_id: event.message_id,
+          backend_message_id: lastEvent.message_id,
           pending_message_id: null,
           interaction_options: [],
           interaction_state: "none",
           selected_option_id: null,
-          sort_order: event.seq,
-          created_at: event.created_at,
-          updated_at: event.created_at,
+          sort_order: lastEvent.seq,
+          created_at: lastEvent.created_at,
+          updated_at: lastEvent.created_at,
           metadata: reduced as unknown as Record<string, unknown>,
         }
 
-        useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, chatBubbleToMessage(execBubble))
-        chatTimelineDebug("coordinator.execution_bubble", { sceneId, scopeId, agentInstanceId, seq: event.seq, eventType: event.type, bubbleId, status, executionRound: (reduced as Record<string, unknown>).execution_round ?? null, iterationCount: reduced.iterations.length })
-        chatEventRouter.routeChatBubble(sceneId, agentInstanceId, rootAgentInstanceId, execBubble, tier)
+        performanceMonitor.measureSync("chat.execution.project", {
+          scene_id: sceneId, agent_instance_id: agentInstanceId, event_count: executionEvents.length,
+        }, () => {
+          useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, chatBubbleToMessage(execBubble))
+          chatEventRouter.routeChatBubble(sceneId, agentInstanceId, rootAgentInstanceId, execBubble, tier)
+        })
+        chatTimelineDebug("coordinator.execution_bubble", { sceneId, scopeId, agentInstanceId, seq: lastEvent.seq, eventType: lastEvent.type, eventCount: executionEvents.length, bubbleId, status, executionRound: (reduced as Record<string, unknown>).execution_round ?? null, iterationCount: reduced.iterations.length })
         if (event.type === "tool.call.completed") {
           const userVisibleMessage = buildUserVisibleToolConversationMessage(event,
             useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scopeId]?.messages ?? [],
@@ -910,6 +966,8 @@ class ChatEventCoordinator {
         }
 
         if (this.bubblePersistenceSink) {
+          const isTerminal = status === "completed" || status === "failed"
+          const coalesceIntermediate = !isTerminal && hasExistingExecutionBubble
           this.bubblePersistenceSink(sceneId, {
             bubble_id: bubbleId,
             agent_instance_id: agentInstanceId,
@@ -920,17 +978,18 @@ class ChatEventCoordinator {
             text: execBubble.text,
             text_format: "plain_text",
             channel: "tool",
-            backend_message_id: event.message_id,
+            backend_message_id: lastEvent.message_id,
             metadata: reduced as unknown as Record<string, unknown>,
-          }, event.created_at, event.type === "llm.content.delta" ? "execution process delta" : "execution process bubble", event.message_id)
+          }, lastEvent.created_at, coalesceIntermediate || event.type === "llm.content.delta"
+            ? "execution process delta" : "execution process bubble", lastEvent.message_id)
         }
 
         if (status === "completed" || status === "failed") {
           this.activeExecutionMetadataByScope.delete(scopeId)
         }
         this.scopeProjectionWatermarks.set(scopeId, {
-          lastAppliedSceneSeq: Math.max(watermark.lastAppliedSceneSeq, event.seq),
-          lastSortOrder: Math.max(watermark.lastSortOrder, event.seq),
+          lastAppliedSceneSeq: Math.max(watermark.lastAppliedSceneSeq, lastEvent.seq),
+          lastSortOrder: Math.max(watermark.lastSortOrder, lastEvent.seq),
         })
         return true
       }

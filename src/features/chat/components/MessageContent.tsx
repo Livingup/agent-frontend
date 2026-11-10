@@ -75,7 +75,7 @@ const markdownComponents: Components = {
  * 按 Runtime text_format 渲染聊天消息内容。
  *
  * - `format="html"` 直接渲染 message_user 等 Runtime 已声明为 HTML fragment 的内容，不经过 Markdown 解析。
- * - `format="markdown"` 使用 react-markdown + remark-gfm；非深色气泡复用统一 `.html-document` 文档样式。
+ * - `format="markdown"` 无缓存短文本使用 react-markdown；缓存与 Worker 路径使用同一 DOM-free GFM 管线。
  * - `format="json"` 使用 <pre> 代码块；用户侧 `plain_text` / `diff` 直接显示原文本，不再套内层代码块。
  *
  * `inverted=true` 表示消息渲染在深色背景上（如品牌靖蓝用户气泡），

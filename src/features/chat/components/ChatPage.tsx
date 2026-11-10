@@ -1236,7 +1236,7 @@ export function ChatPage() {
     })
   }
 
-  function enqueueContentDeltaChatBubblePersistenceSnapshot(
+  function enqueueCoalescedExecutionChatBubblePersistenceSnapshot(
     sceneId: string,
     label: string,
     body: CreateChatBubbleMessageRequest,
@@ -1251,7 +1251,7 @@ export function ChatPage() {
     // materialize also lets pagehide/unmount persist this snapshot without a new request.
     const agentScopeKey = chatBubbleRequestAgentInstanceId(body)
     if (!agentScopeKey) {
-      console.warn("[chat] drop content-delta persistence: missing agent owner", sceneId, bubbleId)
+      console.warn("[chat] drop coalesced execution persistence: missing agent owner", sceneId, bubbleId)
       return
     }
     const materialize = () => {
@@ -1262,7 +1262,7 @@ export function ChatPage() {
       }
     }
     chatBubblePersistence.enqueueLatest({
-      id: `content-delta:${agentScopeKey}:${eventMessageId}`,
+      id: `execution-intermediate:${agentScopeKey}:${eventMessageId}`,
       key: `${sceneId}:${agentScopeKey}:${bubbleId}`,
       sceneId,
       label,
@@ -1332,7 +1332,7 @@ export function ChatPage() {
   useEffect(() => {
     chatEventCoordinator.setBubblePersistenceSink((sceneId, body, createdAt, label, messageId) => {
       if (label === "execution process delta") {
-        enqueueContentDeltaChatBubblePersistenceSnapshot(
+        enqueueCoalescedExecutionChatBubblePersistenceSnapshot(
           sceneId,
           label,
           body,

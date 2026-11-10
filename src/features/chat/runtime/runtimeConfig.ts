@@ -41,7 +41,7 @@ export const MAX_PENDING_EVENTS_PER_SCENE = 200
 export const CHAT_BUBBLE_PERSISTENCE_TIMEOUT_MS = 12_000
 export const CHAT_BUBBLE_PERSISTENCE_RETRY_LIMIT = 2
 export const CHAT_BUBBLE_PERSISTENCE_RETRY_DELAY_MS = 500
-/** 连续 llm.content.delta 的 latest-snapshot 合并持久化节拍；终态/隐藏/卸载仍立即固化最新快照。 */
+/** 可覆盖执行中间态的 latest-snapshot 合并持久化节拍；首次创建、终态、隐藏/卸载仍立即固化最新快照。 */
 export const CHAT_BUBBLE_CONTENT_DELTA_PERSIST_DELAY_MS = 1_000
 
 // ── SSE 通信 cursor / gap replay ───────────────────────────────────
