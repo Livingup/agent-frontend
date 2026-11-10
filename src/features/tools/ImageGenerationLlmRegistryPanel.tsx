@@ -47,6 +47,8 @@ type BindingRow = {
   api_base_url: string | null
   custom_headers: KeyValueRow[]
   api_keys: ApiKeyRow[]
+  custom_request_params: string | null
+  responses_image_model: string
 }
 
 type CandidateRow = LlmExecutionPolicyCandidate & {
@@ -84,6 +86,8 @@ const IMAGE_GENERATION_LLM_PROVIDERS_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_
 const IMAGE_GENERATION_LLM_POLICIES_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX, "execution-policies"] as const
 const IMAGE_API_FORMAT = "openai_images_generations"
 const GPT_IMAGE_AGENT_API_FORMAT = "openai_responses"
+const DEFAULT_RESPONSES_IMAGE_MODEL = "gpt-image-2.6-flare"
+const RESPONSES_IMAGE_TOOL_CONFIG_KEY = "image_generation_tool"
 const API_FORMAT_OPTIONS = [
   { value: "openai_images_generations", label: "openai_images_generations (OpenAI Images 传统生图)" },
   { value: "openai_responses", label: "openai_responses (OpenAI Responses 生图 Agent 模式)" },
@@ -516,6 +520,8 @@ function ProviderEditor({ editing, models, onClose }: { editing: ProviderEditing
         api_base_url: null,
         custom_headers: [],
         api_keys: [],
+        custom_request_params: null,
+        responses_image_model: DEFAULT_RESPONSES_IMAGE_MODEL,
       },
     ])
   }
@@ -833,6 +839,18 @@ function BindingEditorCard({ binding, index, models, rows, onChange }: { binding
           options={API_FORMAT_OPTIONS}
           required
         />
+        {binding.api_format === GPT_IMAGE_AGENT_API_FORMAT ? (
+          <div>
+            <TextField
+              label="内置生图工具模型（tools.model）"
+              value={binding.responses_image_model}
+              onChange={(value) => update({ responses_image_model: value })}
+              mono
+              required
+            />
+            <p className="mt-1 text-xs text-app-muted">与顶层 Responses 模型共用当前服务商、Base URL 和 API Key。</p>
+          </div>
+        ) : null}
       </div>
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
         <div>
@@ -1077,7 +1095,52 @@ function bindingToRow(binding: LlmProviderModelBinding): BindingRow {
     api_base_url: binding.api_base_url ?? null,
     custom_headers: objectToRows(binding.custom_headers),
     api_keys: apiKeysToRows(binding.api_keys ?? []),
+    custom_request_params: binding.custom_request_params ?? null,
+    responses_image_model: readResponsesImageModel(binding.custom_request_params),
   }
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function readResponsesImageModel(raw: string | null): string {
+  if (!raw?.trim()) return DEFAULT_RESPONSES_IMAGE_MODEL
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    const config = isObjectRecord(parsed) ? parsed[RESPONSES_IMAGE_TOOL_CONFIG_KEY] : null
+    const model = isObjectRecord(config) ? config.model : null
+    return typeof model === "string" && model.trim() ? model : DEFAULT_RESPONSES_IMAGE_MODEL
+  } catch {
+    return DEFAULT_RESPONSES_IMAGE_MODEL
+  }
+}
+
+function normalizeBindingCustomRequestParams(row: BindingRow, apiFormat: string): string | null {
+  const raw = row.custom_request_params?.trim()
+  let custom: Record<string, unknown> = {}
+  if (raw) {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      throw new Error(`模型接入「${row.id.trim()}」的自定义请求参数不是合法 JSON`)
+    }
+    if (!isObjectRecord(parsed)) throw new Error(`模型接入「${row.id.trim()}」的自定义请求参数必须是 JSON 对象`)
+    custom = { ...parsed }
+  }
+  if (apiFormat === GPT_IMAGE_AGENT_API_FORMAT) {
+    const model = row.responses_image_model.trim()
+    if (!model) throw new Error(`模型接入「${row.id.trim()}」必须填写内置生图工具模型`)
+    const existing = custom[RESPONSES_IMAGE_TOOL_CONFIG_KEY]
+    custom[RESPONSES_IMAGE_TOOL_CONFIG_KEY] = {
+      ...(isObjectRecord(existing) ? existing : {}),
+      model,
+    }
+  } else {
+    delete custom[RESPONSES_IMAGE_TOOL_CONFIG_KEY]
+  }
+  return Object.keys(custom).length > 0 ? JSON.stringify(custom) : null
 }
 
 function normalizeBindings(rows: BindingRow[]): LlmProviderModelBinding[] {
@@ -1090,6 +1153,7 @@ function normalizeBindings(rows: BindingRow[]): LlmProviderModelBinding[] {
     if (!row.model_id.trim()) throw new Error(`模型接入「${id}」必须选择模型型号`)
     if (!row.model_alias.trim()) throw new Error(`模型接入「${id}」必须填写 API 请求模型名`)
     const apiFormat = row.api_format?.trim() || IMAGE_API_FORMAT
+    const customRequestParams = normalizeBindingCustomRequestParams(row, apiFormat)
     return {
       id,
       model_id: row.model_id.trim(),
@@ -1097,7 +1161,7 @@ function normalizeBindings(rows: BindingRow[]): LlmProviderModelBinding[] {
       api_format: apiFormat,
       tool_choice: null,
       thinking: null,
-      custom_request_params: null,
+      custom_request_params: customRequestParams,
       api_base_url: row.api_base_url?.trim() || null,
       custom_headers: rowsToObject(row.custom_headers),
       api_keys: normalizeApiKeys(row.api_keys),
