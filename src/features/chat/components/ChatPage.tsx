@@ -46,6 +46,7 @@ import {
   getAgentRuntimeState,
   markAgentScopesHydrating,
   markAgentScopesHydrationFailed,
+  shouldHydrateLocalOutboxSnapshot,
   useChatStore,
   type AgentScopedChatBubbleHydration,
   type SceneRestoreReason,
@@ -1189,6 +1190,8 @@ export function ChatPage() {
     }
     const localBubble = localChatBubbleFromRequest(sceneId, { ...body, agent_instance_id: agentInstanceId }, createdAt)
     if (!shouldHydratePersistedBubble(sceneId, localBubble)) return
+    const currentMessages = getAgentRuntimeState(sceneId, agentInstanceId)?.messages ?? []
+    if (!shouldHydrateLocalOutboxSnapshot(currentMessages, localBubble)) return
     chatEventCoordinator.dispatchIncrementalBubbles(sceneId, [{
       agentInstanceId,
       bubbles: [localBubble],

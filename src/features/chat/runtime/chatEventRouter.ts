@@ -12,7 +12,12 @@
  * 3. 分别向 conversationUiStore 与 timelineUiStore 写入最小必要数据，绝不跨侧污染。
  */
 
-import { chatBubbleToMessage, type AgentScopedChatBubbleHydration, type SceneCacheTier } from "@/features/chat/model/chatStore"
+import {
+  chatBubbleToMessage,
+  durableBubbleSortOrder,
+  type AgentScopedChatBubbleHydration,
+  type SceneCacheTier,
+} from "@/features/chat/model/chatStore"
 import type { ChatBubbleMessageDto } from "@/features/chat/api/agentRuntimeApi"
 import type { ChatMessage, PendingInteraction, QueuedUserMessage } from "@/features/chat/model/chatTypes"
 import { chatAgentRuntimeScopeId } from "@/features/chat/model/chatAgentScope"
@@ -53,6 +58,7 @@ export function buildExecutionMonitorBlocksFromMessages(messages: ChatMessage[])
   const seenIterationIds = new Set<string>()
   let previousExecutionRound = 0
   for (const message of messages) {
+    const sortOrder = durableBubbleSortOrder(message)
     if (isTaskBoundaryMessage(message)) {
       const boundary = parseTaskBoundary(message.content.metadata ?? {})
       if (!boundary) continue
@@ -61,6 +67,7 @@ export function buildExecutionMonitorBlocksFromMessages(messages: ChatMessage[])
         messageId: message.id,
         createdAt: message.createdAt,
         boundary,
+        ...(sortOrder > 0 ? { sortOrder } : {}),
       })
       previousExecutionRound = 0
       continue
@@ -85,6 +92,7 @@ export function buildExecutionMonitorBlocksFromMessages(messages: ChatMessage[])
         createdAt: message.createdAt,
         round,
         iteration,
+        ...(sortOrder > 0 ? { sortOrder } : {}),
       })
       previousExecutionRound = round
     })
@@ -121,6 +129,7 @@ export const chatEventRouter = {
           iterations,
           persistedRound,
           tier,
+          bubble.sort_order,
         )
       }
       return
@@ -138,6 +147,7 @@ export const chatEventRouter = {
           bubble.created_at,
           boundary,
           tier,
+          bubble.sort_order,
         )
       }
       const message = chatBubbleToMessage(bubble)
@@ -235,6 +245,7 @@ export const chatEventRouter = {
                 iterations,
                 persistedRound,
                 tier,
+                bubble.sort_order,
               )
             }
           } else if (kind === "task_boundary") {
@@ -248,6 +259,7 @@ export const chatEventRouter = {
                 bubble.created_at,
                 boundary,
                 tier,
+                bubble.sort_order,
               )
             }
           }

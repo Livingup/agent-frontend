@@ -1894,7 +1894,25 @@ function mergeIncrementalMessageAtStableOccurrence(
     nextMessages[index] = mergeHydratedMessageSnapshot(nextMessages[index], hydratedMessage)
     return nextMessages
   }
-  return [...messages, hydratedMessage]
+  return insertIncrementalMessageAtStableOrder(messages, hydratedMessage)
+}
+
+/** Newest durable snapshots stay O(log N)+tail append; only out-of-order history pays splice cost. */
+function insertIncrementalMessageAtStableOrder(
+  messages: ChatMessage[],
+  hydratedMessage: ChatMessage,
+): ChatMessage[] {
+  if (durableBubbleSortOrder(hydratedMessage) <= 0) return [...messages, hydratedMessage]
+  let low = 0
+  let high = messages.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if (compareDurableBubbleBaselineOrder(messages[middle], hydratedMessage) <= 0) low = middle + 1
+    else high = middle
+  }
+  const nextMessages = messages.slice()
+  nextMessages.splice(low, 0, hydratedMessage)
+  return nextMessages
 }
 
 export function reconcileQueuedUserMessages(queued: QueuedUserMessage[], messages: ChatMessage[]): QueuedUserMessage[] {
@@ -2004,8 +2022,10 @@ function mergeHydratedMessageSnapshot(current: ChatMessage, incoming: ChatMessag
   const incomingSeq = messageCommunicationSeq(incoming)
   const currentSortOrder = durableBubbleSortOrder(current)
   const incomingSortOrder = durableBubbleSortOrder(incoming)
-  const durableSortOrder = incomingSortOrder > 0 ? incomingSortOrder : currentSortOrder
   const incomingIsStale = currentSeq > 0 && incomingSeq < currentSeq
+  const durableSortOrder = incomingIsStale
+    ? currentSortOrder
+    : incomingSortOrder > 0 ? incomingSortOrder : currentSortOrder
   const currentMetadata = current.content.metadata ?? {}
   const incomingMetadata = incoming.content.metadata ?? {}
 
@@ -2067,6 +2087,52 @@ function messageCommunicationSeq(message: ChatMessage): number {
   return typeof communicationSeq === "number" && Number.isFinite(communicationSeq) && communicationSeq > 0
     ? communicationSeq
     : 0
+}
+
+/**
+ * Outbox replay must still upload every snapshot. This policy only controls pre-ACK UI projection:
+ * an unknown, unsorted execution snapshot older than the current tail waits for the server's sort_order.
+ */
+export function shouldHydrateLocalOutboxSnapshot(
+  messages: ChatMessage[],
+  bubble: ChatBubbleMessageDto,
+): boolean {
+  const localMessage = chatBubbleToMessage(bubble)
+  const current = messages.find((message) =>
+    message.id === localMessage.id || message.backendMessageId === localMessage.id,
+  )
+  if (current) return true
+  return shouldProjectUnknownLocalMessage(messages, localMessage)
+}
+
+function shouldProjectUnknownLocalMessage(messages: ChatMessage[], localMessage: ChatMessage): boolean {
+  if (durableBubbleSortOrder(localMessage) > 0) return true
+
+  const communicationSeq = messageCommunicationSeq(localMessage)
+  if (communicationSeq === 0 && localMessage.role === "user") return true
+
+  // A restart may legitimately restart communication seq at 1 while durable history keeps old high seqs.
+  // Server event created_at is monotonic in the incident path and distinguishes that new stream from old Outbox work.
+  const createdAt = Date.parse(localMessage.createdAt)
+  if (Number.isFinite(createdAt)) {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const latestCreatedAt = Date.parse(messages[index].createdAt)
+      if (!Number.isFinite(latestCreatedAt)) continue
+      if (createdAt !== latestCreatedAt) return createdAt > latestCreatedAt
+      break
+    }
+  }
+
+  // Timestamp ties/unknown values fall back to sequence comparison; optimistic local users were handled above.
+  if (communicationSeq > 0) {
+    let latestCommunicationSeq = 0
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      latestCommunicationSeq = messageCommunicationSeq(messages[index])
+      if (latestCommunicationSeq > 0) break
+    }
+    return communicationSeq >= latestCommunicationSeq
+  }
+  return true
 }
 
 function messageIdentityScope(message: ChatMessage): string {

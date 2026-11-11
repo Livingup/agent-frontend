@@ -17,6 +17,7 @@ export type ExecutionMonitorExecutionBlock = {
   createdAt: string
   round: number
   iteration: ExecutionProcessIterationView
+  sortOrder?: number
 }
 
 export type ExecutionMonitorTaskBoundaryBlock = {
@@ -24,6 +25,7 @@ export type ExecutionMonitorTaskBoundaryBlock = {
   messageId: string
   createdAt: string
   boundary: TaskBoundaryView
+  sortOrder?: number
 }
 
 export type ExecutionMonitorBlock = ExecutionMonitorExecutionBlock | ExecutionMonitorTaskBoundaryBlock
@@ -138,6 +140,24 @@ function computeTimelineDerivations(
   }
 }
 
+function timelineBlockSortOrder(block: ExecutionMonitorBlock): number {
+  const sortOrder = block.sortOrder
+  return typeof sortOrder === "number" && Number.isFinite(sortOrder) && sortOrder > 0 ? sortOrder : 0
+}
+
+function findTimelineBlockInsertionIndex(blocks: ExecutionMonitorBlock[], sortOrder?: number): number {
+  if (typeof sortOrder !== "number" || !Number.isFinite(sortOrder) || sortOrder <= 0) return blocks.length
+  let low = 0
+  let high = blocks.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    const middleSortOrder = timelineBlockSortOrder(blocks[middle])
+    if (middleSortOrder > 0 && middleSortOrder <= sortOrder) low = middle + 1
+    else high = middle
+  }
+  return low
+}
+
 export type TimelineUiStore = {
   scopes: Record<string, TimelineScopeUiState>
   setScopeState: (scopeId: string, state: TimelineScopeUiState) => void
@@ -156,6 +176,7 @@ export type TimelineUiStore = {
     createdAt: string,
     boundary: TaskBoundaryView,
     tier?: SceneCacheTier,
+    sortOrder?: number,
   ) => void
   upsertExecutionIterations: (
     scopeId: string,
@@ -166,6 +187,7 @@ export type TimelineUiStore = {
     iterations: ExecutionProcessIterationView[],
     persistedRound?: number,
     tier?: SceneCacheTier,
+    sortOrder?: number,
   ) => void
   clearScope: (scopeId: string) => void
   clearScene: (sceneId: string) => void
@@ -195,7 +217,7 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
       }
     }),
 
-  appendTaskBoundaryBlock: (scopeId, sceneId, agentInstanceId, messageId, createdAt, boundary, tier = "hot") =>
+  appendTaskBoundaryBlock: (scopeId, sceneId, agentInstanceId, messageId, createdAt, boundary, tier = "hot", sortOrder) =>
     set((state) => {
       const existing = state.scopes[scopeId]
       const currentBlocks = existing?.allBlocks ?? []
@@ -206,12 +228,15 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
         messageId,
         createdAt,
         boundary,
+        ...(sortOrder !== undefined ? { sortOrder } : {}),
       }
+      const orderedBlocks = [...filtered]
+      orderedBlocks.splice(findTimelineBlockInsertionIndex(orderedBlocks, sortOrder), 0, newBlock)
       const nextScope = computeTimelineDerivations(
         scopeId,
         sceneId,
         agentInstanceId,
-        [...filtered, newBlock],
+        orderedBlocks,
         tier,
       )
       return {
@@ -231,6 +256,7 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
     iterations,
     persistedRound,
     tier = "hot",
+    sortOrder,
   ) =>
     set((state) => performanceMonitor.measureSync("chat.timeline.upsert", {
       scope_id: scopeId, scene_id: sceneId, agent_instance_id: agentInstanceId, iteration_count: iterations.length,
@@ -249,6 +275,7 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
             createdAt,
             round,
             iteration: iter,
+            ...(sortOrder !== undefined ? { sortOrder } : {}),
           })
           round++
         }
@@ -301,6 +328,7 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
             messageId: blockMessageId,
             sourceMessageId,
             iteration,
+            ...(sortOrder !== undefined ? { sortOrder } : {}),
           }
           if (!modifiedAllBlocks) modifiedAllBlocks = [...allBlocks]
           modifiedAllBlocks[existingIdx] = newBlock
@@ -323,16 +351,17 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
             nextIndexMap.set(blockMessageId, existingIdx)
           }
         } else {
-          // 追加新 iteration block
+          // Insert a new block at its durable/local order instead of always appending an old snapshot at the tail.
           if (!modifiedAllBlocks) modifiedAllBlocks = [...allBlocks]
-          let previousExecutionRound = 0
-          const lastB = modifiedAllBlocks[modifiedAllBlocks.length - 1]
-          if (lastB) {
-            previousExecutionRound = lastB.kind === "execution" ? lastB.round : 0
-          }
+          const insertionIndex = findTimelineBlockInsertionIndex(modifiedAllBlocks, sortOrder)
+          const previousBlock = modifiedAllBlocks[insertionIndex - 1]
+          const nextBlock = modifiedAllBlocks[insertionIndex]
+          const previousExecutionRound = previousBlock?.kind === "execution" ? previousBlock.round : 0
           const round = (i === 0 && persistedRound !== undefined)
             ? persistedRound
-            : previousExecutionRound + 1
+            : previousBlock
+              ? previousExecutionRound + 1
+              : nextBlock?.kind === "execution" ? Math.max(1, nextBlock.round - 1) : 1
           const newBlock: ExecutionMonitorExecutionBlock = {
             kind: "execution",
             messageId: blockMessageId,
@@ -340,15 +369,18 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
             createdAt,
             round,
             iteration,
+            ...(sortOrder !== undefined ? { sortOrder } : {}),
           }
-          modifiedAllBlocks.push(newBlock)
+          modifiedAllBlocks.splice(insertionIndex, 0, newBlock)
           totalToolCallCount += iteration.tools.length
 
           // 保持 Map 严格不可变：绝不原地修改 existing.blockIndexByMessageId
           if (!nextIndexMap) {
             nextIndexMap = new Map(existingMap)
           }
-          nextIndexMap.set(blockMessageId, modifiedAllBlocks.length - 1)
+          for (let j = insertionIndex; j < modifiedAllBlocks.length; j += 1) {
+            nextIndexMap.set(modifiedAllBlocks[j].messageId, j)
+          }
 
           // 检查是否超出 quota 导致需要 trim（快速原位淘汰最旧已完成块，保护 running 块）
           if (quota > 0 && modifiedAllBlocks.length > quota) {

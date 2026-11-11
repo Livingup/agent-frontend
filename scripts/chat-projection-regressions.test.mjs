@@ -13,6 +13,7 @@ let storeModule
 let projectionModule
 let panelUiStoreModule
 let executionProcessModule
+let timelineModule
 
 before(async () => {
   viteServer = await createServer({
@@ -25,11 +26,13 @@ before(async () => {
   projectionModule = await viteServer.ssrLoadModule("/src/features/chat/model/agentUiProjection.ts")
   panelUiStoreModule = await viteServer.ssrLoadModule("/src/features/chat/model/chatPanelUiStore.ts")
   executionProcessModule = await viteServer.ssrLoadModule("/src/features/chat/runtime/executionProcess.ts")
+  timelineModule = await viteServer.ssrLoadModule("/src/features/chat/model/timelineUiStore.ts")
 })
 
 beforeEach(() => {
   storeModule.useChatStore.getState().clearAllScenes()
   panelUiStoreModule.useChatPanelUiStore.setState({ conversationScrollStates: {} })
+  timelineModule.useTimelineUiStore.getState().clearAll()
 })
 
 after(async () => {
@@ -174,7 +177,69 @@ test("older communication snapshot cannot overwrite a newer hydrated bubble", ()
   const message = conversationProjection(sceneId).visibleMessages[0]
   assert.equal(message.content.text, "new snapshot")
   assert.equal(message.content.metadata.communication_seq, 500)
-  assert.equal(message.content.metadata.chat_bubble_sort_order, 99)
+  assert.equal(message.content.metadata.chat_bubble_sort_order, 0)
+
+  store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
+    agentInstanceId: FIXTURE_AGENT_INSTANCE_ID,
+    bubbles: [chatBubble({ id: "same-bubble", sortOrder: 50, seq: 600, text: "current durable" })],
+  }])
+  store.getState().hydrateSceneFromAgentBubbles(sceneId, [{
+    agentInstanceId: FIXTURE_AGENT_INSTANCE_ID,
+    bubbles: [chatBubble({ id: "same-bubble", sortOrder: 99, seq: 500, text: "older durable" })],
+  }])
+  const durableMessage = conversationProjection(sceneId).visibleMessages[0]
+  assert.equal(durableMessage.content.text, "current durable")
+  assert.equal(durableMessage.content.metadata.communication_seq, 600)
+  assert.equal(durableMessage.content.metadata.chat_bubble_sort_order, 50)
+})
+
+test("old Outbox snapshots wait for ACK and durable incremental inserts preserve canonical and Timeline order", () => {
+  const latestBubble = chatBubble({
+    id: "round-646", sortOrder: 950, seq: 950, text: "latest",
+    createdAt: "2026-11-10T11:37:14.000Z", bubbleKind: "execution_process",
+    metadata: { execution_round: 646 },
+  })
+  const oldLocal = chatBubble({
+    id: "round-44", sortOrder: 0, seq: 146, text: "old pending",
+    createdAt: "2026-11-09T13:08:42.000Z", bubbleKind: "execution_process",
+    metadata: { execution_round: 44 },
+  })
+  const latestMessage = chatMessageFromBubble(latestBubble)
+  assert.equal(storeModule.shouldHydrateLocalOutboxSnapshot([latestMessage], oldLocal), false)
+  assert.equal(storeModule.shouldHydrateLocalOutboxSnapshot([latestMessage], chatBubble({
+    id: "round-647", sortOrder: 0, seq: 2, text: "new pending", bubbleKind: "execution_process",
+    createdAt: "2026-11-10T11:38:00.000Z",
+  })), true)
+  assert.equal(storeModule.shouldHydrateLocalOutboxSnapshot([latestMessage], chatBubble({
+    id: "new-local-user", role: "user", sortOrder: 0, seq: 0, text: "offline local user",
+  })), true)
+
+  const oldAck = { ...oldLocal, sort_order: 146 }
+  const merged = storeModule.mergeHydratedMessages([latestMessage], [chatMessageFromBubble(oldAck)], "incremental")
+  assert.deepEqual(merged.map((message) => message.id), ["round-44", "round-646"])
+
+  const store = timelineModule.useTimelineUiStore.getState()
+  const iteration = (id) => ({ id, index: 1, llm: { status: "completed" }, tools: [] })
+  store.upsertExecutionIterations(
+    "scope-order", "scene-order", FIXTURE_AGENT_INSTANCE_ID,
+    "round-646", latestBubble.created_at, [iteration("iter-646")], 646, "hot", 950,
+  )
+  timelineModule.useTimelineUiStore.getState().upsertExecutionIterations(
+    "scope-order", "scene-order", FIXTURE_AGENT_INSTANCE_ID,
+    "round-44", oldLocal.created_at, [iteration("iter-44")], 44, "hot", 146,
+  )
+  timelineModule.useTimelineUiStore.getState().appendTaskBoundaryBlock(
+    "scope-order", "scene-order", FIXTURE_AGENT_INSTANCE_ID, "task-after-646",
+    "2026-11-10T11:38:00.000Z",
+    { status: "completed", completedAt: "2026-11-10T11:38:00.000Z", label: "完成" }, "hot", 951,
+  )
+  timelineModule.useTimelineUiStore.getState().upsertExecutionIterations(
+    "scope-order", "scene-order", FIXTURE_AGENT_INSTANCE_ID,
+    "round-after-boundary", "2026-11-10T11:39:00.000Z", [iteration("iter-new-round")], 1, "hot", 952,
+  )
+  const blocks = timelineModule.useTimelineUiStore.getState().scopes["scope-order"].allBlocks
+  assert.deepEqual(blocks.map((block) => block.kind === "execution" ? block.round : 0), [44, 646, 0, 1])
+  assert.deepEqual(blocks.map((block) => block.sortOrder), [146, 950, 951, 952])
 })
 
 test("execution-only incremental merge performs one tail lookup plus one immutable array copy", () => {
