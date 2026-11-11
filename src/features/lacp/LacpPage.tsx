@@ -66,33 +66,24 @@ function LacpSettingsPanel({
   error: unknown
   saving: boolean
   saveError: unknown
-  onSave: (body: { enabled: boolean; registry_url: string; api_key?: string | null; auto_register_definition_ids?: string[] }) => void
+  onSave: (body: { enabled: boolean; registry_url: string; api_key?: string | null }) => void
 }) {
   const [enabled, setEnabled] = useState(false)
   const [registryUrl, setRegistryUrl] = useState("")
   const [apiKey, setApiKey] = useState("")
-  const [autoRegisterIds, setAutoRegisterIds] = useState("")
 
   useEffect(() => {
     if (!settings) return
     setEnabled(settings.enabled)
     setRegistryUrl(settings.registry_url)
     setApiKey(settings.api_key ?? "")
-    setAutoRegisterIds(settings.auto_register_definition_ids.join("\n"))
   }, [settings])
-
-  const parseAutoRegisterIds = () =>
-    autoRegisterIds
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean)
 
   const dirty = settings
     ? (
     enabled !== settings.enabled ||
     registryUrl !== settings.registry_url ||
-    apiKey !== (settings.api_key ?? "") ||
-    parseAutoRegisterIds().join("\n") !== settings.auto_register_definition_ids.join("\n")
+    apiKey !== (settings.api_key ?? "")
     )
     : false
   const validationError = enabled && !registryUrl.trim()
@@ -164,19 +155,6 @@ function LacpSettingsPanel({
           />
         </Field>
 
-        <Field
-          label="自动注册的 Agent 定义"
-          hint="每行一个 agent_id。清单内的 Agent 定义，其实例在创建时自动注册到 LACP；实例释放时自动注销。Chat 页的实例开关仍可手动覆盖单个实例。"
-        >
-          <textarea
-            value={autoRegisterIds}
-            onChange={(event) => setAutoRegisterIds(event.target.value)}
-            placeholder={"coder\nreviewer"}
-            rows={4}
-            className="w-full rounded-lg border border-app-border/80 bg-app-surface/85 px-3 py-2 font-mono text-sm text-app-primary outline-none placeholder:text-app-subtle focus:border-cyan-400/50"
-          />
-        </Field>
-
         {validationError ? (
           <div className="flex items-start gap-2 rounded-lg border border-amber-400/20 bg-amber-500/10 p-3 text-xs text-amber-100">
             <AlertCircle size={13} className="mt-0.5 shrink-0" />
@@ -198,7 +176,6 @@ function LacpSettingsPanel({
               enabled,
               registry_url: registryUrl.trim(),
               api_key: apiKey,
-              auto_register_definition_ids: parseAutoRegisterIds(),
             })}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-cyan-600 px-3 text-xs font-medium text-white transition hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-40"
           >
@@ -248,7 +225,7 @@ function LacpHelpPanel({ settings, status }: { settings: LacpSettingsResponse | 
       </section>
       <section className="rounded-2xl border border-app-border/80 bg-app-surface/80 p-5 text-sm leading-6 text-app-secondary">
         <h2 className="mb-2 text-sm font-semibold text-app-primary">说明</h2>
-        <p>只有完成启用、Registry URL 和 API Key 配置后，前端或后端才允许注册 Agent 实例到 LACP Registry。</p>
+        <p>只有完成启用、Registry URL 和 API Key 配置后，用户实际打开并使用的 Agent 实例才会按 Chat 页各自的注册开关接入 LACP Registry；历史实例不会在程序启动时批量注册。</p>
       </section>
     </aside>
   )
