@@ -482,6 +482,7 @@ function ProviderEditor({ editing, models, onClose }: { editing: ProviderEditing
   })
 
   const handleSave = () => {
+    setLocalError("")
     try {
       const id = providerId.trim()
       if (!id) throw new Error("服务商 ID 不能为空")
@@ -500,14 +501,19 @@ function ProviderEditor({ editing, models, onClose }: { editing: ProviderEditing
         },
         models: normalizeBindings(bindings),
       }
-      setLocalError("")
       saveMut.mutate({ id, body }, { onError: (error) => setLocalError(errorToText(error)) })
     } catch (error) {
       setLocalError(errorToText(error))
     }
   }
 
+  const handleBindingsChange = (next: BindingRow[]) => {
+    setBindings(next)
+    setLocalError("")
+  }
+
   const addBinding = () => {
+    setLocalError("")
     const modelId = models[0]?.model_id ?? ""
     setBindings((current) => [
       ...current,
@@ -559,7 +565,7 @@ function ProviderEditor({ editing, models, onClose }: { editing: ProviderEditing
           </div>
           <div className="space-y-3">
             {bindings.map((binding, index) => (
-              <BindingEditorCard key={binding.uiId} binding={binding} index={index} models={models} rows={bindings} onChange={setBindings} />
+              <BindingEditorCard key={binding.uiId} binding={binding} index={index} models={models} rows={bindings} onChange={handleBindingsChange} />
             ))}
             {bindings.length === 0 ? <div className="rounded border border-dashed border-app-border/80 p-4 text-sm text-app-muted">还没有图片生成模型接入项。</div> : null}
           </div>
