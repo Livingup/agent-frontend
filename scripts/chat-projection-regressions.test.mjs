@@ -242,6 +242,48 @@ test("old Outbox snapshots wait for ACK and durable incremental inserts preserve
   assert.deepEqual(blocks.map((block) => block.sortOrder), [146, 950, 951, 952])
 })
 
+test("ACK repositions an existing live bubble and Timeline block when durable order changes", () => {
+  const before = chatMessageFromBubble(chatBubble({ id: "before-100", sortOrder: 100, seq: 100 }) )
+  const misplaced = chatMessageFromBubble(chatBubble({
+    id: "execution-process-live", sortOrder: 375, seq: 375, bubbleKind: "execution_process",
+    metadata: { execution_round: 227 },
+  }))
+  const latest = chatMessageFromBubble(chatBubble({ id: "latest-950", sortOrder: 950, seq: 950 }) )
+  const optimistic = chatMessageFromBubble(chatBubble({ id: "optimistic-zero", sortOrder: 0, seq: 380 }) )
+  const acknowledged = chatMessageFromBubble(chatBubble({
+    id: "execution-process-live", sortOrder: 2666, seq: 375, bubbleKind: "execution_process",
+    metadata: { execution_round: 227 },
+  }))
+  const merged = storeModule.mergeHydratedMessages([before, misplaced, latest, optimistic], [acknowledged], "incremental")
+  assert.deepEqual(merged.map((message) => message.id), [
+    "before-100", "latest-950", "execution-process-live", "optimistic-zero",
+  ])
+
+  const scopeId = "scope-ack-reorder"
+  const iteration = (id) => ({ id, index: 1, llm: { status: "completed" }, tools: [] })
+  const upsert = (sourceMessageId, iterId, sortOrder, round) => {
+    timelineModule.useTimelineUiStore.getState().upsertExecutionIterations(
+      scopeId, "scene-ack-reorder", FIXTURE_AGENT_INSTANCE_ID, sourceMessageId,
+      "2026-11-11T09:02:00.000Z", [iteration(iterId)], round, "hot", sortOrder,
+    )
+  }
+  upsert("before-100", "iteration-before", 100, 1)
+  upsert("execution-process-live", "iteration-live-long", 375, 227)
+  upsert("latest-950", "iteration-latest", 950, 228)
+  upsert("optimistic-zero", "iteration-optimistic", 0, 229)
+  upsert("execution-process-live", "iteration-live-long", 2666, 227)
+
+  const timeline = timelineModule.useTimelineUiStore.getState().scopes[scopeId]
+  assert.deepEqual(timeline.allBlocks.map((block) => block.sourceMessageId), [
+    "before-100", "latest-950", "execution-process-live", "optimistic-zero",
+  ])
+  assert.deepEqual(timeline.allBlocks.map((block) => block.sortOrder), [100, 950, 2666, 0])
+  assert.equal(timeline.allBlocks.length, 4)
+  for (let index = 0; index < timeline.allBlocks.length; index += 1) {
+    assert.equal(timeline.blockIndexByMessageId.get(timeline.allBlocks[index].messageId), index)
+  }
+})
+
 test("execution-only incremental merge performs one tail lookup plus one immutable array copy", () => {
   const existingMessages = Array.from({ length: 80 }, (_, index) => chatMessageFromBubble(chatBubble({
     id: `canonical-${index}`,

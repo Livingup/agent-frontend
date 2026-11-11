@@ -436,6 +436,23 @@ class ChatEventCoordinator {
         continue
       }
       useChatStore.getState().hydrateSceneFromAgentBubbles(sceneId, [batch], { mode: "incremental" })
+      const active = this.activeExecutionMetadataByScope.get(scopeId)
+      const activeBubbleId = (active as Record<string, unknown> | undefined)?.bubble_id
+      if (active && typeof activeBubbleId === "string") {
+        const acknowledged = batch.bubbles.find((bubble) => bubble.bubble_id === activeBubbleId && bubble.sort_order > 0)
+        if (acknowledged) {
+          this.activeExecutionMetadataByScope.set(scopeId, {
+            ...active,
+            chat_bubble_sort_order: acknowledged.sort_order,
+          })
+        }
+      }
+      const watermark = this.getScopeWatermark(scopeId)
+      const maxDurableSortOrder = batch.bubbles.reduce((max, bubble) => Math.max(max, bubble.sort_order), 0)
+      this.scopeProjectionWatermarks.set(scopeId, {
+        lastAppliedSceneSeq: watermark.lastAppliedSceneSeq,
+        lastSortOrder: Math.max(watermark.lastSortOrder, maxDurableSortOrder),
+      })
       const canonical = this.canonicalBatch(sceneId, batch, false)
       chatEventRouter.routeHydratedBatches(sceneId, [canonical], "incremental", rootAgentInstanceId, tier)
       if (canonical.bubbles.some((bubble) => bubble.metadata?.bubble_kind !== "execution_process")) {
@@ -841,7 +858,9 @@ class ChatEventCoordinator {
           interaction_options: [],
           interaction_state: "none",
           selected_option_id: null,
-          sort_order: event.seq,
+          // A new live boundary has no server-assigned ChatBubble order yet.
+          // communication seq belongs only to metadata and must not position the bubble.
+          sort_order: 0,
           created_at: event.created_at,
           updated_at: event.created_at,
           metadata: boundaryMetadata,
@@ -867,7 +886,7 @@ class ChatEventCoordinator {
         }
         this.scopeProjectionWatermarks.set(scopeId, {
           lastAppliedSceneSeq: Math.max(watermark.lastAppliedSceneSeq, event.seq),
-          lastSortOrder: Math.max(watermark.lastSortOrder, event.seq),
+          lastSortOrder: Math.max(watermark.lastSortOrder, boundaryBubble.sort_order),
         })
         return true
       }
@@ -919,6 +938,15 @@ class ChatEventCoordinator {
         const bubbleId = (reduced as Record<string, unknown>).bubble_id as string | undefined
           ?? `execution-process-${event.message_id}`
         ;(reduced as Record<string, unknown>).bubble_id = bubbleId
+        const reducedSortOrder = (reduced as Record<string, unknown>).chat_bubble_sort_order
+        const durableSortOrder = previousExecutionMessage
+          ? durableBubbleSortOrder(previousExecutionMessage)
+          : typeof reducedSortOrder === "number" && Number.isFinite(reducedSortOrder) && reducedSortOrder > 0
+            ? reducedSortOrder
+            : 0
+        // event.seq orders communication events, not ChatBubble rows. Keep existing durable order;
+        // a brand-new live bubble stays at the local tail until its ACK supplies server order.
+        ;(reduced as Record<string, unknown>).chat_bubble_sort_order = durableSortOrder
         this.activeExecutionMetadataByScope.set(scopeId, reduced)
         performanceMonitor.observe("stream", "chat.execution.projection_group_size", executionEvents.length, {
           scene_id: sceneId, agent_instance_id: agentInstanceId,
@@ -941,7 +969,7 @@ class ChatEventCoordinator {
           interaction_options: [],
           interaction_state: "none",
           selected_option_id: null,
-          sort_order: lastEvent.seq,
+          sort_order: durableSortOrder,
           created_at: lastEvent.created_at,
           updated_at: lastEvent.created_at,
           metadata: reduced as unknown as Record<string, unknown>,
@@ -989,7 +1017,7 @@ class ChatEventCoordinator {
         }
         this.scopeProjectionWatermarks.set(scopeId, {
           lastAppliedSceneSeq: Math.max(watermark.lastAppliedSceneSeq, lastEvent.seq),
-          lastSortOrder: Math.max(watermark.lastSortOrder, lastEvent.seq),
+          lastSortOrder: Math.max(watermark.lastSortOrder, durableSortOrder),
         })
         return true
       }
@@ -1085,13 +1113,13 @@ class ChatEventCoordinator {
       } else {
         this.scopeProjectionWatermarks.set(scopeId, {
           lastAppliedSceneSeq: Math.max(watermark.lastAppliedSceneSeq, event.seq),
-          lastSortOrder: Math.max(watermark.lastSortOrder, event.seq),
+          lastSortOrder: watermark.lastSortOrder,
         })
         return true
       }
       this.scopeProjectionWatermarks.set(scopeId, {
         lastAppliedSceneSeq: Math.max(watermark.lastAppliedSceneSeq, event.seq),
-        lastSortOrder: Math.max(watermark.lastSortOrder, event.seq),
+        lastSortOrder: watermark.lastSortOrder,
       })
     } catch (error) {
       console.error("[chatEventCoordinator] project live event failed; keeping watermark retryable", {
@@ -1104,7 +1132,7 @@ class ChatEventCoordinator {
     }
     this.scopeProjectionWatermarks.set(scopeId, {
       lastAppliedSceneSeq: Math.max(watermark.lastAppliedSceneSeq, event.seq),
-      lastSortOrder: Math.max(watermark.lastSortOrder, event.seq),
+      lastSortOrder: watermark.lastSortOrder,
     })
     return true
   }

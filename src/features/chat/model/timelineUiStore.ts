@@ -158,6 +158,15 @@ function findTimelineBlockInsertionIndex(blocks: ExecutionMonitorBlock[], sortOr
   return low
 }
 
+function compareTimelineBlocksByDurableOrder(left: ExecutionMonitorBlock, right: ExecutionMonitorBlock): number {
+  const leftSortOrder = timelineBlockSortOrder(left)
+  const rightSortOrder = timelineBlockSortOrder(right)
+  if (leftSortOrder > 0 && rightSortOrder > 0) return leftSortOrder - rightSortOrder
+  if (leftSortOrder > 0) return -1
+  if (rightSortOrder > 0) return 1
+  return 0
+}
+
 export type TimelineUiStore = {
   scopes: Record<string, TimelineScopeUiState>
   setScopeState: (scopeId: string, state: TimelineScopeUiState) => void
@@ -296,6 +305,7 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
       let visibleToolCallCount = existing.visibleToolCallCount
       let modifiedAllBlocks: ExecutionMonitorBlock[] | null = null
       let modifiedBlocks: ExecutionMonitorBlock[] | null = null
+      let shouldRestoreDurableOrder = false
       const quota = blockQuotaForTier(tier)
 
       for (let i = 0; i < iterations.length; i++) {
@@ -329,6 +339,11 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
             sourceMessageId,
             iteration,
             ...(sortOrder !== undefined ? { sortOrder } : {}),
+          }
+          const nextSortOrder = timelineBlockSortOrder(newBlock)
+          const previousSortOrder = timelineBlockSortOrder(oldBlock)
+          if (previousSortOrder > 0 && nextSortOrder > 0 && nextSortOrder !== previousSortOrder) {
+            shouldRestoreDurableOrder = true
           }
           if (!modifiedAllBlocks) modifiedAllBlocks = [...allBlocks]
           modifiedAllBlocks[existingIdx] = newBlock
@@ -409,11 +424,23 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
         }
       }
 
-      const finalAllBlocks = modifiedAllBlocks ?? allBlocks
-      const finalBlocks = modifiedBlocks ?? blocks
+      let finalAllBlocks = modifiedAllBlocks ?? allBlocks
+      let finalBlocks = modifiedBlocks ?? blocks
+      let finalIndexMap = nextIndexMap ?? existingMap
+      if (shouldRestoreDurableOrder) {
+        // Only changing an existing positive durable order pays this cost (including legacy repair).
+        // A normal 0 -> durable ACK keeps its existing tail slot; zero-order live blocks stay stable.
+        finalAllBlocks = [...finalAllBlocks].sort(compareTimelineBlocksByDurableOrder)
+        hiddenBlockCount = Math.max(0, finalAllBlocks.length - MAX_EXECUTION_MONITOR_BLOCKS)
+        finalBlocks = hiddenBlockCount > 0 ? finalAllBlocks.slice(-MAX_EXECUTION_MONITOR_BLOCKS) : finalAllBlocks
+        visibleToolCallCount = countToolCalls(finalBlocks)
+        finalIndexMap = new Map<string, number>()
+        for (let index = 0; index < finalAllBlocks.length; index += 1) {
+          finalIndexMap.set(finalAllBlocks[index].messageId, index)
+        }
+      }
       const latestFingerprint = latestTimelineFingerprint(finalBlocks)
       chatTimelineDebug("timeline_store.upsert_complete", { sceneId, scopeId, agentInstanceId, sourceMessageId, iterationCount: iterations.length, allBlockCount: finalAllBlocks.length, visibleBlockCount: finalBlocks.length })
-      const finalIndexMap = nextIndexMap ?? existingMap
 
       return {
         scopes: {

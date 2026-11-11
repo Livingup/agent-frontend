@@ -1891,7 +1891,17 @@ function mergeIncrementalMessageAtStableOccurrence(
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     if (!messageIdentityKeys(messages[index]).some((key) => hydratedIdentityKeys.has(key))) continue
     const nextMessages = messages.slice()
-    nextMessages[index] = mergeHydratedMessageSnapshot(nextMessages[index], hydratedMessage)
+    const currentMessage = nextMessages[index]
+    const mergedMessage = mergeHydratedMessageSnapshot(currentMessage, hydratedMessage)
+    nextMessages[index] = mergedMessage
+    const previousSortOrder = durableBubbleSortOrder(currentMessage)
+    const nextSortOrder = durableBubbleSortOrder(mergedMessage)
+    if (previousSortOrder > 0 && nextSortOrder > 0 && nextSortOrder !== previousSortOrder) {
+      // Repair an already-numbered item whose authoritative order changed (including legacy seq/sort confusion).
+      // A 0 -> durable ACK deliberately keeps its stable slot among other unassigned optimistic messages.
+      nextMessages.splice(index, 1)
+      return insertIncrementalMessageAtStableOrder(nextMessages, mergedMessage)
+    }
     return nextMessages
   }
   return insertIncrementalMessageAtStableOrder(messages, hydratedMessage)
