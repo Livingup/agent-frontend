@@ -9,6 +9,7 @@ import {
   listImageGenerationLlmExecutionPolicies,
   listImageGenerationLlmModels,
   listImageGenerationLlmProviders,
+  listImageGenerationResponsesModelOptions,
   saveImageGenerationLlmExecutionPolicy,
   saveImageGenerationLlmModel,
   saveImageGenerationLlmProvider,
@@ -82,6 +83,7 @@ type ImageBindingInfo = {
 
 const IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX = ["image-generation", "llm-registry"] as const
 const IMAGE_GENERATION_LLM_MODELS_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX, "models"] as const
+const IMAGE_GENERATION_RESPONSES_MODELS_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX, "responses-model-options"] as const
 const IMAGE_GENERATION_LLM_PROVIDERS_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX, "providers"] as const
 const IMAGE_GENERATION_LLM_POLICIES_QUERY_KEY = [...IMAGE_GENERATION_LLM_QUERY_KEY_PREFIX, "execution-policies"] as const
 const IMAGE_API_FORMAT = "openai_images_generations"
@@ -115,6 +117,7 @@ export function ImageGenerationLlmRegistryPanel({ resource }: { resource: ImageG
     }
   }, [])
   const modelsQuery = useQuery({ queryKey: IMAGE_GENERATION_LLM_MODELS_QUERY_KEY, queryFn: listImageGenerationLlmModels })
+  const responsesModelsQuery = useQuery({ queryKey: IMAGE_GENERATION_RESPONSES_MODELS_QUERY_KEY, queryFn: listImageGenerationResponsesModelOptions })
   const providersQuery = useQuery({ queryKey: IMAGE_GENERATION_LLM_PROVIDERS_QUERY_KEY, queryFn: listImageGenerationLlmProviders })
   const policiesQuery = useQuery({ queryKey: IMAGE_GENERATION_LLM_POLICIES_QUERY_KEY, queryFn: listImageGenerationLlmExecutionPolicies })
   const [search, setSearch] = useState("")
@@ -128,6 +131,7 @@ export function ImageGenerationLlmRegistryPanel({ resource }: { resource: ImageG
   }, [resource])
 
   const models = modelsQuery.data ?? []
+  const responsesModels = responsesModelsQuery.data ?? []
   const providers = providersQuery.data ?? []
   const policies = policiesQuery.data ?? []
   const editableModels = models
@@ -337,6 +341,9 @@ export function ImageGenerationLlmRegistryPanel({ resource }: { resource: ImageG
       <ProviderEditor
         editing={editing}
         models={editableModels}
+        responsesModels={responsesModels}
+        responsesModelsLoading={responsesModelsQuery.isLoading}
+        responsesModelsError={responsesModelsQuery.error}
         onClose={() => setEditing(null)}
       />
     )
@@ -453,7 +460,21 @@ export function ImageGenerationLlmRegistryPanel({ resource }: { resource: ImageG
   )
 }
 
-function ProviderEditor({ editing, models, onClose }: { editing: ProviderEditing; models: LlmModelMetadata[]; onClose: () => void }) {
+function ProviderEditor({
+  editing,
+  models,
+  responsesModels,
+  responsesModelsLoading,
+  responsesModelsError,
+  onClose,
+}: {
+  editing: ProviderEditing
+  models: LlmModelMetadata[]
+  responsesModels: LlmModelMetadata[]
+  responsesModelsLoading: boolean
+  responsesModelsError: unknown
+  onClose: () => void
+}) {
   const queryClient = useQueryClient()
   const original = editing.original
   const isCreate = editing.mode === "create"
@@ -533,7 +554,7 @@ function ProviderEditor({ editing, models, onClose }: { editing: ProviderEditing
   }
 
   return (
-    <DetailLayout title={isCreate ? "新增图片生成服务商" : original?.provider_id} actions={<EditorActions saving={saveMut.isPending} error={localError || errorToText(saveMut.error)} onCancel={onClose} onSave={handleSave} />}>
+    <DetailLayout title={isCreate ? "新增图片生成服务商" : original?.provider_id} actions={<EditorActions saving={saveMut.isPending || responsesModelsLoading} error={localError || errorToText(saveMut.error) || errorToText(responsesModelsError)} onCancel={onClose} onSave={handleSave} />}>
       <div className="space-y-5 pb-8">
         <EditorSection title="服务商基础配置">
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -558,14 +579,14 @@ function ProviderEditor({ editing, models, onClose }: { editing: ProviderEditing
         </EditorSection>
         <EditorSection title="图片生成模型接入">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="text-xs text-app-muted">支持选择 OpenAI Images 传统生图或 OpenAI Responses 生图 Agent 模式，真实请求模型名由模型别名控制。</div>
+            <div className="text-xs text-app-muted">Images 接入只选图片专用生图模型；Responses 接入只选通用 LLM 中 gpt 开头的模型元数据。服务商与策略不回退通用 LLM 配置。</div>
             <button type="button" onClick={addBinding} className="rounded px-2 py-1 text-xs text-blue-300 hover:bg-blue-500/10">
               新增模型接入
             </button>
           </div>
           <div className="space-y-3">
             {bindings.map((binding, index) => (
-              <BindingEditorCard key={binding.uiId} binding={binding} index={index} models={models} rows={bindings} onChange={handleBindingsChange} />
+              <BindingEditorCard key={binding.uiId} binding={binding} index={index} models={models} responsesModels={responsesModels} rows={bindings} onChange={handleBindingsChange} />
             ))}
             {bindings.length === 0 ? <div className="rounded border border-dashed border-app-border/80 p-4 text-sm text-app-muted">还没有图片生成模型接入项。</div> : null}
           </div>
@@ -668,7 +689,7 @@ function ModelEditor({ editing, onClose }: { editing: ModelEditing; onClose: () 
   const [group, setGroup] = useState(original?.group ?? "image_generation")
   const [contextWindow, setContextWindow] = useState(String(original?.context_window ?? 32000))
   const [maxOutputTokens, setMaxOutputTokens] = useState(String(original?.max_output_tokens ?? 32000))
-  const [supportsToolCalling, setSupportsToolCalling] = useState(original?.supports_tool_calling ?? true)
+  const [supportsToolCalling, setSupportsToolCalling] = useState(original?.supports_tool_calling ?? false)
   const [supportsStructuredOutput, setSupportsStructuredOutput] = useState(original?.supports_structured_output ?? false)
   const [supportedInputModalities, setSupportedInputModalities] = useState<string[]>(
     () => (original?.supported_input_modalities && original.supported_input_modalities.length > 0)
@@ -689,12 +710,15 @@ function ModelEditor({ editing, onClose }: { editing: ModelEditing; onClose: () 
     try {
       const id = modelId.trim()
       if (!id) throw new Error("模型 ID 不能为空")
+      if (!id.toLowerCase().startsWith("gpt-image-")) throw new Error("图片模型 ID 必须以 gpt-image- 开头")
+      if (!supportedInputModalities.includes("text") || !supportedInputModalities.includes("image")) throw new Error("生图模型必须同时支持 text 和 image 输入模态")
+      if (supportsToolCalling) throw new Error("图片模型不支持工具调用能力标记")
       const cw = parseNonNegativeInteger(contextWindow, "上下文窗口")
       const mt = parseNonNegativeInteger(maxOutputTokens, "最大输出 Token")
       if (cw <= 0) throw new Error("上下文窗口必须大于 0")
       if (mt <= 0) throw new Error("最大输出 Token 必须大于 0")
       const body: LlmModelMetadataBody = {
-        group: group.trim() || "image_generation",
+        group: "image_generation",
         context_window: cw,
         max_output_tokens: mt,
         compression_threshold: null,
@@ -729,6 +753,7 @@ function ModelEditor({ editing, onClose }: { editing: ModelEditing; onClose: () 
     >
       <div className="space-y-5 pb-8">
         <EditorSection title="模型基础配置">
+          <p className="mb-3 text-xs text-app-muted">这里只配置 gpt-image-* 生图模型；Responses 顶层 GPT 模型请在通用 LLM 模型设置中维护。</p>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <TextField
               label="模型 ID"
@@ -738,7 +763,7 @@ function ModelEditor({ editing, onClose }: { editing: ModelEditing; onClose: () 
               mono
               required
             />
-            <TextField label="分组" value={group} onChange={setGroup} mono required />
+            <TextField label="分组" value={group} onChange={setGroup} mono required disabled />
             <TextField label="上下文窗口 (tokens)" value={contextWindow} onChange={setContextWindow} mono required />
             <TextField label="最大输出 Token 数" value={maxOutputTokens} onChange={setMaxOutputTokens} mono required />
           </div>
@@ -822,9 +847,13 @@ function ImageModelTable({
   )
 }
 
-function BindingEditorCard({ binding, index, models, rows, onChange }: { binding: BindingRow; index: number; models: LlmModelMetadata[]; rows: BindingRow[]; onChange: (rows: BindingRow[]) => void }) {
+function BindingEditorCard({ binding, index, models, responsesModels, rows, onChange }: { binding: BindingRow; index: number; models: LlmModelMetadata[]; responsesModels: LlmModelMetadata[]; rows: BindingRow[]; onChange: (rows: BindingRow[]) => void }) {
   const update = (patch: Partial<BindingRow>) => onChange(rows.map((row) => (row.uiId === binding.uiId ? { ...row, ...patch } : row)))
-  const modelOptions = models.map((model) => ({ value: model.model_id, label: model.model_id }))
+  const availableModels = binding.api_format === GPT_IMAGE_AGENT_API_FORMAT ? responsesModels : models
+  const modelOptions = availableModels.map((model) => ({ value: model.model_id, label: model.model_id }))
+  if (binding.model_id && !modelOptions.some((option) => option.value === binding.model_id)) {
+    modelOptions.unshift({ value: binding.model_id, label: `${binding.model_id}（当前配置）` })
+  }
   return (
     <div className="rounded-lg border border-app-border/80 bg-white/[0.025] p-4">
       <div className="mb-3 flex items-center justify-between gap-3">
@@ -841,7 +870,7 @@ function BindingEditorCard({ binding, index, models, rows, onChange }: { binding
         <SelectField
           label="API 协议"
           value={binding.api_format}
-          onChange={(value) => update({ api_format: value })}
+          onChange={(value) => updateBindingApiFormat(rows, binding.uiId, value, models, responsesModels, onChange)}
           options={API_FORMAT_OPTIONS}
           required
         />
@@ -1210,6 +1239,30 @@ function updateBindingModel(rows: BindingRow[], uiId: string, modelId: string, o
       id: row.id.trim() ? row.id : createUniqueBindingId(modelId || "image-model", rows.filter((item) => item.uiId !== uiId)),
       model_id: modelId,
       model_alias: !row.model_alias.trim() || row.model_alias === previousModelId ? modelId : row.model_alias,
+    }
+  }))
+}
+
+function updateBindingApiFormat(
+  rows: BindingRow[],
+  uiId: string,
+  apiFormat: string,
+  models: LlmModelMetadata[],
+  responsesModels: LlmModelMetadata[],
+  onChange: (rows: BindingRow[]) => void,
+) {
+  onChange(rows.map((row) => {
+    if (row.uiId !== uiId) return row
+    const availableModels = apiFormat === GPT_IMAGE_AGENT_API_FORMAT ? responsesModels : models
+    const modelId = availableModels.some((item) => item.model_id === row.model_id)
+      ? row.model_id
+      : availableModels[0]?.model_id ?? ""
+    return {
+      ...row,
+      api_format: apiFormat,
+      id: row.id.trim() || createUniqueBindingId(modelId || "image-model", rows.filter((item) => item.uiId !== uiId)),
+      model_id: modelId,
+      model_alias: modelId === row.model_id ? row.model_alias : modelId,
     }
   }))
 }

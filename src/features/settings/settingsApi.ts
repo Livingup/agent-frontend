@@ -494,6 +494,10 @@ export function listImageGenerationLlmModels() {
   return requestJson<LlmModelMetadata[]>("/api/image-generation/llm-registry/models")
 }
 
+export function listImageGenerationResponsesModelOptions() {
+  return requestJson<LlmModelMetadata[]>("/api/image-generation/responses-model-options")
+}
+
 export function listLlmProviders() {
   return requestJson<LlmProviderDefinition[]>("/api/llm-registry/providers")
 }
