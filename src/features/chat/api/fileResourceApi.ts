@@ -129,6 +129,13 @@ export function getFileResource(resourceId: string) {
   return requestJson<FileResourceDto>(`/api/file-resources/${encodeURIComponent(resourceId)}`)
 }
 
+export function deleteFileResource(resourceId: string) {
+  return requestJson<{ resource_id: string; oss_deleted: boolean }>(
+    `/api/file-resources/${encodeURIComponent(resourceId)}`,
+    { method: "DELETE" },
+  )
+}
+
 export function fileResourceToAttachment(resource: FileResourceDto, fallbackName?: string | null): UserMessageAttachment {
   const category = typeof resource.metadata?.resource_category === "string" ? resource.metadata.resource_category : undefined
   return {

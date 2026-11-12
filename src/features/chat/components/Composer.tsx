@@ -5,6 +5,7 @@ import { getAgentInstanceFileInputState, type FileInputLimits, type FileInputSta
 import {
   cancelFileResourceUploadTask,
   createFileResourceUploadTask,
+  deleteFileResource,
   fileResourceContentUrl,
   fileResourceToAttachment,
   getFileResourceUploadTask,
@@ -478,12 +479,19 @@ export const Composer = memo(function Composer({
       })
       return
     }
+    const removedResourceId = target?.resourceId?.trim() || ""
+    const stillReferencedInDraft = removedResourceId
+      ? attachments.some((attachment) => attachment.localId !== localId && attachment.resourceId === removedResourceId)
+      : false
     applyAttachments((current) => {
       const removed = current.find((attachment) => attachment.localId === localId)
       if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl)
       cleanupUploadSubscription(localId)
       return current.filter((attachment) => attachment.localId !== localId)
     })
+    if (removedResourceId && !stillReferencedInDraft) {
+      void deleteFileResource(removedResourceId).catch(() => undefined)
+    }
   }
 
   const cleanupUploadSubscription = (localId: string) => {
