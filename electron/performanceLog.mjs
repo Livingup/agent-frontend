@@ -25,11 +25,42 @@ function sanitizeValue(value, depth = 0) {
   return result
 }
 
-export function createPerformanceLogWriter({ filePath, rotateLogIfNeeded, onError = () => undefined }) {
+export function createPerformanceLogWriter({ filePath, rotateLogIfNeeded, onError = () => undefined, app }) {
+  const sessionId = `electron-main-${Date.now().toString(36)}-${process.pid}`
   let queue = []
   let flushTimer = null
   let flushing = null
   let droppedRecords = 0
+  let droppedTotal = 0
+  let writeFailures = 0
+  let consecutiveFailures = 0
+  let writtenRecords = 0
+  let inFlightRecords = 0
+  let directoryReady = false
+  let lastSuccessAt = null
+  let lastFailureAt = null
+  let lastFailureType = null
+  let lastFlushDurationMs = 0
+  let lastErrorNotificationMs = -Infinity
+
+  function trimQueue() {
+    while (queue.length > PERFORMANCE_LOG_QUEUE_MAX_RECORDS) {
+      const disposableIndex = queue.findIndex((record) => record.category !== "error" && record.category !== "alert" && record.severity !== "error")
+      queue.splice(disposableIndex >= 0 ? disposableIndex : 0, 1)
+      droppedRecords += 1
+      droppedTotal += 1
+    }
+  }
+
+  function droppedRecord(value) {
+    return {
+      schema_version: 1, timestamp: new Date().toISOString(), monotonic_ms: performance.now(),
+      source: "electron-main", session_id: sessionId, release: app?.getVersion() ?? "unknown",
+      mode: app?.isPackaged ? "production" : "development",
+      category: "monitor", name: "performance_log.records_dropped", value, unit: "count",
+      context: { dropped_total: droppedTotal, queue_limit: PERFORMANCE_LOG_QUEUE_MAX_RECORDS },
+    }
+  }
 
   function scheduleFlush() {
     if (flushTimer || flushing) return
@@ -42,14 +73,13 @@ export function createPerformanceLogWriter({ filePath, rotateLogIfNeeded, onErro
 
   function append(records) {
     if (!Array.isArray(records)) return { ok: false, error: "records must be array" }
+    const excess = Math.max(0, records.length - PERFORMANCE_LOG_BATCH_SIZE)
+    droppedRecords += excess
+    droppedTotal += excess
     for (const item of records.slice(0, PERFORMANCE_LOG_BATCH_SIZE)) {
       if (!item || typeof item !== "object" || Array.isArray(item)) continue
-      if (queue.length >= PERFORMANCE_LOG_QUEUE_MAX_RECORDS) {
-        const disposableIndex = queue.findIndex((record) => record.category !== "error" && record.category !== "alert")
-        queue.splice(disposableIndex >= 0 ? disposableIndex : 0, 1)
-        droppedRecords += 1
-      }
       queue.push(sanitizeValue(item))
+      trimQueue()
     }
     if (queue.length >= PERFORMANCE_LOG_BATCH_SIZE) void flush()
     else scheduleFlush()
@@ -57,23 +87,39 @@ export function createPerformanceLogWriter({ filePath, rotateLogIfNeeded, onErro
   }
 
   async function drain() {
-    if (droppedRecords > 0) {
-      queue.unshift({
-        schema_version: 1, timestamp: new Date().toISOString(), source: "electron-main",
-        category: "monitor", name: "performance_log.records_dropped", value: droppedRecords, unit: "count",
-      })
-      droppedRecords = 0
-    }
-    while (queue.length > 0) {
-      const batch = queue.splice(0, PERFORMANCE_LOG_BATCH_SIZE)
+    while (queue.length > 0 || droppedRecords > 0) {
+      const droppedAtStart = droppedRecords
+      const records = queue.splice(0, PERFORMANCE_LOG_BATCH_SIZE - (droppedAtStart > 0 ? 1 : 0))
+      const batch = droppedAtStart > 0 ? [droppedRecord(droppedAtStart), ...records] : records
+      inFlightRecords = batch.length
+      const startedAt = performance.now()
       try {
-        await fs.mkdir(path.dirname(filePath), { recursive: true })
+        if (!directoryReady) {
+          await fs.mkdir(path.dirname(filePath), { recursive: true })
+          directoryReady = true
+        }
         await rotateLogIfNeeded(filePath)
         await fs.appendFile(filePath, `${batch.map((record) => JSON.stringify(record)).join("\n")}\n`, "utf8")
+        droppedRecords -= droppedAtStart
+        writtenRecords += batch.length
+        consecutiveFailures = 0
+        lastSuccessAt = new Date().toISOString()
       } catch (error) {
-        queue.unshift(...batch)
-        onError(error)
+        queue.unshift(...records)
+        trimQueue()
+        directoryReady = false
+        writeFailures += 1
+        consecutiveFailures += 1
+        lastFailureAt = new Date().toISOString()
+        lastFailureType = error?.name ?? "Error"
+        if (performance.now() - lastErrorNotificationMs >= 60_000) {
+          lastErrorNotificationMs = performance.now()
+          try { onError(error) } catch { /* Diagnostic callbacks must not fail business IPC. */ }
+        }
         return
+      } finally {
+        inFlightRecords = 0
+        lastFlushDurationMs = performance.now() - startedAt
       }
     }
   }
@@ -84,20 +130,29 @@ export function createPerformanceLogWriter({ filePath, rotateLogIfNeeded, onErro
     if (flushing) return flushing
     flushing = drain().finally(() => {
       flushing = null
-      if (queue.length > 0) scheduleFlush()
+      if (queue.length > 0 || droppedRecords > 0) scheduleFlush()
     })
     return flushing
   }
 
   return {
+    sessionId,
     append,
     flush,
     pendingCount: () => queue.length,
+    snapshot: () => ({
+      pending_records: queue.length, in_flight_records: inFlightRecords,
+      queue_limit: PERFORMANCE_LOG_QUEUE_MAX_RECORDS, batch_limit: PERFORMANCE_LOG_BATCH_SIZE,
+      dropped_records: droppedTotal, unreported_dropped_records: droppedRecords,
+      write_failures: writeFailures, consecutive_failures: consecutiveFailures, written_records: writtenRecords,
+      last_success_at: lastSuccessAt, last_failure_at: lastFailureAt, last_failure_type: lastFailureType,
+      last_flush_duration_ms: lastFlushDurationMs, flushing: flushing !== null,
+    }),
   }
 }
 
 export function createElectronMainPerformanceRecorder({ writer, app, BrowserWindow }) {
-  const sessionId = `electron-main-${Date.now().toString(36)}-${process.pid}`
+  const sessionId = writer.sessionId ?? `electron-main-${Date.now().toString(36)}-${process.pid}`
   let timer = null
 
   function baseRecord(category, name, value, unit, context) {
@@ -117,7 +172,44 @@ export function createElectronMainPerformanceRecorder({ writer, app, BrowserWind
     }
   }
 
+  function recordNetworkEvent(event) {
+    if (!event || typeof event !== "object" || Array.isArray(event)) return
+    const type = String(event.type || "")
+    const durationMs = Number.isFinite(event.duration_ms) && event.duration_ms >= 0 ? event.duration_ms : undefined
+    const status = Number.isFinite(event.status) ? event.status : undefined
+    const isSse = event.request_type === "sse" || type.startsWith("proxy.sse.")
+    const isSseOpen = type === "proxy.sse.open"
+    const isSseClose = type === "proxy.sse.close"
+    const isHeaders = type === "proxy.response.headers"
+    const isRestComplete = ["proxy.rest.complete", "proxy.rest.slow", "proxy.rest.error_slow"].includes(type)
+    // A severity label such as error_slow is not a failed response.
+    const isError = Boolean(event.error_type) || /(?:^|[._])(?:error|failed|timeout)$/.test(type) || (status !== undefined && status >= 400)
+    const isSlow = durationMs !== undefined && (
+      isSseOpen ? durationMs >= 3_000 : !isSse && (isHeaders || isRestComplete) && durationMs >= 1_000
+    )
+    if (!isError && !isSlow && !isSseOpen && !isSseClose) return
+    const phase = isSseOpen ? "sse.handshake" : isSseClose ? "sse.lifetime"
+      : isHeaders ? "response.headers" : isRestComplete ? "response.complete"
+        : type.endsWith(".upstream_destroy") ? "upstream.destroy" : "request.failure"
+    const name = isSse
+      ? isError ? "electron.proxy.sse.failed" : isSlow ? "electron.proxy.sse.open_slow"
+        : isSseOpen ? "electron.proxy.sse.opened" : "electron.proxy.sse.closed"
+      : isHeaders ? isError ? "electron.proxy.headers.failed" : "electron.proxy.headers.slow"
+        : isError ? "electron.proxy.failed" : "electron.proxy.slow"
+    const context = { ...sanitizeValue(event), phase, outcome: isError ? "error" : "success" }
+    writer.append([{
+      ...baseRecord("network", name, durationMs ?? (status ?? 1), durationMs !== undefined ? "ms" : "count", context),
+      trace_id: event.trace_id,
+      duration_ms: durationMs,
+      severity: isError || (!isSse && isSlow && durationMs >= 3_000) ? "error" : isSlow ? "warning" : "info",
+    }])
+  }
+
   function sample() {
+    if (typeof writer.snapshot === "function") {
+      const health = writer.snapshot()
+      writer.append([baseRecord("monitor", "electron.performance_writer.health", health.pending_records, "count", health)])
+    }
     const usage = process.memoryUsage()
     writer.append([baseRecord("memory", "electron.main.rss", usage.rss, "bytes", {
       rss_bytes: usage.rss, heap_used_bytes: usage.heapUsed, heap_total_bytes: usage.heapTotal,
@@ -138,6 +230,7 @@ export function createElectronMainPerformanceRecorder({ writer, app, BrowserWind
   }
 
   return {
+    recordNetworkEvent,
     start() {
       if (timer) return
       writer.append([baseRecord("session", "electron.main.monitoring_started", undefined, undefined, {

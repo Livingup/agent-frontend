@@ -132,7 +132,6 @@ const NETWORK_LOG_FLUSH_INTERVAL_MS = 1000
 const NETWORK_SNAPSHOT_INTERVAL_MS = 10_000
 const NETWORK_REST_WARN_MS = 1000
 const NETWORK_REST_ERROR_MS = 3000
-const NETWORK_SSE_OPEN_WARN_MS = 3000
 const NETWORK_MAX_STRING_LENGTH = 500
 const PERFORMANCE_LOG_MAX_BYTES = 10 * 1024 * 1024
 const PERFORMANCE_LOG_MAX_FILES = 5
@@ -199,6 +198,7 @@ function performanceLogFilePath() {
 }
 
 const performanceLogWriter = createPerformanceLogWriter({
+  app,
   filePath: performanceLogFilePath(),
   rotateLogIfNeeded: (filePath) => rotateLogIfNeeded(filePath, PERFORMANCE_LOG_MAX_BYTES, PERFORMANCE_LOG_MAX_FILES),
   onError: (error) => appendElectronMainLog("performance log flush failed", error),
@@ -241,26 +241,7 @@ function appendElectronMainLog(message, error = null) {
 
 function recordNetworkEvent(event) {
   if (!event || typeof event !== "object") return
-  const type = String(event.type || "")
-  const durationMs = typeof event.duration_ms === "number" ? event.duration_ms : undefined
-  const status = typeof event.status === "number" ? event.status : undefined
-  const isError = Boolean(event.error_type) || type.includes("error") || type.includes("failed") || type.includes("timeout") || (status !== undefined && status >= 400)
-  const isSlow = durationMs !== undefined && durationMs >= 1000
-  if (!isError && !isSlow) return
-  const record = sanitizeNetworkRecord(event)
-  performanceLogWriter.append([{
-    schema_version: 1,
-    timestamp: new Date().toISOString(),
-    source: "electron-main",
-    category: "network",
-    name: isError ? "electron.proxy.failed" : "electron.proxy.slow",
-    severity: isError ? "error" : "warning",
-    trace_id: record.trace_id,
-    duration_ms: durationMs,
-    value: durationMs ?? (status ?? 1),
-    unit: durationMs !== undefined ? "ms" : "count",
-    context: record,
-  }])
+  electronMainPerformanceRecorder.recordNetworkEvent(sanitizeNetworkRecord(event))
 }
 
 async function rotateLogIfNeeded(filePath, maxBytes, maxFiles) {
@@ -788,21 +769,6 @@ function proxySseRequestWithNodeHttp({ request, targetUrl, pathname, search, tra
         active_rest: activeProxyRestRequests,
         active_sse: activeProxySseStreams,
       })
-      if (firstByteMs >= NETWORK_SSE_OPEN_WARN_MS) {
-        recordNetworkEvent({
-          layer: "electron",
-          type: "proxy.sse.open_slow",
-          trace_id: traceId,
-          request_type: "sse",
-          proxy_transport: "node_http_sse",
-          method,
-          path: safeProxyPath(pathname, search),
-          status: upstreamResponse.statusCode,
-          first_byte_ms: firstByteMs,
-          active_rest: activeProxyRestRequests,
-          active_sse: activeProxySseStreams,
-        })
-      }
       let bytes = 0
       let sseFinished = false
       let paused = false

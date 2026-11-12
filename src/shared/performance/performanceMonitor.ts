@@ -168,6 +168,8 @@ export class PerformanceMonitor {
   private flushing: Promise<void> | null = null
   private started = false
   private droppedRecords = 0
+  private totalDroppedRecords = 0
+  private inFlightRecords = 0
   private sinkFailures = 0
   private sinkBackoffUntil = 0
   private enabled: boolean
@@ -182,8 +184,10 @@ export class PerformanceMonitor {
     this.mode = options.mode ?? (typeof import.meta !== "undefined" ? import.meta.env.MODE : "unknown")
     this.flushIntervalMs = options.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS
     this.aggregationIntervalMs = options.aggregationIntervalMs ?? DEFAULT_AGGREGATION_INTERVAL_MS
-    this.maxPendingRecords = options.maxPendingRecords ?? DEFAULT_MAX_PENDING_RECORDS
-    this.batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE
+    this.maxPendingRecords = Number.isFinite(options.maxPendingRecords) && (options.maxPendingRecords ?? 0) >= 1
+      ? Math.min(DEFAULT_MAX_PENDING_RECORDS, Math.floor(options.maxPendingRecords!)) : DEFAULT_MAX_PENDING_RECORDS
+    this.batchSize = Number.isFinite(options.batchSize) && (options.batchSize ?? 0) >= 1
+      ? Math.min(DEFAULT_BATCH_SIZE, Math.floor(options.batchSize!)) : DEFAULT_BATCH_SIZE
   }
 
   start(): void {
@@ -249,11 +253,7 @@ export class PerformanceMonitor {
     this.snapshotRecords.push(record)
     if (this.snapshotRecords.length > MAX_SNAPSHOT_RECORDS) this.snapshotRecords.shift()
     this.pendingRecords.push(record)
-    if (this.pendingRecords.length > this.maxPendingRecords) {
-      const disposableIndex = this.pendingRecords.findIndex((item) => item.category !== "error" && item.category !== "alert")
-      this.pendingRecords.splice(disposableIndex >= 0 ? disposableIndex : 0, 1)
-      this.droppedRecords += 1
-    }
+    this.trimPendingRecords()
     this.scheduleFlush()
   }
 
@@ -355,7 +355,9 @@ export class PerformanceMonitor {
     this.record("monitor", "queue.snapshot", {
       context: {
         pending_records: this.pendingRecords.length,
+        in_flight_records: this.inFlightRecords,
         dropped_records: this.droppedRecords,
+        total_dropped_records: this.totalDroppedRecords,
         sink_failures: this.sinkFailures,
         aggregate_groups: this.aggregates.size,
         gauge_providers: this.gaugeProviders.size,
@@ -372,36 +374,48 @@ export class PerformanceMonitor {
     if (this.flushTimer) clearTimeout(this.flushTimer)
     this.flushTimer = null
     this.flushAggregates()
-    if (this.pendingRecords.length === 0 || this.now() < this.sinkBackoffUntil) return Promise.resolve()
+    if ((this.pendingRecords.length === 0 && this.droppedRecords === 0) || this.now() < this.sinkBackoffUntil) return Promise.resolve()
     this.flushing = this.drain().finally(() => {
       this.flushing = null
-      if (this.pendingRecords.length > 0 && this.started) this.scheduleFlush()
+      if ((this.pendingRecords.length > 0 || this.droppedRecords > 0) && this.started) this.scheduleFlush()
     })
     return this.flushing
   }
 
-  private async drain(): Promise<void> {
-    if (this.droppedRecords > 0) {
-      const dropped = this.droppedRecords
-      this.droppedRecords = 0
-      this.pendingRecords.unshift(this.makeMonitorRecord("records.dropped", dropped))
+  private trimPendingRecords(): void {
+    while (this.pendingRecords.length > this.maxPendingRecords) {
+      const disposableIndex = this.pendingRecords.findIndex((item) => (
+        item.category !== "error" && item.category !== "alert" && item.severity !== "error"
+      ))
+      this.pendingRecords.splice(disposableIndex >= 0 ? disposableIndex : 0, 1)
+      this.droppedRecords += 1
+      this.totalDroppedRecords += 1
     }
-    while (this.pendingRecords.length > 0) {
-      const batch = this.pendingRecords.splice(0, this.batchSize)
+  }
+
+  private async drain(): Promise<void> {
+    while (this.pendingRecords.length > 0 || this.droppedRecords > 0) {
+      const reportedDrops = this.droppedRecords
+      const records = this.pendingRecords.splice(0, this.batchSize - (reportedDrops > 0 ? 1 : 0))
+      const batch = reportedDrops > 0
+        ? [this.makeMonitorRecord("records.dropped", reportedDrops), ...records]
+        : records
+      this.inFlightRecords = batch.length
       try {
         const result = await this.sink(batch)
         if (result && typeof result === "object" && "ok" in result && result.ok === false) {
           throw new Error("error" in result ? String(result.error) : "performance_log_write_failed")
         }
+        // Acknowledge this report only; drops that occurred during await remain pending.
+        this.droppedRecords -= reportedDrops
       } catch {
         this.sinkFailures += 1
-        this.pendingRecords.unshift(...batch)
-        if (this.pendingRecords.length > this.maxPendingRecords) {
-          this.droppedRecords += this.pendingRecords.length - this.maxPendingRecords
-          this.pendingRecords = this.pendingRecords.slice(-this.maxPendingRecords)
-        }
+        this.pendingRecords.unshift(...records)
+        this.trimPendingRecords()
         this.sinkBackoffUntil = this.now() + SINK_RETRY_BACKOFF_MS
         return
+      } finally {
+        this.inFlightRecords = 0
       }
     }
   }
