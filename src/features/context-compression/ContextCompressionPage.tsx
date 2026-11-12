@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Loader2, Save } from "lucide-react"
-import ReactMarkdown from "react-markdown"
 
 import {
+  contextCompressionKeys,
   getContextCompressionSettings,
-  getInnerBrainPrompt,
   updateContextCompressionSettings,
-} from "@/features/context-compression/contextCompressionApi"
+} from "./api/contextCompressionApi"
+import { SystemSpecPanel } from "./components/SystemSpecPanel"
 import { listLlmExecutionPolicies } from "@/features/settings/settingsApi"
 import { DarkSelect, type DarkSelectOption } from "@/shared/components/DarkSelect"
 import { useAppNotification } from "@/shared/interaction/AppInteractionProvider"
@@ -18,10 +18,10 @@ export function ContextCompressionPage() {
   const [activeTab, setActiveTab] = useState<CompressionMainTab>("policy")
 
   return (
-    <div className="h-full bg-app-bg text-app-primary">
+    <div className="flex h-full min-h-0 flex-col bg-app-bg text-app-primary">
       {/* 顶栏 Tab */}
-      <div className="border-b border-app-border/80 px-6 pt-4">
-        <div className="flex gap-2">
+      <div className="shrink-0 border-b border-app-border/80 px-4 pt-4 sm:px-6">
+        <div className="flex gap-2 overflow-x-auto">
           <CompressionMainTabButton
             active={activeTab === "policy"}
             onClick={() => setActiveTab("policy")}
@@ -32,13 +32,13 @@ export function ContextCompressionPage() {
             active={activeTab === "system_spec"}
             onClick={() => setActiveTab("system_spec")}
           >
-            自定义压缩系统提示词 (T0/T1/T2)
+            压缩系统提示词
           </CompressionMainTabButton>
         </div>
       </div>
 
       {/* 内容区域 */}
-      <div className="h-[calc(100%-3.25rem)] min-h-0 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {activeTab === "policy" ? <InnerBrainPolicyPanel /> : <SystemSpecPanel />}
       </div>
     </div>
@@ -58,8 +58,9 @@ function CompressionMainTabButton({
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={active}
       className={[
-        "rounded-t-lg border px-4 py-2 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-blue-400",
+        "shrink-0 whitespace-nowrap rounded-t-lg border px-4 py-2 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-app-accent",
         active
           ? "border-app-border/80 border-b-app-bg bg-app-bg text-app-primary"
           : "border-transparent text-app-muted hover:bg-app-surface/85 hover:text-app-secondary",
@@ -76,7 +77,7 @@ function InnerBrainPolicyPanel() {
   const { notify } = useAppNotification()
 
   const settingsQuery = useQuery({
-    queryKey: ["context-compression", "settings"],
+    queryKey: contextCompressionKeys.settings,
     queryFn: getContextCompressionSettings,
   })
   const policiesQuery = useQuery({
@@ -110,8 +111,8 @@ function InnerBrainPolicyPanel() {
       openai_responses_compaction_policy_group_id: string | null
     }) => updateContextCompressionSettings(body),
     onSuccess: (updated) => {
-      queryClient.setQueryData(["context-compression", "settings"], updated)
-      void queryClient.invalidateQueries({ queryKey: ["context-compression", "settings"] })
+      queryClient.setQueryData(contextCompressionKeys.settings, updated)
+      void queryClient.invalidateQueries({ queryKey: contextCompressionKeys.settings })
       setIsDirty(false)
       notify({
         title: "保存成功",
@@ -226,25 +227,9 @@ function InnerBrainPolicyPanel() {
           </li>
           <li>
             <span className="font-medium text-app-primary">T2 全局高水位压缩（context_compactor）</span>：
-            全部 T1 完成后上下文仍达到 350k tokens 高水位时，阻塞主会话并自动跟随<span className="font-medium text-app-primary">当前 Agent 使用的模型策略</span>，对已终结问题、挂起问题已闭合段及历史通信执行压缩裁剪至 200k 目标预算。
+            全部 T1 完成后上下文仍达到高水位（默认 350k tokens，可随模型阈值覆盖）时，阻塞主会话并自动跟随<span className="font-medium text-app-primary">当前 Agent 使用的模型策略</span>，按信息价值审阅当前、挂起和已终结问题及历史通信；保护区外可精确编辑，200k tokens 仅作参考预算，不以丢失必要细节换取达标。
           </li>
         </ul>
-      </div>
-    </div>
-  )
-}
-
-/** 自定义压缩系统提示词只读视图 */
-function SystemSpecPanel() {
-  const promptQuery = useQuery({
-    queryKey: ["context-compression", "inner-brain-prompt"],
-    queryFn: getInnerBrainPrompt,
-  })
-  return (
-    <div className="flex h-full min-h-0 w-full flex-col gap-4 p-6">
-      <p className="text-xs text-app-muted">版本：{promptQuery.data?.prompt_version ?? "—"}</p>
-      <div className="prose max-w-none overflow-y-auto rounded-lg border border-app-border/80 bg-app-surface p-6 text-xs leading-relaxed text-app-primary">
-        <ReactMarkdown>{promptQuery.data?.prompt_text || (promptQuery.isError ? "无法加载内脑提示词" : "加载中…")}</ReactMarkdown>
       </div>
     </div>
   )
