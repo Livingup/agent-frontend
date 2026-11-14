@@ -537,6 +537,7 @@ function ModelTable({ models, onEdit, onDelete }: { models: LlmModelMetadata[]; 
               <th rowSpan={2} className="px-4 py-3 font-medium">分组</th>
               <th rowSpan={2} className="px-4 py-3 font-medium">来源</th>
               <th colSpan={3} className="border-l border-app-border/80 px-4 py-2 text-center font-medium">上下文</th>
+              <th colSpan={4} className="border-l border-app-border/80 px-4 py-2 text-center font-medium">基准单价 (元/M)</th>
               <th colSpan={3} className="border-l border-app-border/80 px-4 py-2 text-center font-medium">多模态</th>
               <th rowSpan={2} className="border-l border-app-border/80 px-4 py-3 font-medium">工具调用</th>
               <th rowSpan={2} className="px-4 py-3 font-medium">结构化输出</th>
@@ -546,6 +547,10 @@ function ModelTable({ models, onEdit, onDelete }: { models: LlmModelMetadata[]; 
               <th className="border-l border-app-border/80 px-4 py-2 font-medium">最大上下文</th>
               <th className="px-4 py-2 font-medium">最大输出</th>
               <th className="px-4 py-2 font-medium">压缩阈值</th>
+              <th className="border-l border-app-border/80 px-3 py-2 font-medium">输入</th>
+              <th className="px-3 py-2 font-medium">输出</th>
+              <th className="px-3 py-2 font-medium">缓存写</th>
+              <th className="px-3 py-2 font-medium">缓存读</th>
               <th className="border-l border-app-border/80 px-4 py-2 font-medium">text</th>
               <th className="px-4 py-2 font-medium">image</th>
               <th className="px-4 py-2 font-medium">pdf</th>
@@ -566,6 +571,10 @@ function ModelTable({ models, onEdit, onDelete }: { models: LlmModelMetadata[]; 
                   <td className="border-l border-app-border/80 px-4 py-3 font-mono text-[11px]">{fmt(model.context_window)}</td>
                   <td className="px-4 py-3 font-mono text-[11px]">{fmt(model.max_output_tokens)}</td>
                   <td className="px-4 py-3 font-mono text-[11px]">{fmtOptional(model.compression_threshold)}</td>
+                  <td className="border-l border-app-border/80 px-3 py-3 font-mono text-[11px]">{formatOptionalPriceDisplay(model.input_price_per_million)}</td>
+                  <td className="px-3 py-3 font-mono text-[11px]">{formatOptionalPriceDisplay(model.output_price_per_million)}</td>
+                  <td className="px-3 py-3 font-mono text-[11px]">{formatOptionalPriceDisplay(model.cache_creation_price_per_million)}</td>
+                  <td className="px-3 py-3 font-mono text-[11px]">{formatOptionalPriceDisplay(model.cache_read_price_per_million)}</td>
                   <td className="border-l border-app-border/80 px-4 py-3">
                     <BooleanStatus active={model.supported_input_modalities.includes("text")} />
                   </td>
@@ -632,7 +641,15 @@ function ModelEditor({
   const [supportsToolCalling, setSupportsToolCalling] = useState(original?.supports_tool_calling ?? true)
   const [supportsStructuredOutput, setSupportsStructuredOutput] = useState(original?.supports_structured_output ?? false)
   const [modalities, setModalities] = useState<string[]>(original?.supported_input_modalities?.length ? original.supported_input_modalities : inputModalities[0] ? [inputModalities[0]] : [])
+  const [inputPriceText, setInputPriceText] = useState(() => formatOptionalPriceText(original?.input_price_per_million))
+  const [outputPriceText, setOutputPriceText] = useState(() => formatOptionalPriceText(original?.output_price_per_million))
+  const [cacheCreationPriceText, setCacheCreationPriceText] = useState(() => formatOptionalPriceText(original?.cache_creation_price_per_million))
+  const [cacheReadPriceText, setCacheReadPriceText] = useState(() => formatOptionalPriceText(original?.cache_read_price_per_million))
   const [localError, setLocalError] = useState("")
+  const inputPriceError = validateOptionalPriceText(inputPriceText, "输入单价")
+  const outputPriceError = validateOptionalPriceText(outputPriceText, "输出单价")
+  const cacheCreationPriceError = validateOptionalPriceText(cacheCreationPriceText, "缓存创建单价")
+  const cacheReadPriceError = validateOptionalPriceText(cacheReadPriceText, "缓存读单价")
   const modelTitle = isCreate ? "新增模型定义" : modelId || original?.model_id
   const saveMut = useMutation({
     mutationFn: ({ id, body }: { id: string; body: LlmModelMetadataBody }) => registryApi.saveModel(id, body),
@@ -645,22 +662,30 @@ function ModelEditor({
 
   function handleSave() {
     setLocalError("")
-    if (!modelId.trim()) { setLocalError("模型 ID 不能为空"); return }
-    if (!group.trim()) { setLocalError("模型分组不能为空"); return }
-    if (contextWindow <= 0 || maxOutputTokens <= 0) { setLocalError("Token 容量必须大于 0"); return }
-    if (!modalities.length) { setLocalError("至少选择一个输入模态"); return }
-    saveMut.mutate({
-      id: modelId.trim(),
-      body: {
-        group: group.trim(),
-        context_window: contextWindow,
-        max_output_tokens: maxOutputTokens,
-        compression_threshold: compressionThreshold === "" ? null : compressionThreshold,
-        supports_tool_calling: supportsToolCalling,
-        supports_structured_output: supportsStructuredOutput,
-        supported_input_modalities: modalities,
-      },
-    })
+    try {
+      if (!modelId.trim()) throw new Error("模型 ID 不能为空")
+      if (!group.trim()) throw new Error("模型分组不能为空")
+      if (contextWindow <= 0 || maxOutputTokens <= 0) throw new Error("Token 容量必须大于 0")
+      if (!modalities.length) throw new Error("至少选择一个输入模态")
+      saveMut.mutate({
+        id: modelId.trim(),
+        body: {
+          group: group.trim(),
+          context_window: contextWindow,
+          max_output_tokens: maxOutputTokens,
+          compression_threshold: compressionThreshold === "" ? null : compressionThreshold,
+          supports_tool_calling: supportsToolCalling,
+          supports_structured_output: supportsStructuredOutput,
+          supported_input_modalities: modalities,
+          input_price_per_million: normalizeOptionalPrice(inputPriceText, "输入单价"),
+          output_price_per_million: normalizeOptionalPrice(outputPriceText, "输出单价"),
+          cache_creation_price_per_million: normalizeOptionalPrice(cacheCreationPriceText, "缓存创建单价"),
+          cache_read_price_per_million: normalizeOptionalPrice(cacheReadPriceText, "缓存读单价"),
+        },
+      })
+    } catch (error) {
+      setLocalError(error instanceof Error ? error.message : String(error))
+    }
   }
 
   return (
@@ -675,6 +700,16 @@ function ModelEditor({
           <NumberField label="上下文窗口" value={contextWindow} onChange={(value) => setContextWindow(value || 0)} />
           <NumberField label="最大输出" value={maxOutputTokens} onChange={(value) => setMaxOutputTokens(value || 0)} />
           <NumberField label="上下文压缩阈值（需要留35k用于压缩输出，建议阈值不要超过300k）" value={compressionThreshold} onChange={setCompressionThreshold} optional />
+        </div>
+        <div className="rounded border border-app-border/80 bg-app-surface/60 p-3">
+          <div className="mb-1 text-xs font-medium text-app-primary">官方基准单价（元 / 百万 Tokens，可选）</div>
+          <div className="mb-3 text-xs text-app-muted">统一按「高峰、&lt;200K 上下文、5m 缓存」基准定义官方单价；免费模型填 0，四项全部留空则不计费。</div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <TextField label="输入单价（元/M）" value={inputPriceText} onChange={setInputPriceText} placeholder="不配置" inputMode="decimal" mono error={inputPriceError} />
+            <TextField label="输出单价（元/M）" value={outputPriceText} onChange={setOutputPriceText} placeholder="不配置" inputMode="decimal" mono error={outputPriceError} />
+            <TextField label="缓存创建单价（元/M）" value={cacheCreationPriceText} onChange={setCacheCreationPriceText} placeholder="不配置" inputMode="decimal" mono error={cacheCreationPriceError} />
+            <TextField label="缓存读单价（元/M）" value={cacheReadPriceText} onChange={setCacheReadPriceText} placeholder="不配置" inputMode="decimal" mono error={cacheReadPriceError} />
+          </div>
         </div>
         <FieldBlock label="能力">
           <div className="flex flex-wrap gap-3 text-xs text-app-secondary">
@@ -1031,7 +1066,16 @@ function ProviderEditor({
 
 type KeyValueRow = { uiId: string; key: string; value: string }
 type ApiKeyRow = LlmApiKey & { uiId: string }
-type BindingRow = Omit<LlmProviderModelBinding, "custom_headers" | "api_keys" | "api_base_url" | "tool_choice" | "thinking" | "custom_request_params"> & {
+type BindingRow = Omit<
+  LlmProviderModelBinding,
+  | "custom_headers"
+  | "api_keys"
+  | "api_base_url"
+  | "tool_choice"
+  | "thinking"
+  | "custom_request_params"
+  | "price_multiplier"
+> & {
   uiId: string
   api_base_url: string | null
   tool_choice: string | null
@@ -1040,6 +1084,7 @@ type BindingRow = Omit<LlmProviderModelBinding, "custom_headers" | "api_keys" | 
   custom_headers: KeyValueRow[]
   api_keys: ApiKeyRow[]
   support_openai_responses_compact?: boolean
+  priceMultiplierText: string
 }
 type PolicyCandidateRow = LlmExecutionPolicyCandidate & { uiId: string }
 
@@ -1074,6 +1119,7 @@ function BindingEditor({ managedCodex, rows, models, modelById, apiFormats, onCh
       custom_headers: [],
       api_keys: [],
       support_openai_responses_compact: false,
+      priceMultiplierText: "",
     }
     setSelectedUiId(nextRow.uiId)
     onChange([...rows, nextRow])
@@ -1097,6 +1143,13 @@ function BindingEditor({ managedCodex, rows, models, modelById, apiFormats, onCh
     : selectedRow && !(managedCodex || selectedRow.api_format.trim()) ? "API 协议必填" : ""
   const selectedToolChoiceError = selectedRow && !selectedRow.tool_choice?.trim() ? "Tool Choice JSON 必填" : ""
   const selectedThinkingError = selectedRow && !selectedRow.thinking?.trim() ? "Thinking JSON 必填" : ""
+  const selectedPriceMultiplierError = selectedRow ? validateOptionalPriceText(selectedRow.priceMultiplierText, "价格系数") : ""
+  const selectedModel = selectedRow ? modelById.get(selectedRow.model_id) : undefined
+  const effectivePreviewMultiplier =
+    selectedRow && !selectedPriceMultiplierError
+      ? parseOptionalPriceMultiplierForPreview(selectedRow.priceMultiplierText)
+      : null
+  const modelHasBasePricing = hasModelBasePricing(selectedModel)
   const bindingOptions = rows.map((row) => ({ value: row.uiId, label: row.id || "未命名接入" }))
 
   return (
@@ -1143,6 +1196,61 @@ function BindingEditor({ managedCodex, rows, models, modelById, apiFormats, onCh
                       patchSelected(patch)
                     }} options={selectableApiFormats.map((item) => ({ value: item, label: item }))} required error={selectedApiFormatError} />
                   )}
+                </div>
+                <div className="rounded border border-app-border/80 bg-app-surface/60 p-3">
+                  <div className="mb-1 text-xs font-medium text-app-primary">价格系数（可选）</div>
+                  <div className="mb-3 text-xs text-app-muted">相对于 Models 中官方基准单价的倍率（如 1 为原价，0.5 为 5 折）；留空或填 0 等同 null（免费不计费），LLM TimeLine 不展示花费。</div>
+                  <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,220px)_minmax(0,1fr)] lg:items-start">
+                    <TextField
+                      label="价格系数"
+                      value={selectedRow.priceMultiplierText}
+                      onChange={(value) => patchSelected({ priceMultiplierText: value })}
+                      placeholder="留空或 0 不计费（如 1 / 0.5）"
+                      inputMode="decimal"
+                      mono
+                      error={selectedPriceMultiplierError}
+                    />
+                    <div className="rounded border border-app-border/70 bg-app-surface/70 px-3 py-2">
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-app-muted">
+                        <span>折算后有效单价（只读预览，元 / 百万 Tokens）</span>
+                        {!selectedModel ? (
+                          <span className="text-amber-600">未找到对应模型元数据</span>
+                        ) : selectedPriceMultiplierError ? (
+                          <span className="text-red-400">请输入有效非负数字</span>
+                        ) : effectivePreviewMultiplier === null ? (
+                          <span>当前不计费（系数为空或 0）</span>
+                        ) : !modelHasBasePricing ? (
+                          <span className="text-amber-600">该模型尚未在 Models 配置官方单价，当前不计费</span>
+                        ) : (
+                          <span className="font-mono text-app-accent">生效系数 {String(effectivePreviewMultiplier)}x</span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                        {[
+                          { label: "输入", base: selectedModel?.input_price_per_million },
+                          { label: "输出", base: selectedModel?.output_price_per_million },
+                          { label: "缓存创建", base: selectedModel?.cache_creation_price_per_million },
+                          { label: "缓存读", base: selectedModel?.cache_read_price_per_million },
+                        ].map((item) => {
+                          const effective =
+                            selectedModel && !selectedPriceMultiplierError && effectivePreviewMultiplier !== null && modelHasBasePricing
+                              ? multiplyDecimalNumbers(item.base ?? 0, effectivePreviewMultiplier)
+                              : null
+                          return (
+                            <div key={item.label} className="rounded border border-app-border/60 bg-app-surface-muted/50 px-2 py-1.5">
+                              <div className="text-[11px] text-app-muted">{item.label}</div>
+                              <div className="mt-0.5 font-mono text-xs text-app-primary">
+                                {effective !== null ? `${formatExactNumberText(effective)} 元/M` : effectivePreviewMultiplier === null && !selectedPriceMultiplierError ? "不计费" : "-"}
+                              </div>
+                              <div className="mt-0.5 font-mono text-[10px] text-app-muted">
+                                基准 {formatOptionalPriceDisplay(item.base)}
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  </div>
                 </div>
                 {!managedCodex && (
                   <div className="space-y-3">
@@ -1326,12 +1434,12 @@ function EditorActions({ saving, error, onCancel, onSave }: { saving: boolean; e
   )
 }
 
-function TextField({ label, value, onChange, disabled, mono, required, error }: { label: string; value: string; onChange: (value: string) => void; disabled?: boolean; mono?: boolean; required?: boolean; error?: string }) {
+function TextField({ label, value, onChange, disabled, mono, required, error, placeholder, inputMode }: { label: string; value: string; onChange: (value: string) => void; disabled?: boolean; mono?: boolean; required?: boolean; error?: string; placeholder?: string; inputMode?: "text" | "decimal" | "numeric" }) {
   const hasError = Boolean(error)
   return (
     <label className="block">
       <FieldLabel label={label} required={required} />
-      <input value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled} aria-invalid={hasError || undefined} className={inputClass(mono, hasError)} />
+      <input value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled} placeholder={placeholder} inputMode={inputMode} aria-invalid={hasError || undefined} className={inputClass(mono, hasError)} />
       {hasError && <div className="mt-1 text-xs text-red-300">{error}</div>}
     </label>
   )
@@ -1527,6 +1635,85 @@ function parseRetryableStatusCodes(value: string) {
   return codes
 }
 
+function formatOptionalPriceText(value: number | null | undefined): string {
+  return typeof value === "number" && Number.isFinite(value) ? String(value) : ""
+}
+
+function formatOptionalPriceDisplay(value: number | null | undefined): string {
+  return typeof value === "number" && Number.isFinite(value) ? String(value) : "-"
+}
+
+function formatExactNumberText(value: number): string {
+  return Number.isFinite(value) ? String(value) : "-"
+}
+
+function hasModelBasePricing(model: LlmModelMetadata | undefined): boolean {
+  if (!model) return false
+  return (
+    model.input_price_per_million != null
+    || model.output_price_per_million != null
+    || model.cache_creation_price_per_million != null
+    || model.cache_read_price_per_million != null
+  )
+}
+
+function multiplyDecimalNumbers(base: number, multiplier: number): number {
+  const [baseInt, baseScale] = splitDecimalParts(base)
+  const [multInt, multScale] = splitDecimalParts(multiplier)
+  const totalScale = baseScale + multScale
+  const product = baseInt * multInt
+  if (totalScale === 0) return Number(product)
+  const digits = product.toString().padStart(totalScale + 1, "0")
+  const head = digits.slice(0, digits.length - totalScale)
+  const tail = digits.slice(digits.length - totalScale)
+  return Number(`${head}.${tail}`)
+}
+
+function splitDecimalParts(value: number): [bigint, number] {
+  const normalized = value.toString()
+  if (!normalized.includes("e") && !normalized.includes("E")) {
+    const [whole, frac = ""] = normalized.split(".")
+    return [BigInt(`${whole}${frac}`), frac.length]
+  }
+  const fixed = value.toFixed(10).replace(/0+$/, "").replace(/\.$/, "")
+  const [whole, frac = ""] = fixed.split(".")
+  return [BigInt(`${whole}${frac}`), frac.length]
+}
+
+function validateOptionalPriceText(rawText: string, label: string): string {
+  const trimmed = rawText.trim()
+  if (!trimmed) return ""
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(trimmed)) {
+    return `${label}必须是非负数字`
+  }
+  const numeric = Number(trimmed)
+  if (!Number.isFinite(numeric) || numeric < 0) {
+    return `${label}必须是非负有限数字`
+  }
+  return ""
+}
+
+function normalizeOptionalPrice(rawText: string, label: string): number | null {
+  const trimmed = rawText.trim()
+  if (!trimmed) return null
+  const err = validateOptionalPriceText(trimmed, label)
+  if (err) throw new Error(err)
+  return Number(trimmed)
+}
+
+function parseOptionalPriceMultiplierForPreview(rawText: string): number | null {
+  const trimmed = rawText.trim()
+  if (!trimmed || validateOptionalPriceText(trimmed, "价格系数")) return null
+  const numeric = Number(trimmed)
+  return numeric === 0 ? null : numeric
+}
+
+function normalizeOptionalPriceMultiplier(rawText: string, label: string): number | null {
+  const numeric = normalizeOptionalPrice(rawText, label)
+  if (numeric === null || numeric === 0) return null
+  return numeric
+}
+
 function bindingToRow(binding: LlmProviderModelBinding): BindingRow {
   return {
     uiId: crypto.randomUUID(),
@@ -1541,6 +1728,11 @@ function bindingToRow(binding: LlmProviderModelBinding): BindingRow {
     custom_headers: objectToRows(binding.custom_headers),
     api_keys: (binding.api_keys ?? []).map((item) => ({ ...item, uiId: crypto.randomUUID() })),
     support_openai_responses_compact: binding.support_openai_responses_compact ?? false,
+    priceMultiplierText: formatOptionalPriceText(
+      typeof binding.price_multiplier === "number" && binding.price_multiplier > 0
+        ? binding.price_multiplier
+        : null,
+    ),
   }
 }
 
@@ -1569,6 +1761,7 @@ function normalizeBindings(rows: BindingRow[], managedCodex = false) {
       custom_headers: rowsToObject(row.custom_headers),
       api_keys: managedCodex ? [] : normalizeApiKeys(row.api_keys),
       support_openai_responses_compact: !managedCodex && row.api_format.trim() === "openai_responses" ? Boolean(row.support_openai_responses_compact) : false,
+      price_multiplier: normalizeOptionalPriceMultiplier(row.priceMultiplierText, `模型接入「${id}」价格系数`),
     }
   })
 }

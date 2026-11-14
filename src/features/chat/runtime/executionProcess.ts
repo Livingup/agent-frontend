@@ -21,6 +21,7 @@ import type {
   ContextCompressionPayload,
   LlmCallFailedPayload,
   LlmRequestCancelledPayload,
+  LlmRequestCost,
   LlmSemanticStreamPayload,
   LlmRequestFailedPayload,
   LlmRequestStartedPayload,
@@ -45,6 +46,133 @@ function textValue(value: unknown): string | null {
 
 function numberValue(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
+function nonNegativeNumberValue(value: unknown): number | undefined {
+  const num = numberValue(value)
+  return num !== undefined && num >= 0 ? num : undefined
+}
+
+export function normalizeLlmRequestCost(value: unknown): LlmRequestCost | undefined {
+  const raw = recordValue(value)
+  if (!raw) return undefined
+  const total = nonNegativeNumberValue(raw.total)
+  const input = nonNegativeNumberValue(raw.input)
+  const output = nonNegativeNumberValue(raw.output)
+  const cacheCreation = nonNegativeNumberValue(raw.cache_creation)
+  const cacheRead = nonNegativeNumberValue(raw.cache_read)
+  if (
+    total === undefined
+    || input === undefined
+    || output === undefined
+    || cacheCreation === undefined
+    || cacheRead === undefined
+  ) {
+    return undefined
+  }
+  const currency = textValue(raw.currency) ?? undefined
+  return {
+    ...(currency ? { currency } : {}),
+    total,
+    input,
+    output,
+    cache_creation: cacheCreation,
+    cache_read: cacheRead,
+  }
+}
+
+export function formatCnyAmount(amount: number): string {
+  return Number.isFinite(amount) ? amount.toFixed(4) : "0.0000"
+}
+
+export type LlmRequestCostTokenBreakdown = {
+  input: number
+  output: number
+  cache_creation: number
+  cache_read: number
+}
+
+function readNonNegativeTokenInt(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return undefined
+  return Math.trunc(value)
+}
+
+function readNestedTokenInt(record: Record<string, unknown>, parentKey: string, childKey: string): number | undefined {
+  const nested = record[parentKey]
+  if (!nested || typeof nested !== "object" || Array.isArray(nested)) return undefined
+  return readNonNegativeTokenInt((nested as Record<string, unknown>)[childKey])
+}
+
+function firstDefinedTokenInt(...candidates: Array<number | undefined>): number | undefined {
+  for (const candidate of candidates) {
+    if (candidate !== undefined) return candidate
+  }
+  return undefined
+}
+
+/**
+ * 按后端计费口径从 token_usage 提取四项对应的可计费 Token 数。
+ * 与 llm_cost_calculator.calculate_llm_request_cost 保持一致：
+ * - input：未命中缓存的纯输入 tokens = max(0, input_tokens - cache_read - cache_creation)
+ * - output：输出 tokens（gemini_generate_content 额外计入 reasoning_tokens）
+ * - cache_creation / cache_read：对应缓存写入与读取命中 tokens
+ */
+export function extractLlmCostTokenBreakdown(
+  tokenUsage: unknown,
+  apiFormat?: string,
+): LlmRequestCostTokenBreakdown | undefined {
+  if (!tokenUsage || typeof tokenUsage !== "object" || Array.isArray(tokenUsage)) {
+    return undefined
+  }
+  const record = tokenUsage as Record<string, unknown>
+  const rawInput = firstDefinedTokenInt(
+    readNonNegativeTokenInt(record.input_tokens),
+    readNonNegativeTokenInt(record.prompt_tokens),
+  )
+  const rawOutput = firstDefinedTokenInt(
+    readNonNegativeTokenInt(record.output_tokens),
+    readNonNegativeTokenInt(record.completion_tokens),
+  )
+  const cachedRead = firstDefinedTokenInt(
+    readNonNegativeTokenInt(record.cached_tokens),
+    readNonNegativeTokenInt(record.cache_read_input_tokens),
+    readNestedTokenInt(record, "input_tokens_details", "cached_tokens"),
+    readNestedTokenInt(record, "prompt_tokens_details", "cached_tokens"),
+  )
+  const cacheCreation = firstDefinedTokenInt(
+    readNonNegativeTokenInt(record.cache_creation_tokens),
+    readNonNegativeTokenInt(record.cache_creation_input_tokens),
+  )
+  const reasoningTokens = firstDefinedTokenInt(
+    readNonNegativeTokenInt(record.reasoning_tokens),
+    readNestedTokenInt(record, "output_tokens_details", "reasoning_tokens"),
+    readNestedTokenInt(record, "completion_tokens_details", "reasoning_tokens"),
+  )
+  const rawTotal = readNonNegativeTokenInt(record.total_tokens)
+  if (
+    rawInput === undefined &&
+    rawOutput === undefined &&
+    cachedRead === undefined &&
+    cacheCreation === undefined &&
+    reasoningTokens === undefined &&
+    rawTotal === undefined
+  ) {
+    return undefined
+  }
+  const cacheReadTokens = cachedRead ?? 0
+  const cacheCreationTokens = cacheCreation ?? 0
+  const uncachedInputTokens = Math.max(0, (rawInput ?? 0) - cacheReadTokens - cacheCreationTokens)
+  const baseOutputTokens = rawOutput ?? 0
+  const billableOutputTokens =
+    apiFormat === "gemini_generate_content"
+      ? baseOutputTokens + (reasoningTokens ?? 0)
+      : baseOutputTokens
+  return {
+    input: uncachedInputTokens,
+    output: billableOutputTokens,
+    cache_creation: cacheCreationTokens,
+    cache_read: cacheReadTokens,
+  }
 }
 
 function recordValue(value: unknown): Record<string, unknown> | undefined {
@@ -278,7 +406,9 @@ export type ExecutionProcessLlmMetadata = {
   duration_ms?: number
   tool_use_count?: number
   error_message?: string
+  api_format?: string
   token_usage?: unknown
+  cost?: LlmRequestCost | null
   context_window_max?: number
   response_started?: boolean
   thinking_started?: boolean
@@ -458,6 +588,8 @@ export type ExecutionProcessLlmView = {
   attemptLabel?: string
   llmRequestId?: string
   purpose?: string
+  cost?: LlmRequestCost
+  costTokens?: LlmRequestCostTokenBreakdown
 }
 
 export type CompressionKind = "cloud" | "t2"
@@ -787,7 +919,9 @@ function normalizeExecutionProcessLlm(value: unknown): ExecutionProcessLlmMetada
     duration_ms: numberValue(llm.duration_ms),
     tool_use_count: numberValue(llm.tool_use_count),
     error_message: textValue(llm.error_message) ?? undefined,
+    api_format: textValue(llm.api_format) ?? undefined,
     token_usage: llm.token_usage,
+    cost: normalizeLlmRequestCost(llm.cost),
     context_window_max: numberValue(llm.context_window_max),
     response_started: llm.response_started === true,
     thinking_started: llm.thinking_started === true,
@@ -1006,6 +1140,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       status: "waiting",
       label: payload.label ?? defaultLabel,
       model_alias: payload.model_alias,
+      api_format: payload.api_format,
       response_started: false,
       started_at: event.created_at,
       llm_call_id: payload.llm_call_id,
@@ -1028,6 +1163,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       status: "thinking",
       label: "LLM开始响应...",
       model_alias: payload.model_alias,
+      api_format: payload.api_format,
       response_started: true,
       llm_call_id: payload.llm_call_id,
       llm_request_id: payload.llm_request_id,
@@ -1292,8 +1428,10 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       response_started: true,
       completed_at: event.created_at,
       duration_ms: payload.duration_ms,
+      api_format: payload.api_format,
       tool_use_count: payload.tool_use_part_count,
       token_usage: payload.token_usage,
+      cost: payload.cost !== undefined ? (normalizeLlmRequestCost(payload.cost) ?? null) : undefined,
       context_window_max: payload.context_window_max,
       thinking_started: currentLlm?.thinking_started || payload.thinking_part_count > 0,
       thinking_completed: currentLlm?.thinking_started || payload.thinking_part_count > 0,
@@ -1811,8 +1949,14 @@ function mergeExecutionProcessLlm(
     started_at: current.started_at ?? patch.started_at,
     completed_at: startsNewAttempt ? patch.completed_at : patch.completed_at ?? current.completed_at,
     duration_ms: startsNewAttempt ? patch.duration_ms : patch.duration_ms ?? current.duration_ms,
+    api_format: startsNewAttempt ? patch.api_format : patch.api_format ?? current.api_format,
     tool_use_count: patch.tool_use_count ?? current.tool_use_count,
     token_usage: patch.token_usage ?? current.token_usage,
+    cost: startsNewAttempt
+      ? undefined
+      : patch.cost !== undefined
+        ? (normalizeLlmRequestCost(patch.cost) ?? null)
+        : current.cost,
     context_window_max: patch.context_window_max ?? current.context_window_max,
     response_started: current.response_started || patch.response_started,
     thinking_started: current.thinking_started || patch.thinking_started,
@@ -2293,6 +2437,8 @@ function parseExecutionProcessLlm(value: unknown): ExecutionProcessLlmView | und
   const contentCompleted = llm.content_completed === true
   const latestOutputKind = llm.latest_output_kind === "tool" ? "tool" : llm.latest_output_kind === "text" ? "text" : undefined
   const tokenUsage = llm.token_usage
+  const apiFormat = textValue(llm.api_format) ?? undefined
+  const parsedCost = normalizeLlmRequestCost(llm.cost)
   const apiKeyIndex = numberValue(llm.api_key_index)
   const apiKeyLabel = textValue(llm.api_key_label)
   const retryIndex = numberValue(llm.retry_index)
@@ -2327,6 +2473,8 @@ function parseExecutionProcessLlm(value: unknown): ExecutionProcessLlmView | und
     attemptLabel: llmAttemptLabel(apiKeyIndex, apiKeyLabel, retryIndex),
     llmRequestId: textValue(llm.llm_request_id) ?? undefined,
     purpose,
+    cost: parsedCost,
+    costTokens: parsedCost ? extractLlmCostTokenBreakdown(tokenUsage, apiFormat) : undefined,
   }
 }
 

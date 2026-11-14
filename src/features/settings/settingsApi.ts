@@ -10,6 +10,10 @@ export type LlmModelMetadata = {
   supports_tool_calling: boolean
   supports_structured_output: boolean
   supported_input_modalities: string[]
+  input_price_per_million?: number | null
+  output_price_per_million?: number | null
+  cache_creation_price_per_million?: number | null
+  cache_read_price_per_million?: number | null
 }
 
 export type LlmApiKey = {
@@ -36,6 +40,7 @@ export type LlmProviderModelBinding = {
   custom_headers: Record<string, string>
   api_keys: LlmApiKey[]
   support_openai_responses_compact?: boolean
+  price_multiplier?: number | null
 }
 
 export type LlmProviderDefinition = {

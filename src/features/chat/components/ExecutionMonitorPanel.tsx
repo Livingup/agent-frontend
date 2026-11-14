@@ -1,8 +1,9 @@
-import { Check, Circle, Copy, Loader2, XCircle } from "lucide-react"
+import { Check, ChevronDown, Circle, Copy, Loader2, XCircle } from "lucide-react"
 import { createPortal } from "react-dom"
 import { Link } from "react-router-dom"
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react"
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react"
 
+import type { LlmRequestCost } from "@/features/chat/model/agentEvents"
 import type { ChatMessage } from "@/features/chat/model/chatTypes"
 import { useAgentTimelineProjection } from "@/features/chat/hooks/useAgentUiProjection"
 import { chatTimelineDebug } from "@/features/chat/runtime/chatTimelineDebug"
@@ -10,6 +11,7 @@ import { MAX_EXECUTION_MONITOR_BLOCKS } from "@/features/chat/runtime/runtimeCon
 import {
   compressionBadgeLabel,
   compressionBannerText,
+  formatCnyAmount,
   isExecutionProcessMessage,
   isTaskBoundaryMessage,
   parseExecutionProcessIterations,
@@ -19,6 +21,7 @@ import {
   type ExecutionProcessIterationView,
   type ExecutionProcessLlmView,
   type ExecutionProcessToolView,
+  type LlmRequestCostTokenBreakdown,
   type TaskBoundaryView,
 } from "@/features/chat/runtime/executionProcess"
 
@@ -203,7 +206,213 @@ function ExecutionMonitorIteration({ iteration, compressionKind }: { iteration: 
           ))}
         </div>
       ) : null}
+      {iteration.llm?.cost ? <LlmCostFooter cost={iteration.llm.cost} costTokens={iteration.llm.costTokens} /> : null}
     </section>
+  )
+}
+
+const COST_POPOVER_GAP_PX = 6
+const COST_POPOVER_VIEWPORT_PADDING_PX = 8
+const COST_TOKEN_FORMATTER = new Intl.NumberFormat("en-US")
+
+function formatCostTokenCount(tokens: number): string {
+  return `${COST_TOKEN_FORMATTER.format(Math.max(0, Math.trunc(tokens)))} tokens`
+}
+
+function computeCostPopoverPosition(
+  triggerRect: DOMRect,
+  popoverWidth: number,
+  popoverHeight: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): { top: number; left: number } {
+  const spaceBelow = viewportHeight - triggerRect.bottom - COST_POPOVER_VIEWPORT_PADDING_PX
+  const spaceAbove = triggerRect.top - COST_POPOVER_VIEWPORT_PADDING_PX
+  const fitsBelow = spaceBelow >= popoverHeight + COST_POPOVER_GAP_PX
+  const fitsAbove = spaceAbove >= popoverHeight + COST_POPOVER_GAP_PX
+
+  let top: number
+  if (fitsBelow || (!fitsAbove && spaceBelow >= spaceAbove)) {
+    top = triggerRect.bottom + COST_POPOVER_GAP_PX
+  } else {
+    top = triggerRect.top - popoverHeight - COST_POPOVER_GAP_PX
+  }
+  const maxTop = Math.max(COST_POPOVER_VIEWPORT_PADDING_PX, viewportHeight - popoverHeight - COST_POPOVER_VIEWPORT_PADDING_PX)
+  top = Math.min(Math.max(COST_POPOVER_VIEWPORT_PADDING_PX, top), maxTop)
+
+  let left = triggerRect.left
+  if (left + popoverWidth > viewportWidth - COST_POPOVER_VIEWPORT_PADDING_PX) {
+    left = triggerRect.right - popoverWidth
+  }
+  const maxLeft = Math.max(COST_POPOVER_VIEWPORT_PADDING_PX, viewportWidth - popoverWidth - COST_POPOVER_VIEWPORT_PADDING_PX)
+  left = Math.min(Math.max(COST_POPOVER_VIEWPORT_PADDING_PX, left), maxLeft)
+  return { top, left }
+}
+
+function LlmCostFooter({
+  cost,
+  costTokens,
+}: {
+  cost: LlmRequestCost
+  costTokens?: LlmRequestCostTokenBreakdown
+}) {
+  const [open, setOpen] = useState(false)
+  const [popoverPosition, setPopoverPosition] = useState<{ top: number; left: number } | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const popoverRef = useRef<HTMLDivElement | null>(null)
+  const popoverId = useId()
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPopoverPosition(null)
+      return
+    }
+    const triggerEl = triggerRef.current
+    const popoverEl = popoverRef.current
+    if (!triggerEl || !popoverEl) return
+    const triggerRect = triggerEl.getBoundingClientRect()
+    const popoverRect = popoverEl.getBoundingClientRect()
+    setPopoverPosition(
+      computeCostPopoverPosition(
+        triggerRect,
+        popoverRect.width,
+        popoverRect.height,
+        window.innerWidth,
+        window.innerHeight,
+      ),
+    )
+  }, [open, cost, costTokens])
+
+  useEffect(() => {
+    if (!open) return
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (popoverRef.current?.contains(target) || triggerRef.current?.contains(target)) {
+        return
+      }
+      setOpen(false)
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      setOpen(false)
+      triggerRef.current?.focus()
+    }
+    const handleScroll = (event: Event) => {
+      const target = event.target
+      if (target instanceof Node && popoverRef.current?.contains(target)) {
+        return
+      }
+      setOpen(false)
+    }
+    const handleResize = () => {
+      setOpen(false)
+    }
+    document.addEventListener("pointerdown", handlePointerDown)
+    window.addEventListener("keydown", handleKeyDown)
+    window.addEventListener("scroll", handleScroll, true)
+    window.addEventListener("resize", handleResize)
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown)
+      window.removeEventListener("keydown", handleKeyDown)
+      window.removeEventListener("scroll", handleScroll, true)
+      window.removeEventListener("resize", handleResize)
+    }
+  }, [open])
+
+  const rows: Array<{
+    key: keyof LlmRequestCostTokenBreakdown
+    label: string
+    amount: number
+    tokens?: number
+  }> = [
+    { key: "input", label: "输入", amount: cost.input, tokens: costTokens?.input },
+    { key: "output", label: "输出", amount: cost.output, tokens: costTokens?.output },
+    { key: "cache_creation", label: "缓存写", amount: cost.cache_creation, tokens: costTokens?.cache_creation },
+    { key: "cache_read", label: "缓存读", amount: cost.cache_read, tokens: costTokens?.cache_read },
+  ]
+
+  return (
+    <div className="mt-0.5 flex items-center -ml-0.5">
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? popoverId : undefined}
+        onClick={() => setOpen((current) => !current)}
+        className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-[11px] font-medium leading-4 tabular-nums transition focus:outline-none focus-visible:ring-2 focus-visible:ring-app-accent/35 ${
+          open
+            ? "bg-app-surface-muted text-app-primary"
+            : "text-app-secondary hover:bg-app-surface-muted hover:text-app-primary"
+        }`}
+      >
+        <span>费用：{formatCnyAmount(cost.total)}元</span>
+        <ChevronDown
+          size={12}
+          aria-hidden="true"
+          className={`shrink-0 text-app-muted transition-transform duration-150 ${open ? "rotate-180 text-app-secondary" : ""}`}
+        />
+      </button>
+      {open
+        ? createPortal(
+            <div
+              ref={popoverRef}
+              id={popoverId}
+              role="region"
+              aria-label="本次 LLM 请求费用明细"
+              style={{
+                top: popoverPosition?.top ?? -9999,
+                left: popoverPosition?.left ?? -9999,
+              }}
+              className={`fixed z-50 w-[264px] max-w-[calc(100vw-16px)] rounded-xl border border-app-border bg-app-surface text-app-primary shadow-lg ${
+                popoverPosition ? "opacity-100" : "pointer-events-none opacity-0"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-3 border-b border-app-border/70 px-3 py-2">
+                <span className="text-[11px] font-medium text-app-secondary">费用明细</span>
+                <span className="text-xs font-semibold text-app-primary tabular-nums whitespace-nowrap">
+                  {formatCnyAmount(cost.total)}元
+                </span>
+              </div>
+              <div className="space-y-1.5 px-3 py-2.5">
+                {rows.map((row) => {
+                  const hasCost = formatCnyAmount(row.amount) !== "0.0000"
+                  const hasTokens = row.tokens !== undefined && row.tokens > 0
+                  return (
+                    <div
+                      key={row.key}
+                      className="flex items-baseline justify-between gap-3 text-[11px] leading-4"
+                    >
+                      <div className="flex min-w-0 items-baseline gap-1.5 whitespace-nowrap">
+                        <span className={hasCost ? "font-medium text-app-secondary" : "text-app-muted"}>
+                          {row.label}
+                        </span>
+                        {row.tokens !== undefined ? (
+                          <span
+                            className={`text-[10px] leading-3.5 tabular-nums ${
+                              hasTokens ? "text-app-muted" : "text-app-subtle"
+                            }`}
+                          >
+                            {formatCostTokenCount(row.tokens)}
+                          </span>
+                        ) : null}
+                      </div>
+                      <span
+                        className={`shrink-0 tabular-nums whitespace-nowrap ${
+                          hasCost ? "font-medium text-app-primary" : "text-app-subtle"
+                        }`}
+                      >
+                        {formatCnyAmount(row.amount)}元
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
+    </div>
   )
 }
 
@@ -519,6 +728,7 @@ function latestTimelineFingerprint(blocks: ExecutionMonitorBlock[]): string {
     iteration.id,
     iteration.llm?.status ?? "no-llm",
     iteration.llm?.durationMs ?? "",
+    iteration.llm?.cost?.total ?? "",
     lastTool?.toolCallId ?? "no-tool",
     lastTool?.status ?? "",
     lastTool?.durationMs ?? "",

@@ -155,6 +155,15 @@ export type TokenUsage = {
   cache_creation_tokens?: number
 }
 
+export type LlmRequestCost = {
+  currency?: string
+  total: number
+  input: number
+  output: number
+  cache_creation: number
+  cache_read: number
+}
+
 export type LlmResponseCompletedPayload = {
   llm_call_id?: string
   llm_request_id?: string
@@ -174,6 +183,7 @@ export type LlmResponseCompletedPayload = {
   duration_ms?: number
   call_duration_ms?: number
   token_usage?: TokenUsage
+  cost?: LlmRequestCost | null
   context_window_max?: number
   purpose?: string
   label?: string

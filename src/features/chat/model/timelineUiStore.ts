@@ -103,6 +103,7 @@ function latestTimelineFingerprint(blocks: ExecutionMonitorBlock[]): string {
     iteration.id,
     iteration.llm?.status ?? "no-llm",
     iteration.llm?.durationMs ?? "",
+    iteration.llm?.cost?.total ?? "",
     lastTool?.toolCallId ?? "no-tool",
     lastTool?.status ?? "",
     lastTool?.durationMs ?? "",
