@@ -159,6 +159,26 @@ function findTimelineBlockInsertionIndex(blocks: ExecutionMonitorBlock[], sortOr
   return low
 }
 
+function findExecutionIterationInsertionIndex(
+  blocks: ExecutionMonitorBlock[],
+  sourceMessageId: string,
+  iterationOrder: number,
+  iterationOrderById: Map<string, number>,
+  sortOrder?: number,
+): number {
+  let lastEarlierSiblingIndex = -1
+  for (let index = 0; index < blocks.length; index += 1) {
+    const block = blocks[index]
+    if (block.kind !== "execution" || block.sourceMessageId !== sourceMessageId) continue
+    const siblingOrder = iterationOrderById.get(block.iteration.id)
+    if (siblingOrder === undefined) continue
+    if (siblingOrder > iterationOrder) return index
+    if (siblingOrder < iterationOrder) lastEarlierSiblingIndex = index
+  }
+  if (lastEarlierSiblingIndex >= 0) return lastEarlierSiblingIndex + 1
+  return findTimelineBlockInsertionIndex(blocks, sortOrder)
+}
+
 function compareTimelineBlocksByDurableOrder(left: ExecutionMonitorBlock, right: ExecutionMonitorBlock): number {
   const leftSortOrder = timelineBlockSortOrder(left)
   const rightSortOrder = timelineBlockSortOrder(right)
@@ -307,6 +327,8 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
       let modifiedAllBlocks: ExecutionMonitorBlock[] | null = null
       let modifiedBlocks: ExecutionMonitorBlock[] | null = null
       let shouldRestoreDurableOrder = false
+      let needsWindowSync = false
+      let iterationOrderById: Map<string, number> | null = null
       const quota = blockQuotaForTier(tier)
 
       for (let i = 0; i < iterations.length; i++) {
@@ -367,14 +389,26 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
             nextIndexMap.set(blockMessageId, existingIdx)
           }
         } else {
-          // Insert a new block at its durable/local order instead of always appending an old snapshot at the tail.
+          // Insert a new block at its durable/sibling order instead of always appending an old snapshot at the tail.
           if (!modifiedAllBlocks) modifiedAllBlocks = [...allBlocks]
-          const insertionIndex = findTimelineBlockInsertionIndex(modifiedAllBlocks, sortOrder)
+          if (!iterationOrderById) {
+            iterationOrderById = new Map<string, number>()
+            for (let idx = 0; idx < iterations.length; idx += 1) {
+              iterationOrderById.set(iterations[idx].id, idx)
+            }
+          }
+          const insertionIndex = findExecutionIterationInsertionIndex(
+            modifiedAllBlocks,
+            sourceMessageId,
+            i,
+            iterationOrderById,
+            sortOrder,
+          )
           const previousBlock = modifiedAllBlocks[insertionIndex - 1]
           const nextBlock = modifiedAllBlocks[insertionIndex]
           const previousExecutionRound = previousBlock?.kind === "execution" ? previousBlock.round : 0
-          const round = (i === 0 && persistedRound !== undefined)
-            ? persistedRound
+          const round = persistedRound !== undefined
+            ? persistedRound + i
             : previousBlock
               ? previousExecutionRound + 1
               : nextBlock?.kind === "execution" ? Math.max(1, nextBlock.round - 1) : 1
@@ -397,31 +431,38 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
           for (let j = insertionIndex; j < modifiedAllBlocks.length; j += 1) {
             nextIndexMap.set(modifiedAllBlocks[j].messageId, j)
           }
+          needsWindowSync = true
+        }
+      }
 
-          // 检查是否超出 quota 导致需要 trim（快速原位淘汰最旧已完成块，保护 running 块）
-          if (quota > 0 && modifiedAllBlocks.length > quota) {
+      if (modifiedAllBlocks && needsWindowSync) {
+        if (quota > 0 && modifiedAllBlocks.length > quota) {
+          let evictedAny = false
+          while (modifiedAllBlocks.length > quota) {
             const evictIdx = modifiedAllBlocks.findIndex((b) => !isBlockRunning(b))
-            if (evictIdx >= 0) {
-              const [evicted] = modifiedAllBlocks.splice(evictIdx, 1)
-              const evictedTools = evicted.kind === "execution" ? evicted.iteration.tools.length : 0
-              totalToolCallCount = Math.max(0, totalToolCallCount - evictedTools)
-              nextIndexMap.delete(evicted.messageId)
-              for (let j = evictIdx; j < modifiedAllBlocks.length; j++) {
-                nextIndexMap.set(modifiedAllBlocks[j].messageId, j)
-              }
+            if (evictIdx < 0) break
+            const [evicted] = modifiedAllBlocks.splice(evictIdx, 1)
+            const evictedTools = evicted.kind === "execution" ? evicted.iteration.tools.length : 0
+            totalToolCallCount = Math.max(0, totalToolCallCount - evictedTools)
+            evictedAny = true
+          }
+          if (evictedAny) {
+            nextIndexMap = new Map<string, number>()
+            for (let j = 0; j < modifiedAllBlocks.length; j += 1) {
+              nextIndexMap.set(modifiedAllBlocks[j].messageId, j)
             }
           }
+        }
 
-          if (modifiedAllBlocks.length > MAX_EXECUTION_MONITOR_BLOCKS) {
-            hiddenBlockCount = modifiedAllBlocks.length - MAX_EXECUTION_MONITOR_BLOCKS
-            modifiedBlocks = modifiedAllBlocks.slice(-MAX_EXECUTION_MONITOR_BLOCKS)
-            visibleToolCallCount = countToolCalls(modifiedBlocks)
-          } else {
-            // modifiedAllBlocks may have evicted an old item at quota boundary; derive the window from it.
-            modifiedBlocks = [...modifiedAllBlocks]
-            visibleToolCallCount = countToolCalls(modifiedBlocks)
-            hiddenBlockCount = 0
-          }
+        if (modifiedAllBlocks.length > MAX_EXECUTION_MONITOR_BLOCKS) {
+          hiddenBlockCount = modifiedAllBlocks.length - MAX_EXECUTION_MONITOR_BLOCKS
+          modifiedBlocks = modifiedAllBlocks.slice(-MAX_EXECUTION_MONITOR_BLOCKS)
+          visibleToolCallCount = countToolCalls(modifiedBlocks)
+        } else {
+          // modifiedAllBlocks may have evicted an old item at quota boundary; derive the window from it.
+          modifiedBlocks = [...modifiedAllBlocks]
+          visibleToolCallCount = countToolCalls(modifiedBlocks)
+          hiddenBlockCount = 0
         }
       }
 

@@ -1086,6 +1086,103 @@ function normalizeContextCompressionWorkerActivity(value: unknown): ExecutionPro
   }
 }
 
+function iterationMatchesLlmId(iteration: ExecutionProcessIterationMetadata, llmId: string): boolean {
+  return (
+    iteration.llm?.id === llmId ||
+    iteration.id === `iteration-${llmId}` ||
+    iteration.llm?.llm_call_id === llmId ||
+    (llmId.startsWith("llm-") && iteration.llm?.id === `llm-${llmId}`)
+  )
+}
+
+function isNewLlmAttempt(
+  current: ExecutionProcessLlmMetadata | undefined,
+  patch: ExecutionProcessLlmMetadata,
+): boolean {
+  return Boolean(
+    current &&
+    patch.status === "waiting" &&
+    patch.llm_request_id &&
+    patch.llm_request_id !== current.llm_request_id,
+  )
+}
+
+function pruneAbandonedLlmGeneratedTools(
+  metadata: ExecutionProcessMetadata,
+  llmId: string,
+): ExecutionProcessMetadata {
+  let changed = false
+  const iterations = metadata.iterations.map((iteration) => {
+    if (!iterationMatchesLlmId(iteration, llmId)) return iteration
+    const nextTools = iteration.tools.filter((tool) => !(tool.source === "llm_generated" && tool.status === "running"))
+    if (nextTools.length === iteration.tools.length) return iteration
+    changed = true
+    return { ...iteration, tools: nextTools }
+  })
+  return changed ? { ...metadata, iterations } : metadata
+}
+
+export function finalizeSupersededExecutionProcess(
+  metadata: ExecutionProcessMetadata,
+  completedAt: string,
+): ExecutionProcessMetadata {
+  let changed = false
+  const iterations = metadata.iterations.map((iteration) => {
+    let nextLlm = iteration.llm
+    if (nextLlm && (nextLlm.status === "waiting" || nextLlm.status === "thinking")) {
+      const compressionKind = resolveCompressionKind(nextLlm.purpose)
+      const thinkingStarted = Boolean(nextLlm.thinking_started)
+      const contentStarted = Boolean(nextLlm.content_started)
+      const label = compressionKind
+        ? compressionLlmLabel(compressionKind, "completed")
+        : llmLabelFromState({
+            status: "completed",
+            responseStarted: true,
+            thinkingStarted,
+            thinkingCompleted: thinkingStarted || Boolean(nextLlm.thinking_completed),
+            contentStarted,
+            contentCompleted: contentStarted || Boolean(nextLlm.content_completed),
+            latestOutputKind: nextLlm.latest_output_kind,
+            tokenUsage: nextLlm.token_usage,
+          })
+      nextLlm = {
+        ...nextLlm,
+        status: "completed",
+        label,
+        response_started: true,
+        thinking_completed: thinkingStarted || nextLlm.thinking_completed,
+        content_completed: contentStarted || nextLlm.content_completed,
+        completed_at: nextLlm.completed_at ?? completedAt,
+      }
+      changed = true
+    }
+    let toolsChanged = false
+    const nextTools = iteration.tools.flatMap((tool) => {
+      if (tool.status !== "running") return [tool]
+      toolsChanged = true
+      changed = true
+      if (tool.source === "llm_generated") return []
+      return [{
+        ...tool,
+        status: "completed" as const,
+        completed_at: tool.completed_at ?? completedAt,
+      }]
+    })
+    if (nextLlm === iteration.llm && !toolsChanged) return iteration
+    return {
+      ...iteration,
+      ...(nextLlm ? { llm: nextLlm } : {}),
+      tools: nextTools,
+    }
+  })
+  const nextMetadata: ExecutionProcessMetadata = changed ? { ...metadata, iterations } : metadata
+  return {
+    ...nextMetadata,
+    process_status: executionProcessStatus(nextMetadata),
+    updated_at: completedAt,
+  }
+}
+
 function cascadeTerminateRunningTools(
   metadata: ExecutionProcessMetadata,
   llmId: string,
@@ -1095,12 +1192,7 @@ function cascadeTerminateRunningTools(
 ): ExecutionProcessMetadata {
   let changed = false
   const iterations = metadata.iterations.map((iteration) => {
-    if (
-      iteration.llm?.id !== llmId &&
-      iteration.id !== `iteration-${llmId}` &&
-      iteration.llm?.llm_call_id !== llmId &&
-      (!llmId.startsWith("llm-") || iteration.llm?.id !== `llm-${llmId}`)
-    ) {
+    if (!iterationMatchesLlmId(iteration, llmId)) {
       return iteration
     }
     const hasRunning = iteration.tools.some((t) => t.status === "running")
@@ -1420,7 +1512,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
     const purpose = payload.purpose ?? currentLlm?.purpose ?? (llmId.includes("compact") ? "context_compression" : undefined)
     const compressionKind = resolveCompressionKind(purpose)
     const defaultLabel = compressionKind ? COMPRESSION_LLM_LABELS[compressionKind].completed : "响应结束"
-    return upsertExecutionProcessLlm(metadata, {
+    const nextMeta = upsertExecutionProcessLlm(metadata, {
       id: llmId,
       status: "completed",
       label: payload.label ?? defaultLabel,
@@ -1447,6 +1539,9 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
       communication_seq: event.seq,
       purpose,
     })
+    return payload.tool_use_part_count === 0
+      ? pruneAbandonedLlmGeneratedTools(nextMeta, llmId)
+      : nextMeta
   }
   if (event.type === "llm.request.failed") {
     const payload = event.payload as LlmRequestFailedPayload
@@ -1471,7 +1566,7 @@ export function reduceExecutionProcessMetadata(metadata: ExecutionProcessMetadat
     if (!payload.will_retry) {
       return cascadeTerminateRunningTools(nextMeta, llmId, "failed", event.created_at, payload.error_message ?? "LLM 请求失败")
     }
-    return nextMeta
+    return pruneAbandonedLlmGeneratedTools(nextMeta, llmId)
   }
   if (event.type === "llm.request.cancelled") {
     const payload = event.payload as LlmRequestCancelledPayload
@@ -1834,6 +1929,21 @@ export function executionProcessHasLlm(metadata: ExecutionProcessMetadata, llmId
   return metadata.iterations.some((iteration) => iteration.llm?.id === llmId)
 }
 
+export function isSupersededExecutionProcess(
+  metadata: ExecutionProcessMetadata,
+  incomingLlmId: string | null,
+): boolean {
+  if (!incomingLlmId || metadata.iterations.length === 0) return false
+  if (executionProcessHasLlm(metadata, incomingLlmId)) return false
+  const hasOpenPlaceholder = metadata.iterations.some(
+    (iteration) =>
+      (iteration.llm?.status === "waiting" || iteration.llm?.status === "thinking") &&
+      !iteration.llm.llm_request_id &&
+      !iteration.llm.llm_call_id,
+  )
+  return !hasOpenPlaceholder
+}
+
 export function executionProcessEventToolCallId(event: AgentEvent): string | null {
   if (!event.type.startsWith("llm.tool_call.") && !event.type.startsWith("tool.call.")) return null
   const payload = recordValue(event.payload)
@@ -1900,7 +2010,10 @@ function upsertExecutionProcessLlm(
   const iterations = metadata.iterations.map((iteration) => {
     if (iteration.llm?.id !== llm.id) return iteration
     updated = true
-    return { ...iteration, llm: mergeExecutionProcessLlm(iteration.llm, llm) }
+    const tools = isNewLlmAttempt(iteration.llm, llm)
+      ? iteration.tools.filter((tool) => !(tool.source === "llm_generated" && tool.status === "running"))
+      : iteration.tools
+    return { ...iteration, llm: mergeExecutionProcessLlm(iteration.llm, llm), tools }
   })
   if (updated) return { ...metadata, iterations }
   const openIterationIndex = iterations.findIndex(
@@ -1938,9 +2051,7 @@ function mergeExecutionProcessLlm(
   patch: ExecutionProcessLlmMetadata,
 ): ExecutionProcessLlmMetadata {
   if (!current) return patch
-  const startsNewAttempt = patch.status === "waiting"
-    && !!patch.llm_request_id
-    && patch.llm_request_id !== current.llm_request_id
+  const startsNewAttempt = isNewLlmAttempt(current, patch)
   return {
     ...current,
     ...patch,

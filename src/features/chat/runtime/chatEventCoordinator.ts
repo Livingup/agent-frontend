@@ -53,7 +53,9 @@ import {
   buildTaskBoundaryMetadata,
   taskBoundaryBubbleText,
   findExecutionProcessMessageForEvent,
+  finalizeSupersededExecutionProcess,
   isExecutionProcessMessage,
+  isSupersededExecutionProcess,
   nextExecutionRound,
   isExecutionProcessEvent,
   isTaskBoundaryEvent,
@@ -895,7 +897,73 @@ class ChatEventCoordinator {
       if (isExecutionProcessEvent(event)) {
         const executionEvents = eventGroup.length > 0 ? eventGroup : [event]
         const lastEvent = executionEvents[executionEvents.length - 1]
-        const active = this.activeExecutionMetadataByScope.get(scopeId)
+        let active = this.activeExecutionMetadataByScope.get(scopeId)
+        if (event.type === "llm.request.started" && active) {
+          const incomingLlmId = executionProcessEventLlmId(event)
+          if (isSupersededExecutionProcess(active, incomingLlmId)) {
+            const finalized = finalizeSupersededExecutionProcess(active, event.created_at)
+            const prevBubbleId = typeof (active as Record<string, unknown>).bubble_id === "string"
+              ? ((active as Record<string, unknown>).bubble_id as string)
+              : null
+            if (prevBubbleId) {
+              const currentMessages = useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scopeId]?.messages ?? []
+              const existingPrev = currentMessages.find((message) => message.id === prevBubbleId)
+              const activeSortOrder = (active as Record<string, unknown>).chat_bubble_sort_order
+              const prevSortOrder = existingPrev
+                ? durableBubbleSortOrder(existingPrev)
+                : typeof activeSortOrder === "number" && Number.isFinite(activeSortOrder) && activeSortOrder > 0
+                  ? activeSortOrder
+                  : 0
+              const prevCreatedAt = existingPrev?.createdAt ?? active.iterations[0]?.llm?.started_at ?? event.created_at
+              const prevCommMessageId = typeof (active as Record<string, unknown>).communication_message_id === "string"
+                ? ((active as Record<string, unknown>).communication_message_id as string)
+                : (existingPrev?.backendMessageId ?? event.message_id)
+              ;(finalized as Record<string, unknown>).bubble_id = prevBubbleId
+              ;(finalized as Record<string, unknown>).chat_bubble_sort_order = prevSortOrder
+              const finalizedBubble: ChatBubbleMessageDto = {
+                bubble_id: prevBubbleId,
+                scene_id: sceneId,
+                agent_instance_id: agentInstanceId,
+                task_id: (event.metadata.task_id as string) ?? null,
+                conversation_id: (event.metadata.conversation_id as string) ?? null,
+                role: "agent",
+                status: finalized.process_status,
+                text: executionProcessText(finalized),
+                text_format: "plain_text",
+                channel: "tool",
+                client_message_id: null,
+                backend_message_id: prevCommMessageId,
+                pending_message_id: null,
+                interaction_options: [],
+                interaction_state: "none",
+                selected_option_id: null,
+                sort_order: prevSortOrder,
+                created_at: prevCreatedAt,
+                updated_at: event.created_at,
+                metadata: finalized as unknown as Record<string, unknown>,
+              }
+              useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, chatBubbleToMessage(finalizedBubble))
+              chatEventRouter.routeChatBubble(sceneId, agentInstanceId, rootAgentInstanceId, finalizedBubble, tier)
+              if (this.bubblePersistenceSink) {
+                this.bubblePersistenceSink(sceneId, {
+                  bubble_id: prevBubbleId,
+                  agent_instance_id: agentInstanceId,
+                  task_id: finalizedBubble.task_id,
+                  conversation_id: finalizedBubble.conversation_id,
+                  role: "agent",
+                  status: finalized.process_status,
+                  text: finalizedBubble.text,
+                  text_format: "plain_text",
+                  channel: "tool",
+                  backend_message_id: prevCommMessageId,
+                  metadata: finalized as unknown as Record<string, unknown>,
+                }, event.created_at, "execution process bubble", prevCommMessageId)
+              }
+            }
+            this.activeExecutionMetadataByScope.delete(scopeId)
+            active = undefined
+          }
+        }
         const activeBubbleId = (active as Record<string, unknown> | undefined)?.bubble_id
         const canonicalMessages = useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scopeId]?.messages ?? []
         const canUseActiveIdentity = Boolean(active && typeof activeBubbleId === "string" && activeBubbleId)
