@@ -24,7 +24,7 @@ export type AgentChatBubbleRehydrationDependencies = {
     options: ChatBubbleHydrationOptions,
     requestGeneration: number,
   ) => boolean
-  cancelHydration: (sceneId: string, agentInstanceId: string, requestGeneration: number) => void
+  cancelHydration: (sceneId: string, agentInstanceId: string, requestGeneration: number) => boolean | void
   markFailed: (sceneId: string, agentInstanceIds: string[]) => void
   onError?: (sceneId: string, agentInstanceId: string, error: unknown) => void
 }
@@ -80,7 +80,7 @@ export async function rehydrateAgentChatBubbles(
     return "hydrated"
   } catch (error) {
     chatTimelineDebug("targeted_hydration.failed", { sceneId, agentInstanceId: targetAgentInstanceId, requestGeneration, error: error instanceof Error ? error.name : "unknown" })
-    dependencies.cancelHydration(sceneId, targetAgentInstanceId, requestGeneration)
+    if (dependencies.cancelHydration(sceneId, targetAgentInstanceId, requestGeneration) === false) return "skipped"
     dependencies.markFailed(sceneId, [targetAgentInstanceId])
     dependencies.onError?.(sceneId, targetAgentInstanceId, error)
     return "failed"

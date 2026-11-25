@@ -63,14 +63,14 @@ test("继承的日志级别会去掉首尾空白", () => {
   assert.equal(packagedEnv.SPREAD_AI_RUNTIME_LOG_LEVEL, "debug")
 })
 
-test("宿主未设置日志级别时，正式版后端不注入该变量（回落默认 DEBUG）", () => {
+test("宿主未设置日志级别时，正式版后端默认使用 INFO", () => {
   const { packagedEnv } = buildPackagedEnvironment({ PATH: "C:/Windows" })
-  assert.equal(Object.hasOwn(packagedEnv, "SPREAD_AI_RUNTIME_LOG_LEVEL"), false)
+  assert.equal(packagedEnv.SPREAD_AI_RUNTIME_LOG_LEVEL, "INFO")
 })
 
-test("宿主日志级别为空白时同样不注入", () => {
+test("宿主日志级别为空白时同样使用 INFO", () => {
   const { packagedEnv } = buildPackagedEnvironment({ SPREAD_AI_RUNTIME_LOG_LEVEL: "   " })
-  assert.equal(Object.hasOwn(packagedEnv, "SPREAD_AI_RUNTIME_LOG_LEVEL"), false)
+  assert.equal(packagedEnv.SPREAD_AI_RUNTIME_LOG_LEVEL, "INFO")
 })
 
 test("其它 SPREAD_AI_/VITE_ 变量与 yaml 占位符键仍被剥离", () => {

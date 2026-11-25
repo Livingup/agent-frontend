@@ -19,12 +19,12 @@ export function PerformanceProfiler({
     _startTime: number,
     _commitTime: number,
   ) => {
-    const renderContext = { ...context, profiler_id: profilerId, phase }
+    const renderContext = { profiler_id: profilerId, phase }
     performanceMonitor.observe("render", "react.commit.actual_duration", actualDuration, renderContext)
     performanceMonitor.observe("render", "react.commit.base_duration", baseDuration, renderContext)
     performanceMonitor.increment("react.commits", renderContext, 1, "render")
     if (actualDuration >= 50) {
-      performanceMonitor.alert("slow_react_commit", renderContext, actualDuration)
+      performanceMonitor.alert("slow_react_commit", { ...context, ...renderContext }, actualDuration)
     }
   }, [context])
 

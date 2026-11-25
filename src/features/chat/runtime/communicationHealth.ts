@@ -75,6 +75,14 @@ export const IDLE_COMMUNICATION_HEALTH_STATE: CommunicationHealthState = {
   sseErrorCount: 0,
 }
 
+/** Activity clocks stay precise for the watchdog without invalidating badge subscribers. */
+export function sameCommunicationStatus(a: CommunicationHealthState, b: CommunicationHealthState): boolean {
+  return a.sseStatus === b.sseStatus && a.heartbeatStatus === b.heartbeatStatus
+    && a.restoreStatus === b.restoreStatus && a.backendStatus === b.backendStatus
+    && a.reconnectAttempt === b.reconnectAttempt && a.errorMessage === b.errorMessage
+    && (b.sseStatus === "connected" || hasRecentSseActivity(a) === hasRecentSseActivity(b))
+}
+
 /**
  * 判断 SSE transport 当前是否可用。该判断只看 SSE 轴，不受 heartbeat 或控制面失败影响。
  */

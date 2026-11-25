@@ -74,6 +74,7 @@ import {
   hasUsableSseTransport,
   IDLE_COMMUNICATION_HEALTH_STATE,
   shouldRecoverStaleHeartbeat,
+  sameCommunicationStatus,
   type CommunicationHealthState,
 } from "@/features/chat/runtime/communicationHealth"
 import { insertTextBlockAtRange } from "@/features/chat/model/composerText"
@@ -410,7 +411,7 @@ export function ChatPage() {
   const [sceneTabsPortalElement, setSceneTabsPortalElement] = useState<HTMLElement | null>(null)
   const activeAgentInstanceId = selectedAgentInstanceId ?? agentInstance?.instance_id ?? null
   const isRootAgentPanel = Boolean(activeAgentInstanceId && activeAgentInstanceId === rootAgentInstanceId)
-  const communicationHealthStatesRef = useRef(communicationHealthStates)
+  const communicationHealthStatesRef = useRef<Record<string, CommunicationHealthState>>({})
   const executionMonitorSceneId = activeSceneId
   const activeCommunicationHealthState = activeSceneId
     ? communicationHealthStates[activeSceneId] ?? IDLE_COMMUNICATION_HEALTH_STATE
@@ -424,15 +425,16 @@ export function ChatPage() {
     sceneId: string,
     updater: (current: CommunicationHealthState) => CommunicationHealthState,
   ) => {
-    setCommunicationHealthStates((currentStates) => {
-      const current = currentStates[sceneId] ?? IDLE_COMMUNICATION_HEALTH_STATE
-      const next = updater(current)
-      if (next === current) return currentStates
-      return { ...currentStates, [sceneId]: next }
-    })
+    if (!useChatStore.getState().scenes[sceneId]) return
+    const current = communicationHealthStatesRef.current[sceneId] ?? IDLE_COMMUNICATION_HEALTH_STATE
+    const next = updater(current)
+    communicationHealthStatesRef.current[sceneId] = next
+    if (sameCommunicationStatus(current, next)) return
+    setCommunicationHealthStates((states) => ({ ...states, [sceneId]: next }))
   }, [])
 
   const removeCommunicationHealthState = useCallback((sceneId: string) => {
+    delete communicationHealthStatesRef.current[sceneId]
     setCommunicationHealthStates((currentStates) => {
       if (!currentStates[sceneId]) return currentStates
       const { [sceneId]: _removed, ...rest } = currentStates
@@ -485,8 +487,9 @@ export function ChatPage() {
   // requestReattach 通过 ref 延迟绑定，事件投影与持久化统一由 Coordinator 接入。
   const sceneCommunication = useSceneCommunication({
     appendEvents: (sceneId, events) => {
-      const rootAgentId = useChatStore.getState().scenes[sceneId]?.rootAgentInstanceId ?? null
-      chatEventCoordinator.dispatchLiveEvents(sceneId, events, rootAgentId)
+      const scene = useChatStore.getState().scenes[sceneId]
+      if (!scene) return
+      chatEventCoordinator.dispatchLiveEvents(sceneId, events, scene.rootAgentInstanceId)
       if (events.some((event) => event.type === "tool.call.completed" || event.type === "terminal.command.completed")) {
         scheduleWorkspaceGitStatusRefresh()
       }
@@ -574,7 +577,10 @@ export function ChatPage() {
     sceneCommunication.clearAllSceneWorkspaces()
     sceneCommunication.unmarkAllReattaching()
     sceneCommunication.clearAllCursors()
+    attachSceneInFlightRef.current.clear()
+    communicationHealthStatesRef.current = {}
     setCommunicationHealthStates({})
+    chatEventCoordinator.releaseWorkingSet()
     clearAllScenes()
   }
   /**
@@ -591,6 +597,7 @@ export function ChatPage() {
     }) => {
       chatTimelineDebug("attach.start", { sceneId: args.sceneId, restoreReason: args.restoreReason ?? null })
       await ensureBackendHealthy(args.sceneId)
+      if (attachSceneInFlightRef.current.get(args.sceneId) !== args.attachClaim) throw new Error("Attach superseded")
       const response = await attachScene(args.sceneId, {
         workspace_path: args.workspacePath,
         llm_policy_group_id: args.fallbackLlm?.llm_policy_group_id ?? null,
@@ -604,6 +611,7 @@ export function ChatPage() {
       // connectEventStream / startHeartbeat 永不调用 → restoreStatus 永远停在 reattaching"
       // 这种"必须重启程序才好"的状态机不收敛问题。
       // requestJson 已自带默认 60s 兜底超时，挂起的调用会被自动 reject。
+      if (attachSceneInFlightRef.current.get(args.sceneId) !== args.attachClaim) throw new Error("Attach superseded")
       const attachedAgentInstances = response.agent_instances?.length
         ? response.agent_instances
         : [response.root_agent_instance]
@@ -696,7 +704,8 @@ export function ChatPage() {
         errorMessage: undefined,
       }))
     },
-    onSuccess: ({ sceneId, response, attachedAgentInstances, chatBubbleLoads, hydrationGenerations, latestSeq, terminalSessions }) => {
+    onSuccess: ({ sceneId, response, attachedAgentInstances, chatBubbleLoads, hydrationGenerations, latestSeq, terminalSessions }, variables) => {
+      if (attachSceneInFlightRef.current.get(sceneId) !== variables.attachClaim) return
       sceneCommunication.clearRecoveryRetry(sceneId)
       sceneCommunication.clearHeartbeatQuickRetry(sceneId)
       // 重连成功：清空退避计数，后续如果又遇到 expired 从第 1 阶重新调度。
@@ -724,6 +733,7 @@ export function ChatPage() {
       )
       setStreamId(sceneId, response.communication_stream_id)
       chatEventCoordinator.setSceneTransportGeneration(sceneId, { streamId: response.communication_stream_id })
+      const attachSeq = sceneCommunication.attachCheckpoint(sceneId, latestSeq)
       const fulfilledChatBubbleBatches = chatBubbleLoads.flatMap((result) => (
         result.status === "fulfilled"
           ? [{ agentInstanceId: result.agentInstanceId, bubbles: result.bubbles } satisfies AgentScopedChatBubbleHydration]
@@ -738,8 +748,8 @@ export function ChatPage() {
             [batch],
             gen,
             response.root_agent_instance.instance_id,
-            "hot",
-            { maxSeq: latestSeq },
+            undefined,
+            { maxSeq: attachSeq },
           )
           if (!applied && typeof gen === "number") chatEventCoordinator.cancelHydration(scopeId, gen)
         }
@@ -760,7 +770,8 @@ export function ChatPage() {
         }
       }
       restoreChatBubblePersistenceOutbox(sceneId)
-      sceneCommunication.mergeCursor(sceneId, latestSeq)
+      chatEventCoordinator.seedAttachedCursor(sceneId, attachSeq)
+      sceneCommunication.mergeCursor(sceneId, attachSeq)
       const hydratedSeq = sceneCommunication.getCursor(sceneId)
       chatTimelineDebug("attach.hydration_results", { sceneId, streamId: response.communication_stream_id, bubbleScopeCount: fulfilledChatBubbleBatches.length, failedScopeCount: failedAgentInstanceIds.length, latestSeq, hydratedSeq })
       chatDebug("attach hydrated chat bubbles", {
@@ -788,6 +799,7 @@ export function ChatPage() {
       sceneCommunication.startHeartbeat(sceneId, currentWorkspacePath ?? null, response.client_session_id ?? null)
     },
     onError: (error, variables) => {
+      if (attachSceneInFlightRef.current.get(variables.sceneId) !== variables.attachClaim) return
       chatEventCoordinator.cancelSceneHydrations(variables.sceneId)
       const errorMessage = error instanceof Error ? error.message : "前后端通信连接失败"
       const backendUnhealthy = errorMessage.startsWith("后端控制面无响应")
@@ -965,13 +977,12 @@ export function ChatPage() {
           batches,
           requestGeneration,
           targetScene?.rootAgentInstanceId ?? null,
-          "hot",
         )
       },
       cancelHydration: (targetSceneId, targetAgentInstanceId, requestGeneration) => {
         const targetScene = useChatStore.getState().scenes[targetSceneId]
         const scopeId = chatAgentRuntimeScopeId(targetSceneId, targetAgentInstanceId, targetScene?.rootAgentInstanceId ?? null)
-        chatEventCoordinator.cancelHydration(scopeId, requestGeneration)
+        return chatEventCoordinator.cancelHydration(scopeId, requestGeneration)
       },
       markFailed: markAgentScopesHydrationFailed,
       onError: (targetSceneId, targetAgentInstanceId, error) => {
@@ -1057,7 +1068,8 @@ export function ChatPage() {
     sceneCommunication.unmarkReattaching(sceneId)
     sceneCommunication.clearCursor(sceneId)
     removeCommunicationHealthState(sceneId)
-    chatEventCoordinator.clearScene(sceneId)
+    attachSceneInFlightRef.current.delete(sceneId)
+    chatEventCoordinator.releaseWorkingSet(sceneId)
     closeSceneInChatStore(sceneId)
   }
 
@@ -1068,17 +1080,19 @@ export function ChatPage() {
   const streamIdRef = useRef(streamId)
   streamIdRef.current = streamId
 
+  const { mutate: recallMessage } = recallQueuedMessageMutation
+  const { mutate: sendMessage } = sendMessageMutation
   const recallQueuedUserMessage = useCallback((message: QueuedUserMessage) => {
     const sceneId = activeSceneIdRef.current
     if (!sceneId) return
     const instanceId = message.agentInstanceId
     if (!instanceId) return
-    recallQueuedMessageMutation.mutate({
+    recallMessage({
       sceneId,
       instanceId,
       pendingMessageId: message.pendingMessageId,
     })
-  }, [recallQueuedMessageMutation])
+  }, [recallMessage])
 
   const submitUserMessage = useCallback((
     message: string,
@@ -1127,7 +1141,7 @@ export function ChatPage() {
       clientMessageId,
       hasInteractionSelection: Boolean(interactionSelection),
     })
-    sendMessageMutation.mutate({
+    sendMessage({
       sceneId: activeSceneId,
       instanceId: agentInstance.instance_id,
       streamId,
@@ -1136,16 +1150,13 @@ export function ChatPage() {
       clientMessageId,
       interactionSelection,
     })
-  }, [sendMessageMutation])
+  }, [sendMessage])
 
 
   // P1-6 抽取：recordHeartbeatResult / sendSceneHeartbeat / handleHeartbeatExpired / useEffect heartbeatExpiredHandlerRef
   // 已全部下沉至 sceneCommunication manager（详见 hooks/useSceneCommunication.ts 与 runtime/sceneCommunication.ts）。
   // requestReattach 回调走 restoreSceneCommunicationRef.current，同 heartbeat_expired 路径语义一致。
 
-  useEffect(() => {
-    communicationHealthStatesRef.current = communicationHealthStates
-  }, [communicationHealthStates])
 
   // P1-6 抽取：startHeartbeat / stopHeartbeat / stopAllHeartbeats / retry 函数 / quick retry 函数
   // / pending events 三件套 / buffer / drain / handleCommunicationEvent / replayCommunicationGap
@@ -1331,6 +1342,11 @@ export function ChatPage() {
     restoreSceneCommunicationRef.current = restoreSceneCommunication
   })
 
+  useEffect(() => {
+    chatEventCoordinator.setBufferRecoverySink(sceneCommunication.replayFromCheckpoint)
+    return () => chatEventCoordinator.setBufferRecoverySink(null)
+  }, [sceneCommunication])
+
   // 统一连接 Coordinator 权威气泡持久化 sink 至持久化 Outbox
   useEffect(() => {
     chatEventCoordinator.setBubblePersistenceSink((sceneId, body, createdAt, label, messageId) => {
@@ -1410,6 +1426,7 @@ export function ChatPage() {
     for (const sceneId of Object.keys(useChatStore.getState().scenes)) {
       detachScenePresence(sceneId, { transport: "beacon" })
     }
+    attachSceneInFlightRef.current.clear()
     chatBubblePersistence.clearAll()
     for (const claimKey of claimedSceneKeysRef.current) releaseScene(claimKey)
     claimedSceneKeysRef.current.clear()

@@ -60,32 +60,45 @@ export function conversationProjectionMessageIdentity(message: ChatMessage): str
 }
 
 export function uniqueConversationProjectionMessages(messages: ChatMessage[]): ChatMessage[] {
-  let uniqueMessages: ChatMessage[] = []
+  return mergeStableMessageSlots(messages, conversationProjectionMessageAliases, authoritativeConversationProjectionAtStableOccurrence)
+}
+
+/** The reducer may change an id or drop an alias. Only index aliases the old scan would still see. */
+export function mergeStableMessageSlots(
+  messages: ChatMessage[],
+  aliases: (message: ChatMessage) => string[],
+  merge: (current: ChatMessage, incoming: ChatMessage) => ChatMessage,
+): ChatMessage[] {
+  if (messages.length < 2) return messages
+  const slots: (ChatMessage | undefined)[] = []
+  const byAlias = new Map<string, number>()
   for (const message of messages) {
-    const messageAliases = new Set(conversationProjectionMessageAliases(message))
-    const matchingIndices: number[] = []
-    for (let index = 0; index < uniqueMessages.length; index += 1) {
-      if (conversationProjectionMessageAliases(uniqueMessages[index]).some((alias) => messageAliases.has(alias))) {
-        matchingIndices.push(index)
-      }
+    const keys = aliases(message)
+    const matches = new Set<number>()
+    for (const key of keys) {
+      const slot = byAlias.get(key)
+      if (slot !== undefined) matches.add(slot)
     }
-    if (matchingIndices.length === 0) {
-      uniqueMessages.push(message)
+    if (!matches.size) {
+      for (const key of keys) byAlias.set(key, slots.length)
+      slots.push(message)
       continue
     }
-
-    const firstIndex = matchingIndices[0]
-    let canonical = uniqueMessages[firstIndex]
-    for (let index = 1; index < matchingIndices.length; index += 1) {
-      canonical = authoritativeConversationProjectionAtStableOccurrence(canonical, uniqueMessages[matchingIndices[index]])
+    // At most four distinct matches (id, client, backend, pending), in display order.
+    const ordered = [...matches].sort((a, b) => a - b)
+    const first = ordered[0]
+    let canonical = slots[first]!
+    for (const slot of ordered) {
+      const previous = slots[slot]!
+      if (slot !== first) canonical = merge(canonical, previous)
+      for (const key of aliases(previous)) byAlias.delete(key)
+      slots[slot] = undefined
     }
-    canonical = authoritativeConversationProjectionAtStableOccurrence(canonical, message)
-    const matchingIndexSet = new Set(matchingIndices)
-    const nextMessages = uniqueMessages.filter((_, index) => !matchingIndexSet.has(index))
-    nextMessages.splice(firstIndex, 0, canonical)
-    uniqueMessages = nextMessages
+    canonical = merge(canonical, message)
+    slots[first] = canonical
+    for (const key of aliases(canonical)) byAlias.set(key, first)
   }
-  return uniqueMessages
+  return slots.filter((message): message is ChatMessage => message !== undefined)
 }
 
 function conversationProjectionMessageScope(message: ChatMessage): string {

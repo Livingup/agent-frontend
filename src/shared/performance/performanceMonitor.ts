@@ -60,7 +60,7 @@ export type PerformanceGauge = {
 export type PerformanceLogWriteResult = { ok?: boolean; error?: string } | unknown
 export type PerformanceLogSink = (records: PerformanceRecord[]) => Promise<PerformanceLogWriteResult>
 
-type AggregateKey = string
+type AggregateFamily = { base: Aggregate; variants: Map<string, Aggregate> }
 
 type Aggregate = {
   category: PerformanceCategory
@@ -96,6 +96,14 @@ const DEFAULT_BATCH_SIZE = 100
 const MAX_SNAPSHOT_RECORDS = 1_000
 const MAX_SAMPLES_PER_AGGREGATE = 128
 const MAX_AGGREGATES = 500
+const MAX_VARIANTS_PER_METRIC = 16
+const MAX_ALERT_KEYS = 128
+// IDs, paths, byte sizes, exact counts and timestamps are diagnostics, not series labels.
+const AGGREGATE_DIMENSIONS = new Set([
+  "event_type", "event_name", "entry_name", "initiator_type", "method", "operation", "request_type",
+  "status", "ready_state", "profiler_id", "phase", "mode", "background", "has_active_aggregation",
+  "bubble_kind", "cache_tier", "text_length_bucket",
+])
 const SINK_RETRY_BACKOFF_MS = 10_000
 const ALERT_RATE_LIMIT_MS = 5_000
 
@@ -114,10 +122,22 @@ function finiteRound(value: number): number {
   return Number.isFinite(value) ? Math.round(value * 1000) / 1000 : 0
 }
 
-function percentile(samples: number[], ratio: number): number {
-  if (samples.length === 0) return 0
-  const sorted = [...samples].sort((left, right) => left - right)
-  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * ratio) - 1))]
+function aggregateDimensions(context?: PerformanceContext): Record<string, PerformancePrimitive> | undefined {
+  if (!context) return undefined
+  const keys = Object.keys(context).filter((key) => AGGREGATE_DIMENSIONS.has(key)).sort()
+  let dimensions: Record<string, PerformancePrimitive> | undefined
+  for (const key of keys) {
+    const value = context[key]
+    if (value === undefined || value === null || (typeof value === "number" && !Number.isFinite(value))) continue
+    dimensions ??= {}
+    dimensions[key] = typeof value === "string" && value.length > 64 ? "other" : value
+  }
+  return dimensions
+}
+
+function emptyAggregate(category: PerformanceCategory, name: string, unit: string, context?: Aggregate["context"]): Aggregate {
+  return { category, name, unit, context, startedAt: 0, count: 0, total: 0,
+    min: Number.POSITIVE_INFINITY, max: Number.NEGATIVE_INFINITY, samples: [] }
 }
 
 function sanitizeContext(context?: PerformanceContext): Record<string, PerformancePrimitive> | undefined {
@@ -157,7 +177,13 @@ export class PerformanceMonitor {
   private readonly aggregationIntervalMs: number
   private readonly maxPendingRecords: number
   private readonly batchSize: number
-  private readonly aggregates = new Map<AggregateKey, Aggregate>()
+  private readonly families = new Map<string, AggregateFamily>()
+  private aggregateSlots = 0
+  private foldedObservations = 0
+  private unattributedObservations = 0
+  private nextCardinalityReportAt = 0
+  private nextAlertSweepAt = 0
+  private snapshotWriteIndex = 0
   private readonly gaugeProviders = new Map<string, () => PerformanceGauge[]>()
   private readonly snapshotRecords: PerformanceRecord[] = []
   private readonly lastAlertAt = new Map<string, number>()
@@ -250,8 +276,8 @@ export class PerformanceMonitor {
       ...(context ? { context } : {}),
       ...(entry.stats ? { stats: entry.stats } : {}),
     }
-    this.snapshotRecords.push(record)
-    if (this.snapshotRecords.length > MAX_SNAPSHOT_RECORDS) this.snapshotRecords.shift()
+    this.snapshotRecords[this.snapshotWriteIndex] = record
+    this.snapshotWriteIndex = (this.snapshotWriteIndex + 1) % MAX_SNAPSHOT_RECORDS
     this.pendingRecords.push(record)
     this.trimPendingRecords()
     this.scheduleFlush()
@@ -259,24 +285,38 @@ export class PerformanceMonitor {
 
   observe(category: PerformanceCategory, name: string, value: number, context?: PerformanceContext, unit = "ms"): void {
     if (!this.enabled || !Number.isFinite(value)) return
-    const sanitizedContext = sanitizeContext(context)
-    const key = JSON.stringify([category, name, unit, sanitizedContext])
-    const now = this.now()
-    let aggregate = this.aggregates.get(key)
-    if (!aggregate) {
-      if (this.aggregates.size >= MAX_AGGREGATES) this.flushAggregates()
-      aggregate = {
-        category, name, unit, context: sanitizedContext, startedAt: now,
-        count: 0, total: 0, min: Number.POSITIVE_INFINITY, max: Number.NEGATIVE_INFINITY, samples: [],
+    const familyKey = JSON.stringify([category, name, unit])
+    let family = this.families.get(familyKey)
+    if (!family) {
+      if (this.aggregateSlots >= MAX_AGGREGATES) {
+        // No room even for this metric's identity. Count the omission; never mix units.
+        this.unattributedObservations += 1
+        return
       }
-      this.aggregates.set(key, aggregate)
+      family = { base: emptyAggregate(category, name, unit), variants: new Map() }
+      this.families.set(familyKey, family)
+      this.aggregateSlots += 1
     }
+    let aggregate = family.base
+    const dimensions = aggregateDimensions(context)
+    if (dimensions) {
+      const key = JSON.stringify(dimensions)
+      const existing = family.variants.get(key)
+      if (existing) aggregate = existing
+      else if (family.variants.size < MAX_VARIANTS_PER_METRIC && this.aggregateSlots < MAX_AGGREGATES) {
+        aggregate = emptyAggregate(category, name, unit, dimensions)
+        family.variants.set(key, aggregate)
+        this.aggregateSlots += 1
+      } else {
+        this.foldedObservations += 1
+      }
+    }
+    if (!aggregate.count) aggregate.startedAt = this.now()
+    aggregate.samples[aggregate.count % MAX_SAMPLES_PER_AGGREGATE] = value
     aggregate.count += 1
     aggregate.total += value
     aggregate.min = Math.min(aggregate.min, value)
     aggregate.max = Math.max(aggregate.max, value)
-    aggregate.samples.push(value)
-    if (aggregate.samples.length > MAX_SAMPLES_PER_AGGREGATE) aggregate.samples.shift()
   }
 
   increment(name: string, context?: PerformanceContext, count = 1, category: PerformanceCategory = "stream"): void {
@@ -298,11 +338,14 @@ export class PerformanceMonitor {
   }
 
   alert(name: string, context: PerformanceContext | undefined, value?: number, severity: "warning" | "error" = "warning", unit = "ms"): void {
-    const stableContext = context ? Object.fromEntries([
-      "operation", "scene_id", "agent_instance_id", "profiler_id", "metric", "entry_name", "event_type",
-    ].filter((key) => context[key] !== undefined).map((key) => [key, context[key]])) : undefined
-    const key = JSON.stringify([name, sanitizeContext(stableContext)])
+    if (!this.enabled) return
     const now = this.now()
+    if (now >= this.nextAlertSweepAt) {
+      for (const [key, at] of this.lastAlertAt) if (now - at >= ALERT_RATE_LIMIT_MS) this.lastAlertAt.delete(key)
+      this.nextAlertSweepAt = now + ALERT_RATE_LIMIT_MS
+    }
+    const candidate = JSON.stringify([name, context?.operation, context?.profiler_id, context?.metric, context?.entry_name])
+    const key = this.lastAlertAt.size < MAX_ALERT_KEYS - 1 || this.lastAlertAt.has(candidate) ? candidate : "overflow"
     const previous = this.lastAlertAt.get(key) ?? Number.NEGATIVE_INFINITY
     if (now - previous < ALERT_RATE_LIMIT_MS) return
     this.lastAlertAt.set(key, now)
@@ -317,25 +360,33 @@ export class PerformanceMonitor {
   }
 
   flushAggregates(): void {
-    if (this.aggregates.size === 0) return
     const now = this.now()
-    const aggregates = Array.from(this.aggregates.values())
-    this.aggregates.clear()
-    for (const aggregate of aggregates) {
-      const stats: PerformanceStats = {
-        window_ms: finiteRound(now - aggregate.startedAt),
-        count: aggregate.count,
-        total: finiteRound(aggregate.total),
-        min: finiteRound(aggregate.min),
-        max: finiteRound(aggregate.max),
-        mean: finiteRound(aggregate.total / Math.max(1, aggregate.count)),
-        p50: finiteRound(percentile(aggregate.samples, 0.5)),
-        p95: finiteRound(percentile(aggregate.samples, 0.95)),
-        sample_count: aggregate.samples.length,
-        unit: aggregate.unit,
-      }
-      this.record(aggregate.category, aggregate.name, { context: aggregate.context, stats })
+    for (const { base, variants } of this.families.values()) {
+      if (base.count) this.recordAggregate(base, now)
+      for (const aggregate of variants.values()) this.recordAggregate(aggregate, now)
     }
+    this.families.clear()
+    this.aggregateSlots = 0
+    if ((this.foldedObservations || this.unattributedObservations) && now >= this.nextCardinalityReportAt) {
+      this.record("monitor", "aggregation.limited", {
+        severity: "warning", unit: "count", value: this.foldedObservations + this.unattributedObservations,
+        context: { folded: this.foldedObservations, unattributed: this.unattributedObservations },
+      })
+      this.foldedObservations = this.unattributedObservations = 0
+      this.nextCardinalityReportAt = now + ALERT_RATE_LIMIT_MS
+    }
+  }
+
+  private recordAggregate(aggregate: Aggregate, now: number): void {
+    const samples = aggregate.samples.sort((a, b) => a - b)
+    const stats: PerformanceStats = {
+      window_ms: finiteRound(now - aggregate.startedAt), count: aggregate.count, total: finiteRound(aggregate.total),
+      min: finiteRound(aggregate.min), max: finiteRound(aggregate.max), mean: finiteRound(aggregate.total / aggregate.count),
+      p50: finiteRound(samples[Math.ceil(samples.length * 0.5) - 1]),
+      p95: finiteRound(samples[Math.ceil(samples.length * 0.95) - 1]),
+      sample_count: samples.length, unit: aggregate.unit,
+    }
+    this.record(aggregate.category, aggregate.name, { context: aggregate.context, stats })
   }
 
   sampleGauges(): void {
@@ -359,21 +410,27 @@ export class PerformanceMonitor {
         dropped_records: this.droppedRecords,
         total_dropped_records: this.totalDroppedRecords,
         sink_failures: this.sinkFailures,
-        aggregate_groups: this.aggregates.size,
+        aggregate_groups: Array.from(this.families.values()).reduce((n, f) => n + f.variants.size + Number(f.base.count > 0), 0),
         gauge_providers: this.gaugeProviders.size,
       },
     })
   }
 
   snapshot(): PerformanceRecord[] {
-    return this.snapshotRecords.map((record) => ({ ...record }))
+    const length = this.snapshotRecords.length
+    const oldest = length === MAX_SNAPSHOT_RECORDS ? this.snapshotWriteIndex : 0
+    return Array.from({ length }, (_, i) => ({ ...this.snapshotRecords[(oldest + i) % length] }))
   }
 
   flush(): Promise<void> {
+    this.flushAggregates()
+    return this.flushPending()
+  }
+
+  private flushPending(): Promise<void> {
     if (this.flushing) return this.flushing
     if (this.flushTimer) clearTimeout(this.flushTimer)
     this.flushTimer = null
-    this.flushAggregates()
     if ((this.pendingRecords.length === 0 && this.droppedRecords === 0) || this.now() < this.sinkBackoffUntil) return Promise.resolve()
     this.flushing = this.drain().finally(() => {
       this.flushing = null
@@ -430,7 +487,8 @@ export class PerformanceMonitor {
 
   private scheduleFlush(): void {
     if (!this.started || this.flushTimer || this.flushing) return
-    this.flushTimer = setTimeout(() => { void this.flush() }, this.flushIntervalMs)
+    const delay = Math.max(this.flushIntervalMs, this.sinkBackoffUntil - this.now())
+    this.flushTimer = setTimeout(() => { void this.flushPending() }, delay)
   }
 }
 

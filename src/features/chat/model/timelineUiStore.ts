@@ -435,23 +435,16 @@ export const useTimelineUiStore = create<TimelineUiStore>((set) => ({
         }
       }
 
-      if (modifiedAllBlocks && needsWindowSync) {
-        if (quota > 0 && modifiedAllBlocks.length > quota) {
-          let evictedAny = false
-          while (modifiedAllBlocks.length > quota) {
-            const evictIdx = modifiedAllBlocks.findIndex((b) => !isBlockRunning(b))
-            if (evictIdx < 0) break
-            const [evicted] = modifiedAllBlocks.splice(evictIdx, 1)
-            const evictedTools = evicted.kind === "execution" ? evicted.iteration.tools.length : 0
-            totalToolCallCount = Math.max(0, totalToolCallCount - evictedTools)
-            evictedAny = true
-          }
-          if (evictedAny) {
-            nextIndexMap = new Map<string, number>()
-            for (let j = 0; j < modifiedAllBlocks.length; j += 1) {
-              nextIndexMap.set(modifiedAllBlocks[j].messageId, j)
-            }
-          }
+      if (modifiedAllBlocks && (needsWindowSync || modifiedAllBlocks.length > quota)) {
+        let excess = modifiedAllBlocks.length - quota
+        if (excess > 0) {
+          modifiedAllBlocks = modifiedAllBlocks.filter((block) => {
+            if (excess <= 0 || isBlockRunning(block)) return true
+            excess--
+            if (block.kind === "execution") totalToolCallCount -= block.iteration.tools.length
+            return false
+          })
+          nextIndexMap = new Map(modifiedAllBlocks.map((block, idx) => [block.messageId, idx]))
         }
 
         if (modifiedAllBlocks.length > MAX_EXECUTION_MONITOR_BLOCKS) {

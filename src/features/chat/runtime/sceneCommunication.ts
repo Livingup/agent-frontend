@@ -37,8 +37,9 @@ import {
   listCommunicationMessagesWithMeta,
 } from "@/features/chat/api/communicationApi"
 import type { AgentEvent } from "@/features/chat/model/agentEvents"
+import { BUFFER_BYTE_LIMIT, fitsRetainedPayloads, retainedPayloadBytes } from "@/features/chat/runtime/retainedPayloadBudget"
 import type { SceneRestoreReason } from "@/features/chat/model/chatStore"
-import { chatTimelineDebug } from "@/features/chat/runtime/chatTimelineDebug"
+import { chatStreamDiagnosticsEnabled, chatTimelineDebug } from "@/features/chat/runtime/chatTimelineDebug"
 import {
   hasRecentSseActivity,
   hasUsableSseTransport,
@@ -49,6 +50,8 @@ import {
   COMMUNICATION_GAP_REPLAY_LIMIT,
   COMMUNICATION_RECOVERY_LONG_RUNNING_NOTICE_MS,
   COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS,
+  FOREGROUND_EVENT_BURST_THRESHOLD,
+  FOREGROUND_EVENT_BURST_WINDOW_MS,
   FOREGROUND_EVENT_FLUSH_DELAY_MS,
   HEARTBEAT_ERROR_QUICK_RETRY_DELAY_MS,
   HEARTBEAT_ERROR_REATTACH_THRESHOLD,
@@ -154,6 +157,8 @@ export type SceneCommunicationManager = {
   clearPendingEvents: (sceneId: string) => void
   clearAllPendingEvents: () => void
   flushPendingEvents: (sceneId: string) => void
+  replayFromCheckpoint: (sceneId: string, afterSeq: number, throughSeq: number) => void
+  attachCheckpoint: (sceneId: string, latestSeq: number) => number
 
   // === Recovery Retry ===
   scheduleRecoveryRetry: (sceneId: string) => void
@@ -213,13 +218,57 @@ export function createSceneCommunicationManager(
   // === Pending events 资源 ===
   const pendingEventsByScene = new Map<string, AgentEvent[]>()
   const eventFlushTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  const pendingMessageHealth = new Map<string, { receivedAt?: string; eventAt?: string }>()
 
   // === Buffer / replay 资源 ===
   const communicationSeqCursor = new Map<string, number>()
   const communicationBootId = new Map<string, string>()
   const bufferedCommunicationEvents = new Map<string, Map<number, AgentEvent>>()
-  const replayingScenes = new Set<string>()
-  const generationResetInFlight = new Set<string>()
+  const gapBytes = new WeakMap<Map<number, AgentEvent>, number>()
+  const pendingBytes = new WeakMap<AgentEvent[], number>()
+  const replayDebt = new Map<string, { after: number; through: number; attempt: number }>()
+  const overflowRetry = new Map<string, ReturnType<typeof setTimeout>>()
+
+  function forgetReplayDebt(sceneId: string): void {
+    const timer = overflowRetry.get(sceneId)
+    if (timer !== undefined) clearTimeout(timer)
+    overflowRetry.delete(sceneId)
+    replayDebt.delete(sceneId)
+  }
+
+  function attachCheckpoint(sceneId: string, latestSeq: number): number {
+    // A latest:true probe alone does not prove outstanding projections were committed.
+    return replayDebt.get(sceneId)?.after ?? latestSeq
+  }
+
+  function retryReplay(sceneId: string): void {
+    const debt = replayDebt.get(sceneId)
+    if (!debt || overflowRetry.has(sceneId)) return
+    const backoff = COMMUNICATION_RECOVERY_RETRY_BACKOFF_MS
+    const delay = backoff[Math.min(debt.attempt++, backoff.length - 1)]
+    overflowRetry.set(sceneId, setTimeout(() => {
+      overflowRetry.delete(sceneId)
+      if (replayDebt.get(sceneId) === debt && callbacks.isSceneAlive(sceneId)) void replayCommunicationGap(sceneId, getCursor(sceneId))
+    }, delay))
+  }
+
+  function replayFromCheckpoint(sceneId: string, afterSeq: number, throughSeq: number): void {
+    if (!callbacks.isSceneAlive(sceneId)) return
+    const previous = replayDebt.get(sceneId)
+    const gap = bufferedCommunicationEvents.get(sceneId)
+    const through = Math.max(getCursor(sceneId), throughSeq, previous?.through ?? 0, ...(gap?.keys() ?? []))
+    const after = Math.max(0, Math.min(afterSeq, previous?.after ?? afterSeq))
+    // Capture the high water before clearing pending work. An old async replay may no longer commit.
+    clearPendingEvents(sceneId)
+    setCursor(sceneId, after)
+    if (through <= after) return
+    replayDebt.set(sceneId, { after, through, attempt: previous?.attempt ?? 0 })
+    performanceMonitor.record("stream", "chat.sse.buffer_replay", { context: { scene_id: sceneId, after_seq: after, through_seq: through } })
+    if (previous) retryReplay(sceneId)
+    else void replayCommunicationGap(sceneId, after)
+  }
+  const replayingScenes = new Map<string, symbol>()
+  const generationResetInFlight = new Map<string, symbol>()
 
   // === Recovery 资源 ===
   const isReattachingScenes = new Set<string>()
@@ -252,7 +301,38 @@ export function createSceneCommunicationManager(
     return hasSseTransportProof(current) ? "connected" : fallback
   }
 
+  function stageMessageHealth(sceneId: string, field: "receivedAt" | "eventAt", timestamp: string): void {
+    let pending = pendingMessageHealth.get(sceneId)
+    if (!pending) pendingMessageHealth.set(sceneId, pending = {})
+    pending[field] = timestamp
+    schedulePendingEventFlush(sceneId)
+  }
+
+  function publishMessageHealth(sceneId: string): void {
+    const pending = pendingMessageHealth.get(sceneId)
+    if (!pending) return
+    pendingMessageHealth.delete(sceneId)
+    const { receivedAt, eventAt } = pending
+    callbacks.updateCommunicationHealth(sceneId, (current) => ({
+      ...current, sseStatus: "connected", sseErrorCount: 0,
+      ...(receivedAt === undefined ? {} : { lastSseActivityAt: receivedAt, lastSseMessageAt: receivedAt }),
+      ...(eventAt === undefined ? {} : { lastEventAt: eventAt, backendStatus: "ok" as const,
+        reconnectAttempt: 0, restoreStatus: idleRestoreStatus(current),
+        errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined }),
+    }))
+  }
+
+  // Never let an older staged message overwrite a later gap, ping, heartbeat, or error.
+  const updateHealth: SceneCommunicationCallbacks["updateCommunicationHealth"] = (sceneId, updater) => {
+    publishMessageHealth(sceneId)
+    callbacks.updateCommunicationHealth(sceneId, updater)
+  }
+
   function recordSseActivity(sceneId: string, activity: SseActivity): void {
+    if (activity.kind === "message") {
+      stageMessageHealth(sceneId, "receivedAt", activity.at)
+      return
+    }
     if (activity.kind === "ping") {
       if (activity.eventType === COMMUNICATION_SSE_LACP_UPDATED_EVENT_TYPE) {
         if (activity.data && typeof activity.data === "object" && !Array.isArray(activity.data)) {
@@ -270,7 +350,7 @@ export function createSceneCommunicationManager(
         }
       }
     }
-    callbacks.updateCommunicationHealth(sceneId, (current) => {
+    updateHealth(sceneId, (current) => {
       const isError = activity.kind === "error"
       const nextState: CommunicationHealthState = {
         ...current,
@@ -279,9 +359,6 @@ export function createSceneCommunicationManager(
       }
       if (!isError) {
         nextState.lastSseActivityAt = activity.at
-      }
-      if (activity.kind === "message") {
-        nextState.lastSseMessageAt = activity.at
       }
       if (isError) {
         nextState.lastSseErrorAt = activity.at
@@ -303,7 +380,8 @@ export function createSceneCommunicationManager(
     options: { bootId?: string | null; lastSeq?: number } = {},
   ): Promise<void> {
     if (generationResetInFlight.has(sceneId)) return
-    generationResetInFlight.add(sceneId)
+    const reset = Symbol()
+    generationResetInFlight.set(sceneId, reset)
     try {
       const streamId = callbacks.getSceneStreamId(sceneId)
       let lastSeq = options.lastSeq
@@ -318,14 +396,17 @@ export function createSceneCommunicationManager(
           lastSeq = lastSeq ?? 0
         }
       }
+      if (generationResetInFlight.get(sceneId) !== reset) return
+      flushPendingEvents(sceneId)
       const nextSeq = typeof lastSeq === "number" && Number.isFinite(lastSeq) ? Math.max(0, lastSeq) : 0
       communicationSeqCursor.set(sceneId, nextSeq)
       if (bootId) communicationBootId.set(sceneId, bootId)
+      forgetReplayDebt(sceneId)
       callbacks.onGenerationReset?.(sceneId, { bootId: bootId ?? null })
       bufferedCommunicationEvents.delete(sceneId)
       replayingScenes.delete(sceneId)
       callbacks.markSceneDirty(sceneId, true)
-      callbacks.updateCommunicationHealth(sceneId, (current) => ({
+      updateHealth(sceneId, (current) => ({
         ...current,
         sseStatus: keepUsableSseStatus(current, "stale"),
         restoreStatus: current.restoreStatus === "reattaching" ? current.restoreStatus : "idle",
@@ -341,15 +422,20 @@ export function createSceneCommunicationManager(
       // 禁止对旧 cursor 做 gap replay：直接走 reattach / ChatBubble hydrate 路径。
       callbacks.requestReattach(sceneId, "sse_gap")
     } finally {
-      generationResetInFlight.delete(sceneId)
+      if (generationResetInFlight.get(sceneId) === reset) generationResetInFlight.delete(sceneId)
     }
   }
 
-  async function validateCommunicationCursorOnOpen(sceneId: string): Promise<void> {
+  async function validateCommunicationCursorOnOpen(sceneId: string, isCurrent: () => boolean): Promise<void> {
     const streamId = callbacks.getSceneStreamId(sceneId)
     if (!streamId || !callbacks.isSceneAlive(sceneId)) return
+    const cursorAtOpen = communicationSeqCursor.get(sceneId) ?? 0
+    const bootAtOpen = communicationBootId.get(sceneId)
+    const probeApplies = () => isCurrent() && callbacks.isSceneAlive(sceneId)
+      && callbacks.getSceneStreamId(sceneId) === streamId && communicationBootId.get(sceneId) === bootAtOpen
     try {
       const latest = await listCommunicationMessagesWithMeta(streamId, { latest: true, limit: 1 })
+      if (!probeApplies()) return
       const lastSeq = latest.messages[0]?.seq ?? 0
       const bootId = latest.runtimeBootId
       const previousBootId = communicationBootId.get(sceneId)
@@ -358,11 +444,11 @@ export function createSceneCommunicationManager(
         return
       }
       if (bootId) communicationBootId.set(sceneId, bootId)
-      const cursor = communicationSeqCursor.get(sceneId) ?? 0
-      if (cursor > lastSeq) {
+      if (cursorAtOpen > lastSeq) {
         await handleBackendGenerationReset(sceneId, "cursor_ahead_of_ring", { bootId, lastSeq })
       }
     } catch (error) {
+      if (!probeApplies()) return
       if (error instanceof CommunicationGapUnrecoverableError) {
         await handleBackendGenerationReset(sceneId, "communication_gap_unrecoverable", {
           lastSeq: error.ringLastSeq,
@@ -387,7 +473,7 @@ export function createSceneCommunicationManager(
     eventClients.delete(sceneId)
     eventClientUrls.delete(sceneId)
     eventClientStates.delete(sceneId)
-    callbacks.updateCommunicationHealth(sceneId, (current) => ({
+    updateHealth(sceneId, (current) => ({
       ...current,
       sseStatus: keepUsableSseStatus(current, "connecting"),
       backendStatus: current.backendStatus === "unhealthy" ? "unknown" : current.backendStatus,
@@ -395,27 +481,28 @@ export function createSceneCommunicationManager(
       errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
     }))
     let client: SseClient<AgentEvent>
+    let openAttempt = 0
     client = createAgentCommunicationClient(
       eventStreamUrl,
       (event) => {
         if (eventClients.get(sceneId) !== client) return
         const previousSeq = communicationSeqCursor.get(sceneId) ?? 0
+        const debt = replayDebt.get(sceneId)
+        if (debt) {
+          debt.through = Math.max(debt.through, event.seq)
+          return
+        }
         const hasSeqGap = previousSeq > 0 && event.seq > previousSeq + 1
-        if (!hasSeqGap) settleRecoveredCommunication(sceneId, { markClean: true })
-        callbacks.updateCommunicationHealth(sceneId, (current) => ({
-          ...current,
-          backendStatus: "ok",
-          sseStatus: "connected",
-          restoreStatus: hasSeqGap ? current.restoreStatus : idleRestoreStatus(current),
-          lastEventAt: event.created_at,
-          reconnectAttempt: hasSeqGap ? current.reconnectAttempt + 1 : 0,
-          errorMessage: hasSeqGap
-            ? "SSE 实时事件流检测到缺失消息，正在从 communication 日志补齐。"
-            : current.restoreStatus === "failed"
-              ? current.errorMessage
-              : undefined,
-        }))
-        if (!event.type.startsWith("llm.")) {
+        if (hasSeqGap) {
+          updateHealth(sceneId, (current) => ({ ...current, backendStatus: "ok", sseStatus: "connected",
+            lastEventAt: event.created_at, reconnectAttempt: current.reconnectAttempt + 1,
+            errorMessage: "SSE 实时事件流检测到缺失消息，正在从 communication 日志补齐。",
+          }))
+        } else {
+          settleRecoveredCommunication(sceneId, { markClean: true })
+          stageMessageHealth(sceneId, "eventAt", event.created_at)
+        }
+        if (chatStreamDiagnosticsEnabled && !event.type.startsWith("llm.")) {
           callbacks.chatDebug("sse event", {
             sceneId,
             seq: event.seq,
@@ -434,7 +521,7 @@ export function createSceneCommunicationManager(
           eventClientStates.set(sceneId, "open")
           chatTimelineDebug("sse.open", { sceneId, afterSeq: communicationSeqCursor.get(sceneId) ?? 0 })
           settleRecoveredCommunication(sceneId, { markClean: true })
-          callbacks.updateCommunicationHealth(sceneId, (current) => ({
+          updateHealth(sceneId, (current) => ({
             ...current,
             backendStatus: "ok",
             sseStatus: "connected",
@@ -444,7 +531,8 @@ export function createSceneCommunicationManager(
             errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
           }))
           // 连接成功后校验 runtime_boot_id / cursor，避免后端重启后旧 cursor 假 gap 死等。
-          void validateCommunicationCursorOnOpen(sceneId)
+          const attempt = ++openAttempt
+          void validateCommunicationCursorOnOpen(sceneId, () => eventClients.get(sceneId) === client && attempt === openAttempt)
           // SSE 重连成功后立即发一次 force heartbeat 验证后端 session 是否有效。
           // 场景：SSE 重接连成功不等于 session 仍在（后端可能重启、连接是新进程上的，session 在新进程
           // 里从未创建）。不等 SCENE_HEARTBEAT_INTERVAL_MS 节拍，立刻跟一次 heartbeat 探测。
@@ -454,9 +542,10 @@ export function createSceneCommunicationManager(
         },
         onError: () => {
           if (eventClients.get(sceneId) !== client) return
+          openAttempt++
           eventClientStates.set(sceneId, "failed")
           chatTimelineDebug("sse.error", { sceneId, afterSeq: communicationSeqCursor.get(sceneId) ?? 0 })
-          callbacks.updateCommunicationHealth(sceneId, (current) => ({
+          updateHealth(sceneId, (current) => ({
             ...current,
             sseStatus: keepUsableSseStatus(current, "reconnecting"),
             reconnectAttempt: current.reconnectAttempt + 1,
@@ -501,10 +590,12 @@ export function createSceneCommunicationManager(
   // -------------------------------------------------------------------
 
   function clearPendingEvents(sceneId: string): void {
+    forgetReplayDebt(sceneId)
     const timer = eventFlushTimers.get(sceneId)
     if (timer) clearTimeout(timer)
     eventFlushTimers.delete(sceneId)
     pendingEventsByScene.delete(sceneId)
+    pendingMessageHealth.delete(sceneId)
     bufferedCommunicationEvents.delete(sceneId)
     replayingScenes.delete(sceneId)
     generationResetInFlight.delete(sceneId)
@@ -512,9 +603,11 @@ export function createSceneCommunicationManager(
   }
 
   function clearAllPendingEvents(): void {
+    for (const sceneId of replayDebt.keys()) forgetReplayDebt(sceneId)
     for (const timer of eventFlushTimers.values()) clearTimeout(timer)
     eventFlushTimers.clear()
     pendingEventsByScene.clear()
+    pendingMessageHealth.clear()
     bufferedCommunicationEvents.clear()
     replayingScenes.clear()
     generationResetInFlight.clear()
@@ -525,12 +618,13 @@ export function createSceneCommunicationManager(
     const timer = eventFlushTimers.get(sceneId)
     if (timer) clearTimeout(timer)
     eventFlushTimers.delete(sceneId)
+    publishMessageHealth(sceneId)
 
     const events = pendingEventsByScene.get(sceneId)
     if (!events || events.length === 0) return
     pendingEventsByScene.delete(sceneId)
     callbacks.chatDebug("flush pending events", { sceneId, count: events.length })
-    const context = { scene_id: sceneId, event_count: events.length, background: callbacks.isLifecycleBackground() }
+    const context = { background: callbacks.isLifecycleBackground() }
     const firstEventTimestamp = Date.parse(events[0]?.created_at ?? "")
     if (Number.isFinite(firstEventTimestamp)) {
       performanceMonitor.observe("stream", "chat.event.age_on_flush", Math.max(0, Date.now() - firstEventTimestamp), context)
@@ -540,10 +634,18 @@ export function createSceneCommunicationManager(
 
   function schedulePendingEventFlush(sceneId: string): void {
     if (eventFlushTimers.has(sceneId)) return
-    const delay = callbacks.isLifecycleBackground()
-      ? BACKGROUND_EVENT_FLUSH_DELAY_MS
-      : FOREGROUND_EVENT_FLUSH_DELAY_MS
-    const timer = setTimeout(() => flushPendingEvents(sceneId), delay)
+    const background = callbacks.isLifecycleBackground()
+    const delay = background ? BACKGROUND_EVENT_FLUSH_DELAY_MS : FOREGROUND_EVENT_FLUSH_DELAY_MS
+    const burstDeadline = performance.now() + FOREGROUND_EVENT_BURST_WINDOW_MS
+    const timer = setTimeout(() => {
+      const depth = pendingEventsByScene.get(sceneId)?.length ?? 0
+      const remaining = burstDeadline - performance.now()
+      if (!background && depth >= FOREGROUND_EVENT_BURST_THRESHOLD && remaining > 0) {
+        eventFlushTimers.set(sceneId, setTimeout(() => flushPendingEvents(sceneId), remaining))
+      } else {
+        flushPendingEvents(sceneId)
+      }
+    }, delay)
     eventFlushTimers.set(sceneId, timer)
   }
 
@@ -551,11 +653,11 @@ export function createSceneCommunicationManager(
     const existingEvents = pendingEventsByScene.get(sceneId) ?? []
     existingEvents.push(event)
     pendingEventsByScene.set(sceneId, existingEvents)
-    performanceMonitor.increment("chat.sse.events", {
-      scene_id: sceneId, event_type: event.type, agent_instance_id: event.metadata.agent_instance_id,
-    })
-    performanceMonitor.observe("stream", "chat.sse.pending_depth", existingEvents.length, { scene_id: sceneId }, "count")
-    if (existingEvents.length >= MAX_PENDING_EVENTS_PER_SCENE) {
+    const bytes = (pendingBytes.get(existingEvents) ?? 0) + retainedPayloadBytes(event)
+    pendingBytes.set(existingEvents, bytes)
+    performanceMonitor.increment("chat.sse.events", { event_type: event.type })
+    performanceMonitor.observe("stream", "chat.sse.pending_depth", existingEvents.length, undefined, "count")
+    if (existingEvents.length >= MAX_PENDING_EVENTS_PER_SCENE || bytes >= BUFFER_BYTE_LIMIT) {
       flushPendingEvents(sceneId)
       return
     }
@@ -563,7 +665,7 @@ export function createSceneCommunicationManager(
   }
 
   function logLlmStreamEvent(sceneId: string, event: AgentEvent): void {
-    if (!FRONTEND_LLM_STREAM_LOG_EVENT_TYPES.has(event.type)) return
+    if (!chatStreamDiagnosticsEnabled || !FRONTEND_LLM_STREAM_LOG_EVENT_TYPES.has(event.type)) return
     const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload)
       ? event.payload as Record<string, unknown>
       : undefined
@@ -646,14 +748,22 @@ export function createSceneCommunicationManager(
     logLlmStreamEvent(sceneId, event)
     // 同 SSE：terminal 走 terminal applicator（只入 store terminalSessions）；
     // main 事件统一由 Coordinator 在 canonical append 后完成 UI 投影与持久化。
-    enqueueAgentEvent(sceneId, event)
     communicationSeqCursor.set(sceneId, event.seq)
+    enqueueAgentEvent(sceneId, event)
   }
 
   function bufferCommunicationEvent(sceneId: string, event: AgentEvent): void {
     const lastAppliedSeq = communicationSeqCursor.get(sceneId) ?? 0
     if (event.seq <= lastAppliedSeq) return
     const buffered = bufferedCommunicationEvents.get(sceneId) ?? new Map<number, AgentEvent>()
+    if (buffered.has(event.seq)) return
+    const bytes = gapBytes.get(buffered) ?? 0
+    if (!fitsRetainedPayloads([event], bytes, buffered.size)) {
+      flushPendingEvents(sceneId)
+      replayFromCheckpoint(sceneId, getCursor(sceneId), event.seq)
+      return
+    }
+    gapBytes.set(buffered, bytes + retainedPayloadBytes(event))
     buffered.set(event.seq, event)
     bufferedCommunicationEvents.set(sceneId, buffered)
   }
@@ -663,12 +773,17 @@ export function createSceneCommunicationManager(
     if (!buffered || buffered.size === 0) return
     let lastAppliedSeq = communicationSeqCursor.get(sceneId) ?? 0
     for (const seq of Array.from(buffered.keys())) {
-      if (seq <= lastAppliedSeq) buffered.delete(seq)
+      if (seq <= lastAppliedSeq) {
+        gapBytes.set(buffered, (gapBytes.get(buffered) ?? 0) - retainedPayloadBytes(buffered.get(seq)!))
+        buffered.delete(seq)
+      }
     }
     while (buffered.has(lastAppliedSeq + 1)) {
       const next = buffered.get(lastAppliedSeq + 1)!
       buffered.delete(lastAppliedSeq + 1)
+      gapBytes.set(buffered, (gapBytes.get(buffered) ?? 0) - retainedPayloadBytes(next))
       applyCommunicationEvent(sceneId, next)
+      if (bufferedCommunicationEvents.get(sceneId) !== buffered) return
       lastAppliedSeq = communicationSeqCursor.get(sceneId) ?? lastAppliedSeq
     }
     if (buffered.size === 0) {
@@ -700,10 +815,11 @@ export function createSceneCommunicationManager(
       callbacks.requestReattach(sceneId, "sse_gap")
       return
     }
-    replayingScenes.add(sceneId)
+    const replay = Symbol()
+    replayingScenes.set(sceneId, replay)
     const replayStartedAt = performance.now()
     performanceMonitor.record("stream", "chat.sse.gap_replay.started", { context: { scene_id: sceneId, after_seq: afterSeq } })
-    callbacks.updateCommunicationHealth(sceneId, (current) => ({
+    updateHealth(sceneId, (current) => ({
       ...current,
       sseStatus: keepUsableSseStatus(current, "reconnecting"),
       reconnectAttempt: current.reconnectAttempt + 1,
@@ -711,21 +827,31 @@ export function createSceneCommunicationManager(
       errorMessage: "SSE 实时事件流检测到缺失消息，正在从 communication 日志补齐。",
     }))
     try {
-      const replayEvents = await callbacks.fetchCommunicationGap(streamId, {
-        after_seq: afterSeq,
-        limit: COMMUNICATION_GAP_REPLAY_LIMIT,
-      })
-      const orderedEvents = replayEvents
-        .filter((event) => event.seq > (communicationSeqCursor.get(sceneId) ?? afterSeq))
-        .sort((left, right) => left.seq - right.seq)
-      for (const replayEvent of orderedEvents) {
-        const lastAppliedSeq = communicationSeqCursor.get(sceneId) ?? afterSeq
-        if (replayEvent.seq <= lastAppliedSeq) continue
-        if (replayEvent.seq !== lastAppliedSeq + 1) {
-          throw new Error(`communication replay gap remains: expected ${lastAppliedSeq + 1}, got ${replayEvent.seq}`)
+      let pageAfter = afterSeq
+      let replayCount = 0
+      do {
+        const debt = replayDebt.get(sceneId)
+        const page = await callbacks.fetchCommunicationGap(streamId, {
+          after_seq: pageAfter, limit: debt ? Math.min(128, debt.through - pageAfter || 1) : COMMUNICATION_GAP_REPLAY_LIMIT,
+        })
+        if (replayingScenes.get(sceneId) !== replay) return
+        for (const event of page.sort((a, b) => a.seq - b.seq)) {
+          const cursor = getCursor(sceneId)
+          if (event.seq <= cursor) continue
+          if (event.seq !== cursor + 1 || (event.stream_id && event.stream_id !== streamId)) {
+            throw new Error(`communication replay gap remains: expected ${cursor + 1}, got ${event.seq}`)
+          }
+          applyCommunicationEvent(sceneId, event)
+          if (replayingScenes.get(sceneId) !== replay) return
+          replayCount++
         }
-        applyCommunicationEvent(sceneId, replayEvent)
-      }
+        if (!debt) break
+        flushPendingEvents(sceneId)
+        if (replayingScenes.get(sceneId) !== replay) return
+        if (getCursor(sceneId) >= debt.through) { forgetReplayDebt(sceneId); break }
+        if (getCursor(sceneId) <= pageAfter) throw new Error(`communication replay did not reach ${debt.through}`)
+        pageAfter = getCursor(sceneId)
+      } while (true)
       drainBufferedCommunicationEvents(sceneId)
       const buffered = bufferedCommunicationEvents.get(sceneId)
       if (buffered && buffered.size > 0) {
@@ -736,10 +862,10 @@ export function createSceneCommunicationManager(
         }
       }
       performanceMonitor.record("stream", "chat.sse.gap_replay.completed", {
-        duration_ms: performance.now() - replayStartedAt, context: { scene_id: sceneId, after_seq: afterSeq, replay_count: orderedEvents.length },
+        duration_ms: performance.now() - replayStartedAt, context: { scene_id: sceneId, after_seq: afterSeq, replay_count: replayCount },
       })
       settleRecoveredCommunication(sceneId, { markClean: true })
-      callbacks.updateCommunicationHealth(sceneId, (current) => ({
+      updateHealth(sceneId, (current) => ({
         ...current,
         backendStatus: "ok",
         sseStatus: "connected",
@@ -748,6 +874,7 @@ export function createSceneCommunicationManager(
         errorMessage: current.restoreStatus === "failed" ? current.errorMessage : undefined,
       }))
     } catch (error) {
+      if (replayingScenes.get(sceneId) !== replay) return
       console.warn("[chat] communication gap replay failed:", error)
       performanceMonitor.record("stream", "chat.sse.gap_replay.failed", {
         duration_ms: performance.now() - replayStartedAt, severity: "error",
@@ -760,15 +887,16 @@ export function createSceneCommunicationManager(
         return
       }
       callbacks.markSceneDirty(sceneId, true)
-      callbacks.updateCommunicationHealth(sceneId, (current) => ({
+      updateHealth(sceneId, (current) => ({
         ...current,
         sseStatus: keepUsableSseStatus(current, "stale"),
         lastErrorAt: new Date().toISOString(),
         errorMessage: "SSE 实时事件流缺失消息无法自动补齐，正在重新连接 Scene。",
       }))
-      callbacks.requestReattach(sceneId, "sse_gap")
+      if (replayDebt.has(sceneId)) retryReplay(sceneId)
+      else callbacks.requestReattach(sceneId, "sse_gap")
     } finally {
-      replayingScenes.delete(sceneId)
+      if (replayingScenes.get(sceneId) === replay) replayingScenes.delete(sceneId)
     }
   }
 
@@ -813,6 +941,7 @@ export function createSceneCommunicationManager(
    *   不能反向证明 SSE transport 断链，也不能因为连续 timeout 自动触发 re-attach。
    */
   function recordHeartbeatResult(sceneId: string, result: HeartbeatResult): void {
+    publishMessageHealth(sceneId)
     const now = new Date().toISOString()
     if (result === "ok") {
       const before = callbacks.getCommunicationHealth(sceneId)
@@ -970,7 +1099,7 @@ export function createSceneCommunicationManager(
     const isLongRunningRecovery = nowMs - startedAt > COMMUNICATION_RECOVERY_LONG_RUNNING_NOTICE_MS
     const scheduledAt = new Date().toISOString()
     reattachAttempts.set(sceneId, { attempt: nextAttempt, startedAt })
-    callbacks.updateCommunicationHealth(sceneId, (current) => ({
+    updateHealth(sceneId, (current) => ({
       ...current,
       sseStatus: hasSseTransportProof(current, nowMs)
         ? "connected"
@@ -1057,6 +1186,7 @@ export function createSceneCommunicationManager(
   function detectStaleAndRecover(): void {
     const nowMs = Date.now()
     for (const sceneId of heartbeatIntervals.keys()) {
+      publishMessageHealth(sceneId)
       const state = callbacks.getCommunicationHealth(sceneId)
       if (!callbacks.detectStaleScene(state, nowMs)) continue
       callbacks.requestReattach(sceneId, "heartbeat_expired")
@@ -1127,6 +1257,8 @@ export function createSceneCommunicationManager(
     clearPendingEvents,
     clearAllPendingEvents,
     flushPendingEvents,
+    replayFromCheckpoint,
+    attachCheckpoint,
     scheduleRecoveryRetry,
     clearRecoveryRetry,
     clearAllRecoveryRetries,

@@ -16,11 +16,13 @@ import type { AgentEvent, FocusUpdatedPayload } from "@/features/chat/model/agen
 import { focusContextKeys } from "@/features/chat/api/focusContextApi"
 import { chatAgentRuntimeScopeId } from "@/features/chat/model/chatAgentScope"
 import { chatTimelineDebug } from "@/features/chat/runtime/chatTimelineDebug"
+import { fitsRetainedPayloads, retainedPayloadBytes } from "@/features/chat/runtime/retainedPayloadBudget"
 import { performanceMonitor } from "@/shared/performance/performanceMonitor"
 import {
   useChatStore,
   chatBubbleToMessage,
   findAcceptedMessageForEvent,
+  markAgentScopesHydrationFailed,
   type AgentScopedChatBubbleHydration,
   type SceneCacheTier,
   durableBubbleSortOrder,
@@ -69,6 +71,7 @@ import {
 import { queryClient } from "@/shared/api/queryClient"
 import { useInspectorUiStore } from "@/features/chat/model/inspectorUiStore"
 import { useConversationUiStore } from "@/features/chat/model/conversationUiStore"
+import { useTimelineUiStore } from "@/features/chat/model/timelineUiStore"
 
 const COALESCIBLE_EXECUTION_PHASE_EVENTS = new Set([
   "llm.thinking.started",
@@ -97,6 +100,15 @@ export type ScopeWatermark = {
   lastSortOrder: number
 }
 
+function ownerTier(sceneId: string, owner: string | null, override?: SceneCacheTier): SceneCacheTier {
+  if (override) return override
+  const state = useChatStore.getState()
+  const scene = state.scenes[sceneId]
+  const scopeId = chatAgentRuntimeScopeId(sceneId, owner, scene?.rootAgentInstanceId)
+  return scene?.agentRuntimeStates[scopeId]?.uiCacheTier ?? (state.activeSceneId === sceneId
+    && owner === (scene?.selectedAgentInstanceId ?? scene?.rootAgentInstanceId) ? "hot" : "warm")
+}
+
 class ChatEventCoordinator {
   // 1. Scene Transport Received Cursor: Map<sceneId, number>
   private sceneTransportReceivedCursors = new Map<string, number>()
@@ -112,6 +124,7 @@ class ChatEventCoordinator {
 
   // 3. Hydration Generation Token: Map<scopeId, number>
   private hydrationGenerations = new Map<string, number>()
+  private nextRequestGeneration = 0
 
   // 4. Hydration Barrier Lock: Map<scopeId, boolean>
   private scopeHydrationBarriers = new Map<string, boolean>()
@@ -122,6 +135,67 @@ class ChatEventCoordinator {
 
   // 5b. Scene-level deferred events held behind an earlier hydrating scope event
   private sceneDeferredEvents = new Map<string, AgentEvent[]>()
+  private heldUsage = new Map<string, { count: number; bytes: number }>()
+  private replaySink: ((sceneId: string, afterSeq: number, throughSeq: number) => void) | null = null
+
+  public setBufferRecoverySink(sink: typeof this.replaySink): void {
+    this.replaySink = sink
+  }
+
+  private account(sceneId: string, items: readonly object[], direction: 1 | -1): void {
+    if (items.length === 0) return
+    const usage = this.heldUsage.get(sceneId) ?? { count: 0, bytes: 0 }
+    usage.count += direction * items.length
+    for (const item of items) usage.bytes += direction * retainedPayloadBytes(item)
+    if (usage.count <= 0) this.heldUsage.delete(sceneId)
+    else this.heldUsage.set(sceneId, usage)
+  }
+
+  private takeHydrationBuffers(sceneId: string, scopeId: string) {
+    const events = this.scopeHydrationBuffers.get(scopeId) ?? []
+    const incremental = this.scopeIncrementalBuffers.get(scopeId)
+    this.scopeHydrationBuffers.delete(scopeId)
+    this.scopeIncrementalBuffers.delete(scopeId)
+    this.account(sceneId, events, -1)
+    if (incremental) this.account(sceneId, incremental.bubbles, -1)
+    return { events, incremental }
+  }
+
+  /** Rewind receipt, not canonical state. Per-scope projected watermarks and the durable
+   * sink survive; already-applied terminal/token reducers remain idempotent by lastSeq. */
+  private recoverOverflow(sceneId: string): void {
+    if (!this.replaySink) throw new Error("Chat buffer overflow: replay transport is not bound")
+    const through = this.getSceneTransportReceivedCursor(sceneId)
+    const after = this.getSceneAppliedCursor(sceneId)
+    const increments: AgentScopedChatBubbleHydration[] = []
+    const failedOwners: string[] = []
+    const scene = useChatStore.getState().scenes[sceneId]
+    for (const scope of this.sceneScopeIds(sceneId)) {
+      if (!this.isScopeHydrating(scope)) continue
+      const { incremental } = this.takeHydrationBuffers(sceneId, scope)
+      if (incremental) increments.push(incremental)
+      this.scopeHydrationBarriers.delete(scope)
+      const gen = ++this.nextRequestGeneration
+      this.hydrationGenerations.set(scope, gen)
+      chatEventRouter.invalidateConversationHistoryOrigin(scope, gen)
+      const owner = scene?.agentRuntimeStates[scope]?.agentInstanceId
+      if (owner) failedOwners.push(owner)
+    }
+    this.sceneDeferredEvents.delete(sceneId)
+    this.sceneTransportReceivedCursors.set(sceneId, after)
+    // ACK/outbox snapshots are not replayable communication frames. Apply them instead of dropping them.
+    if (increments.length) this.dispatchIncrementalBubbles(sceneId, increments, scene?.rootAgentInstanceId ?? null)
+    markAgentScopesHydrationFailed(sceneId, failedOwners)
+    this.replaySink(sceneId, after, through)
+  }
+
+  /** A successful attach establishes the replay floor for a fresh stream with no live commits yet. */
+  public seedAttachedCursor(sceneId: string, seq: number): void {
+    if (seq > 0 && !this.getSceneTransportReceivedCursor(sceneId) && !this.getSceneAppliedCursor(sceneId)) {
+      this.sceneAppliedCursors.set(sceneId, seq)
+      this.sceneTransportReceivedCursors.set(sceneId, seq)
+    }
+  }
 
   // 6. Active Execution Metadata per Scope (唯一生产路径)
   private activeExecutionMetadataByScope = new Map<string, ExecutionProcessMetadata>()
@@ -152,6 +226,7 @@ class ChatEventCoordinator {
   }
 
   public resetSceneTransportGeneration(sceneId: string, generation: { streamId?: string; bootId?: string } = {}): void {
+    this.heldUsage.delete(sceneId)
     this.sceneTransportReceivedCursors.delete(sceneId)
     this.sceneAppliedCursors.delete(sceneId)
     this.sceneDeferredEvents.delete(sceneId)
@@ -211,15 +286,26 @@ class ChatEventCoordinator {
     return this.scopeHydrationBarriers.get(scopeId) ?? false
   }
 
+  public releaseWorkingSet(sceneId?: string): void {
+    if (sceneId !== undefined) {
+      this.clearScene(sceneId)
+      useConversationUiStore.getState().clearScene(sceneId)
+      useTimelineUiStore.getState().clearScene(sceneId)
+    } else {
+      this.clearAll({ keepBindings: true })
+      useConversationUiStore.getState().clearAll()
+      useTimelineUiStore.getState().clearAll()
+    }
+  }
+
   public clearScene(sceneId: string): void {
+    this.heldUsage.delete(sceneId)
     this.sceneTransportReceivedCursors.delete(sceneId)
     this.sceneAppliedCursors.delete(sceneId)
     this.sceneTransportGenerations.delete(sceneId)
     for (const scopeId of this.sceneScopeIds(sceneId)) {
-      // Preserve an invalidated generation tombstone for late REST responses.
-      const nextGen = this.getHydrationGeneration(scopeId) + 1
-      this.hydrationGenerations.set(scopeId, nextGen)
-      chatEventRouter.invalidateConversationHistoryOrigin(scopeId, nextGen)
+      this.hydrationGenerations.delete(scopeId)
+      chatEventRouter.invalidateConversationHistoryOrigin(scopeId, 0)
       this.scopeProjectionWatermarks.delete(scopeId)
       this.scopeHydrationBarriers.delete(scopeId)
       this.scopeHydrationBuffers.delete(scopeId)
@@ -227,11 +313,14 @@ class ChatEventCoordinator {
       this.activeExecutionMetadataByScope.delete(scopeId)
     }
     this.sceneDeferredEvents.delete(sceneId)
-    for (const timer of this.focusDebounceTimers.values()) clearTimeout(timer)
-    this.focusDebounceTimers.clear()
+    for (const [key, timer] of this.focusDebounceTimers) {
+      if (!key.startsWith(`${sceneId}:`)) continue
+      clearTimeout(timer)
+      this.focusDebounceTimers.delete(key)
+    }
   }
 
-  public clearAll(): void {
+  public clearAll(options: { keepBindings?: boolean } = {}): void {
     this.sceneTransportReceivedCursors.clear()
     this.sceneAppliedCursors.clear()
     this.sceneTransportGenerations.clear()
@@ -242,7 +331,11 @@ class ChatEventCoordinator {
     this.scopeIncrementalBuffers.clear()
     this.sceneDeferredEvents.clear()
     this.activeExecutionMetadataByScope.clear()
-    this.bubblePersistenceSink = null
+    this.heldUsage.clear()
+    if (!options.keepBindings) {
+      this.bubblePersistenceSink = null
+      this.replaySink = null
+    }
     for (const timer of this.focusDebounceTimers.values()) clearTimeout(timer)
     this.focusDebounceTimers.clear()
     for (const scopeId of Object.keys(useConversationUiStore.getState().scopes)) {
@@ -254,7 +347,7 @@ class ChatEventCoordinator {
    * 启动某个 Agent scope 的 baseline 水合屏障，并自增 generation 代数。
    */
   public beginHydration(scopeId: string): number {
-    const nextGen = (this.hydrationGenerations.get(scopeId) ?? 0) + 1
+    const nextGen = this.nextRequestGeneration = Math.max(this.nextRequestGeneration, this.getHydrationGeneration(scopeId)) + 1
     this.hydrationGenerations.set(scopeId, nextGen)
     this.scopeHydrationBarriers.set(scopeId, true)
     if (!this.scopeHydrationBuffers.has(scopeId)) {
@@ -275,13 +368,10 @@ class ChatEventCoordinator {
     this.scopeHydrationBarriers.set(scopeId, false)
     chatEventRouter.invalidateConversationHistoryOrigin(scopeId, nextGen)
     const scene = Object.values(useChatStore.getState().scenes).find((item) => scopeId.startsWith(`${item.sceneId}:`))
-    const events = this.scopeHydrationBuffers.get(scopeId) ?? []
-    const incremental = this.scopeIncrementalBuffers.get(scopeId)
-    this.scopeHydrationBuffers.delete(scopeId)
-    this.scopeIncrementalBuffers.delete(scopeId)
+    const { events, incremental } = this.takeHydrationBuffers(scene?.sceneId ?? "", scopeId)
     if (!scene) return true
     if (incremental) this.dispatchIncrementalBubbles(scene.sceneId, [incremental], scene.rootAgentInstanceId)
-    this.applyLiveEvents(scene.sceneId, events, scene.rootAgentInstanceId, "hot")
+    this.applyLiveEvents(scene.sceneId, events, scene.rootAgentInstanceId)
     return true
   }
 
@@ -302,7 +392,7 @@ class ChatEventCoordinator {
     batches: AgentScopedChatBubbleHydration[],
     requestGeneration: number,
     rootAgentInstanceId: string | null,
-    tier: SceneCacheTier = "hot",
+    tierOverride?: SceneCacheTier,
     snapshotWatermark?: { maxSeq?: number; maxSortOrder?: number },
   ): boolean {
     for (const batch of batches) {
@@ -312,7 +402,7 @@ class ChatEventCoordinator {
       const currentGen = this.getHydrationGeneration(scopeId)
 
       // 代数校验：若请求代数过期，整批拒绝丢弃
-      if (requestGeneration !== currentGen) {
+      if (!useChatStore.getState().scenes[sceneId] || !this.isScopeHydrating(scopeId) || requestGeneration !== currentGen) {
         console.warn("[chatEventCoordinator] drop stale baseline hydration: generation mismatch", {
           scopeId,
           requestGeneration,
@@ -361,6 +451,7 @@ class ChatEventCoordinator {
         useChatStore.getState().hydrateSceneFromAgentBubbles(sceneId, [{
           agentInstanceId, bubbles: merged.map((message) => conversationMessageToBubble(sceneId, message)),
         }], { mode: "baseline" })
+        const tier = ownerTier(sceneId, agentInstanceId, tierOverride)
         chatEventRouter.routeHydratedBatches(sceneId, [this.canonicalBatch(sceneId, batch, true)], "baseline", rootAgentInstanceId, tier)
         chatEventRouter.routeConversationHistoryOrigin(scopeId, {
           generation: currentGen,
@@ -378,13 +469,10 @@ class ChatEventCoordinator {
           lastSortOrder: maxSortOrder,
         })
         this.activeExecutionMetadataByScope.delete(scopeId)
-        const bufferedEvents = this.scopeHydrationBuffers.get(scopeId) ?? []
-        const incremental = this.scopeIncrementalBuffers.get(scopeId)
-        this.scopeHydrationBuffers.delete(scopeId)
-        this.scopeIncrementalBuffers.delete(scopeId)
+        const { events: bufferedEvents, incremental } = this.takeHydrationBuffers(sceneId, scopeId)
         this.scopeHydrationBarriers.set(scopeId, false)
         if (incremental) this.dispatchIncrementalBubbles(sceneId, [incremental], rootAgentInstanceId, tier)
-        this.applyLiveEvents(sceneId, bufferedEvents, rootAgentInstanceId, tier)
+        this.applyLiveEvents(sceneId, bufferedEvents, rootAgentInstanceId, tierOverride)
         chatTimelineDebug("coordinator.baseline_complete", { sceneId, scopeId, agentInstanceId, requestGeneration, bufferedEventCount: bufferedEvents.length, hadIncrementalBuffer: Boolean(incremental), maxSeq: streamSeq, maxSortOrder })
       } catch (error) {
         console.error("[chatEventCoordinator] baseline hydration failed", { sceneId, scopeId, error })
@@ -406,13 +494,27 @@ class ChatEventCoordinator {
     const scene = useChatStore.getState().scenes[sceneId]
     const scopeId = chatAgentRuntimeScopeId(sceneId, batch.agentInstanceId, scene?.rootAgentInstanceId ?? null)
     const messages = scene?.agentRuntimeStates[scopeId]?.messages ?? []
-    const selected = baseline ? messages : messages.filter((message) => batch.bubbles.some((bubble) =>
-      message.content.metadata?.bubble_kind === bubble.metadata?.bubble_kind
-      && (message.id === bubble.bubble_id
-        || (bubble.client_message_id && message.clientMessageId === bubble.client_message_id)
-        || (bubble.pending_message_id && message.content.metadata?.chat_bubble_pending_message_id === bubble.pending_message_id)
-        || (bubble.backend_message_id && message.backendMessageId === bubble.backend_message_id)),
-    ))
+    let selected = messages
+    if (!baseline) {
+      const aliases = new Map<unknown, Set<string>>()
+      for (const bubble of batch.bubbles) {
+        const kind = bubble.metadata?.bubble_kind
+        const keys = aliases.get(kind) ?? new Set<string>()
+        keys.add(`id:${bubble.bubble_id}`)
+        if (bubble.client_message_id) keys.add(`client:${bubble.client_message_id}`)
+        if (bubble.pending_message_id) keys.add(`pending:${bubble.pending_message_id}`)
+        if (bubble.backend_message_id) keys.add(`backend:${bubble.backend_message_id}`)
+        aliases.set(kind, keys)
+      }
+      selected = messages.filter((message) => {
+        const keys = aliases.get(message.content.metadata?.bubble_kind)
+        const pending = message.content.metadata?.chat_bubble_pending_message_id
+        return keys?.has(`id:${message.id}`)
+          || (message.clientMessageId && keys?.has(`client:${message.clientMessageId}`))
+          || (typeof pending === "string" && keys?.has(`pending:${pending}`))
+          || (message.backendMessageId && keys?.has(`backend:${message.backendMessageId}`))
+      })
+    }
     return { agentInstanceId: batch.agentInstanceId, bubbles: selected.map((message) => conversationMessageToBubble(sceneId, message)) }
   }
 
@@ -423,18 +525,32 @@ class ChatEventCoordinator {
     sceneId: string,
     batches: AgentScopedChatBubbleHydration[],
     rootAgentInstanceId: string | null,
-    tier: SceneCacheTier = "hot",
+    tierOverride?: SceneCacheTier,
   ): void {
     for (const batch of batches) {
+      const tier = ownerTier(sceneId, batch.agentInstanceId, tierOverride)
       if (!this.validHydrationBatch(sceneId, batch)) continue
       const scopeId = chatAgentRuntimeScopeId(sceneId, batch.agentInstanceId, rootAgentInstanceId)
       if (this.isScopeHydrating(scopeId)) {
         const buffered = this.scopeIncrementalBuffers.get(scopeId)
+        const usage = this.heldUsage.get(sceneId)
+        if (!fitsRetainedPayloads(batch.bubbles, usage?.bytes, usage?.count)) {
+          this.recoverOverflow(sceneId)
+          this.dispatchIncrementalBubbles(sceneId, [batch], rootAgentInstanceId, tierOverride)
+          continue
+        }
         const messages = mergeHydratedMessages((buffered?.bubbles ?? []).map(chatBubbleToMessage), batch.bubbles.map(chatBubbleToMessage), "incremental")
-        this.scopeIncrementalBuffers.set(scopeId, {
-          agentInstanceId: batch.agentInstanceId,
-          bubbles: messages.map((message) => conversationMessageToBubble(sceneId, message)),
-        })
+        const bubbles = messages.map((message) => conversationMessageToBubble(sceneId, message))
+        if (buffered) this.account(sceneId, buffered.bubbles, -1)
+        const remaining = this.heldUsage.get(sceneId)
+        if (!fitsRetainedPayloads(bubbles, remaining?.bytes, remaining?.count)) {
+          if (buffered) this.account(sceneId, buffered.bubbles, 1)
+          this.recoverOverflow(sceneId)
+          this.dispatchIncrementalBubbles(sceneId, [batch], rootAgentInstanceId, tierOverride)
+          continue
+        }
+        this.account(sceneId, bubbles, 1)
+        this.scopeIncrementalBuffers.set(scopeId, { agentInstanceId: batch.agentInstanceId, bubbles })
         continue
       }
       useChatStore.getState().hydrateSceneFromAgentBubbles(sceneId, [batch], { mode: "incremental" })
@@ -470,9 +586,9 @@ class ChatEventCoordinator {
     sceneId: string,
     events: AgentEvent[],
     rootAgentInstanceId: string | null,
-    tier: SceneCacheTier = "hot",
+    tier?: SceneCacheTier,
   ): void {
-    if (events.length === 0) return
+    if (events.length === 0 || !useChatStore.getState().scenes[sceneId]) return
     chatTimelineDebug("coordinator.live_batch", { sceneId, eventCount: events.length, receivedCursor: this.getSceneTransportReceivedCursor(sceneId), appliedCursor: this.getSceneAppliedCursor(sceneId), rootAgentInstanceId })
 
     // 0. Transport Generation 校验：过滤 streamId 不匹配的陈旧流事件
@@ -517,6 +633,12 @@ class ChatEventCoordinator {
         const scopeId = chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId)
         if (this.isScopeHydrating(scopeId)) {
           // 放入该 scope 的水合缓冲区
+          const usage = this.heldUsage.get(sceneId)
+          if (!fitsRetainedPayloads([event], usage?.bytes, usage?.count)) {
+            this.recoverOverflow(sceneId)
+            return
+          }
+          this.account(sceneId, [event], 1)
           const buf = this.scopeHydrationBuffers.get(scopeId) ?? []
           buf.push(event)
           this.scopeHydrationBuffers.set(scopeId, buf)
@@ -540,7 +662,7 @@ class ChatEventCoordinator {
     sceneId: string,
     events: AgentEvent[],
     rootAgentInstanceId: string | null,
-    tier: SceneCacheTier,
+    tier?: SceneCacheTier,
   ): void {
     const deferred = this.sceneDeferredEvents.get(sceneId) ?? []
     const candidates = [...deferred, ...events]
@@ -565,6 +687,10 @@ class ChatEventCoordinator {
       ? []
       : unappliedEvents.filter((event) => event.seq >= blockedSeq)
     if (deferredEvents.length > 0) {
+      if (!fitsRetainedPayloads(deferredEvents)) {
+        this.recoverOverflow(sceneId)
+        return
+      }
       this.sceneDeferredEvents.set(sceneId, deferredEvents)
       chatTimelineDebug("coordinator.scene_deferred", { sceneId, blockedSeq: blockedSeq ?? null, deferredCount: deferredEvents.length, readyCount: readyEvents.length })
     }
@@ -597,7 +723,7 @@ class ChatEventCoordinator {
         }
       }
       const projected = this.projectSingleLiveEvent(
-        sceneId, event, rootAgentInstanceId, tier, readyEvents.slice(index, groupEnd),
+        sceneId, event, rootAgentInstanceId, ownerTier(sceneId, conversationEventOwner(event), tier), readyEvents.slice(index, groupEnd),
       )
       const projectedEvent = readyEvents[groupEnd - 1]
       if (projected) this.sceneAppliedCursors.set(sceneId, Math.max(this.getSceneAppliedCursor(sceneId), projectedEvent.seq))
@@ -606,7 +732,8 @@ class ChatEventCoordinator {
         const retryEvents = Array.from(new Map(
           [...readyEvents.slice(index), ...deferredEvents].map((candidate) => [candidate.seq, candidate]),
         ).values()).sort((left, right) => left.seq - right.seq)
-        this.sceneDeferredEvents.set(sceneId, retryEvents)
+        if (fitsRetainedPayloads(retryEvents)) this.sceneDeferredEvents.set(sceneId, retryEvents)
+        else this.recoverOverflow(sceneId)
         break
       }
       index = groupEnd - 1
@@ -630,7 +757,7 @@ class ChatEventCoordinator {
     sceneId: string,
     events: AgentEvent[],
     rootAgentInstanceId: string | null,
-    tier: SceneCacheTier = "hot",
+    tier?: SceneCacheTier,
   ): void {
     this.dispatchLiveEvents(sceneId, events, rootAgentInstanceId, tier)
   }
@@ -640,7 +767,7 @@ class ChatEventCoordinator {
     sceneId: string,
     agentInstanceId: string,
     rootAgentInstanceId?: string | null,
-    tier: SceneCacheTier = "hot",
+    tier?: SceneCacheTier,
   ): void {
     const scene = useChatStore.getState().scenes[sceneId]
     const agentState = scene?.agentRuntimeStates[chatAgentRuntimeScopeId(sceneId, agentInstanceId, rootAgentInstanceId ?? scene?.rootAgentInstanceId ?? null)]
@@ -651,7 +778,7 @@ class ChatEventCoordinator {
       rootAgentInstanceId ?? scene.rootAgentInstanceId ?? null,
       agentState.queuedUserMessages,
       agentState.pendingInteraction,
-      tier,
+      tier ?? agentState.uiCacheTier,
     )
   }
 
@@ -968,7 +1095,7 @@ class ChatEventCoordinator {
         const canonicalMessages = useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scopeId]?.messages ?? []
         const canUseActiveIdentity = Boolean(active && typeof activeBubbleId === "string" && activeBubbleId)
         const previousExecutionMessage = canUseActiveIdentity ? null : performanceMonitor.measureSync("chat.execution.lookup", {
-          scene_id: sceneId, agent_instance_id: agentInstanceId, event_type: event.type, event_count: executionEvents.length,
+          event_type: event.type,
         }, () => findExecutionProcessMessageForEvent(canonicalMessages, event))
         const hasExistingExecutionBubble = canUseActiveIdentity || Boolean(previousExecutionMessage)
         chatTimelineDebug("coordinator.execution_match", { sceneId, scopeId, agentInstanceId, seq: event.seq, eventType: event.type, eventCount: executionEvents.length, hasActiveAggregation: Boolean(active), hasHistoricalBubble: Boolean(previousExecutionMessage), historicalBubbleId: previousExecutionMessage?.id ?? "", canonicalMessageCount: canonicalMessages.length })
@@ -977,7 +1104,7 @@ class ChatEventCoordinator {
         let reduced = seed
         for (const executionEvent of executionEvents) {
           reduced = performanceMonitor.measureSync("chat.execution.reduce", {
-            scene_id: sceneId, agent_instance_id: agentInstanceId, event_type: executionEvent.type, has_active_aggregation: Boolean(active), projection_event_count: executionEvents.length,
+            event_type: executionEvent.type, has_active_aggregation: Boolean(active),
           }, () => reduceExecutionProcessMetadata(reduced, executionEvent))
         }
         if (previousExecutionMessage) {
@@ -1016,9 +1143,7 @@ class ChatEventCoordinator {
         // a brand-new live bubble stays at the local tail until its ACK supplies server order.
         ;(reduced as Record<string, unknown>).chat_bubble_sort_order = durableSortOrder
         this.activeExecutionMetadataByScope.set(scopeId, reduced)
-        performanceMonitor.observe("stream", "chat.execution.projection_group_size", executionEvents.length, {
-          scene_id: sceneId, agent_instance_id: agentInstanceId,
-        }, "count")
+        performanceMonitor.observe("stream", "chat.execution.projection_group_size", executionEvents.length, undefined, "count")
 
         const execBubble: ChatBubbleMessageDto = {
           bubble_id: bubbleId,
@@ -1043,9 +1168,7 @@ class ChatEventCoordinator {
           metadata: reduced as unknown as Record<string, unknown>,
         }
 
-        performanceMonitor.measureSync("chat.execution.project", {
-          scene_id: sceneId, agent_instance_id: agentInstanceId, event_count: executionEvents.length,
-        }, () => {
+        performanceMonitor.measureSync("chat.execution.project", undefined, () => {
           useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, chatBubbleToMessage(execBubble))
           chatEventRouter.routeChatBubble(sceneId, agentInstanceId, rootAgentInstanceId, execBubble, tier)
         })
@@ -1153,7 +1276,7 @@ class ChatEventCoordinator {
 
         if (isCurrentlyViewingThisFocus) {
           // 当前处于问题列表 Tab 且正看着这个 Agent：防抖 150ms 重新拉取快照
-          const timerKey = `${eventTaskId ?? ""}:${agentInstanceId}`
+          const timerKey = `${sceneId}:${eventTaskId ?? ""}:${agentInstanceId}`
           const existingTimer = this.focusDebounceTimers.get(timerKey)
           if (existingTimer) {
             clearTimeout(existingTimer)

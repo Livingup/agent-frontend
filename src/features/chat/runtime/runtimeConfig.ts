@@ -31,6 +31,9 @@ export const MAX_TERMINAL_PANEL_WIDTH_PX = 900
 
 /** 前台 Tab：高频 agent 事件批处理 flush 间隔（约一帧）。 */
 export const FOREGROUND_EVENT_FLUSH_DELAY_MS = 16
+/** 满一帧已积累 16 条才合批；从首条起最多等三帧，不随每个新事件重置期限。 */
+export const FOREGROUND_EVENT_BURST_THRESHOLD = 16
+export const FOREGROUND_EVENT_BURST_WINDOW_MS = 3 * FOREGROUND_EVENT_FLUSH_DELAY_MS
 /** 后台 Tab：减少节流损耗，拉长 flush 间隔。 */
 export const BACKGROUND_EVENT_FLUSH_DELAY_MS = 250
 /** 单 scene 缓冲事件上限；超过后触发立即 flush，避免内存膨胀。 */
@@ -112,6 +115,11 @@ export const MAX_TERMINAL_VISIBLE_LINES_PER_TERMINAL = 1000
 export const MAX_WARM_TERMINAL_LINES = 300
 /** cold 只保留 terminal session 元数据，不保留输出行。 */
 export const MAX_COLD_TERMINAL_LINES = 0
+export const TERMINAL_OUTPUT_BUDGET = {
+  hot: { bytes: 256 * 1024, chunks: 1024 },
+  warm: { bytes: 64 * 1024, chunks: 256 },
+  cold: { bytes: 0, chunks: 0 },
+} as const
 
 // ── Chat UI 投影展示上限 ─────────────────────────────────────────────
 

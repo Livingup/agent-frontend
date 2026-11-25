@@ -272,7 +272,7 @@ export class SseClient<TEvent> {
       })
     }
     const parsed = performanceMonitor.measureSync("sse.json.parse", {
-      event_type: eventType ?? "message", data_bytes: message.data.length,
+      event_type: eventType ?? "message",
     }, () => JSON.parse(message.data) as TEvent)
     this.options.onEvent(parsed)
   }

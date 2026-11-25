@@ -1050,9 +1050,7 @@ function createPackagedBackendEnvironment(logFiles, rawConfigYaml) {
   for (const key of extractYamlEnvironmentPlaceholderKeys(rawConfigYaml)) {
     delete env[key]
   }
-  if (runtimeLogLevel) {
-    env.SPREAD_AI_RUNTIME_LOG_LEVEL = runtimeLogLevel
-  }
+  env.SPREAD_AI_RUNTIME_LOG_LEVEL = runtimeLogLevel || "INFO"
   env.SPREAD_AI_DESKTOP_BACKEND_STDOUT_LOG = logFiles.stdoutPath
   env.SPREAD_AI_DESKTOP_BACKEND_STDERR_LOG = logFiles.stderrPath
   env.SPREAD_AI_DESKTOP_BACKEND_ERROR_LOG = packagedBackendLogFilePath("error")
