@@ -15,6 +15,7 @@ export type AgentDefinition = {
   name: string | null
   description: string | null
   group: string
+  general_system_prompt: SystemPromptSegment
   system_prompt: SystemPromptSegment[]
   tool_ids: string[]
   mcp_tools: McpToolBinding[]

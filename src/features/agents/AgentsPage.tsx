@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 
 import {
   createAgentDefinition,
+  createPromptSnippet,
   deleteAgentDefinition,
   disableAgentDefinition,
   enableAgentDefinition,
@@ -25,6 +26,7 @@ import {
 } from "@/features/studio/studioApi"
 import { McpBindingsWorkbench, McpServiceLibraryPanel } from "@/features/agents/components/McpSelectionPanels"
 import { PromptSegmentsEditor, type PromptDraft } from "@/features/agents/components/PromptSegmentsEditor"
+import { SavePromptTemplateDialog } from "@/features/agents/components/SavePromptTemplateDialog"
 import { SystemPromptPreviewDrawer } from "@/features/agents/components/SystemPromptPreviewDrawer"
 import { SelectedToolsPanel, ToolLibraryPanel } from "@/features/agents/components/ToolSelectionPanels"
 import { listLlmExecutionPolicies, type LlmExecutionPolicy } from "@/features/settings/settingsApi"
@@ -52,6 +54,7 @@ type AgentFormState = {
   name: string
   description: string
   group: string
+  general_system_prompt: PromptDraft
   system_prompt: PromptDraft[]
   tool_ids: string[]
   mcp_tools: McpToolBinding[]
@@ -305,7 +308,8 @@ function AgentCard({ agent, onSelect, onToggle }: { agent: AgentDefinition; onSe
       badges={
         <>
           <span>{agent.group}</span>
-          <span>Prompt {agent.system_prompt.length}</span>
+          <span>通用 {agent.general_system_prompt?.template_id || "文本"}</span>
+          <span>专属 {agent.system_prompt.length}</span>
           <span>工具 {agent.tool_ids.length}</span>
           <span>MCP {agent.mcp_tools.length}</span>
           <span>Skill {agent.skill_ids.length}</span>
@@ -371,7 +375,7 @@ function AgentDetailContent({ agent }: { agent: AgentDefinition }) {
   return (
     <div className="space-y-5 pb-8">
       <div className="grid grid-cols-2 gap-3 rounded-lg border border-app-border/80 bg-app-surface/70 p-5 text-xs lg:grid-cols-6">
-        <Metric label="Prompt" value={agent.system_prompt.length} />
+        <Metric label="Prompt" value={`1+${agent.system_prompt.length}`} />
         <Metric label="本地工具" value={agent.tool_ids.length} />
         <Metric label="MCP 服务" value={agent.mcp_tools.length} />
         <Metric label="MCP 工具" value={agent.mcp_tools.reduce((sum, item) => sum + item.tool_ids.length, 0)} />
@@ -384,7 +388,7 @@ function AgentDetailContent({ agent }: { agent: AgentDefinition }) {
           </div>
         )}
       </div>
-      <PromptPreview segments={agent.system_prompt} />
+      <PromptPreview generalPrompt={agent.general_system_prompt} segments={agent.system_prompt} />
       <Section title="LLM 执行策略">
         <div className="space-y-3 text-xs text-app-secondary">
           <div>
@@ -410,21 +414,34 @@ function Metric({ label, value }: { label: string; value: ReactNode }) {
   )
 }
 
-function PromptPreview({ segments }: { segments: SystemPromptSegment[] }) {
+function PromptPreview({ generalPrompt, segments }: { generalPrompt?: SystemPromptSegment; segments: SystemPromptSegment[] }) {
+  const topSegment = generalPrompt ?? { template_id: "runtime.general" }
   return (
-    <Section title="系统提示词">
-      {segments.length === 0 ? (
-        <EmptyText />
-      ) : (
-        <div className="space-y-2">
-          {segments.map((segment, index) => (
-            <div key={index} className="rounded border border-app-border/80 bg-app-surface-muted/90 p-3">
-              <div className="mb-2 text-[11px] font-medium text-app-muted">{segment.template_id ? "Template" : "Text"}</div>
-              <div className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-app-secondary">{segment.template_id ?? segment.text}</div>
-            </div>
-          ))}
+    <Section title="系统提示词（两层结构）">
+      <div className="space-y-3">
+        <div className="rounded border border-app-border/80 bg-app-surface-muted/90 p-3">
+          <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-medium text-app-muted">
+            <span>第一层：顶层通用系统提示词（instructions）</span>
+            <span>{topSegment.template_id ? "Template" : "Text"}</span>
+          </div>
+          <div className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-app-secondary">
+            {topSegment.template_id ?? topSegment.text ?? "runtime.general"}
+          </div>
         </div>
-      )}
+        <div className="space-y-2">
+          <div className="text-[11px] font-medium text-app-muted">第二层：Agent 专属系统提示词（system_prompt）</div>
+          {segments.length === 0 ? (
+            <EmptyText />
+          ) : (
+            segments.map((segment, index) => (
+              <div key={index} className="rounded border border-app-border/80 bg-app-surface-muted/90 p-3">
+                <div className="mb-2 text-[11px] font-medium text-app-muted">{segment.template_id ? "Template" : "Text"}</div>
+                <div className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-app-secondary">{segment.template_id ?? segment.text}</div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
     </Section>
   )
 }
@@ -566,6 +583,16 @@ function AgentEditor({
       setErrMsg("Agent ID 不能为空")
       return
     }
+    if (form.general_system_prompt.kind === "template" && !form.general_system_prompt.template_id.trim()) {
+      setActivePanel("prompt")
+      setErrMsg("请选择顶层通用系统提示词模板")
+      return
+    }
+    if (form.general_system_prompt.kind === "text" && !form.general_system_prompt.text.trim()) {
+      setActivePanel("prompt")
+      setErrMsg("顶层通用系统提示词文本不能为空")
+      return
+    }
     const normalized = normalizeAgentForm(form)
     if (isCreate) {
       createMut.mutate({ agent_id: normalized.agent_id, ...agentPayloadFromForm(normalized) })
@@ -579,7 +606,7 @@ function AgentEditor({
   const panels = useMemo<EditorPanelDefinition[]>(
     () => [
       { id: "basic", label: "基础", value: form.group || "default" },
-      { id: "prompt", label: "提示词", value: String(form.system_prompt.length) },
+      { id: "prompt", label: "提示词", value: `1+${form.system_prompt.length}` },
       { id: "tools", label: "本地工具", value: `${form.tool_ids.length}/${tools.length}` },
       { id: "mcp", label: "MCP", value: String(form.mcp_tools.reduce((sum, binding) => sum + binding.tool_ids.length, 0)) },
       { id: "skills", label: "Skill", value: `${form.skill_ids.length}/${skills.length}` },
@@ -650,7 +677,14 @@ function AgentEditor({
           />
         </div>
       </div>
-      {promptPreviewOpen && <SystemPromptPreviewDrawer segments={form.system_prompt} snippets={promptSnippets} onClose={() => setPromptPreviewOpen(false)} />}
+      {promptPreviewOpen && (
+        <SystemPromptPreviewDrawer
+          generalPrompt={form.general_system_prompt}
+          segments={form.system_prompt}
+          snippets={promptSnippets}
+          onClose={() => setPromptPreviewOpen(false)}
+        />
+      )}
     </form>
   )
 }
@@ -718,7 +752,17 @@ function AgentEditorMainPanel({
   llmPolicies: LlmExecutionPolicy[]
 }) {
   if (activePanel === "basic") return <BasicInfoEditor isCreate={isCreate} form={form} patch={patch} policies={llmPolicies} />
-  if (activePanel === "prompt") return <PromptSegmentsEditor value={form.system_prompt} snippets={promptSnippets} onChange={(system_prompt) => patch({ system_prompt })} />
+  if (activePanel === "prompt") {
+    return (
+      <TwoLayerSystemPromptEditor
+        generalPrompt={form.general_system_prompt}
+        systemPrompt={form.system_prompt}
+        snippets={promptSnippets}
+        onChangeGeneral={(general_system_prompt) => patch({ general_system_prompt })}
+        onChangeSystem={(system_prompt) => patch({ system_prompt })}
+      />
+    )
+  }
   if (activePanel === "tools") {
     return <SelectedToolsPanel selectedToolIds={form.tool_ids} tools={tools} onChange={(tool_ids) => patch({ tool_ids })} />
   }
@@ -751,6 +795,178 @@ function AgentEditorMainPanel({
       onRemove={(agentId) => patch({ available_sub_agent_ids: form.available_sub_agent_ids.filter((id) => id !== agentId) })}
     />
   )
+}
+
+function TwoLayerSystemPromptEditor({
+  generalPrompt,
+  systemPrompt,
+  snippets,
+  onChangeGeneral,
+  onChangeSystem,
+}: {
+  generalPrompt: PromptDraft
+  systemPrompt: PromptDraft[]
+  snippets: PromptSnippet[]
+  onChangeGeneral: (value: PromptDraft) => void
+  onChangeSystem: (value: PromptDraft[]) => void
+}) {
+  const qc = useQueryClient()
+  const [generalCollapsed, setGeneralCollapsed] = useState(false)
+  const [saveDialogOpen, setSaveDialogOpen] = useState(false)
+  const createTemplateMut = useMutation({ mutationFn: createPromptSnippet })
+  const existingTemplateNames = useMemo(() => snippets.map((snippet) => snippet.name), [snippets])
+  const saveError = createTemplateMut.error instanceof Error ? createTemplateMut.error.message : ""
+
+  async function handleSaveGeneralAsTemplate(name: string, category: string) {
+    const trimmed = generalPrompt.text.trim()
+    if (!trimmed) return
+    const snippet = await createTemplateMut.mutateAsync({ name, text: trimmed, category })
+    await qc.invalidateQueries({ queryKey: ["prompts"] })
+    onChangeGeneral({ kind: "template", text: "", template_id: snippet.name })
+    setGeneralCollapsed(false)
+    setSaveDialogOpen(false)
+  }
+
+  return (
+    <div className="space-y-6">
+      <section className="space-y-3 rounded-lg border border-app-border/80 bg-app-surface/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="text-xs font-semibold text-app-primary">第一层：顶层通用系统提示词（instructions）</h4>
+            <p className="mt-0.5 text-[11px] text-app-muted">作为会话最顶层系统运行环境说明下发，支持引用模板或直接编写文本。</p>
+          </div>
+          <div className="inline-flex rounded border border-app-border/80 bg-app-surface-muted p-0.5">
+            <button
+              type="button"
+              onClick={() =>
+                onChangeGeneral({
+                  kind: "template",
+                  text: "",
+                  template_id: generalPrompt.template_id || "runtime.general",
+                })
+              }
+              className={cn(
+                "rounded px-2.5 py-1 text-xs transition",
+                generalPrompt.kind === "template"
+                  ? themeClassNames.resource.filterButtonActive
+                  : themeClassNames.resource.filterButtonInactive,
+              )}
+            >
+              模板引用
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onChangeGeneral({
+                  kind: "text",
+                  text: generalPrompt.text,
+                  template_id: "",
+                })
+              }
+              className={cn(
+                "rounded px-2.5 py-1 text-xs transition",
+                generalPrompt.kind === "text"
+                  ? themeClassNames.resource.filterButtonActive
+                  : themeClassNames.resource.filterButtonInactive,
+              )}
+            >
+              直接文本
+            </button>
+          </div>
+        </div>
+
+        {generalPrompt.kind === "template" ? (
+          <DarkSelect
+            value={generalPrompt.template_id}
+            onChange={(template_id) => onChangeGeneral({ kind: "template", text: "", template_id })}
+            options={[
+              { value: "", label: "选择顶层通用系统提示词模板" },
+              ...snippets.map((snippet) => ({ value: snippet.name, label: snippet.name })),
+            ]}
+            placeholder="选择顶层通用系统提示词模板"
+            mono
+          />
+        ) : (
+          <div className="space-y-2 rounded border border-app-border/80 bg-app-surface-muted/90 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setGeneralCollapsed((value) => !value)}
+                  className="rounded bg-app-surface/70 px-2 py-1 text-xs text-app-secondary hover:bg-app-selected"
+                >
+                  {generalCollapsed ? "展开" : "折叠"}
+                </button>
+                <button
+                  type="button"
+                  disabled={createTemplateMut.isPending || !generalPrompt.text.trim()}
+                  onClick={() => {
+                    createTemplateMut.reset()
+                    setSaveDialogOpen(true)
+                  }}
+                  className="rounded bg-app-surface/70 px-2 py-1 text-xs text-app-secondary hover:bg-app-selected disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {createTemplateMut.isPending ? "保存中" : "保存为模板"}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => onChangeGeneral({ kind: "template", text: "", template_id: "runtime.general" })}
+                className="rounded px-2 py-1 text-xs text-app-secondary hover:bg-app-selected hover:text-app-primary"
+              >
+                恢复默认 runtime.general
+              </button>
+            </div>
+            {generalCollapsed ? (
+              <div className="line-clamp-2 rounded border border-app-border/80 bg-app-surface/80 px-3 py-2 font-mono text-xs leading-relaxed text-app-muted">
+                {generalPrompt.text || "空文本"}
+              </div>
+            ) : (
+              <textarea
+                value={generalPrompt.text}
+                onChange={(event) => onChangeGeneral({ kind: "text", text: event.target.value, template_id: "" })}
+                rows={6}
+                placeholder="直接输入顶层通用系统提示词正文"
+                className={textareaClassName("font-mono text-xs leading-relaxed")}
+              />
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className="space-y-3 rounded-lg border border-app-border/80 bg-app-surface/70 p-4">
+        <div>
+          <h4 className="text-xs font-semibold text-app-primary">第二层：Agent 专属系统提示词（system_prompt）</h4>
+          <p className="mt-0.5 text-[11px] text-app-muted">定义该 Agent 的专属角色职责、工作闭环与编排边界，支持多片段拖拽排序。</p>
+        </div>
+        <PromptSegmentsEditor value={systemPrompt} snippets={snippets} onChange={onChangeSystem} />
+      </section>
+
+      {saveDialogOpen && (
+        <SavePromptTemplateDialog
+          text={generalPrompt.text.trim()}
+          initialName={suggestGeneralTemplateName(generalPrompt.text.trim(), snippets)}
+          initialCategory="runtime"
+          existingTemplateNames={existingTemplateNames}
+          saving={createTemplateMut.isPending}
+          error={saveError}
+          onClose={() => setSaveDialogOpen(false)}
+          onSubmit={handleSaveGeneralAsTemplate}
+        />
+      )}
+    </div>
+  )
+}
+
+function suggestGeneralTemplateName(text: string, snippets: PromptSnippet[]) {
+  const base = text.slice(0, 24).replace(/\s+/g, "-") || "runtime-general-custom"
+  const existingNames = new Set(snippets.map((snippet) => snippet.name))
+  if (!existingNames.has(base)) return base
+  for (let index = 2; index < 100; index += 1) {
+    const candidate = `${base}-${index}`
+    if (!existingNames.has(candidate)) return candidate
+  }
+  return `${base}-${Date.now()}`
 }
 
 function BasicInfoEditor({ isCreate, form, patch, policies }: { isCreate: boolean; form: AgentFormState; patch: AgentFormPatch; policies: LlmExecutionPolicy[] }) {
@@ -815,11 +1031,21 @@ function AgentEditorResourcePanel({
 }) {
   if (activePanel === "basic") return <BasicResourcePanel form={form} />
   if (activePanel === "prompt") {
+    const referencedIds = [
+      form.general_system_prompt.kind === "template" ? form.general_system_prompt.template_id : "",
+      ...form.system_prompt.map((segment) => segment.template_id),
+    ].filter(Boolean)
     return (
       <PromptTemplateLibrary
         snippets={promptSnippets}
-        referencedTemplateIds={form.system_prompt.map((segment) => segment.template_id).filter(Boolean)}
-        onInsert={(templateId) => patch({ system_prompt: [...form.system_prompt, { kind: "template", text: "", template_id: templateId }] })}
+        referencedTemplateIds={referencedIds}
+        onInsert={(templateId) => {
+          if (form.general_system_prompt.kind === "template" && !form.general_system_prompt.template_id.trim()) {
+            patch({ general_system_prompt: { kind: "template", text: "", template_id: templateId } })
+            return
+          }
+          patch({ system_prompt: [...form.system_prompt, { kind: "template", text: "", template_id: templateId }] })
+        }}
         onInsertMany={(templateIds) => patch({ system_prompt: [...form.system_prompt, ...templateIds.map((templateId) => ({ kind: "template" as const, text: "", template_id: templateId }))] })}
       />
     )
@@ -1178,6 +1404,7 @@ function emptyAgentForm(): AgentFormState {
     name: "",
     description: "",
     group: "default",
+    general_system_prompt: { kind: "template", text: "", template_id: "runtime.general" },
     system_prompt: [],
     tool_ids: [],
     mcp_tools: [],
@@ -1191,11 +1418,16 @@ function emptyAgentForm(): AgentFormState {
 }
 
 function agentToForm(agent: AgentDefinition): AgentFormState {
+  const general = agent.general_system_prompt ?? { template_id: "runtime.general" }
   return {
     agent_id: agent.agent_id,
     name: agent.name ?? "",
     description: agent.description ?? "",
     group: agent.group || "default",
+    general_system_prompt:
+      general.text != null && !general.template_id
+        ? { kind: "text", text: general.text, template_id: "" }
+        : { kind: "template", text: "", template_id: general.template_id ?? "runtime.general" },
     system_prompt: agent.system_prompt.map((segment) => ({
       kind: segment.template_id ? "template" : "text",
       text: segment.text ?? "",
@@ -1235,6 +1467,7 @@ function agentPayloadFromForm(form: AgentFormState): AgentDefinitionUpdateBody {
     name: form.name || null,
     description: form.description || null,
     group: form.group || "default",
+    general_system_prompt: normalizeGeneralPrompt(form.general_system_prompt),
     system_prompt: normalizePromptSegments(form.system_prompt),
     tool_ids: form.tool_ids,
     mcp_tools: form.mcp_tools,
@@ -1245,6 +1478,13 @@ function agentPayloadFromForm(form: AgentFormState): AgentDefinitionUpdateBody {
     builtin_background_agent: form.builtin_background_agent,
     disabled: form.disabled,
   }
+}
+
+function normalizeGeneralPrompt(segment: PromptDraft): SystemPromptSegment {
+  if (segment.kind === "text") {
+    return { text: segment.text.trim() }
+  }
+  return { template_id: segment.template_id.trim() || "runtime.general" }
 }
 
 function normalizePromptSegments(segments: PromptDraft[]): SystemPromptSegment[] {
