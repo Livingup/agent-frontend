@@ -1,19 +1,20 @@
-import { AtSign, Copy, Crosshair, Filter, RotateCcw, Square, Trash2, X } from "lucide-react"
+import { AtSign, Copy, Crosshair, Filter, Pause, RotateCcw, Trash2, X } from "lucide-react"
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react"
 
 import { cn, themeClassNames } from "@/shared/theme/classes"
 import {
   filterMessagesByInstance,
   instanceDisplayName,
-  instanceShortTag,
 } from "../model/laspHubRules"
-import type { HubGroupMessage, ManagedLaspInstance } from "../model/laspHubTypes"
+import type { HubAttachmentRef, HubGroupMessage, ManagedLaspInstance } from "../model/laspHubTypes"
 import { ComposerBar } from "./ComposerBar"
 import { MessageBubbleCard } from "./MessageBubbleCard"
 
 type GroupChatTimelineProps = {
   messages: HubGroupMessage[]
   instances: ManagedLaspInstance[]
+  policies: Array<{ policy_group_id: string; name?: string | null }>
+  routerPolicyGroupId: string
   filterInstanceId: string | null
   pinnedTargetInstanceId: string | null
   maxAttachments: number
@@ -22,6 +23,13 @@ type GroupChatTimelineProps = {
   onSelectFilter: (instanceId: string | null) => void
   onPinTarget: (instanceId: string | null) => void
   onLocateTreeInstance: (instanceId: string) => void
+  onSelectRouterPolicy: (policyGroupId: string) => void
+  onUploadAttachment: (body: {
+    kind: "image" | "pdf"
+    name: string
+    mime_type?: string | null
+    base64_content: string
+  }) => Promise<HubAttachmentRef>
   onInterruptInstance: (instanceId: string) => void
   onResetInstance: (instanceId: string) => void
   onDeleteInstance: (instanceId: string) => void
@@ -36,6 +44,8 @@ type GroupChatTimelineProps = {
 export function GroupChatTimeline({
   messages,
   instances,
+  policies,
+  routerPolicyGroupId,
   filterInstanceId,
   pinnedTargetInstanceId,
   maxAttachments,
@@ -44,6 +54,8 @@ export function GroupChatTimeline({
   onSelectFilter,
   onPinTarget,
   onLocateTreeInstance,
+  onSelectRouterPolicy,
+  onUploadAttachment,
   onInterruptInstance,
   onResetInstance,
   onDeleteInstance,
@@ -93,75 +105,68 @@ export function GroupChatTimeline({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-app-bg">
-      {/* 轻量视图过滤条（不切单聊，默认「全部」） */}
-      <div className="flex items-center justify-between border-b border-app-border/80 bg-app-surface/75 px-4 py-2 text-xs">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onSelectFilter(null)}
-            className={cn(
-              "rounded-md px-2.5 py-1 font-medium transition",
-              !filterInstanceId
-                ? themeClassNames.resource.filterButtonActive
-                : themeClassNames.resource.filterButtonInactive,
-            )}
-          >
-            全部群聊 ({messages.length})
-          </button>
-          {filterInstanceId && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-app-accent-muted/50 bg-app-selected px-2.5 py-1 text-app-accent">
-              <Filter size={11} />
+      {/* 默认隐藏顶部条；仅「仅看某实例」筛选激活时展示紧凑恢复栏 */}
+      {filterInstanceId && (
+        <div className="flex shrink-0 items-center justify-between border-b border-app-border/70 bg-app-shell/80 px-6 py-2 text-xs">
+          <div className="mx-auto flex w-full max-w-[820px] items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-app-secondary">
+              <Filter size={12} className="text-app-accent" />
               <span>
-                仅看：
-                {filteredInstance
-                  ? `${instanceDisplayName(filteredInstance)} #${instanceShortTag(filteredInstance.instance_id)}`
-                  : filterInstanceId}
+                当前仅看：
+                <strong className="font-medium text-app-primary">
+                  {filteredInstance ? instanceDisplayName(filteredInstance) : filterInstanceId}
+                </strong>
               </span>
-              <button
-                type="button"
-                onClick={() => onSelectFilter(null)}
-                aria-label="取消仅看过滤"
-                className="ml-0.5 rounded p-0.5 hover:bg-app-surface/70"
-              >
-                <X size={11} />
-              </button>
-            </span>
-          )}
-        </div>
-        <span className="tabular-nums text-[11px] text-app-muted">
-          当前展示 {visibleMessages.length} 条
-        </span>
-      </div>
-
-      {/* 统一聚合时间线 */}
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
-        {visibleMessages.length === 0 ? (
-          <div className="flex h-full min-h-[200px] flex-col items-center justify-center text-center text-xs text-app-muted">
-            <p className="font-medium text-app-secondary">暂无群聊消息</p>
-            <p className="mt-1 max-w-md leading-relaxed">
-              可直接发送工作要求让「全局消息路由管家」自动分配或创建会话；或在输入框最开头键入 `@` 选择已创建的受管实例直发指令。
-            </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onSelectFilter(null)}
+              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium text-app-accent transition hover:bg-app-selected/60"
+            >
+              <X size={11} />
+              <span>恢复全部群聊</span>
+            </button>
           </div>
-        ) : (
-          visibleMessages.map((msg) => (
-            <MessageBubbleCard
-              key={msg.entry_id}
-              message={msg}
-              onOpenContextMenu={handleOpenContextMenu}
-              onReplyInteraction={onReplyInteraction}
-            />
-          ))
-        )}
-        <div ref={listEndRef} />
+        </div>
+      )}
+
+      {/* 居中群聊时间线 */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+        <div className="mx-auto flex w-full max-w-[820px] flex-col space-y-5">
+          {visibleMessages.length === 0 ? (
+            <div className="flex min-h-[240px] flex-col items-center justify-center text-center text-xs text-app-muted">
+              <p className="font-medium text-app-secondary">
+                {filterInstanceId ? "该受管会话暂无可展示消息" : "直接描述需求，全局路由管家将自动调度会话"}
+              </p>
+              <p className="mt-1.5 max-w-md leading-relaxed text-app-subtle">
+                发送任务后管家会自动判断是否复用或创建会话；在下方输入最开头键入 <span className="font-mono">@</span> 或 <span className="font-mono">/</span> 可直发指定已有会话。
+              </p>
+            </div>
+          ) : (
+            visibleMessages.map((msg) => (
+              <MessageBubbleCard
+                key={msg.entry_id}
+                message={msg}
+                onOpenContextMenu={handleOpenContextMenu}
+                onReplyInteraction={onReplyInteraction}
+              />
+            ))
+          )}
+          <div ref={listEndRef} />
+        </div>
       </div>
 
-      {/* 底部输入框 */}
+      {/* 底部悬浮统一输入区 */}
       <ComposerBar
         instances={instances}
         pinnedTargetInstanceId={pinnedTargetInstanceId}
+        policies={policies}
+        routerPolicyGroupId={routerPolicyGroupId}
         maxAttachments={maxAttachments}
         maxAttachmentTotalBytes={maxAttachmentTotalBytes}
         sending={sending}
+        onSelectRouterPolicy={onSelectRouterPolicy}
+        onUploadAttachment={onUploadAttachment}
         onClearPinnedTarget={() => onPinTarget(null)}
         onPinTarget={onPinTarget}
         onSubmit={onSendMessage}
@@ -230,7 +235,7 @@ export function GroupChatTimeline({
             }}
             className={cn(themeClassNames.form.option, "flex w-full items-center gap-2 py-1.5 text-xs")}
           >
-            <Square size={12} className="text-app-warning" />
+            <Pause size={12} className="text-app-warning" />
             <span>中断当前执行</span>
           </button>
           <button

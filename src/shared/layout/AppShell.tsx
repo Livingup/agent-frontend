@@ -153,9 +153,15 @@ export function AppShell() {
   const applyDragRegion = isDesktopShell && electronDragEnabled && !inspectorOverlayActive
 
   useEffect(() => {
-    if (hasOpenedProject || isChatRoute) return
-    navigate("/chat", { replace: true })
-  }, [hasOpenedProject, isChatRoute, navigate])
+    if (!isDesktopShell) return
+    const desktopBridge = (window as Window & {
+      spreadDesktop?: { onNavigateRoute?: (handler: (route: string) => void) => () => void }
+    }).spreadDesktop
+    if (typeof desktopBridge?.onNavigateRoute !== "function") return
+    return desktopBridge.onNavigateRoute((route) => {
+      navigate(route)
+    })
+  }, [isDesktopShell, navigate])
 
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-app-bg text-app-primary">
@@ -178,13 +184,14 @@ export function AppShell() {
           isDesktopShell={isDesktopShell}
           isLogsRoute={isLogsRoute}
           mainItems={navigation.mainItems}
+          showConfigurationNavigation={hasOpenedProject || !isChatRoute}
           utilityItems={navigation.utilityItems}
         />
       )}
 
       <div className="flex min-h-0 min-w-0 flex-1">
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {hasOpenedProject && navigation.showSecondaryNavigation && activeMain?.children && (
+          {navigation.showSecondaryNavigation && (hasOpenedProject || !isChatRoute) && activeMain?.children && (
             <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-app-border/80 bg-app-bg px-2 sm:px-4">
               {activeMain.children.map((item) => (
                 <NavLink

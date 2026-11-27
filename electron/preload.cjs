@@ -25,6 +25,15 @@ contextBridge.exposeInMainWorld("spreadDesktop", {
   // 通知主进程创建一个新的 BrowserWindow；主进程会复用 createMainWindow() 流程，自动加载相同 renderer 入口。
   openNewWindow: () => ipcRenderer.invoke("spread:open-new-window"),
   openLaspHubWindow: () => ipcRenderer.invoke("spread:open-lasp-hub-window"),
+  openMainWindowRoute: (targetPath) => ipcRenderer.invoke("spread:open-main-window-route", targetPath),
+  onNavigateRoute: (handler) => {
+    if (typeof handler !== "function") return () => {}
+    const listener = (_event, route) => {
+      if (typeof route === "string") handler(route)
+    }
+    ipcRenderer.on("spread:navigate-route", listener)
+    return () => ipcRenderer.removeListener("spread:navigate-route", listener)
+  },
   openPdfWindow: (targetUrl) => ipcRenderer.invoke("spread:open-pdf-window", targetUrl),
   openExternalUrl: (targetUrl) => ipcRenderer.invoke("spread:open-external-url", targetUrl),
   openSystemPath: (targetPath) => ipcRenderer.invoke("spread:open-system-path", targetPath),

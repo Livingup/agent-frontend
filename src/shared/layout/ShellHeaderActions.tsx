@@ -1,4 +1,5 @@
 import { AppWindow, MessagesSquare } from "lucide-react"
+import type { ReactNode } from "react"
 
 import { ShellAccountMenu } from "@/shared/layout/ShellAccountMenu"
 import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
@@ -12,11 +13,15 @@ type SpreadDesktopBridge = {
 
 export function ShellHeaderActions({
   hasOpenedProject,
+  hideLaspHubEntry = false,
+  extraDesktopActions,
   isChatRoute,
   isDesktopShell,
   isMobileShell,
 }: {
   hasOpenedProject: boolean
+  hideLaspHubEntry?: boolean
+  extraDesktopActions?: ReactNode
   isChatRoute: boolean
   isDesktopShell: boolean
   isMobileShell: boolean
@@ -97,7 +102,7 @@ export function ShellHeaderActions({
           <PanelRightIcon size={14} filled={terminalPanelVisible} />
         </button>
       )}
-      {runtimeSession.authenticated && !isMobileShell && (
+      {runtimeSession.authenticated && !isMobileShell && !hideLaspHubEntry && (
         <button
           type="button"
           onClick={handleOpenLaspHub}
@@ -109,6 +114,7 @@ export function ShellHeaderActions({
           <span>消息路由中心</span>
         </button>
       )}
+      {!isMobileShell ? extraDesktopActions : null}
       {hasOpenedProject && (
         <button
           type="button"

@@ -1,14 +1,19 @@
 import { requestJson } from "@/shared/api/httpClient"
+import { getFrontendWebEntryReference } from "@/shared/api/runtimeAccess"
 
 import type {
   HubAttachmentRef,
   HubGroupMessage,
-  LaspClientSettings,
-  LaspClientStatus,
   LaspHubSettings,
   LaspHubSnapshot,
   ManagedLaspInstance,
 } from "../model/laspHubTypes"
+
+export function getLaspHubDiscoveryUrl(): string {
+  const ref = getFrontendWebEntryReference()
+  const baseUrl = (ref.url ?? "http://127.0.0.1:8787").replace(/\/+$/, "")
+  return `${baseUrl}/.well-known/lasp`
+}
 
 export function fetchLaspHubSnapshot(params?: { instanceId?: string; limit?: number }) {
   const qs = new URLSearchParams()
@@ -70,18 +75,6 @@ export function submitLaspComposerMessage(body: {
   })
 }
 
-export function createLaspManagedInstance(body: {
-  client_id: string
-  agent_id: string
-  workspace_path: string
-  nickname?: string | null
-}) {
-  return requestJson<{ instance: ManagedLaspInstance }>("/api/lasp-hub/instances", {
-    method: "POST",
-    body,
-  })
-}
-
 export function resetLaspManagedInstance(instanceId: string, forceAbort = false) {
   return requestJson<{ instance: ManagedLaspInstance }>(
     `/api/lasp-hub/instances/${encodeURIComponent(instanceId)}/reset`,
@@ -111,26 +104,4 @@ export function replyLaspInstanceInteraction(
     `/api/lasp-hub/instances/${encodeURIComponent(instanceId)}/interaction-reply`,
     { method: "POST", body },
   )
-}
-
-export function fetchLaspClientStatus() {
-  return requestJson<LaspClientStatus>("/api/lasp-client/status")
-}
-
-export function fetchLaspClientSettings(exposeSecret = false) {
-  return requestJson<LaspClientSettings>(
-    `/api/lasp-client/settings${exposeSecret ? "?expose_secret=true" : ""}`,
-  )
-}
-
-export function updateLaspClientSettings(body: {
-  enabled: boolean
-  use_local_hub: boolean
-  registry_url: string
-  api_key?: string | null
-}) {
-  return requestJson<LaspClientSettings>("/api/lasp-client/settings", {
-    method: "PUT",
-    body,
-  })
 }

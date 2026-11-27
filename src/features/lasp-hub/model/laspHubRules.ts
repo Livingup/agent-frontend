@@ -7,8 +7,42 @@ import type {
   RegisteredLaspClient,
 } from "./laspHubTypes"
 
-const LEADING_AT_RE = /^@([^\s]*)$/
-const LEADING_AT_WITH_BODY_RE = /^@([^\s]+)(?:\s+([\s\S]*))?$/
+const LEADING_CMD_RE = /^[@/]([^\s]*)$/
+const LEADING_CMD_WITH_BODY_RE = /^[@/]([^\s]+)(?:\s+([\s\S]*))?$/
+
+const CLIENT_PRODUCT_LABELS: Record<string, string> = {
+  antigravity: "Antigravity",
+  "ant-lacp": "Antigravity",
+  "spread-ai": "Spread AI",
+  "claude-code": "Claude Code",
+  claude_code: "Claude Code",
+  codex: "Codex",
+}
+
+export function clientProductDisplayName(
+  clientType: string | null | undefined,
+  clientId?: string | null,
+): string {
+  const normalizedType = (clientType ?? "").trim().toLowerCase()
+  if (normalizedType && CLIENT_PRODUCT_LABELS[normalizedType]) {
+    return CLIENT_PRODUCT_LABELS[normalizedType]
+  }
+  if (normalizedType) {
+    return normalizedType
+      .split(/[-_]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ")
+  }
+  const cleanId = (clientId ?? "").trim()
+  if (cleanId) {
+    const withoutHash = cleanId.replace(/-[0-9a-f]{6,}$/i, "").toLowerCase()
+    if (CLIENT_PRODUCT_LABELS[withoutHash]) {
+      return CLIENT_PRODUCT_LABELS[withoutHash]
+    }
+  }
+  return "受管客户端"
+}
 
 export function shortWorkspaceName(workspacePath: string | null | undefined): string {
   const raw = (workspacePath ?? "").trim().replace(/[\\/]+$/, "")
@@ -39,14 +73,14 @@ export function instanceMentionToken(
 }
 
 /**
- * 仅在输入最开头存在未封闭的 `@<前缀>`（尚无空格切入正文）时提取候选过滤词，
- * 用以弹出 `@` 命令式路由选择浮层；正文中间的 `@` 永不触发命令浮层。
+ * 仅在输入最开头存在未封闭的 `@<前缀>` 或 `/<前缀>`（尚无空格切入正文）时提取候选过滤词，
+ * 用以弹出会话直发选择浮层；正文中间的 `@` 或 `/` 永不触发浮层。
  */
 export function extractLeadingAtQuery(rawText: string): string | null {
   const ltrimmed = rawText.trimStart()
-  if (!ltrimmed.startsWith("@")) return null
+  if (!ltrimmed.startsWith("@") && !ltrimmed.startsWith("/")) return null
   if (/\s/.test(ltrimmed)) return null
-  const match = LEADING_AT_RE.exec(ltrimmed)
+  const match = LEADING_CMD_RE.exec(ltrimmed)
   return match ? match[1] : null
 }
 
@@ -64,6 +98,7 @@ export function filterAtMentionCandidates(
         || (inst.nickname ?? "").toLowerCase().includes(q)
         || inst.agent_name.toLowerCase().includes(q)
         || shortWorkspaceName(inst.workspace_path).toLowerCase().includes(q)
+        || clientProductDisplayName(inst.client_type, inst.client_id).toLowerCase().includes(q)
         || inst.client_id.toLowerCase().includes(q)
       )
     })
@@ -75,10 +110,10 @@ export type ResolvedComposerDispatch =
   | { mode: "invalid_at"; error: string }
 
 /**
- * 最开头 `@` 二分路由判定（与后端 `extract_leading_at_mention` 保持一致）：
- * - 已锁定目标 `pinnedInstanceId` 或最开头 `@<token> 正文` 命中唯一未删除实例 -> `direct`（剥离前缀，不触发管家）。
- * - 正文中间包含 `@` 但非最开头 -> `router`（原样交由路由管家）。
- * - 显式以 `@` 开头但未匹配有效实例 -> `invalid_at`。
+ * 最开头 `@` / `/` 二分路由判定：
+ * - 已锁定目标 `pinnedInstanceId` 或最开头 `@<token> 正文` / `/<token> 正文` 命中唯一未删除实例 -> `direct`（剥离前缀，不触发管家）。
+ * - 正文中间包含 `@` / `/` 但非最开头 -> `router`（原样交由路由管家）。
+ * - 显式以 `@` 或 `/` 开头但未匹配有效实例 -> `invalid_at`。
  */
 export function resolveLeadingAtCommand(
   rawText: string,
@@ -92,7 +127,7 @@ export function resolveLeadingAtCommand(
       return { mode: "invalid_at", error: `目标受管实例不存在或已删除: ${pinnedInstanceId}` }
     }
     const stripped = rawText.trimStart()
-    const match = LEADING_AT_WITH_BODY_RE.exec(stripped)
+    const match = LEADING_CMD_WITH_BODY_RE.exec(stripped)
     if (match) {
       const token = match[1].trim()
       if (
@@ -111,12 +146,12 @@ export function resolveLeadingAtCommand(
   }
 
   const stripped = rawText.trimStart()
-  if (!stripped.startsWith("@")) {
+  if (!stripped.startsWith("@") && !stripped.startsWith("/")) {
     return { mode: "router", targetInstanceId: null, body: rawText }
   }
-  const match = LEADING_AT_WITH_BODY_RE.exec(stripped)
+  const match = LEADING_CMD_WITH_BODY_RE.exec(stripped)
   if (!match) {
-    return { mode: "invalid_at", error: "请输入有效的 `@实例` 目标名称后再发送。" }
+    return { mode: "invalid_at", error: "请输入有效的直发目标名称后再发送。" }
   }
   const token = match[1].trim()
   const body = (match[2] ?? "").trimStart()
@@ -129,7 +164,7 @@ export function resolveLeadingAtCommand(
     return { mode: "direct", targetInstanceId: byNick[0].instance_id, body }
   }
   if (byNick.length > 1) {
-    return { mode: "invalid_at", error: `\`@${token}\` 匹配到多个同名受管实例，请从候选项中精确选择。` }
+    return { mode: "invalid_at", error: `\`${token}\` 匹配到多个同名受管实例，请从候选项中精确选择。` }
   }
   const byName = active.filter(
     (item) => item.agent_name.trim() === token || item.instance_id.startsWith(token),
@@ -137,7 +172,7 @@ export function resolveLeadingAtCommand(
   if (byName.length === 1) {
     return { mode: "direct", targetInstanceId: byName[0].instance_id, body }
   }
-  return { mode: "invalid_at", error: `未找到与 \`@${token}\` 匹配的受管会话实例。` }
+  return { mode: "invalid_at", error: `未找到与 \`${token}\` 匹配的受管会话实例。` }
 }
 
 export function buildClientProjectInstanceTree(
@@ -202,14 +237,14 @@ export function formatInstanceStateLabel(state: LaspInstanceState): {
     case "executing":
       return { label: "执行中", tone: "blue" }
     case "waiting_interaction":
-      return { label: "等待响应", tone: "amber" }
+      return { label: "待响应", tone: "amber" }
     case "waiting_input":
-      return { label: "就绪待命", tone: "green" }
+      return { label: "待命", tone: "green" }
     case "idle_empty":
-      return { label: "空白就绪", tone: "slate" }
+      return { label: "空白", tone: "slate" }
     case "disconnected":
     default:
-      return { label: "已断开", tone: "red" }
+      return { label: "离线", tone: "red" }
   }
 }
 

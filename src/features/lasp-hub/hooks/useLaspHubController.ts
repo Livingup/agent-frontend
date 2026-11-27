@@ -4,13 +4,16 @@ import { useEffect, useState } from "react"
 import { listLlmExecutionPolicies } from "@/features/settings/settingsApi"
 import { useAppConfirm, useAppNotification } from "@/shared/interaction/AppInteractionProvider"
 import {
-  createLaspManagedInstance,
   deleteLaspManagedInstance,
+  fetchLaspHubSettings,
+  getLaspHubDiscoveryUrl,
   interruptLaspManagedInstance,
   replyLaspInstanceInteraction,
   resetLaspManagedInstance,
+  rotateLaspHubApiKey,
   submitLaspComposerMessage,
   updateLaspHubSettings,
+  uploadLaspHubAttachment,
 } from "../api/laspHubApi"
 import { instanceDisplayName } from "../model/laspHubRules"
 import { useLaspHubStore } from "../model/laspHubStore"
@@ -42,8 +45,12 @@ export function useLaspHubController() {
 
   const [sending, setSending] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [createOpen, setCreateOpen] = useState(false)
-  const [createInitialClientId, setCreateInitialClientId] = useState<string | null>(null)
+  const [hubApiKey, setHubApiKey] = useState<string | null>(null)
+  const [credentialsLoading, setCredentialsLoading] = useState(false)
+  const [rotatingKey, setRotatingKey] = useState(false)
+  const [credentialsError, setCredentialsError] = useState<string | null>(null)
+
+  const discoveryUrl = getLaspHubDiscoveryUrl()
 
   const { data: policies = [] } = useQuery({
     queryKey: ["llm", "execution-policies"],
@@ -57,6 +64,30 @@ export function useLaspHubController() {
       coordinator.dispose()
     }
   }, [])
+
+  useEffect(() => {
+    if (!settingsOpen) return
+    let cancelled = false
+    setCredentialsLoading(true)
+    setCredentialsError(null)
+    fetchLaspHubSettings(true)
+      .then((hubCfg) => {
+        if (cancelled) return
+        updateStoreSettings(hubCfg)
+        setHubApiKey(hubCfg.api_key ?? null)
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setCredentialsError(err instanceof Error ? err.message : "加载接入凭据失败")
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setCredentialsLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [settingsOpen, updateStoreSettings])
 
   function locateInstanceInTree(instanceId: string) {
     setHighlightedInstanceId(instanceId)
@@ -80,10 +111,43 @@ export function useLaspHubController() {
       updateStoreSettings(updated)
     } catch (err) {
       notify({
-        title: "更新路由策略组失败",
+        title: "更新路由管家策略失败",
         message: err instanceof Error ? err.message : "请重试",
         tone: "error",
       })
+    }
+  }
+
+  async function handleRotateHubApiKey() {
+    setRotatingKey(true)
+    setCredentialsError(null)
+    try {
+      const next = await rotateLaspHubApiKey()
+      updateStoreSettings(next)
+      setHubApiKey(next.api_key ?? null)
+      notify({
+        title: "已轮换 Hub API Key",
+        message: "新的密钥已生效，外部局域网客户端需更新凭据。",
+        tone: "success",
+      })
+    } catch (err) {
+      setCredentialsError(err instanceof Error ? err.message : "轮换 API Key 失败")
+    } finally {
+      setRotatingKey(false)
+    }
+  }
+
+  async function handleCopyCredential(value: string, label: string) {
+    if (!value) return
+    try {
+      await navigator.clipboard?.writeText(value)
+      notify({
+        title: `已复制${label}`,
+        message: "内容已复制到剪贴板。",
+        tone: "success",
+      })
+    } catch {
+      notify({ title: `复制${label}失败`, message: "请手动复制文本内容。", tone: "warning" })
     }
   }
 
@@ -114,19 +178,13 @@ export function useLaspHubController() {
     }
   }
 
-  async function handleCreateInstance(payload: {
-    client_id: string
-    agent_id: string
-    workspace_path: string
-    nickname?: string
+  async function handleUploadAttachment(body: {
+    kind: "image" | "pdf"
+    name: string
+    mime_type?: string | null
+    base64_content: string
   }) {
-    const res = await createLaspManagedInstance(payload)
-    useLaspHubStore.getState().upsertInstance(res.instance)
-    notify({
-      title: "受管实例已创建",
-      message: `${instanceDisplayName(res.instance)} 已接入群聊与监控树。`,
-      tone: "success",
-    })
+    return uploadLaspHubAttachment(body)
   }
 
   async function handleInterrupt(instanceOrId: ManagedLaspInstance | string) {
@@ -151,7 +209,7 @@ export function useLaspHubController() {
     const confirmed = await confirm({
       title: "重置受管会话上下文",
       description: isBusy
-        ? `「${instanceDisplayName(inst)}」当前处于 ${inst.state} 状态。确认强行中止当前执行并清空上下文进入新一轮 epoch 吗？`
+        ? `「${instanceDisplayName(inst)}」当前处于执行或等待响应状态。确认强行中止当前执行并清空上下文进入新一轮会话吗？`
         : `确认清空「${instanceDisplayName(inst)}」当前会话历史并重置上下文吗？`,
       confirmLabel: isBusy ? "中止并重置" : "确认重置",
       cancelLabel: "取消",
@@ -162,7 +220,7 @@ export function useLaspHubController() {
       await resetLaspManagedInstance(inst.instance_id, isBusy)
       notify({
         title: "会话上下文已重置",
-        message: `${instanceDisplayName(inst)} 已进入新纪元。`,
+        message: `${instanceDisplayName(inst)} 已进入新会话纪元。`,
         tone: "success",
       })
     } catch (err) {
@@ -189,7 +247,7 @@ export function useLaspHubController() {
     try {
       await deleteLaspManagedInstance(targetId)
       useLaspHubStore.getState().markInstanceDeleted(targetId)
-      notify({ title: "已删除受管实例", message: targetId, tone: "info" })
+      notify({ title: "已删除受管实例", message: inst ? instanceDisplayName(inst) : targetId, tone: "info" })
     } catch (err) {
       notify({
         title: "删除失败",
@@ -233,6 +291,11 @@ export function useLaspHubController() {
     sseState,
     errorMessage,
     settings,
+    discoveryUrl,
+    hubApiKey,
+    credentialsLoading,
+    credentialsError,
+    rotatingKey,
     clients,
     instances,
     messages,
@@ -243,18 +306,15 @@ export function useLaspHubController() {
     pinnedTargetInstanceId,
     sending,
     settingsOpen,
-    createOpen,
-    createInitialClientId,
     setSettingsOpen,
-    setCreateOpen,
-    setCreateInitialClientId,
     setFilterInstanceId,
     setPinnedTargetInstanceId,
     locateInstanceInTree,
-    updateStoreSettings,
     handleSelectRouterPolicy,
+    handleRotateHubApiKey,
+    handleCopyCredential,
+    handleUploadAttachment,
     handleSendComposerMessage,
-    handleCreateInstance,
     handleInterrupt,
     handleReset,
     handleDelete,

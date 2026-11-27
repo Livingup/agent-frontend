@@ -1,4 +1,12 @@
-import { AtSign, FileText, Paperclip, Route, Send, X } from "lucide-react"
+import {
+  ChevronDown,
+  FileText,
+  Loader2,
+  Paperclip,
+  Plus,
+  Send,
+  X,
+} from "lucide-react"
 import {
   useEffect,
   useMemo,
@@ -9,13 +17,13 @@ import {
 } from "react"
 
 import { cn, themeClassNames } from "@/shared/theme/classes"
-import { uploadLaspHubAttachment } from "../api/laspHubApi"
 import {
+  clientProductDisplayName,
   extractLeadingAtQuery,
   filterAtMentionCandidates,
   formatBytes,
+  formatInstanceStateLabel,
   instanceDisplayName,
-  instanceShortTag,
   resolveLeadingAtCommand,
   shortWorkspaceName,
 } from "../model/laspHubRules"
@@ -24,9 +32,18 @@ import type { HubAttachmentRef, ManagedLaspInstance } from "../model/laspHubType
 type ComposerBarProps = {
   instances: ManagedLaspInstance[]
   pinnedTargetInstanceId: string | null
+  policies: Array<{ policy_group_id: string; name?: string | null }>
+  routerPolicyGroupId: string
   maxAttachments: number
   maxAttachmentTotalBytes: number
   sending: boolean
+  onSelectRouterPolicy: (policyGroupId: string) => void
+  onUploadAttachment: (body: {
+    kind: "image" | "pdf"
+    name: string
+    mime_type?: string | null
+    base64_content: string
+  }) => Promise<HubAttachmentRef>
   onClearPinnedTarget: () => void
   onPinTarget: (instanceId: string | null) => void
   onSubmit: (payload: {
@@ -48,9 +65,13 @@ function fileToBase64(file: File): Promise<string> {
 export function ComposerBar({
   instances,
   pinnedTargetInstanceId,
+  policies,
+  routerPolicyGroupId,
   maxAttachments,
   maxAttachmentTotalBytes,
   sending,
+  onSelectRouterPolicy,
+  onUploadAttachment,
   onClearPinnedTarget,
   onPinTarget,
   onSubmit,
@@ -71,30 +92,33 @@ export function ComposerBar({
     [instances, pinnedTargetInstanceId],
   )
 
-  const leadingAtQuery = useMemo(
+  const leadingCommandQuery = useMemo(
     () => (pinnedInstance ? null : extractLeadingAtQuery(text)),
     [pinnedInstance, text],
   )
 
   const candidates = useMemo(() => {
-    if (leadingAtQuery === null) return []
-    return filterAtMentionCandidates(leadingAtQuery, instances)
-  }, [leadingAtQuery, instances])
+    if (leadingCommandQuery === null) return []
+    return filterAtMentionCandidates(leadingCommandQuery, instances)
+  }, [leadingCommandQuery, instances])
+
+  const selectedPolicy = useMemo(
+    () => policies.find((p) => p.policy_group_id === routerPolicyGroupId) ?? null,
+    [policies, routerPolicyGroupId],
+  )
+  const selectedPolicyLabel = selectedPolicy
+    ? (selectedPolicy.name ?? selectedPolicy.policy_group_id)
+    : routerPolicyGroupId || "选择管家策略"
 
   useEffect(() => {
     setActivePickerIdx(0)
-  }, [leadingAtQuery])
+  }, [leadingCommandQuery])
 
   useEffect(() => {
     if (pinnedTargetInstanceId) {
       textareaRef.current?.focus()
     }
   }, [pinnedTargetInstanceId])
-
-  const liveDispatchPreview = useMemo(
-    () => resolveLeadingAtCommand(text, instances, pinnedTargetInstanceId),
-    [text, instances, pinnedTargetInstanceId],
-  )
 
   function handleSelectCandidate(inst: ManagedLaspInstance) {
     onPinTarget(inst.instance_id)
@@ -128,7 +152,7 @@ export function ComposerBar({
           throw new Error(`仅支持图片或 PDF 附件：${file.name}`)
         }
         const b64 = await fileToBase64(file)
-        const ref = await uploadLaspHubAttachment({
+        const ref = await onUploadAttachment({
           kind: isPdf ? "pdf" : "image",
           name: file.name,
           mime_type: file.type || (isPdf ? "application/pdf" : null),
@@ -173,7 +197,7 @@ export function ComposerBar({
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (leadingAtQuery !== null && candidates.length > 0) {
+    if (leadingCommandQuery !== null && candidates.length > 0) {
       if (event.key === "ArrowDown") {
         event.preventDefault()
         setActivePickerIdx((idx) => (idx + 1) % candidates.length)
@@ -201,155 +225,206 @@ export function ComposerBar({
     }
   }
 
+  const canSubmit = !sending && !uploading && Boolean(text.trim() || attachments.length > 0)
+
   return (
-    <div className="relative border-t border-app-border/80 bg-app-surface px-4 py-3">
-      {/* 最开头 `@` 命令式候选弹层 */}
-      {leadingAtQuery !== null && (
-        <div
-          className={cn(
-            themeClassNames.form.popup,
-            "absolute bottom-full left-4 right-4 mb-2 max-h-60 overflow-y-auto",
-          )}
-        >
-          <div className="px-2.5 py-1 text-[11px] font-medium text-app-muted">
-            选择直发目标会话实例（发送时自动剥离开头 `@` 标记，不经过路由管家）
+    <div className="shrink-0 px-6 pb-5 pt-1">
+      <div className="relative mx-auto w-full max-w-[820px]">
+        {/* 最开头 `@` / `/` 触发会话选择浮层（每行不添加 `@` 前缀） */}
+        {leadingCommandQuery !== null && (
+          <div className="absolute bottom-full left-0 z-20 mb-2.5 w-full max-w-[520px] overflow-hidden rounded-2xl border border-app-border bg-app-surface p-1.5 shadow-xl shadow-app-overlay/15">
+            <div className="mb-1 flex items-center justify-between border-b border-app-border/60 px-2.5 py-1.5 text-[11px] text-app-muted">
+              <span>选择直发目标会话（直接注入该会话，不唤醒路由管家）</span>
+              <span className="shrink-0">↑↓ 切换 · Enter 锁定</span>
+            </div>
+            <div className="max-h-60 space-y-0.5 overflow-y-auto">
+              {candidates.length === 0 ? (
+                <div className="px-3 py-2 text-xs text-app-muted">无匹配的受管会话实例</div>
+              ) : (
+                candidates.map((inst, idx) => {
+                  const selected = idx === activePickerIdx
+                  const stateMeta = formatInstanceStateLabel(inst.state)
+                  const product = clientProductDisplayName(inst.client_type, inst.client_id)
+                  const projectShort = shortWorkspaceName(inst.workspace_path)
+                  return (
+                    <button
+                      key={inst.instance_id}
+                      type="button"
+                      onClick={() => handleSelectCandidate(inst)}
+                      className={cn(
+                        "flex h-9 w-full items-center justify-between gap-3 rounded-lg px-2.5 text-left text-xs transition",
+                        selected
+                          ? "bg-app-selected text-app-primary"
+                          : "text-app-secondary hover:bg-app-surface-hover",
+                      )}
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="truncate font-semibold text-app-primary">
+                          {instanceDisplayName(inst)}
+                        </span>
+                        <span className="truncate text-[11.5px] text-app-muted">
+                          {product} · {projectShort}
+                        </span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2 text-[11px] text-app-muted">
+                        <span
+                          className={cn(
+                            "inline-flex items-center gap-1 whitespace-nowrap",
+                            inst.state === "executing" && "font-medium text-app-accent",
+                          )}
+                        >
+                          {inst.state === "executing" && (
+                            <span className="size-1.5 rounded-full bg-app-accent" />
+                          )}
+                          {stateMeta.label}
+                        </span>
+                        {selected && (
+                          <kbd className="rounded border border-app-border bg-app-surface px-1.5 py-0.5 text-[10px] font-normal text-app-secondary">
+                            Enter
+                          </kbd>
+                        )}
+                      </div>
+                    </button>
+                  )
+                })
+              )}
+            </div>
           </div>
-          {candidates.length === 0 ? (
-            <div className="px-2.5 py-2 text-xs text-app-muted">无匹配的受管会话实例</div>
-          ) : (
-            candidates.map((inst, idx) => (
-              <button
-                key={inst.instance_id}
-                type="button"
-                onClick={() => handleSelectCandidate(inst)}
-                className={cn(
-                  themeClassNames.form.option,
-                  "flex w-full items-center justify-between gap-2 text-xs",
-                  idx === activePickerIdx && themeClassNames.form.optionActive,
-                )}
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <AtSign size={12} className="shrink-0 text-app-accent" />
-                  <span className="truncate font-medium text-app-primary">
-                    {instanceDisplayName(inst)}
-                  </span>
-                  <span className="truncate rounded bg-app-surface-muted px-1.5 py-0.5 text-[10px] text-app-secondary">
-                    {shortWorkspaceName(inst.workspace_path)}
-                  </span>
-                </div>
-                <span className="shrink-0 font-mono text-[10px] text-app-muted">
-                  {inst.client_id} · #{instanceShortTag(inst.instance_id)}
+        )}
+
+        {/* 悬浮白底统一输入容器 */}
+        <div className="rounded-2xl border border-app-border bg-app-surface px-3.5 pb-2.5 pt-3 shadow-card transition focus-within:border-app-border-strong">
+          {errorMsg && <div className={cn(themeClassNames.state.dangerAlert, "mb-2")}>{errorMsg}</div>}
+
+          {attachments.length > 0 && (
+            <div className="mb-2.5 flex flex-wrap gap-1.5">
+              {attachments.map((att, idx) => (
+                <span
+                  key={`${att.attachment_id ?? att.name}-${idx}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-app-border bg-app-shell px-2 py-1 text-xs text-app-secondary"
+                >
+                  {att.kind === "pdf" ? <FileText size={12} /> : <Paperclip size={12} />}
+                  <span className="max-w-36 truncate">{att.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                    aria-label="移除附件"
+                    className="text-app-muted hover:text-app-danger"
+                  >
+                    <X size={12} />
+                  </button>
                 </span>
-              </button>
-            ))
+              ))}
+            </div>
           )}
-        </div>
-      )}
 
-      {errorMsg && <div className={cn(themeClassNames.state.dangerAlert, "mb-2")}>{errorMsg}</div>}
-
-      {/* 路由模式提示条 + 锁定 `@target` 标签 */}
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {pinnedInstance ? (
-            <span className="inline-flex items-center gap-1 rounded-md border border-app-accent-muted/60 bg-app-selected px-2 py-0.5 font-medium text-app-accent">
-              <AtSign size={11} />
-              <span>
-                {instanceDisplayName(pinnedInstance)} ({shortWorkspaceName(pinnedInstance.workspace_path)})
+          {/* 输入正文 + 可退格撤销的行内 `@会话` 锁定标记 */}
+          <div className="min-h-[56px] px-0.5">
+            {pinnedInstance && (
+              <span className="mb-1.5 mr-2 inline-flex h-6 items-center gap-1 rounded-md bg-app-selected px-2 text-xs font-semibold text-app-accent">
+                <span>@{instanceDisplayName(pinnedInstance)}</span>
+                <span className="font-normal text-app-muted">
+                  · {shortWorkspaceName(pinnedInstance.workspace_path)}
+                </span>
+                <button
+                  type="button"
+                  onClick={onClearPinnedTarget}
+                  aria-label="取消 @ 目标"
+                  className="ml-0.5 rounded p-0.5 text-app-muted transition hover:text-app-primary"
+                >
+                  <X size={11} />
+                </button>
               </span>
-              <button
-                type="button"
-                onClick={onClearPinnedTarget}
-                aria-label="取消 @ 目标"
-                className="ml-0.5 rounded p-0.5 hover:bg-app-surface/70"
-              >
-                <X size={11} />
-              </button>
-            </span>
-          ) : liveDispatchPreview.mode === "direct" ? (
-            <span className="inline-flex items-center gap-1 text-app-accent">
-              <AtSign size={11} />
-              <span>开头 @ 命令：将直发目标实例并剥离前缀</span>
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 text-app-muted">
-              <Route size={11} />
-              <span>当前将发往「全局消息路由管家」（输入开头 `@` 可直发特定会话）</span>
-            </span>
-          )}
-        </div>
-        <span className="tabular-nums text-app-subtle">Enter 发送 · Shift+Enter 换行</span>
-      </div>
+            )}
+            <textarea
+              ref={textareaRef}
+              rows={2}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={
+                pinnedInstance
+                  ? `继续输入发往「${instanceDisplayName(pinnedInstance)}」的内容…`
+                  : "直接输入指令由路由管家判断分配，或在最开头输入 @ / 选择已有会话直发…"
+              }
+              className="w-full resize-none bg-transparent text-sm leading-relaxed text-app-primary outline-none placeholder:text-app-subtle"
+            />
+          </div>
 
-      {/* 待发送附件预览 */}
-      {attachments.length > 0 && (
-        <div className="mb-2 flex flex-wrap gap-1.5">
-          {attachments.map((att, idx) => (
-            <span
-              key={`${att.attachment_id ?? att.name}-${idx}`}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-app-border bg-app-surface-muted px-2 py-1 text-xs text-app-secondary"
-            >
-              {att.kind === "pdf" ? <FileText size={12} /> : <Paperclip size={12} />}
-              <span className="max-w-36 truncate">{att.name}</span>
+          {/* 底部工具条：左下角 + 附件与无框平铺策略选择器，右下角发送 */}
+          <div className="mt-1.5 flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept="image/*,.pdf,application/pdf"
+                className="hidden"
+                onChange={handleFilesChange}
+              />
               <button
                 type="button"
-                onClick={() =>
-                  setAttachments((prev) => prev.filter((_, i) => i !== idx))
+                onClick={() => fileInputRef.current?.click()}
+                disabled={uploading || sending || attachments.length >= maxAttachments}
+                title="添加图片或 PDF 附件（最多 4 个，合计不超过 2 MiB）"
+                aria-label="添加图片或 PDF 附件"
+                className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {uploading ? <Loader2 size={15} className="animate-spin" /> : <Plus size={16} />}
+              </button>
+
+              {/* 扁平无圆角背景框的管家策略选择器（全局唯一入口） */}
+              <div
+                className={cn(
+                  "relative inline-flex h-7 shrink-0 items-center gap-1.5 px-1.5 text-xs transition",
+                  pinnedInstance ? "opacity-45" : "hover:opacity-85",
+                  policies.length === 0 && "cursor-not-allowed opacity-50",
+                )}
+                title={
+                  pinnedInstance
+                    ? "当前已锁定目标会话直发（不经路由管家）"
+                    : `路由管家 LLM 策略组：${selectedPolicyLabel}`
                 }
-                aria-label="移除附件"
-                className="text-app-muted hover:text-app-danger"
               >
-                <X size={12} />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
+                <span className="max-w-[200px] truncate font-medium text-app-primary">
+                  {selectedPolicyLabel}
+                </span>
+                <span className="shrink-0 text-app-muted">路由管家</span>
+                <ChevronDown size={12} className="shrink-0 text-app-muted" aria-hidden />
+                <select
+                  value={routerPolicyGroupId}
+                  onChange={(e) => onSelectRouterPolicy(e.target.value)}
+                  disabled={policies.length === 0}
+                  aria-label="切换路由管家 LLM 策略组"
+                  className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                >
+                  <option value="">选择管家策略</option>
+                  {policies.map((policy) => (
+                    <option key={policy.policy_group_id} value={policy.policy_group_id}>
+                      {policy.name ?? policy.policy_group_id}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-      {/* 输入与动作区 */}
-      <div className="flex items-end gap-2">
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          accept="image/*,.pdf,application/pdf"
-          className="hidden"
-          onChange={handleFilesChange}
-        />
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={uploading || sending || attachments.length >= maxAttachments}
-          title="添加图片或 PDF 附件（最多 4 个，合计不超过 2 MiB）"
-          className={cn(themeClassNames.button.secondary, "h-9 shrink-0 px-2.5")}
-        >
-          <Paperclip size={14} />
-        </button>
-        <textarea
-          ref={textareaRef}
-          rows={2}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder={
-            pinnedInstance
-              ? `直接对 @${instanceDisplayName(pinnedInstance)} 说话（自动剥离 @ 前缀）...`
-              : "输入指令（开头输入 `@` 直发指定实例；否则交由全局消息路由管家调度）..."
-          }
-          className={cn(
-            themeClassNames.form.textarea,
-            "max-h-40 min-h-[42px] flex-1 resize-y px-3 py-2 text-sm leading-snug",
-          )}
-        />
-        <button
-          type="button"
-          disabled={sending || uploading || (!text.trim() && attachments.length === 0)}
-          onClick={() => void triggerSend()}
-          className={cn(themeClassNames.button.primary, "h-9 shrink-0 gap-1.5 px-3.5")}
-        >
-          <Send size={13} />
-          <span>{sending ? "发送中" : "发送"}</span>
-        </button>
+              {pinnedInstance && (
+                <span className="hidden truncate text-[11px] text-app-muted sm:inline">
+                  直发目标会话，不经路由管家（Backspace 取消）
+                </span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={!canSubmit}
+              onClick={() => void triggerSend()}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-app-accent px-3.5 text-xs font-medium text-white shadow-sm transition hover:bg-app-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {sending ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+              <span>{sending ? "发送中" : "发送"}</span>
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   )

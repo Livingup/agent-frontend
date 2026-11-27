@@ -1836,6 +1836,25 @@ app.whenReady().then(async () => {
     showOrCreateLaspHubWindow()
     return { ok: true }
   })
+  ipcMain.handle("spread:open-main-window-route", (_event, targetPath) => {
+    if (typeof targetPath !== "string" || !targetPath.startsWith("/") || targetPath.startsWith("//")) {
+      return { ok: false, error: "invalid targetPath" }
+    }
+    const existing = primaryWindow && !primaryWindow.isDestroyed() ? primaryWindow : null
+    if (!existing) {
+      createMainWindow(targetPath, { primary: true })
+      return { ok: true }
+    }
+    const win = showOrCreateMainWindow(targetPath)
+    if (win.webContents.isLoading()) {
+      win.webContents.once("did-finish-load", () => {
+        if (!win.isDestroyed()) win.webContents.send("spread:navigate-route", targetPath)
+      })
+    } else {
+      win.webContents.send("spread:navigate-route", targetPath)
+    }
+    return { ok: true }
+  })
   ipcMain.handle("spread:open-pdf-window", (_event, targetUrl) => {
     if (typeof targetUrl !== "string" || !targetUrl.startsWith("/pdf-viewer")) {
       return { ok: false, error: "invalid targetUrl" }

@@ -73,16 +73,32 @@ const sampleInstances = [
   },
 ]
 
-test("extractLeadingAtQuery triggers only at very start without body whitespace", () => {
-  assert.equal(rulesMod.extractLeadingAtQuery("@"), "")
-  assert.equal(rulesMod.extractLeadingAtQuery("   @后端"), "后端")
-  assert.equal(rulesMod.extractLeadingAtQuery("请看下 @后端重构"), null)
-  assert.equal(rulesMod.extractLeadingAtQuery("@后端重构 你好"), null)
+test("clientProductDisplayName returns clean product title without client hash ID", () => {
+  assert.equal(rulesMod.clientProductDisplayName("antigravity", "antigravity-791f93ed"), "Antigravity")
+  assert.equal(rulesMod.clientProductDisplayName("spread-ai", "spread-ai-991713ef"), "Spread AI")
+  assert.equal(rulesMod.clientProductDisplayName("claude-code", "claude-code-abcd1234"), "Claude Code")
+  assert.equal(rulesMod.clientProductDisplayName("codex", "codex-00112233"), "Codex")
+  assert.equal(rulesMod.clientProductDisplayName("custom-runner", "custom-runner-12ab"), "Custom Runner")
 })
 
-test("resolveLeadingAtCommand enforces strict binary leading-@ vs router dispatch", () => {
+test("extractLeadingAtQuery triggers only at very start for @ or / without body whitespace", () => {
+  assert.equal(rulesMod.extractLeadingAtQuery("@"), "")
+  assert.equal(rulesMod.extractLeadingAtQuery("/"), "")
+  assert.equal(rulesMod.extractLeadingAtQuery("   @后端"), "后端")
+  assert.equal(rulesMod.extractLeadingAtQuery("   /后端"), "后端")
+  assert.equal(rulesMod.extractLeadingAtQuery("请看下 @后端重构"), null)
+  assert.equal(rulesMod.extractLeadingAtQuery("请看下 /后端重构"), null)
+  assert.equal(rulesMod.extractLeadingAtQuery("@后端重构 你好"), null)
+  assert.equal(rulesMod.extractLeadingAtQuery("/后端重构 你好"), null)
+})
+
+test("resolveLeadingAtCommand enforces strict binary leading-@ or leading-/ vs router dispatch", () => {
   assert.deepEqual(
     rulesMod.resolveLeadingAtCommand("@后端重构 修复 LASP 单测", sampleInstances),
+    { mode: "direct", targetInstanceId: "inst-alpha-01", body: "修复 LASP 单测" },
+  )
+  assert.deepEqual(
+    rulesMod.resolveLeadingAtCommand("/后端重构 修复 LASP 单测", sampleInstances),
     { mode: "direct", targetInstanceId: "inst-alpha-01", body: "修复 LASP 单测" },
   )
   assert.deepEqual(
@@ -186,13 +202,30 @@ test("laspHubStore enforces generation guard, deduplication, epoch isolation, an
   )
 })
 
-test("Shell header, Electron main singleton, and router boundaries stay compliant", () => {
+test("Shell header, Electron main singleton, redesigned UI boundaries, and router stay compliant", () => {
   const headerSource = readFileSync(
     path.join(projectRoot, "src/shared/layout/ShellHeaderActions.tsx"),
     "utf8",
   )
   const mainSource = readFileSync(path.join(projectRoot, "electron/main.mjs"), "utf8")
+  const preloadSource = readFileSync(path.join(projectRoot, "electron/preload.cjs"), "utf8")
   const routerSource = readFileSync(path.join(projectRoot, "src/app/router.tsx"), "utf8")
+  const pageSource = readFileSync(
+    path.join(projectRoot, "src/features/lasp-hub/components/LaspHubPage.tsx"),
+    "utf8",
+  )
+  const sidebarSource = readFileSync(
+    path.join(projectRoot, "src/features/lasp-hub/components/ManagedTreeSidebar.tsx"),
+    "utf8",
+  )
+  const composerSource = readFileSync(
+    path.join(projectRoot, "src/features/lasp-hub/components/ComposerBar.tsx"),
+    "utf8",
+  )
+  const modalSource = readFileSync(
+    path.join(projectRoot, "src/features/lasp-hub/components/LaspHubSettingsModal.tsx"),
+    "utf8",
+  )
 
   assert.match(headerSource, /runtimeSession\.authenticated\s*&&\s*!isMobileShell/)
   assert.match(headerSource, /window\.open\("\/lasp-hub",\s*"spread-ai-lasp-hub"\)/)
@@ -201,6 +234,20 @@ test("Shell header, Electron main singleton, and router boundaries stay complian
   assert.match(mainSource, /function showOrCreateLaspHubWindow\(\)/)
   assert.match(mainSource, /createMainWindow\("\/lasp-hub",\s*\{\s*primary:\s*false\s*\}\)/)
   assert.match(mainSource, /targetUrl\.pathname\s*===\s*"\/lasp-hub"/)
+  assert.match(mainSource, /spread:open-main-window-route/)
+  assert.match(preloadSource, /openMainWindowRoute/)
 
   assert.match(routerSource, /path:\s*"\/lasp-hub"/)
+
+  // LASP Hub page & redesigned component invariants
+  assert.match(pageSource, /<DesktopShellHeader/)
+  assert.match(pageSource, /hideLaspHubEntry/)
+  assert.doesNotMatch(pageSource, /CreateInstanceModal|新建受管实例|实时通道已连接/)
+  assert.doesNotMatch(sidebarSource, /CreateInstance|新建|border-dashed/)
+  assert.match(sidebarSource, /clientProductDisplayName/)
+  assert.doesNotMatch(composerSource, /\.\.\/api\/laspHubApi|<AtSign/)
+  assert.match(composerSource, /onSelectRouterPolicy/)
+  assert.match(modalSource, /createPortal/)
+  assert.match(modalSource, /bg-app-surface/)
+  assert.doesNotMatch(modalSource, /require_api_key_on_loopback|use_local_hub|router_llm_policy_group_id/)
 })
