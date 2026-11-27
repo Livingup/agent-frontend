@@ -41,6 +41,7 @@ export type ManagedLaspInstance = {
   agent_name: string
   workspace_path: string
   nickname?: string | null
+  task_summary?: string | null
   active_epoch: number
   acked_seq: number
   state: LaspInstanceState

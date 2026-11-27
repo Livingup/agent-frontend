@@ -183,7 +183,11 @@ export function ManagedTreeSidebar({
                                         onClick={() =>
                                           onSelectFilter(filtered ? null : inst.instance_id)
                                         }
-                                        title={`点击切换「仅看 ${instanceDisplayName(inst)}」`}
+                                        title={
+                                          inst.task_summary
+                                            ? `点击切换「仅看 ${instanceDisplayName(inst)}」\n当前任务：${inst.task_summary}`
+                                            : `点击切换「仅看 ${instanceDisplayName(inst)}」`
+                                        }
                                         className="min-w-0 flex-1 truncate text-left text-[12.5px]"
                                       >
                                         {instanceDisplayName(inst)}
@@ -239,7 +243,7 @@ export function ManagedTreeSidebar({
                                             type="button"
                                             disabled={!client.online}
                                             onClick={() => onResetInstance(inst)}
-                                            title="重置会话上下文"
+                                            title="结束并重置会话（清空历史、标题与任务摘要）"
                                             className="inline-flex size-5 items-center justify-center rounded text-app-muted transition hover:bg-app-surface hover:text-app-primary disabled:cursor-not-allowed disabled:opacity-40"
                                           >
                                             <RotateCcw size={11.5} />

@@ -207,11 +207,11 @@ export function useLaspHubController() {
     if (!inst) return
     const isBusy = inst.state === "executing" || inst.state === "waiting_interaction"
     const confirmed = await confirm({
-      title: "重置受管会话上下文",
+      title: "结束并重置受管会话",
       description: isBusy
-        ? `「${instanceDisplayName(inst)}」当前处于执行或等待响应状态。确认强行中止当前执行并清空上下文进入新一轮会话吗？`
-        : `确认清空「${instanceDisplayName(inst)}」当前会话历史并重置上下文吗？`,
-      confirmLabel: isBusy ? "中止并重置" : "确认重置",
+        ? `「${instanceDisplayName(inst)}」当前处于执行或等待响应状态。确认强行中止当前执行，并清空历史消息、会话标题与任务内容摘要吗？`
+        : `确认结束「${instanceDisplayName(inst)}」当前会话，并清空历史消息、会话标题与任务内容摘要吗？`,
+      confirmLabel: isBusy ? "中止并重置" : "结束并重置",
       cancelLabel: "取消",
       tone: "warning",
     })
@@ -219,8 +219,8 @@ export function useLaspHubController() {
     try {
       await resetLaspManagedInstance(inst.instance_id, isBusy)
       notify({
-        title: "会话上下文已重置",
-        message: `${instanceDisplayName(inst)} 已进入新会话纪元。`,
+        title: "会话已结束并重置",
+        message: `${instanceDisplayName(inst)} 已清空历史、标题与摘要，进入新会话纪元。`,
         tone: "success",
       })
     } catch (err) {
