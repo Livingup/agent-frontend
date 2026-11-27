@@ -1,0 +1,232 @@
+import type {
+  ClientProjectGroup,
+  ClientTreeNode,
+  HubGroupMessage,
+  LaspInstanceState,
+  ManagedLaspInstance,
+  RegisteredLaspClient,
+} from "./laspHubTypes"
+
+const LEADING_AT_RE = /^@([^\s]*)$/
+const LEADING_AT_WITH_BODY_RE = /^@([^\s]+)(?:\s+([\s\S]*))?$/
+
+export function shortWorkspaceName(workspacePath: string | null | undefined): string {
+  const raw = (workspacePath ?? "").trim().replace(/[\\/]+$/, "")
+  if (!raw) return "未绑定目录"
+  const parts = raw.split(/[\\/]/).filter(Boolean)
+  return parts[parts.length - 1] || raw
+}
+
+export function instanceDisplayName(
+  instance: Pick<ManagedLaspInstance, "nickname" | "agent_name" | "instance_id">,
+): string {
+  const label = (instance.nickname ?? "").trim() || (instance.agent_name ?? "").trim()
+  return label || instance.instance_id
+}
+
+export function instanceShortTag(instanceId: string | null | undefined): string {
+  const clean = (instanceId ?? "").trim()
+  if (!clean) return ""
+  return clean.length > 10 ? clean.slice(-6) : clean
+}
+
+export function instanceMentionToken(
+  instance: Pick<ManagedLaspInstance, "nickname" | "agent_name" | "instance_id">,
+): string {
+  const nick = (instance.nickname ?? "").trim()
+  if (nick && !/\s/.test(nick)) return nick
+  return instance.instance_id
+}
+
+/**
+ * 仅在输入最开头存在未封闭的 `@<前缀>`（尚无空格切入正文）时提取候选过滤词，
+ * 用以弹出 `@` 命令式路由选择浮层；正文中间的 `@` 永不触发命令浮层。
+ */
+export function extractLeadingAtQuery(rawText: string): string | null {
+  const ltrimmed = rawText.trimStart()
+  if (!ltrimmed.startsWith("@")) return null
+  if (/\s/.test(ltrimmed)) return null
+  const match = LEADING_AT_RE.exec(ltrimmed)
+  return match ? match[1] : null
+}
+
+export function filterAtMentionCandidates(
+  query: string,
+  instances: readonly ManagedLaspInstance[],
+): ManagedLaspInstance[] {
+  const q = query.trim().toLowerCase()
+  return instances
+    .filter((inst) => !inst.deleted)
+    .filter((inst) => {
+      if (!q) return true
+      return (
+        inst.instance_id.toLowerCase().includes(q)
+        || (inst.nickname ?? "").toLowerCase().includes(q)
+        || inst.agent_name.toLowerCase().includes(q)
+        || shortWorkspaceName(inst.workspace_path).toLowerCase().includes(q)
+        || inst.client_id.toLowerCase().includes(q)
+      )
+    })
+}
+
+export type ResolvedComposerDispatch =
+  | { mode: "direct"; targetInstanceId: string; body: string }
+  | { mode: "router"; targetInstanceId: null; body: string }
+  | { mode: "invalid_at"; error: string }
+
+/**
+ * 最开头 `@` 二分路由判定（与后端 `extract_leading_at_mention` 保持一致）：
+ * - 已锁定目标 `pinnedInstanceId` 或最开头 `@<token> 正文` 命中唯一未删除实例 -> `direct`（剥离前缀，不触发管家）。
+ * - 正文中间包含 `@` 但非最开头 -> `router`（原样交由路由管家）。
+ * - 显式以 `@` 开头但未匹配有效实例 -> `invalid_at`。
+ */
+export function resolveLeadingAtCommand(
+  rawText: string,
+  instances: readonly ManagedLaspInstance[],
+  pinnedInstanceId: string | null = null,
+): ResolvedComposerDispatch {
+  const active = instances.filter((item) => !item.deleted)
+  if (pinnedInstanceId) {
+    const pinned = active.find((item) => item.instance_id === pinnedInstanceId)
+    if (!pinned) {
+      return { mode: "invalid_at", error: `目标受管实例不存在或已删除: ${pinnedInstanceId}` }
+    }
+    const stripped = rawText.trimStart()
+    const match = LEADING_AT_WITH_BODY_RE.exec(stripped)
+    if (match) {
+      const token = match[1].trim()
+      if (
+        token === pinned.instance_id
+        || token === (pinned.nickname ?? "").trim()
+        || token === pinned.agent_name.trim()
+      ) {
+        return {
+          mode: "direct",
+          targetInstanceId: pinned.instance_id,
+          body: (match[2] ?? "").trimStart(),
+        }
+      }
+    }
+    return { mode: "direct", targetInstanceId: pinned.instance_id, body: rawText.trim() }
+  }
+
+  const stripped = rawText.trimStart()
+  if (!stripped.startsWith("@")) {
+    return { mode: "router", targetInstanceId: null, body: rawText }
+  }
+  const match = LEADING_AT_WITH_BODY_RE.exec(stripped)
+  if (!match) {
+    return { mode: "invalid_at", error: "请输入有效的 `@实例` 目标名称后再发送。" }
+  }
+  const token = match[1].trim()
+  const body = (match[2] ?? "").trimStart()
+  const byId = active.find((item) => item.instance_id === token)
+  if (byId) {
+    return { mode: "direct", targetInstanceId: byId.instance_id, body }
+  }
+  const byNick = active.filter((item) => (item.nickname ?? "").trim() === token)
+  if (byNick.length === 1) {
+    return { mode: "direct", targetInstanceId: byNick[0].instance_id, body }
+  }
+  if (byNick.length > 1) {
+    return { mode: "invalid_at", error: `\`@${token}\` 匹配到多个同名受管实例，请从候选项中精确选择。` }
+  }
+  const byName = active.filter(
+    (item) => item.agent_name.trim() === token || item.instance_id.startsWith(token),
+  )
+  if (byName.length === 1) {
+    return { mode: "direct", targetInstanceId: byName[0].instance_id, body }
+  }
+  return { mode: "invalid_at", error: `未找到与 \`@${token}\` 匹配的受管会话实例。` }
+}
+
+export function buildClientProjectInstanceTree(
+  clients: readonly RegisteredLaspClient[],
+  instances: readonly ManagedLaspInstance[],
+): ClientTreeNode[] {
+  const clientMap = new Map<string, RegisteredLaspClient>()
+  for (const c of clients) {
+    clientMap.set(c.client_id, c)
+  }
+  for (const inst of instances) {
+    if (!inst.deleted && !clientMap.has(inst.client_id)) {
+      clientMap.set(inst.client_id, {
+        client_id: inst.client_id,
+        client_type: inst.client_type,
+        capabilities: {},
+        agents: [],
+        online: false,
+      })
+    }
+  }
+
+  const instancesByClient = new Map<string, ManagedLaspInstance[]>()
+  for (const inst of instances) {
+    if (inst.deleted) continue
+    const list = instancesByClient.get(inst.client_id)
+    if (list) list.push(inst)
+    else instancesByClient.set(inst.client_id, [inst])
+  }
+
+  const nodes: ClientTreeNode[] = [...clientMap.values()]
+    .sort((a, b) => Number(b.online) - Number(a.online) || a.client_id.localeCompare(b.client_id))
+    .map((client) => {
+      const clientInsts = instancesByClient.get(client.client_id) ?? []
+      const projMap = new Map<string, ManagedLaspInstance[]>()
+      for (const inst of clientInsts) {
+        const key = inst.workspace_path || ""
+        const group = projMap.get(key)
+        if (group) group.push(inst)
+        else projMap.set(key, [inst])
+      }
+      const projects: ClientProjectGroup[] = [...projMap.entries()]
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([workspace_path, groupInsts]) => ({
+          workspace_path,
+          short_name: shortWorkspaceName(workspace_path),
+          instances: [...groupInsts].sort((a, b) =>
+            instanceDisplayName(a).localeCompare(instanceDisplayName(b)),
+          ),
+        }))
+      return { client, projects }
+    })
+
+  return nodes
+}
+
+export function formatInstanceStateLabel(state: LaspInstanceState): {
+  label: string
+  tone: "slate" | "blue" | "green" | "amber" | "red"
+} {
+  switch (state) {
+    case "executing":
+      return { label: "执行中", tone: "blue" }
+    case "waiting_interaction":
+      return { label: "等待响应", tone: "amber" }
+    case "waiting_input":
+      return { label: "就绪待命", tone: "green" }
+    case "idle_empty":
+      return { label: "空白就绪", tone: "slate" }
+    case "disconnected":
+    default:
+      return { label: "已断开", tone: "red" }
+  }
+}
+
+export function filterMessagesByInstance(
+  messages: readonly HubGroupMessage[],
+  filterInstanceId: string | null,
+): HubGroupMessage[] {
+  if (!filterInstanceId) return [...messages]
+  return messages.filter(
+    (m) => m.instance_id === filterInstanceId || m.target_instance_id === filterInstanceId,
+  )
+}
+
+export function formatBytes(bytes: number | null | undefined): string {
+  const n = Number(bytes ?? 0)
+  if (!Number.isFinite(n) || n <= 0) return "0 B"
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`
+}

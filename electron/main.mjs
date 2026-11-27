@@ -101,6 +101,7 @@ const appTrayIconPath = app.isPackaged
 
 const windows = new Set()
 let primaryWindow = null
+let laspHubWindow = null
 let tray = null
 let explicitQuitRequested = false
 let packagedBackendProcess = null
@@ -1702,7 +1703,11 @@ function createMainWindow(loadPath = "/", options = {}) {
       const targetUrl = new URL(url)
       const currentUrl = new URL(currentBase)
       if (targetUrl.origin === currentUrl.origin) {
-        createMainWindow()
+        if (targetUrl.pathname === "/lasp-hub") {
+          showOrCreateLaspHubWindow()
+        } else {
+          createMainWindow()
+        }
         return { action: "deny" }
       }
     } catch {
@@ -1744,6 +1749,23 @@ function showOrCreateMainWindow(loadPath = "/") {
   existingWindow.show()
   existingWindow.focus()
   return existingWindow
+}
+
+function showOrCreateLaspHubWindow() {
+  const existing = laspHubWindow && !laspHubWindow.isDestroyed() ? laspHubWindow : null
+  if (existing) {
+    if (existing.isMinimized()) existing.restore()
+    existing.show()
+    existing.focus()
+    return existing
+  }
+  const win = createMainWindow("/lasp-hub", { primary: false })
+  win.setTitle("消息路由中心 · Spread AI")
+  laspHubWindow = win
+  win.on("closed", () => {
+    if (laspHubWindow === win) laspHubWindow = null
+  })
+  return win
 }
 
 function createRuntimeTray() {
@@ -1808,6 +1830,10 @@ app.whenReady().then(async () => {
   // 用 invoke/handle 而不是 send/on，便于 renderer 拿到回执并在失败时给用户提示。
   ipcMain.handle("spread:open-new-window", () => {
     createMainWindow()
+    return { ok: true }
+  })
+  ipcMain.handle("spread:open-lasp-hub-window", () => {
+    showOrCreateLaspHubWindow()
     return { ok: true }
   })
   ipcMain.handle("spread:open-pdf-window", (_event, targetUrl) => {

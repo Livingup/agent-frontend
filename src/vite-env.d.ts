@@ -19,6 +19,7 @@ interface SpreadDesktopBridge {
   isElectron?: boolean
   isDebugMode?: boolean
   openNewWindow?: () => Promise<unknown>
+  openLaspHubWindow?: () => Promise<unknown>
   openPdfWindow?: (targetUrl: string) => Promise<unknown>
   openExternalUrl?: (targetUrl: string) => Promise<unknown>
   openSystemPath?: (targetPath: string) => Promise<SpreadDesktopPathOperationResult>

@@ -3,6 +3,7 @@ import { Navigate, createBrowserRouter } from "react-router-dom"
 import { AgentsPage } from "@/features/agents/AgentsPage"
 import { ContextCompressionPage } from "@/features/context-compression/ContextCompressionPage"
 import { LacpPage } from "@/features/lacp/LacpPage"
+import { LaspHubPage } from "@/features/lasp-hub"
 import { LlmPage } from "@/features/llm/LlmPage"
 import { LogsPage } from "@/features/logs/LogsPage"
 import { McpPage } from "@/features/mcp/McpPage"
@@ -21,6 +22,10 @@ export const router = createBrowserRouter([
   {
     path: "/pdf-viewer",
     element: <PdfViewerPage />,
+  },
+  {
+    path: "/lasp-hub",
+    element: <RuntimeAuthGate><LaspHubPage /></RuntimeAuthGate>,
   },
   {
     path: "/",

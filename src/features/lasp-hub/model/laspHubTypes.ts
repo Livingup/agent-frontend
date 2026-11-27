@@ -1,0 +1,143 @@
+export type LaspInstanceState =
+  | "idle_empty"
+  | "executing"
+  | "waiting_input"
+  | "waiting_interaction"
+  | "disconnected"
+
+export type LaspAgentDescriptor = {
+  agent_id: string
+  name: string
+  description?: string | null
+}
+
+export type RegisteredLaspClient = {
+  client_id: string
+  client_type: string
+  capabilities: {
+    can_create?: boolean
+    can_reset?: boolean
+    can_delete?: boolean
+    can_interrupt?: boolean
+    attachments?: {
+      kinds?: string[]
+      max_count?: number
+      max_total_bytes?: number
+    }
+    [key: string]: unknown
+  }
+  agents: LaspAgentDescriptor[]
+  online: boolean
+  connected_at?: string | null
+  updated_at?: string | null
+  last_error?: string | null
+}
+
+export type ManagedLaspInstance = {
+  instance_id: string
+  client_id: string
+  client_type: string
+  agent_id: string
+  agent_name: string
+  workspace_path: string
+  nickname?: string | null
+  active_epoch: number
+  acked_seq: number
+  state: LaspInstanceState
+  deleted: boolean
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export type HubAttachmentRef = {
+  kind: "image" | "pdf"
+  url: string
+  name?: string | null
+  mime_type?: string | null
+  attachment_id?: string | null
+  size_bytes?: number | null
+}
+
+export type HubGroupMessage = {
+  entry_id: string
+  role: "user" | "assistant" | "router" | "interaction" | "system"
+  kind: string
+  source: string
+  content: string
+  created_at: string
+  instance_id?: string | null
+  client_id?: string | null
+  client_type?: string | null
+  workspace_path?: string | null
+  agent_name?: string | null
+  nickname?: string | null
+  epoch?: number | null
+  seq?: number | null
+  attachments: HubAttachmentRef[]
+  interaction_id?: string | null
+  interaction_subtype?: string | null
+  interaction_options: string[]
+  interaction_resolved: boolean
+  target_instance_id?: string | null
+  routed_by_steward: boolean
+  routing_summary?: string | null
+}
+
+export type LaspHubSettings = {
+  router_llm_policy_group_id: string | null
+  api_key_configured: boolean
+  api_key_preview: string
+  api_key?: string | null
+  require_api_key_on_loopback: boolean
+  updated_at?: string | null
+}
+
+export type LaspHubSnapshot = {
+  stream_id: string
+  event_stream_url: string
+  settings: LaspHubSettings
+  clients: RegisteredLaspClient[]
+  instances: ManagedLaspInstance[]
+  messages: HubGroupMessage[]
+  limits: {
+    max_attachments_per_message: number
+    max_attachment_total_bytes: number
+  }
+}
+
+export type LaspClientSettings = {
+  enabled: boolean
+  use_local_hub: boolean
+  registry_url: string
+  api_key_configured: boolean
+  api_key?: string | null
+  client_id: string
+  updated_at?: string | null
+}
+
+export type LaspClientStatus = {
+  enabled: boolean
+  use_local_hub: boolean
+  running: boolean
+  connected: boolean
+  client_id: string
+  registry_url: string
+  ws_endpoint?: string | null
+  last_error?: string | null
+  last_connected_at?: string | null
+  last_disconnected_at?: string | null
+  reconnect_attempt: number
+  managed_count: number
+  exposed_agent_count: number
+}
+
+export type ClientProjectGroup = {
+  workspace_path: string
+  short_name: string
+  instances: ManagedLaspInstance[]
+}
+
+export type ClientTreeNode = {
+  client: RegisteredLaspClient
+  projects: ClientProjectGroup[]
+}

@@ -1,4 +1,4 @@
-import { AppWindow } from "lucide-react"
+import { AppWindow, MessagesSquare } from "lucide-react"
 
 import { ShellAccountMenu } from "@/shared/layout/ShellAccountMenu"
 import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
@@ -7,6 +7,7 @@ import { useRuntimeSession } from "@/shared/runtime/RuntimeAuthGate"
 type SpreadDesktopBridge = {
   isElectron?: boolean
   openNewWindow?: () => Promise<unknown>
+  openLaspHubWindow?: () => Promise<unknown>
 }
 
 export function ShellHeaderActions({
@@ -39,6 +40,21 @@ export function ShellHeaderActions({
     }
     if (typeof window === "undefined") return
     window.open(window.location.href, "_blank", "noopener")
+  }
+
+  const handleOpenLaspHub = () => {
+    const desktopBridge = isDesktopShell
+      ? ((window as Window & { spreadDesktop?: SpreadDesktopBridge }).spreadDesktop ?? null)
+      : null
+    if (desktopBridge?.openLaspHubWindow) {
+      void desktopBridge.openLaspHubWindow().catch((error) => {
+        console.error("[shell] open lasp hub window failed", error)
+      })
+      return
+    }
+    if (typeof window === "undefined") return
+    const win = window.open("/lasp-hub", "spread-ai-lasp-hub")
+    win?.focus?.()
   }
 
   return (
@@ -79,6 +95,18 @@ export function ShellHeaderActions({
           ].join(" ")}
         >
           <PanelRightIcon size={14} filled={terminalPanelVisible} />
+        </button>
+      )}
+      {runtimeSession.authenticated && !isMobileShell && (
+        <button
+          type="button"
+          onClick={handleOpenLaspHub}
+          title="消息路由中心（全局会话）"
+          aria-label="消息路由中心"
+          className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-app-secondary transition hover:bg-app-surface-hover hover:text-app-primary"
+        >
+          <MessagesSquare size={14} />
+          <span>消息路由中心</span>
         </button>
       )}
       {hasOpenedProject && (

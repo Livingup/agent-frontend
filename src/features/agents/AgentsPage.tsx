@@ -64,6 +64,7 @@ type AgentFormState = {
   allowed_llm_policy_group_ids: string[]
   builtin_background_agent: boolean
   disabled: boolean
+  lasp_exposed: boolean
 }
 
 type EditorPanelId = "basic" | "prompt" | "tools" | "mcp" | "skills" | "subAgents"
@@ -314,6 +315,7 @@ function AgentCard({ agent, onSelect, onToggle }: { agent: AgentDefinition; onSe
           <span>MCP {agent.mcp_tools.length}</span>
           <span>Skill {agent.skill_ids.length}</span>
           <span>子Agent {agent.available_sub_agent_ids.length}</span>
+          {agent.lasp_exposed && <Badge tone="blue">LASP公开</Badge>}
           {agent.builtin_background_agent && <Badge tone="purple">系统内置</Badge>}
         </>
       }
@@ -365,6 +367,7 @@ function AgentStatusBadges({ agent }: { agent: AgentDefinition }) {
   return (
     <>
       <Badge tone={agent.disabled ? "red" : "green"}>{agent.disabled ? "已禁用" : "已启用"}</Badge>
+      {agent.lasp_exposed && <Badge tone="blue">LASP公开</Badge>}
       {agent.builtin_background_agent && <Badge tone="purple">系统内置</Badge>}
       <span className="rounded-full border border-app-border/80 bg-app-surface/80 px-2 py-0.5 text-xs text-app-secondary">{agent.group}</span>
     </>
@@ -591,6 +594,11 @@ function AgentEditor({
     if (form.general_system_prompt.kind === "text" && !form.general_system_prompt.text.trim()) {
       setActivePanel("prompt")
       setErrMsg("顶层通用系统提示词文本不能为空")
+      return
+    }
+    if (form.lasp_exposed && !form.default_llm_policy_group_id.trim()) {
+      setActivePanel("basic")
+      setErrMsg("开启「通过 LASP 对外公开」前，必须先选择默认执行策略组")
       return
     }
     const normalized = normalizeAgentForm(form)
@@ -992,8 +1000,18 @@ function BasicInfoEditor({ isCreate, form, patch, policies }: { isCreate: boolea
           mono
         />
       </FormField>
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-6">
         <Toggle checked={form.disabled} label="禁用" onChange={(checked) => patch({ disabled: checked })} />
+        <Toggle
+          checked={form.lasp_exposed}
+          label="通过 LASP 对外公开"
+          onChange={(checked) => patch({ lasp_exposed: checked })}
+        />
+      </div>
+      <div className="lg:col-span-2">
+        <p className="text-[11px] leading-relaxed text-app-muted">
+          仅开启「通过 LASP 对外公开」且未禁用的 Agent 定义，才会在全局 LASP 注册中心目录可见并允许按需创建受管会话；开启前需配置默认执行策略组。
+        </p>
       </div>
       <div className="lg:col-span-2">
         <FormField label="描述">
@@ -1414,6 +1432,7 @@ function emptyAgentForm(): AgentFormState {
     allowed_llm_policy_group_ids: [],
     builtin_background_agent: false,
     disabled: false,
+    lasp_exposed: false,
   }
 }
 
@@ -1441,6 +1460,7 @@ function agentToForm(agent: AgentDefinition): AgentFormState {
     allowed_llm_policy_group_ids: agent.allowed_llm_policy_group_ids,
     builtin_background_agent: agent.builtin_background_agent,
     disabled: agent.disabled,
+    lasp_exposed: Boolean(agent.lasp_exposed),
   }
 }
 
@@ -1477,6 +1497,7 @@ function agentPayloadFromForm(form: AgentFormState): AgentDefinitionUpdateBody {
     allowed_llm_policy_group_ids: form.allowed_llm_policy_group_ids,
     builtin_background_agent: form.builtin_background_agent,
     disabled: form.disabled,
+    lasp_exposed: form.lasp_exposed,
   }
 }
 

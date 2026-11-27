@@ -25,6 +25,7 @@ export type AgentDefinition = {
   allowed_llm_policy_group_ids: string[]
   builtin_background_agent: boolean
   disabled: boolean
+  lasp_exposed?: boolean
 }
 
 export type AgentDefinitionCreateBody = AgentDefinition
