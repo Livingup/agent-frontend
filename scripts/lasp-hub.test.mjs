@@ -557,3 +557,108 @@ test("structured interaction rules enforce single-select XOR write-in, dual-gran
   assert.equal(rulesMod.describeInteractionResolution(null, null, true).statusLabel, "已超时作废")
   assert.equal(rulesMod.describeInteractionResolution("expired", "已过期").statusLabel, "已超时作废")
 })
+
+test("global timeline upward pagination, delete cleanup, filtered outbound scoping, and no-error-message UI", () => {
+  const timelineSource = readFileSync(
+    path.join(projectRoot, "src/features/lasp-hub/components/GroupChatTimeline.tsx"),
+    "utf8",
+  )
+  const outboundSource = readFileSync(
+    path.join(projectRoot, "src/features/lasp-hub/components/OutboundDispatchList.tsx"),
+    "utf8",
+  )
+  // Upward pagination only fires in unfiltered global mode and keeps scrollHeight anchor; outbound keeps no error_message
+  assert.match(timelineSource, /filterInstanceId === null/)
+  assert.match(timelineSource, /lastScrollMetricsRef\.current\.scrollHeight/)
+  assert.match(timelineSource, /加载更早历史消息/)
+  assert.doesNotMatch(outboundSource, /error_message|error_code/)
+
+  const mkMsg = (entryId, instanceId = "inst-alpha-01", epoch = 1) => ({
+    entry_id: entryId,
+    role: "user",
+    kind: "user_message",
+    source: "hub_ui",
+    content: entryId,
+    created_at: "2026-11-28T00:00:00Z",
+    instance_id: instanceId,
+    epoch,
+    attachments: [],
+    interaction_options: [],
+    interaction_allow_skip: false,
+    interaction_resolved: false,
+    routed_by_steward: false,
+  })
+  const mkDispatch = (overrides) => ({
+    dispatch_id: "d-0",
+    seq_no: 1,
+    sub_index: 0,
+    mode: "router",
+    state: "queued",
+    client_msg_id: "",
+    raw_content: "raw",
+    attachments: [],
+    include_attachments: true,
+    created_at: "2026-11-28T00:00:00Z",
+    updated_at: "2026-11-28T00:00:00Z",
+    ...overrides,
+  })
+
+  // Filtered outbound projection keeps matching target + unbound router dispatches while hiding other instances
+  const partitioned = rulesMod.partitionDispatchesForUi(
+    [
+      mkDispatch({ dispatch_id: "d-wait", seq_no: 1, state: "queued" }),
+      mkDispatch({ dispatch_id: "d-rfail", seq_no: 2, state: "routing_failed", target_instance_id: null }),
+      mkDispatch({ dispatch_id: "d-alpha", seq_no: 3, state: "send_failed", target_instance_id: "inst-alpha-01" }),
+      mkDispatch({ dispatch_id: "d-beta", seq_no: 4, state: "send_failed", target_instance_id: "inst-beta-02" }),
+    ],
+    "inst-alpha-01",
+  )
+  assert.deepEqual(partitioned.waiting.map((d) => d.dispatch_id), ["d-wait"])
+  assert.deepEqual(partitioned.outbound.map((d) => d.dispatch_id), ["d-rfail", "d-alpha"])
+
+  // Store pagination prepend & delete cleanup
+  const store = storeMod.useLaspHubStore
+  store.getState().resetAll()
+  const gen = store.getState().generation
+  store.getState().hydrateSnapshot(
+    {
+      stream_id: "lasp-hub-global",
+      event_stream_url: "/api/communication/streams/lasp-hub-global/events",
+      settings: { router_llm_policy_group_id: null, api_key_configured: false, api_key_preview: "", require_api_key_on_loopback: false },
+      clients: sampleClients,
+      instances: sampleInstances,
+      messages: [mkMsg("m-orphan", null), mkMsg("m-3", "inst-alpha-01", 1), mkMsg("m-4", "inst-beta-02", 2)],
+      message_page: { has_more: true, next_before_order_ns: 300, next_before_entry_id: "m-3" },
+      dispatches: [
+        mkDispatch({ dispatch_id: "d-wait", seq_no: 1, state: "queued" }),
+        mkDispatch({ dispatch_id: "d-rfail", seq_no: 2, state: "routing_failed", target_instance_id: null }),
+        mkDispatch({ dispatch_id: "d-alpha-fail", seq_no: 3, state: "send_failed", target_instance_id: "inst-alpha-01" }),
+        mkDispatch({ dispatch_id: "d-beta-fail", seq_no: 4, state: "send_failed", target_instance_id: "inst-beta-02" }),
+      ],
+      limits: { max_attachments_per_message: 4, max_attachment_total_bytes: 2 * 1024 * 1024 },
+    },
+    gen,
+  )
+  assert.deepEqual(store.getState().messages.map((m) => m.entry_id), ["m-3", "m-4"])
+  assert.equal(store.getState().messagePageHasMore, true)
+
+  store.getState().prependMessagesPage(
+    {
+      messages: [mkMsg("m-1", "inst-alpha-01", 1), mkMsg("m-2", "inst-alpha-01", 1), mkMsg("m-3", "inst-alpha-01", 1)],
+      has_more: false,
+      next_before_order_ns: null,
+      next_before_entry_id: null,
+    },
+    gen,
+  )
+  assert.deepEqual(store.getState().messages.map((m) => m.entry_id), ["m-1", "m-2", "m-3", "m-4"])
+  assert.equal(store.getState().messagePageHasMore, false)
+
+  // Deleting inst-alpha-01 clears its bubbles & bound failed dispatches while preserving unbound & inst-beta-02 items
+  store.getState().markInstanceDeleted("inst-alpha-01")
+  assert.deepEqual(store.getState().messages.map((m) => m.entry_id), ["m-4"])
+  assert.deepEqual(
+    store.getState().dispatches.map((d) => d.dispatch_id),
+    ["d-wait", "d-rfail", "d-beta-fail"],
+  )
+})

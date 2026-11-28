@@ -197,6 +197,16 @@ export type LaspHubSettings = {
   updated_at?: string | null
 }
 
+export type HubGroupMessagePageMeta = {
+  has_more: boolean
+  next_before_order_ns: number | null
+  next_before_entry_id: string | null
+}
+
+export type HubGroupMessagePage = HubGroupMessagePageMeta & {
+  messages: HubGroupMessage[]
+}
+
 export type LaspHubSnapshot = {
   stream_id: string
   event_stream_url: string
@@ -204,6 +214,7 @@ export type LaspHubSnapshot = {
   clients: RegisteredLaspClient[]
   instances: ManagedLaspInstance[]
   messages: HubGroupMessage[]
+  message_page?: HubGroupMessagePageMeta
   dispatches?: HubPendingDispatch[]
   limits: {
     max_attachments_per_message: number

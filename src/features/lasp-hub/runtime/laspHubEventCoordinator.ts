@@ -2,7 +2,7 @@ import { requestJson } from "@/shared/api/httpClient"
 import { SseClient } from "@/shared/api/sseClient"
 
 import { fetchLaspHubSnapshot } from "../api/laspHubApi"
-import { useLaspHubStore } from "../model/laspHubStore"
+import { LASP_HUB_MESSAGE_PAGE_SIZE, useLaspHubStore } from "../model/laspHubStore"
 import type {
   HubGroupMessage,
   HubInteractionAnswerPayload,
@@ -49,7 +49,9 @@ export class LaspHubEventCoordinator {
     const gen = store.bumpGeneration()
     store.setLoading(true)
     try {
-      const snapshot = await fetchLaspHubSnapshot({ limit: 250 })
+      const snapshot = await fetchLaspHubSnapshot({
+        limit: LASP_HUB_MESSAGE_PAGE_SIZE,
+      })
       if (this.disposed) return
       const applied = useLaspHubStore.getState().hydrateSnapshot(snapshot, gen)
       if (!applied) return

@@ -279,9 +279,13 @@ export function sortDispatchesFifo(
  * - `waiting`: 仅尚未进入路由的 `queued` 排队项（渲染在贴合输入框上方的待发送队列）；
  * - `outbound`: 一旦开始进入路由或 `@` 直发且尚未最终 `inject_ack` 入流的全部项
  *   （`routing` / `queued_send` / `sending` / `send_failed` / `routing_failed`），
- *   按顺序呈现于右侧悬浮气泡列表，确保任意未送达项绝不丢失。
+ *   按顺序呈现于右侧悬浮气泡列表，确保任意未送达项绝不丢失；
+ *   当启用单实例筛选 (`filterInstanceId !== null`) 时，右侧仅保留「未绑定目标的全局路由项 + 绑定到当前实例的项」。
  */
-export function partitionDispatchesForUi(dispatches: readonly HubPendingDispatch[]): {
+export function partitionDispatchesForUi(
+  dispatches: readonly HubPendingDispatch[],
+  filterInstanceId: string | null = null,
+): {
   outbound: HubPendingDispatch[]
   waiting: HubPendingDispatch[]
 } {
@@ -291,7 +295,11 @@ export function partitionDispatchesForUi(dispatches: readonly HubPendingDispatch
   for (const item of ordered) {
     if (item.state === "queued") {
       waiting.push(item)
-    } else {
+    } else if (
+      !filterInstanceId
+      || !item.target_instance_id
+      || item.target_instance_id === filterInstanceId
+    ) {
       outbound.push(item)
     }
   }

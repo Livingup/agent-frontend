@@ -4,6 +4,7 @@ import { sortDispatchesFifo } from "./laspHubRules"
 import type {
   HubComposerDraftRestore,
   HubGroupMessage,
+  HubGroupMessagePage,
   HubInteractionAnswerPayload,
   HubInteractionResolution,
   HubPendingDispatch,
@@ -27,6 +28,11 @@ export type LaspHubStoreState = {
   clients: RegisteredLaspClient[]
   instances: ManagedLaspInstance[]
   messages: HubGroupMessage[]
+  messagePageHasMore: boolean
+  messageNextBeforeOrderNs: number | null
+  messageNextBeforeEntryId: string | null
+  loadingOlderMessages: boolean
+  olderMessagesError: string | null
   dispatches: HubPendingDispatch[]
   systemErrors: HubSystemErrorNotice[]
   interactionSubmissions: Record<string, InteractionSubmissionState>
@@ -44,6 +50,9 @@ export type LaspHubStoreState = {
   setSseState: (sseState: LaspHubStoreState["sseState"]) => void
   setErrorMessage: (message: string | null) => void
   hydrateSnapshot: (snapshot: LaspHubSnapshot, expectedGeneration?: number) => boolean
+  setLoadingOlderMessages: (loading: boolean) => void
+  setOlderMessagesError: (message: string | null) => void
+  prependMessagesPage: (page: HubGroupMessagePage, expectedGeneration?: number) => boolean
   upsertClient: (client: RegisteredLaspClient) => void
   upsertInstance: (instance: ManagedLaspInstance) => void
   markInstanceDeleted: (instanceId: string) => void
@@ -85,10 +94,23 @@ const DEFAULT_LIMITS = {
   max_attachment_total_bytes: 2 * 1024 * 1024,
 }
 
-const MAX_STORE_MESSAGES = 400
+export const LASP_HUB_MESSAGE_PAGE_SIZE = 50
+const MAX_STORE_MESSAGES = 2000
 const MAX_SYSTEM_ERRORS = 40
 
 let draftRestoreNonce = 1
+
+function isAllowedActiveMessage(
+  message: HubGroupMessage,
+  hydrated: boolean,
+  instances: readonly ManagedLaspInstance[],
+): boolean {
+  if (!message.instance_id) return false
+  if (!hydrated) return true
+  const matched = instances.find((i) => !i.deleted && i.instance_id === message.instance_id)
+  if (!matched) return false
+  return message.epoch == null || message.epoch === matched.active_epoch
+}
 
 export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
   generation: 0,
@@ -102,6 +124,11 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
   clients: [],
   instances: [],
   messages: [],
+  messagePageHasMore: false,
+  messageNextBeforeOrderNs: null,
+  messageNextBeforeEntryId: null,
+  loadingOlderMessages: false,
+  olderMessagesError: null,
   dispatches: [],
   systemErrors: [],
   interactionSubmissions: {},
@@ -120,15 +147,21 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
   setLoading: (loading) => set({ loading }),
   setSseState: (sseState) => set({ sseState }),
   setErrorMessage: (errorMessage) => set({ errorMessage }),
+  setLoadingOlderMessages: (loadingOlderMessages) => set({ loadingOlderMessages }),
+  setOlderMessagesError: (olderMessagesError) => set({ olderMessagesError }),
 
   hydrateSnapshot: (snapshot, expectedGeneration) => {
     if (expectedGeneration !== undefined && expectedGeneration !== get().generation) {
       return false
     }
+    const liveInstances = snapshot.instances.filter((i) => !i.deleted)
+    const filteredMessages = snapshot.messages
+      .filter((m) => isAllowedActiveMessage(m, true, liveInstances))
+      .slice(-MAX_STORE_MESSAGES)
     const nextDispatches = sortDispatchesFifo(snapshot.dispatches ?? [])
     const activeIds = new Set(nextDispatches.map((d) => d.dispatch_id))
     const resolvedKeys = new Set(
-      snapshot.messages
+      filteredMessages
         .filter((m) => m.interaction_resolved && m.instance_id && m.interaction_id)
         .map((m) => `${m.instance_id}:${m.epoch ?? 1}:${m.interaction_id}`),
     )
@@ -140,8 +173,13 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
       eventStreamUrl: snapshot.event_stream_url,
       settings: snapshot.settings,
       clients: snapshot.clients,
-      instances: snapshot.instances.filter((i) => !i.deleted),
-      messages: snapshot.messages.slice(-MAX_STORE_MESSAGES),
+      instances: liveInstances,
+      messages: filteredMessages,
+      messagePageHasMore: Boolean(snapshot.message_page?.has_more),
+      messageNextBeforeOrderNs: snapshot.message_page?.next_before_order_ns ?? null,
+      messageNextBeforeEntryId: snapshot.message_page?.next_before_entry_id ?? null,
+      loadingOlderMessages: false,
+      olderMessagesError: null,
       dispatches: nextDispatches,
       // 系统错误仅保留仍对应存活失败/待重发队列项的内存提示；刷新或重启天然清空
       systemErrors: state.systemErrors.filter((e) => activeIds.has(e.dispatch_id)),
@@ -150,6 +188,29 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
       ),
       limits: snapshot.limits ?? DEFAULT_LIMITS,
     }))
+    return true
+  },
+
+  prependMessagesPage: (page, expectedGeneration) => {
+    if (expectedGeneration !== undefined && expectedGeneration !== get().generation) {
+      return false
+    }
+    set((state) => {
+      const existingIds = new Set(state.messages.map((m) => m.entry_id))
+      const freshOlder = page.messages.filter(
+        (m) =>
+          !existingIds.has(m.entry_id)
+          && isAllowedActiveMessage(m, state.hydrated, state.instances),
+      )
+      return {
+        messages: [...freshOlder, ...state.messages],
+        messagePageHasMore: Boolean(page.has_more),
+        messageNextBeforeOrderNs: page.next_before_order_ns ?? null,
+        messageNextBeforeEntryId: page.next_before_entry_id ?? null,
+        loadingOlderMessages: false,
+        olderMessagesError: null,
+      }
+    })
     return true
   },
 
@@ -181,7 +242,20 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
   markInstanceDeleted: (instanceId) =>
     set((state) => ({
       instances: state.instances.filter((i) => i.instance_id !== instanceId),
-      messages: state.messages.filter((m) => m.instance_id !== instanceId),
+      messages: state.messages.filter(
+        (m) =>
+          Boolean(m.instance_id)
+          && m.instance_id !== instanceId
+          && m.target_instance_id !== instanceId,
+      ),
+      dispatches: state.dispatches.filter(
+        (d) =>
+          !(
+            d.target_instance_id === instanceId
+            && (d.state === "queued_send" || d.state === "send_failed")
+          ),
+      ),
+      systemErrors: state.systemErrors.filter((e) => e.target_instance_id !== instanceId),
       interactionSubmissions: Object.fromEntries(
         Object.entries(state.interactionSubmissions).filter(
           ([k]) => !k.startsWith(`${instanceId}:`),
@@ -211,6 +285,9 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
 
   appendMessage: (message) =>
     set((state) => {
+      if (!message.instance_id) {
+        return state
+      }
       if (state.messages.some((m) => m.entry_id === message.entry_id)) {
         return state
       }
@@ -308,6 +385,11 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
       clients: [],
       instances: [],
       messages: [],
+      messagePageHasMore: false,
+      messageNextBeforeOrderNs: null,
+      messageNextBeforeEntryId: null,
+      loadingOlderMessages: false,
+      olderMessagesError: null,
       dispatches: [],
       systemErrors: [],
       interactionSubmissions: {},

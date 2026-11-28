@@ -8,6 +8,7 @@ import { createClientId } from "@/shared/utils/clientId"
 import {
   cancelLaspDispatch,
   deleteLaspManagedInstance,
+  fetchLaspHubMessagesPage,
   fetchLaspHubSettings,
   getLaspHubDiscoveryUrl,
   interruptLaspManagedInstance,
@@ -20,7 +21,7 @@ import {
   uploadLaspHubAttachment,
 } from "../api/laspHubApi"
 import { buildInteractionKey, instanceDisplayName, isInteractionTimedOut } from "../model/laspHubRules"
-import { useLaspHubStore } from "../model/laspHubStore"
+import { LASP_HUB_MESSAGE_PAGE_SIZE, useLaspHubStore } from "../model/laspHubStore"
 import type {
   HubInteractionAnswerPayload,
   ManagedLaspInstance,
@@ -67,6 +68,9 @@ export function useLaspHubController() {
   const clients = useLaspHubStore((s) => s.clients)
   const instances = useLaspHubStore((s) => s.instances)
   const messages = useLaspHubStore((s) => s.messages)
+  const messagePageHasMore = useLaspHubStore((s) => s.messagePageHasMore)
+  const loadingOlderMessages = useLaspHubStore((s) => s.loadingOlderMessages)
+  const olderMessagesError = useLaspHubStore((s) => s.olderMessagesError)
   const dispatches = useLaspHubStore((s) => s.dispatches)
   const systemErrors = useLaspHubStore((s) => s.systemErrors)
   const interactionSubmissions = useLaspHubStore((s) => s.interactionSubmissions)
@@ -467,6 +471,38 @@ export function useLaspHubController() {
     }
   }
 
+  async function handleLoadOlderMessages() {
+    const state = useLaspHubStore.getState()
+    if (
+      state.filterInstanceId !== null
+      || state.loadingOlderMessages
+      || !state.messagePageHasMore
+      || state.messageNextBeforeOrderNs == null
+      || !state.messageNextBeforeEntryId
+    ) {
+      return
+    }
+    const expectedGeneration = state.generation
+    const beforeOrderNs = state.messageNextBeforeOrderNs
+    const beforeEntryId = state.messageNextBeforeEntryId
+    state.setLoadingOlderMessages(true)
+    state.setOlderMessagesError(null)
+    try {
+      const page = await fetchLaspHubMessagesPage({
+        limit: LASP_HUB_MESSAGE_PAGE_SIZE,
+        beforeOrderNs,
+        beforeEntryId,
+      })
+      useLaspHubStore.getState().prependMessagesPage(page, expectedGeneration)
+    } catch (err) {
+      const current = useLaspHubStore.getState()
+      if (current.generation === expectedGeneration) {
+        current.setLoadingOlderMessages(false)
+        current.setOlderMessagesError(err instanceof Error ? err.message : "加载更早历史消息失败")
+      }
+    }
+  }
+
   return {
     hydrated,
     loading,
@@ -481,6 +517,9 @@ export function useLaspHubController() {
     clients,
     instances,
     messages,
+    messagePageHasMore,
+    loadingOlderMessages,
+    olderMessagesError,
     dispatches,
     systemErrors,
     interactionSubmissions,
@@ -498,6 +537,7 @@ export function useLaspHubController() {
     setPinnedTargetInstanceId,
     locateInstanceInTree,
     handleSelectRouterPolicy,
+    handleLoadOlderMessages,
     handleRotateHubApiKey,
     handleCopyCredential,
     handleUploadAttachment,

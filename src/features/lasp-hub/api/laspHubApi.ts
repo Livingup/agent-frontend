@@ -4,6 +4,7 @@ import { getFrontendWebEntryReference } from "@/shared/api/runtimeAccess"
 import type {
   HubAttachmentRef,
   HubComposerDraftRestore,
+  HubGroupMessagePage,
   HubInteractionAnswerPayload,
   HubInteractionResolution,
   HubPendingDispatch,
@@ -24,6 +25,21 @@ export function fetchLaspHubSnapshot(params?: { instanceId?: string; limit?: num
   if (params?.limit) qs.set("limit", String(params.limit))
   const suffix = qs.toString()
   return requestJson<LaspHubSnapshot>(`/api/lasp-hub/snapshot${suffix ? `?${suffix}` : ""}`)
+}
+
+export function fetchLaspHubMessagesPage(params?: {
+  instanceId?: string | null
+  limit?: number
+  beforeOrderNs?: number | null
+  beforeEntryId?: string | null
+}) {
+  const qs = new URLSearchParams()
+  if (params?.instanceId) qs.set("instance_id", params.instanceId)
+  if (params?.limit) qs.set("limit", String(params.limit))
+  if (params?.beforeOrderNs != null) qs.set("before_order_ns", String(params.beforeOrderNs))
+  if (params?.beforeEntryId) qs.set("before_entry_id", params.beforeEntryId)
+  const suffix = qs.toString()
+  return requestJson<HubGroupMessagePage>(`/api/lasp-hub/messages${suffix ? `?${suffix}` : ""}`)
 }
 
 export function fetchLaspHubSettings(exposeSecret = false) {

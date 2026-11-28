@@ -4,12 +4,14 @@ import {
   Copy,
   Crosshair,
   Filter,
+  History,
+  Loader2,
   Pause,
   RotateCcw,
   Trash2,
   X,
 } from "lucide-react"
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react"
 
 import { cn, themeClassNames } from "@/shared/theme/classes"
 import {
@@ -37,6 +39,9 @@ import { WaitingDispatchQueue } from "./WaitingDispatchQueue"
 
 type GroupChatTimelineProps = {
   messages: HubGroupMessage[]
+  hasMoreMessages: boolean
+  loadingOlderMessages: boolean
+  olderMessagesError: string | null
   dispatches: HubPendingDispatch[]
   systemErrors: HubSystemErrorNotice[]
   interactionSubmissions: Record<string, InteractionSubmissionState>
@@ -52,6 +57,7 @@ type GroupChatTimelineProps = {
   maxAttachmentTotalBytes: number
   sending: boolean
   onSelectFilter: (instanceId: string | null) => void
+  onLoadOlderMessages: () => void
   onPinTarget: (instanceId: string | null) => void
   onLocateTreeInstance: (instanceId: string) => void
   onSelectRouterPolicy: (policyGroupId: string) => void
@@ -90,6 +96,9 @@ type TimelineRenderItem =
 
 export function GroupChatTimeline({
   messages,
+  hasMoreMessages,
+  loadingOlderMessages,
+  olderMessagesError,
   dispatches,
   systemErrors,
   interactionSubmissions,
@@ -105,6 +114,7 @@ export function GroupChatTimeline({
   maxAttachmentTotalBytes,
   sending,
   onSelectFilter,
+  onLoadOlderMessages,
   onPinTarget,
   onLocateTreeInstance,
   onSelectRouterPolicy,
@@ -120,7 +130,15 @@ export function GroupChatTimeline({
   onReeditDispatch,
   onConsumeDraftRestore,
 }: GroupChatTimelineProps) {
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const listEndRef = useRef<HTMLDivElement | null>(null)
+  const prevFirstKeyRef = useRef<string | null>(null)
+  const prevLastKeyRef = useRef<string | null>(null)
+  const prevCountRef = useRef(0)
+  const prevFilterRef = useRef<string | null>(filterInstanceId)
+  const prevDispatchCountRef = useRef(0)
+  const lastScrollMetricsRef = useRef({ scrollTop: 0, scrollHeight: 0, clientHeight: 0 })
+  const forceScrollBottomRef = useRef(false)
   const [contextMenu, setContextMenu] = useState<{
     x: number
     y: number
@@ -158,8 +176,8 @@ export function GroupChatTimeline({
   }, [visibleMessages, visibleSystemErrors])
 
   const { outbound: outboundDispatches, waiting: waitingDispatches } = useMemo(
-    () => partitionDispatchesForUi(dispatches),
-    [dispatches],
+    () => partitionDispatchesForUi(dispatches, filterInstanceId),
+    [dispatches, filterInstanceId],
   )
 
   const instanceById = useMemo(
@@ -177,9 +195,102 @@ export function GroupChatTimeline({
     [filterInstanceId, instanceById],
   )
 
-  useEffect(() => {
-    listEndRef.current?.scrollIntoView({ block: "end", behavior: "smooth" })
-  }, [timelineItems.length, outboundDispatches.length, waitingDispatches.length, filterInstanceId])
+  function handleTimelineScroll() {
+    const el = scrollContainerRef.current
+    if (!el) return
+    const prevTop = lastScrollMetricsRef.current.scrollTop
+    lastScrollMetricsRef.current = {
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    }
+    if (
+      filterInstanceId === null
+      && hasMoreMessages
+      && !loadingOlderMessages
+      && el.scrollTop <= 80
+      && el.scrollTop < prevTop
+    ) {
+      onLoadOlderMessages()
+    }
+  }
+
+  useLayoutEffect(() => {
+    const el = scrollContainerRef.current
+    if (!el) return
+    lastScrollMetricsRef.current = {
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    }
+  }, [loadingOlderMessages, olderMessagesError])
+
+  useLayoutEffect(() => {
+    const el = scrollContainerRef.current
+    if (!el) return
+    const firstItem = timelineItems[0]
+    const firstKey = firstItem
+      ? firstItem.kind === "message"
+        ? firstItem.message.entry_id
+        : firstItem.error.error_id
+      : null
+    const lastItem = timelineItems[timelineItems.length - 1]
+    const lastKey = lastItem
+      ? lastItem.kind === "message"
+        ? lastItem.message.entry_id
+        : lastItem.error.error_id
+      : null
+    const totalDispatches = outboundDispatches.length + waitingDispatches.length
+    const filterChanged = prevFilterRef.current !== filterInstanceId
+    const prependedAtTop =
+      !filterChanged
+      && prevFirstKeyRef.current !== null
+      && firstKey !== prevFirstKeyRef.current
+      && lastKey === prevLastKeyRef.current
+      && timelineItems.length > prevCountRef.current
+
+    if (prependedAtTop) {
+      const delta = el.scrollHeight - lastScrollMetricsRef.current.scrollHeight
+      if (delta > 0) {
+        el.scrollTop = Math.max(0, lastScrollMetricsRef.current.scrollTop + delta)
+      }
+    } else {
+      const prevM = lastScrollMetricsRef.current
+      const distanceFromBottom = prevM.scrollHeight - prevM.scrollTop - prevM.clientHeight
+      const wasNearBottom = prevM.scrollHeight === 0 || distanceFromBottom <= 140
+      const hasNewTailMessage = lastKey !== prevLastKeyRef.current && timelineItems.length > 0
+      const hasNewDispatch = totalDispatches > prevDispatchCountRef.current
+      const shouldScrollBottom =
+        filterChanged
+        || forceScrollBottomRef.current
+        || (prevCountRef.current === 0 && timelineItems.length > 0)
+        || ((hasNewTailMessage || hasNewDispatch) && wasNearBottom)
+      if (shouldScrollBottom) {
+        el.scrollTop = el.scrollHeight
+        forceScrollBottomRef.current = false
+      }
+    }
+
+    prevFirstKeyRef.current = firstKey
+    prevLastKeyRef.current = lastKey
+    prevCountRef.current = timelineItems.length
+    prevFilterRef.current = filterInstanceId
+    prevDispatchCountRef.current = totalDispatches
+    lastScrollMetricsRef.current = {
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    }
+  }, [timelineItems, outboundDispatches.length, waitingDispatches.length, filterInstanceId])
+
+  async function handleComposerSubmit(payload: {
+    content: string
+    targetInstanceId: string | null
+    attachmentIds: string[]
+  }) {
+    forceScrollBottomRef.current = true
+    await onSendMessage(payload)
+  }
 
   useEffect(() => {
     if (!contextMenu) return
@@ -229,8 +340,48 @@ export function GroupChatTimeline({
       )}
 
       {/* 居中群聊时间线（只展示正式送达消息与非持久化内存系统错误，零管家过程气泡） */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleTimelineScroll}
+        className="min-h-0 flex-1 overflow-y-auto px-6 py-6"
+      >
         <div className="mx-auto flex w-full max-w-[820px] flex-col space-y-5">
+          {filterInstanceId === null && (
+            olderMessagesError ? (
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  onClick={onLoadOlderMessages}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-app-danger-border bg-app-danger-surface px-3 py-1 text-[11.5px] text-app-danger transition hover:opacity-90"
+                >
+                  <span>加载更早消息失败：{olderMessagesError}，点击重试</span>
+                </button>
+              </div>
+            ) : loadingOlderMessages ? (
+              <div className="flex justify-center py-1 text-[11.5px] text-app-muted">
+                <span className="inline-flex items-center gap-1.5">
+                  <Loader2 size={12.5} className="animate-spin" />
+                  <span>正在加载更早历史消息…</span>
+                </span>
+              </div>
+            ) : hasMoreMessages ? (
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  onClick={onLoadOlderMessages}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-app-border bg-app-surface px-3 py-1 text-[11.5px] font-medium text-app-secondary shadow-card-soft transition hover:border-app-border-strong hover:text-app-primary"
+                >
+                  <History size={12.5} />
+                  <span>加载更早历史消息</span>
+                </button>
+              </div>
+            ) : timelineItems.length > 0 ? (
+              <div className="flex justify-center py-0.5 text-[11px] text-app-subtle">
+                已显示全部历史消息
+              </div>
+            ) : null
+          )}
+
           {timelineItems.length === 0 && outboundDispatches.length === 0 && waitingDispatches.length === 0 ? (
             <div className="flex min-h-[240px] flex-col items-center justify-center text-center text-xs text-app-muted">
               <p className="font-medium text-app-secondary">
@@ -343,7 +494,7 @@ export function GroupChatTimeline({
             onUploadAttachment={onUploadAttachment}
             onClearPinnedTarget={() => onPinTarget(null)}
             onPinTarget={onPinTarget}
-            onSubmit={onSendMessage}
+            onSubmit={handleComposerSubmit}
           />
         </div>
       </div>

@@ -81,6 +81,9 @@ export function LaspHubPage() {
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <GroupChatTimeline
           messages={ctrl.messages}
+          hasMoreMessages={ctrl.messagePageHasMore}
+          loadingOlderMessages={ctrl.loadingOlderMessages}
+          olderMessagesError={ctrl.olderMessagesError}
           dispatches={ctrl.dispatches}
           systemErrors={ctrl.systemErrors}
           interactionSubmissions={ctrl.interactionSubmissions}
@@ -96,6 +99,7 @@ export function LaspHubPage() {
           maxAttachmentTotalBytes={ctrl.limits.max_attachment_total_bytes}
           sending={ctrl.sending}
           onSelectFilter={ctrl.setFilterInstanceId}
+          onLoadOlderMessages={() => void ctrl.handleLoadOlderMessages()}
           onPinTarget={ctrl.setPinnedTargetInstanceId}
           onLocateTreeInstance={ctrl.locateInstanceInTree}
           onSelectRouterPolicy={(id) => void ctrl.handleSelectRouterPolicy(id)}
