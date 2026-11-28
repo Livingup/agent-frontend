@@ -181,7 +181,10 @@ export class LaspHubEventCoordinator {
     ) {
       const rawRes = payload.resolution
       const resolution: HubInteractionResolution | null =
-        rawRes === "submitted" || rawRes === "skipped" || rawRes === "external"
+        rawRes === "submitted"
+        || rawRes === "skipped"
+        || rawRes === "external"
+        || rawRes === "expired"
           ? rawRes
           : null
       const resolvedSummary =

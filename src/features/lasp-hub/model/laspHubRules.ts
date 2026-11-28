@@ -593,12 +593,20 @@ export function evaluateInteractionSubmissionReadiness(
 export function describeInteractionResolution(
   resolution: HubInteractionResolution | null | undefined,
   resolvedSummary: string | null | undefined,
+  expired = false,
 ): {
   statusLabel: string
   statusTone: "success" | "muted"
   summaryText: string
 } {
   const summary = (resolvedSummary ?? "").trim()
+  if (resolution === "expired" || (!resolution && expired)) {
+    return {
+      statusLabel: "已超时作废",
+      statusTone: "muted",
+      summaryText: summary || "已超过等待时限，本次询问已作废，未提交任何回答",
+    }
+  }
   if (resolution === "skipped") {
     return {
       statusLabel: "已跳过",
@@ -618,4 +626,57 @@ export function describeInteractionResolution(
     statusTone: "success",
     summaryText: summary ? (summary.startsWith("已提交") ? summary : `已提交：${summary}`) : "已提交作答",
   }
+}
+
+export function computeInteractionDeadlineMs(
+  message: Pick<
+    HubGroupMessage,
+    "interaction_timeout_seconds" | "interaction_expires_at" | "created_at"
+  >,
+): number | null {
+  const timeout = message.interaction_timeout_seconds
+  if (timeout === -1) return null
+  if (typeof timeout === "number" && timeout < 1) return null
+  if (typeof message.interaction_expires_at === "string" && message.interaction_expires_at.trim()) {
+    const parsed = Date.parse(message.interaction_expires_at)
+    if (Number.isFinite(parsed)) {
+      return parsed
+    }
+  }
+  if (typeof timeout === "number" && Number.isInteger(timeout) && timeout >= 1) {
+    const baseMs = Date.parse(message.created_at)
+    if (Number.isFinite(baseMs)) {
+      return baseMs + timeout * 1000
+    }
+  }
+  return null
+}
+
+export function isInteractionTimedOut(
+  message: Pick<
+    HubGroupMessage,
+    | "interaction_resolved"
+    | "interaction_resolution"
+    | "interaction_timeout_seconds"
+    | "interaction_expires_at"
+    | "created_at"
+  >,
+  nowMs = Date.now(),
+): boolean {
+  if (message.interaction_resolved) {
+    return message.interaction_resolution === "expired"
+  }
+  const deadlineMs = computeInteractionDeadlineMs(message)
+  return deadlineMs !== null && nowMs >= deadlineMs
+}
+
+export function formatCountdownDuration(remainingMs: number): string {
+  const totalSec = Math.max(0, Math.ceil(remainingMs / 1000))
+  const hours = Math.floor(totalSec / 3600)
+  const mins = Math.floor((totalSec % 3600) / 60)
+  const secs = totalSec % 60
+  if (hours > 0) {
+    return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`
+  }
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`
 }

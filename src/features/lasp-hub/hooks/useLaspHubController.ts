@@ -19,7 +19,7 @@ import {
   updateLaspHubSettings,
   uploadLaspHubAttachment,
 } from "../api/laspHubApi"
-import { buildInteractionKey, instanceDisplayName } from "../model/laspHubRules"
+import { buildInteractionKey, instanceDisplayName, isInteractionTimedOut } from "../model/laspHubRules"
 import { useLaspHubStore } from "../model/laspHubStore"
 import type {
   HubInteractionAnswerPayload,
@@ -419,13 +419,28 @@ export function useLaspHubController() {
     } catch (err) {
       const detail = extractRpcErrorDetail(err)
       if (detail.errorCode === "INTERACTION_NOT_FOUND") {
+        const existingMsg = useLaspHubStore.getState().messages.find(
+          (m) =>
+            m.instance_id === payload.instanceId
+            && (m.epoch ?? 1) === payload.epoch
+            && m.interaction_id === payload.interactionId,
+        )
+        if (existingMsg?.interaction_resolved) {
+          useLaspHubStore.getState().setInteractionSubmission(key, null)
+          return
+        }
+        const timedOut = existingMsg ? isInteractionTimedOut(existingMsg) : false
         useLaspHubStore.getState().markInteractionResolved(
           payload.instanceId,
           payload.epoch,
           payload.interactionId,
           {
-            resolution: "external",
-            resolved_summary: detail.message || "该询问已在原端处理或已关闭。",
+            resolution: timedOut ? "expired" : "external",
+            resolved_summary:
+              detail.message
+              || (timedOut
+                ? "已超过等待时限，本次询问已作废，未提交任何回答"
+                : "该询问已在原端处理或已关闭。"),
           },
         )
         return

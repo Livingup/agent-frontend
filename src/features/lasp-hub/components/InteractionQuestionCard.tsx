@@ -1,5 +1,5 @@
-import { AlertCircle, AlertTriangle, Box, Check, CheckCircle2 } from "lucide-react"
-import { useMemo, type MouseEvent } from "react"
+import { AlertCircle, AlertTriangle, Box, Check, CheckCircle2, Clock } from "lucide-react"
+import { useEffect, useMemo, useState, type MouseEvent } from "react"
 
 import { createMarkdownRenderCacheKey } from "@/shared/components/markdownRenderCache"
 import { RichMessageContent } from "@/shared/components/RichMessageContent"
@@ -9,9 +9,12 @@ import {
   applyWriteInTextChange,
   buildInitialInteractionDraft,
   buildInteractionKey,
+  computeInteractionDeadlineMs,
   describeInteractionResolution,
   effectiveQuestionAllowSkip,
   evaluateInteractionSubmissionReadiness,
+  formatCountdownDuration,
+  isInteractionTimedOut,
   normalizeHubTextFormat,
   resolveInteractionQuestions,
   toggleQuestionSkip,
@@ -119,17 +122,50 @@ export function InteractionQuestionCard({
     [draftAnswers, message.interaction_allow_skip, questions],
   )
 
+  const deadlineMs = useMemo(() => computeInteractionDeadlineMs(message), [message])
+  const [nowMs, setNowMs] = useState<number>(() => Date.now())
+
+  useEffect(() => {
+    if (message.interaction_resolved || deadlineMs === null) return
+    const current = Date.now()
+    setNowMs(current)
+    if (current >= deadlineMs) return
+    const timer = window.setInterval(() => {
+      const tickNow = Date.now()
+      setNowMs(tickNow)
+      if (tickNow >= deadlineMs) {
+        window.clearInterval(timer)
+      }
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [deadlineMs, message.interaction_resolved])
+
+  const timedOut = isInteractionTimedOut(message, nowMs)
+  const isSettled = Boolean(message.interaction_resolved || timedOut)
+  const remainingMs = !isSettled && deadlineMs !== null ? Math.max(0, deadlineMs - nowMs) : null
+  const effResolution = message.interaction_resolved
+    ? (message.interaction_resolution ?? "submitted")
+    : timedOut
+      ? "expired"
+      : null
+
   const clientCanRespond = client?.capabilities?.can_respond_interaction === true
   const interactiveUnsupported = !clientCanRespond
-  const controlsLocked = phase === "submitting" || phase === "unknown" || interactiveUnsupported
+  const controlsLocked =
+    isSettled || phase === "submitting" || phase === "unknown" || interactiveUnsupported
 
   const settledMeta = useMemo(
     () =>
       describeInteractionResolution(
-        message.interaction_resolution,
+        effResolution,
         message.interaction_resolved_summary,
+        timedOut,
       ),
-    [message.interaction_resolution, message.interaction_resolved_summary],
+    [effResolution, message.interaction_resolved_summary, timedOut],
+  )
+  const settledAnswerMap = useMemo(
+    () => new Map((message.interaction_answers ?? []).map((a) => [a.question_id, a])),
+    [message.interaction_answers],
   )
 
   function handleOptionClick(questionId: string, optionId: string) {
@@ -157,7 +193,7 @@ export function InteractionQuestionCard({
   }
 
   function handleSubmit(action: "submit" | "skip", reuseRequestId?: string | null) {
-    if (!effectiveInstanceId || !interactionId) return
+    if (!effectiveInstanceId || !interactionId || isSettled) return
     onRespondInteraction({
       instanceId: effectiveInstanceId,
       epoch: effectiveEpoch,
@@ -208,7 +244,7 @@ export function InteractionQuestionCard({
             )}
           </div>
 
-          {message.interaction_resolved ? (
+          {isSettled ? (
             <div
               className={cn(
                 "inline-flex items-center gap-1 font-medium whitespace-nowrap shrink-0",
@@ -216,12 +252,13 @@ export function InteractionQuestionCard({
               )}
             >
               {settledMeta.statusTone === "success" && <CheckCircle2 size={13} />}
+              {effResolution === "expired" && <Clock size={12.5} />}
               <span>{settledMeta.statusLabel}</span>
             </div>
           ) : (
-            <span
+            <div
               className={cn(
-                "font-medium tabular-nums whitespace-nowrap shrink-0",
+                "inline-flex items-center gap-1.5 font-medium tabular-nums whitespace-nowrap shrink-0",
                 phase === "error"
                   ? "text-app-danger"
                   : phase === "submitting"
@@ -229,30 +266,138 @@ export function InteractionQuestionCard({
                     : "text-app-warning",
               )}
             >
-              {phase === "unknown"
-                ? "回执待确认"
-                : phase === "error"
-                  ? "提交失败"
-                  : phase === "submitting"
-                    ? "提交中…"
-                    : questions.length > 1
-                      ? `共 ${questions.length} 题 · 待作答`
-                      : "需要确认"}
-            </span>
+              {remainingMs !== null && (
+                <>
+                  <Clock size={12} />
+                  <span>剩余 {formatCountdownDuration(remainingMs)}</span>
+                  <span className="text-app-subtle">·</span>
+                </>
+              )}
+              <span>
+                {phase === "unknown"
+                  ? "回执待确认"
+                  : phase === "error"
+                    ? "提交失败"
+                    : phase === "submitting"
+                      ? "提交中…"
+                      : questions.length > 1
+                        ? `共 ${questions.length} 题 · 待作答`
+                        : "需要确认"}
+              </span>
+            </div>
           )}
         </div>
 
-        {/* 终态只读卡片：保留原题面并附紧凑只读摘要条，无操作按钮、不插伪用户气泡 */}
-        {message.interaction_resolved ? (
+        {/* 终态只读卡片：方式 A 原位高亮呈现问题、已选项/自定义输入与作废说明，不生成重复用户气泡 */}
+        {isSettled ? (
           <div>
-            <div className="text-[13.5px] text-app-secondary">
-              <QuestionMarkdownPrompt
-                text={message.content || questions[0]?.prompt || ""}
-                format={normalizeHubTextFormat(message.text_format, "interaction")}
-                slotKey={`${message.entry_id}:resolved`}
-                ownerId={effectiveInstanceId || "lasp-hub"}
-              />
-            </div>
+            {questions.length > 1 || questions.some((q) => q.options.length > 0) || settledAnswerMap.size > 0 ? (
+              <div
+                className={cn(
+                  "space-y-3",
+                  questions.length > 3 && "max-h-[460px] overflow-y-auto pr-1",
+                )}
+              >
+                {questions.map((q, qIdx) => {
+                  const ans = settledAnswerMap.get(q.question_id)
+                  const selectedIds = ans?.selected_option_ids ?? []
+                  const qFormat = normalizeHubTextFormat(
+                    q.text_format ?? message.text_format,
+                    "interaction",
+                  )
+                  return (
+                    <div
+                      key={q.question_id}
+                      className={cn(qIdx > 0 && "border-t border-app-border/70 pt-3")}
+                    >
+                      {questions.length > 1 && (
+                        <div className="mb-1 text-[11px] font-medium text-app-muted tabular-nums">
+                          {qIdx + 1} / {questions.length}
+                        </div>
+                      )}
+                      <div className="text-[13.5px] font-medium leading-relaxed text-app-secondary">
+                        <QuestionMarkdownPrompt
+                          text={q.prompt}
+                          format={qFormat}
+                          slotKey={`${message.entry_id}:settled:${q.question_id}`}
+                          ownerId={effectiveInstanceId || "lasp-hub"}
+                        />
+                      </div>
+
+                      {ans?.skipped ? (
+                        <div className="mt-1.5 rounded-lg bg-app-surface-muted px-2.5 py-1.5 text-xs text-app-muted">
+                          已跳过此题
+                        </div>
+                      ) : (
+                        <>
+                          {q.options.length > 0 && (
+                            <div className="mt-1.5 space-y-1">
+                              {q.options.map((opt) => {
+                                const isChosen = selectedIds.includes(opt.option_id)
+                                return (
+                                  <div
+                                    key={opt.option_id}
+                                    className={cn(
+                                      "flex items-start gap-2 rounded-lg px-3 py-1.5 text-xs",
+                                      isChosen
+                                        ? "bg-app-success-surface/75 text-app-primary"
+                                        : "text-app-muted opacity-65",
+                                    )}
+                                  >
+                                    {isChosen ? (
+                                      <CheckCircle2
+                                        size={13.5}
+                                        className="mt-0.5 shrink-0 text-app-success"
+                                      />
+                                    ) : q.is_multi_select ? (
+                                      <span
+                                        aria-hidden="true"
+                                        className="mt-0.5 size-3.5 shrink-0 rounded-[4px] border border-app-border-strong/70 bg-app-surface"
+                                      />
+                                    ) : (
+                                      <span
+                                        aria-hidden="true"
+                                        className="mt-0.5 size-3.5 shrink-0 rounded-full border border-app-border-strong/70 bg-app-surface"
+                                      />
+                                    )}
+                                    <span className="min-w-0 flex-1">
+                                      <span className={cn("block leading-snug", isChosen && "font-medium")}>
+                                        {opt.label}
+                                      </span>
+                                      {opt.description && (
+                                        <span className="mt-0.5 block text-[11px] text-app-muted">
+                                          {opt.description}
+                                        </span>
+                                      )}
+                                    </span>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          )}
+
+                          {ans?.write_in_text && (
+                            <div className="mt-1.5 rounded-lg bg-app-success-surface/65 px-3 py-1.5 text-xs text-app-primary">
+                              <span className="font-medium text-app-success">补充回答：</span>
+                              <span>{ans.write_in_text}</span>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="text-[13.5px] text-app-secondary">
+                <QuestionMarkdownPrompt
+                  text={message.content || questions[0]?.prompt || ""}
+                  format={normalizeHubTextFormat(message.text_format, "interaction")}
+                  slotKey={`${message.entry_id}:resolved`}
+                  ownerId={effectiveInstanceId || "lasp-hub"}
+                />
+              </div>
+            )}
             <div className="mt-2.5 rounded-lg bg-app-surface-muted px-3 py-2 text-xs leading-relaxed text-app-secondary">
               {settledMeta.summaryText}
             </div>

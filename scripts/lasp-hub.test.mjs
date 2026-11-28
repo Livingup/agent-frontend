@@ -418,6 +418,9 @@ test("Shell header, Electron main singleton, redesigned UI boundaries, and route
   assert.doesNotMatch(questionCardSource, /\.\.\/api\/laspHubApi|border-l-4|themeClassNames\.badge/)
   assert.match(questionCardSource, /RichMessageContent/)
   assert.match(questionCardSource, /effectiveQuestionAllowSkip/)
+  assert.match(questionCardSource, /computeInteractionDeadlineMs/)
+  assert.match(questionCardSource, /interaction_answers/)
+  assert.match(questionCardSource, /已超时作废|describeInteractionResolution/)
   assert.match(questionCardSource, /重新确认提交/)
   assert.match(questionCardSource, /跳过本题/)
 })
@@ -528,4 +531,29 @@ test("structured interaction rules enforce single-select XOR write-in, dual-gran
     rulesMod.describeInteractionResolution("external", "原端已处理").statusLabel,
     "已在原端处理",
   )
+
+  // Timeout semantics: -1 / null never auto-expire; positive timeout computes deadline & locks card on expiry
+  const unlimTimedMsg = {
+    created_at: "2020-01-01T00:00:00Z",
+    interaction_timeout_seconds: -1,
+    interaction_expires_at: null,
+    interaction_resolved: false,
+    interaction_resolution: null,
+  }
+  assert.equal(rulesMod.computeInteractionDeadlineMs(unlimTimedMsg), null)
+  assert.equal(rulesMod.isInteractionTimedOut(unlimTimedMsg, Date.parse("2030-01-01T00:00:00Z")), false)
+
+  const limitedMsg = {
+    created_at: "2026-11-28T00:00:00Z",
+    interaction_timeout_seconds: 60,
+    interaction_expires_at: "2026-11-28T00:01:00Z",
+    interaction_resolved: false,
+    interaction_resolution: null,
+  }
+  assert.equal(rulesMod.computeInteractionDeadlineMs(limitedMsg), Date.parse("2026-11-28T00:01:00Z"))
+  assert.equal(rulesMod.isInteractionTimedOut(limitedMsg, Date.parse("2026-11-28T00:00:30Z")), false)
+  assert.equal(rulesMod.isInteractionTimedOut(limitedMsg, Date.parse("2026-11-28T00:01:05Z")), true)
+  assert.equal(rulesMod.formatCountdownDuration(45_000), "00:45")
+  assert.equal(rulesMod.describeInteractionResolution(null, null, true).statusLabel, "已超时作废")
+  assert.equal(rulesMod.describeInteractionResolution("expired", "已过期").statusLabel, "已超时作废")
 })

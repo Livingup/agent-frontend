@@ -79,7 +79,7 @@ export type HubInteractionQuestion = {
   options: HubInteractionOption[]
 }
 
-export type HubInteractionResolution = "submitted" | "skipped" | "external"
+export type HubInteractionResolution = "submitted" | "skipped" | "external" | "expired"
 
 export type HubInteractionAnswerPayload = {
   question_id: string
@@ -120,6 +120,8 @@ export type HubGroupMessage = {
   interaction_options: string[]
   interaction_questions?: HubInteractionQuestion[]
   interaction_allow_skip?: boolean
+  interaction_timeout_seconds?: number | null
+  interaction_expires_at?: string | null
   interaction_resolved: boolean
   interaction_resolution?: HubInteractionResolution | null
   interaction_resolved_summary?: string | null
