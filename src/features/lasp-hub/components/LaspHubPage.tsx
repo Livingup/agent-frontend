@@ -81,6 +81,10 @@ export function LaspHubPage() {
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <GroupChatTimeline
           messages={ctrl.messages}
+          dispatches={ctrl.dispatches}
+          systemErrors={ctrl.systemErrors}
+          busyDispatchIds={ctrl.busyDispatchIds}
+          draftRestore={ctrl.draftRestore}
           instances={ctrl.instances}
           policies={ctrl.policies}
           routerPolicyGroupId={ctrl.settings.router_llm_policy_group_id ?? ""}
@@ -101,6 +105,10 @@ export function LaspHubPage() {
             void ctrl.handleReplyInteraction(instId, interactionId, optionText)
           }
           onSendMessage={ctrl.handleSendComposerMessage}
+          onRetryDispatch={(id) => void ctrl.handleRetryDispatch(id)}
+          onCancelDispatch={(id) => void ctrl.handleCancelDispatch(id)}
+          onReeditDispatch={(id) => void ctrl.handleReeditDispatch(id)}
+          onConsumeDraftRestore={ctrl.consumeDraftRestore}
         />
 
         <ManagedTreeSidebar

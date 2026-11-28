@@ -84,6 +84,62 @@ export type HubGroupMessage = {
   routing_summary?: string | null
 }
 
+export type HubDispatchMode = "router" | "direct"
+
+export type HubDispatchState =
+  | "queued"
+  | "routing"
+  | "queued_send"
+  | "sending"
+  | "send_failed"
+  | "routing_failed"
+
+export type HubDispatchBindType = "verbatim" | "adjusted"
+
+export type HubPendingDispatch = {
+  dispatch_id: string
+  seq_no: number
+  sub_index: number
+  mode: HubDispatchMode
+  state: HubDispatchState
+  client_msg_id: string
+  raw_content: string
+  attachments: HubAttachmentRef[]
+  target_instance_id?: string | null
+  target_client_id?: string | null
+  target_client_type?: string | null
+  target_workspace_path?: string | null
+  target_agent_name?: string | null
+  target_nickname?: string | null
+  bind_type?: HubDispatchBindType | null
+  resolved_content?: string | null
+  pending_task_summary?: string | null
+  pending_nickname?: string | null
+  include_attachments: boolean
+  error_code?: string | null
+  error_message?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type HubSystemErrorNotice = {
+  error_id: string
+  dispatch_id: string
+  stage: "routing" | "send"
+  error_code: string
+  message: string
+  target_instance_id?: string | null
+  target_label?: string | null
+  created_at: string
+}
+
+export type HubComposerDraftRestore = {
+  raw_content: string
+  attachments: HubAttachmentRef[]
+  mode: HubDispatchMode
+  target_instance_id?: string | null
+}
+
 export type LaspHubSettings = {
   router_llm_policy_group_id: string | null
   api_key_configured: boolean
@@ -100,6 +156,7 @@ export type LaspHubSnapshot = {
   clients: RegisteredLaspClient[]
   instances: ManagedLaspInstance[]
   messages: HubGroupMessage[]
+  dispatches?: HubPendingDispatch[]
   limits: {
     max_attachments_per_message: number
     max_attachment_total_bytes: number

@@ -4,12 +4,14 @@ import { useEffect, useState } from "react"
 import { listLlmExecutionPolicies } from "@/features/settings/settingsApi"
 import { useAppConfirm, useAppNotification } from "@/shared/interaction/AppInteractionProvider"
 import {
+  cancelLaspDispatch,
   deleteLaspManagedInstance,
   fetchLaspHubSettings,
   getLaspHubDiscoveryUrl,
   interruptLaspManagedInstance,
   replyLaspInstanceInteraction,
   resetLaspManagedInstance,
+  retryLaspDispatch,
   rotateLaspHubApiKey,
   submitLaspComposerMessage,
   updateLaspHubSettings,
@@ -32,6 +34,9 @@ export function useLaspHubController() {
   const clients = useLaspHubStore((s) => s.clients)
   const instances = useLaspHubStore((s) => s.instances)
   const messages = useLaspHubStore((s) => s.messages)
+  const dispatches = useLaspHubStore((s) => s.dispatches)
+  const systemErrors = useLaspHubStore((s) => s.systemErrors)
+  const draftRestore = useLaspHubStore((s) => s.draftRestore)
   const limits = useLaspHubStore((s) => s.limits)
   const filterInstanceId = useLaspHubStore((s) => s.filterInstanceId)
   const highlightedInstanceId = useLaspHubStore((s) => s.highlightedInstanceId)
@@ -42,8 +47,13 @@ export function useLaspHubController() {
   const setPinnedTargetInstanceId = useLaspHubStore((s) => s.setPinnedTargetInstanceId)
   const updateStoreSettings = useLaspHubStore((s) => s.updateSettings)
   const appendMessage = useLaspHubStore((s) => s.appendMessage)
+  const upsertDispatch = useLaspHubStore((s) => s.upsertDispatch)
+  const removeDispatch = useLaspHubStore((s) => s.removeDispatch)
+  const clearSystemErrorsForDispatch = useLaspHubStore((s) => s.clearSystemErrorsForDispatch)
+  const setDraftRestore = useLaspHubStore((s) => s.setDraftRestore)
 
   const [sending, setSending] = useState(false)
+  const [busyDispatchIds, setBusyDispatchIds] = useState<string[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [hubApiKey, setHubApiKey] = useState<string | null>(null)
   const [credentialsLoading, setCredentialsLoading] = useState(false)
@@ -163,19 +173,83 @@ export function useLaspHubController() {
         target_instance_id: payload.targetInstanceId,
         attachment_ids: payload.attachmentIds,
       })
-      for (const m of res.messages ?? []) {
-        appendMessage(m)
-      }
-      if (res.error) {
-        notify({
-          title: "路由管家执行异常",
-          message: res.error,
-          tone: "warning",
-        })
+      if (res.dispatch) {
+        upsertDispatch(res.dispatch)
       }
     } finally {
       setSending(false)
     }
+  }
+
+  function markDispatchBusy(dispatchId: string, busy: boolean) {
+    setBusyDispatchIds((prev) =>
+      busy
+        ? (prev.includes(dispatchId) ? prev : [...prev, dispatchId])
+        : prev.filter((id) => id !== dispatchId),
+    )
+  }
+
+  async function handleRetryDispatch(dispatchId: string) {
+    markDispatchBusy(dispatchId, true)
+    try {
+      const res = await retryLaspDispatch(dispatchId)
+      if (res.dispatch) {
+        upsertDispatch(res.dispatch)
+      }
+      clearSystemErrorsForDispatch(dispatchId)
+    } catch (err) {
+      notify({
+        title: "重试失败",
+        message: err instanceof Error ? err.message : "请稍后再试",
+        tone: "error",
+      })
+    } finally {
+      markDispatchBusy(dispatchId, false)
+    }
+  }
+
+  async function handleCancelDispatch(dispatchId: string) {
+    markDispatchBusy(dispatchId, true)
+    try {
+      await cancelLaspDispatch(dispatchId, false)
+      removeDispatch(dispatchId)
+      clearSystemErrorsForDispatch(dispatchId)
+    } catch (err) {
+      notify({
+        title: "取消失败",
+        message: err instanceof Error ? err.message : "请稍后再试",
+        tone: "error",
+      })
+    } finally {
+      markDispatchBusy(dispatchId, false)
+    }
+  }
+
+  async function handleReeditDispatch(dispatchId: string) {
+    markDispatchBusy(dispatchId, true)
+    try {
+      const res = await cancelLaspDispatch(dispatchId, true)
+      removeDispatch(dispatchId)
+      clearSystemErrorsForDispatch(dispatchId)
+      if (res.restore) {
+        setDraftRestore(res.restore)
+        if (res.restore.mode === "direct" && res.restore.target_instance_id) {
+          setPinnedTargetInstanceId(res.restore.target_instance_id)
+        }
+      }
+    } catch (err) {
+      notify({
+        title: "退回编辑失败",
+        message: err instanceof Error ? err.message : "请稍后再试",
+        tone: "error",
+      })
+    } finally {
+      markDispatchBusy(dispatchId, false)
+    }
+  }
+
+  function consumeDraftRestore() {
+    setDraftRestore(null)
   }
 
   async function handleUploadAttachment(body: {
@@ -299,6 +373,10 @@ export function useLaspHubController() {
     clients,
     instances,
     messages,
+    dispatches,
+    systemErrors,
+    draftRestore,
+    busyDispatchIds,
     limits,
     policies,
     filterInstanceId,
@@ -315,6 +393,10 @@ export function useLaspHubController() {
     handleCopyCredential,
     handleUploadAttachment,
     handleSendComposerMessage,
+    handleRetryDispatch,
+    handleCancelDispatch,
+    handleReeditDispatch,
+    consumeDraftRestore,
     handleInterrupt,
     handleReset,
     handleDelete,

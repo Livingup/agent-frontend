@@ -2,6 +2,8 @@ import type {
   ClientProjectGroup,
   ClientTreeNode,
   HubGroupMessage,
+  HubPendingDispatch,
+  HubSystemErrorNotice,
   LaspInstanceState,
   ManagedLaspInstance,
   RegisteredLaspClient,
@@ -256,6 +258,68 @@ export function filterMessagesByInstance(
   return messages.filter(
     (m) => m.instance_id === filterInstanceId || m.target_instance_id === filterInstanceId,
   )
+}
+
+export function sortDispatchesFifo(
+  dispatches: readonly HubPendingDispatch[],
+): HubPendingDispatch[] {
+  return [...dispatches].sort(
+    (a, b) =>
+      a.seq_no - b.seq_no
+      || a.sub_index - b.sub_index
+      || a.dispatch_id.localeCompare(b.dispatch_id),
+  )
+}
+
+/**
+ * 严格互斥双区投影：
+ * - `waiting`: 仅尚未进入路由的 `queued` 排队项（渲染在贴合输入框上方的待发送队列）；
+ * - `outbound`: 一旦开始进入路由或 `@` 直发且尚未最终 `inject_ack` 入流的全部项
+ *   （`routing` / `queued_send` / `sending` / `send_failed` / `routing_failed`），
+ *   按顺序呈现于右侧悬浮气泡列表，确保任意未送达项绝不丢失。
+ */
+export function partitionDispatchesForUi(dispatches: readonly HubPendingDispatch[]): {
+  outbound: HubPendingDispatch[]
+  waiting: HubPendingDispatch[]
+} {
+  const ordered = sortDispatchesFifo(dispatches)
+  const outbound: HubPendingDispatch[] = []
+  const waiting: HubPendingDispatch[] = []
+  for (const item of ordered) {
+    if (item.state === "queued") {
+      waiting.push(item)
+    } else {
+      outbound.push(item)
+    }
+  }
+  return { outbound, waiting }
+}
+
+export function formatDispatchTargetSummary(
+  dispatch: Pick<
+    HubPendingDispatch,
+    | "target_instance_id"
+    | "target_client_id"
+    | "target_client_type"
+    | "target_nickname"
+    | "target_agent_name"
+  >,
+): string | null {
+  if (!dispatch.target_instance_id) return null
+  const product = clientProductDisplayName(dispatch.target_client_type, dispatch.target_client_id)
+  const session =
+    (dispatch.target_nickname ?? "").trim()
+    || (dispatch.target_agent_name ?? "").trim()
+    || instanceShortTag(dispatch.target_instance_id)
+  return `${product} · ${session}`
+}
+
+export function filterSystemErrorsByInstance(
+  errors: readonly HubSystemErrorNotice[],
+  filterInstanceId: string | null,
+): HubSystemErrorNotice[] {
+  if (!filterInstanceId) return [...errors]
+  return errors.filter((e) => e.target_instance_id === filterInstanceId)
 }
 
 export function formatBytes(bytes: number | null | undefined): string {

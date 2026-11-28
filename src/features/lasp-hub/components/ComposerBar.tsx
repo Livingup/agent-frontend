@@ -27,7 +27,11 @@ import {
   resolveLeadingAtCommand,
   shortWorkspaceName,
 } from "../model/laspHubRules"
-import type { HubAttachmentRef, ManagedLaspInstance } from "../model/laspHubTypes"
+import type {
+  HubAttachmentRef,
+  HubComposerDraftRestore,
+  ManagedLaspInstance,
+} from "../model/laspHubTypes"
 
 type ComposerBarProps = {
   instances: ManagedLaspInstance[]
@@ -37,6 +41,9 @@ type ComposerBarProps = {
   maxAttachments: number
   maxAttachmentTotalBytes: number
   sending: boolean
+  flushTop?: boolean
+  draftRestore?: (HubComposerDraftRestore & { nonce: number }) | null
+  onConsumeDraftRestore?: () => void
   onSelectRouterPolicy: (policyGroupId: string) => void
   onUploadAttachment: (body: {
     kind: "image" | "pdf"
@@ -70,6 +77,9 @@ export function ComposerBar({
   maxAttachments,
   maxAttachmentTotalBytes,
   sending,
+  flushTop = false,
+  draftRestore,
+  onConsumeDraftRestore,
   onSelectRouterPolicy,
   onUploadAttachment,
   onClearPinnedTarget,
@@ -119,6 +129,34 @@ export function ComposerBar({
       textareaRef.current?.focus()
     }
   }, [pinnedTargetInstanceId])
+
+  useEffect(() => {
+    if (!draftRestore) return
+    setErrorMsg(null)
+    setText((prev) =>
+      prev.trim() && draftRestore.raw_content.trim()
+        ? `${prev}\n${draftRestore.raw_content}`
+        : draftRestore.raw_content || prev,
+    )
+    if (draftRestore.attachments.length > 0) {
+      setAttachments((prev) => {
+        const merged = [...prev]
+        for (const att of draftRestore.attachments) {
+          if (merged.length >= maxAttachments) break
+          if (
+            att.attachment_id
+            && merged.some((existing) => existing.attachment_id === att.attachment_id)
+          ) {
+            continue
+          }
+          merged.push(att)
+        }
+        return merged
+      })
+    }
+    onConsumeDraftRestore?.()
+    textareaRef.current?.focus()
+  }, [draftRestore, maxAttachments, onConsumeDraftRestore])
 
   function handleSelectCandidate(inst: ManagedLaspInstance) {
     onPinTarget(inst.instance_id)
@@ -228,11 +266,10 @@ export function ComposerBar({
   const canSubmit = !sending && !uploading && Boolean(text.trim() || attachments.length > 0)
 
   return (
-    <div className="shrink-0 px-6 pb-5 pt-1">
-      <div className="relative mx-auto w-full max-w-[820px]">
+    <div className="relative w-full">
         {/* 最开头 `@` / `/` 触发会话选择浮层（每行不添加 `@` 前缀） */}
         {leadingCommandQuery !== null && (
-          <div className="absolute bottom-full left-0 z-20 mb-2.5 w-full max-w-[520px] overflow-hidden rounded-2xl border border-app-border bg-app-surface p-1.5 shadow-xl shadow-app-overlay/15">
+          <div className="absolute bottom-full left-0 z-30 mb-2.5 w-full max-w-[520px] overflow-hidden rounded-2xl border border-app-border bg-app-surface p-1.5 shadow-xl shadow-app-overlay/15">
             <div className="mb-1 flex items-center justify-between border-b border-app-border/60 px-2.5 py-1.5 text-[11px] text-app-muted">
               <span>选择直发目标会话（直接注入该会话，不唤醒路由管家）</span>
               <span className="shrink-0">↑↓ 切换 · Enter 锁定</span>
@@ -292,8 +329,13 @@ export function ComposerBar({
           </div>
         )}
 
-        {/* 悬浮白底统一输入容器 */}
-        <div className="rounded-2xl border border-app-border bg-app-surface px-3.5 pb-2.5 pt-3 shadow-card transition focus-within:border-app-border-strong">
+        {/* 悬浮白底统一输入容器（上方紧贴等待队列时顶部扁平无缝衔接） */}
+        <div
+          className={cn(
+            "border border-app-border bg-app-surface px-3.5 pb-2.5 pt-3 shadow-card transition focus-within:border-app-border-strong",
+            flushTop ? "rounded-b-2xl rounded-t-none border-t-app-border/75" : "rounded-2xl",
+          )}
+        >
           {errorMsg && <div className={cn(themeClassNames.state.dangerAlert, "mb-2")}>{errorMsg}</div>}
 
           {attachments.length > 0 && (
@@ -425,7 +467,6 @@ export function ComposerBar({
             </button>
           </div>
         </div>
-      </div>
     </div>
   )
 }

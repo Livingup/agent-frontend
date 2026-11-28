@@ -5,6 +5,8 @@ import { fetchLaspHubSnapshot } from "../api/laspHubApi"
 import { useLaspHubStore } from "../model/laspHubStore"
 import type {
   HubGroupMessage,
+  HubPendingDispatch,
+  HubSystemErrorNotice,
   LaspHubSettings,
   ManagedLaspInstance,
   RegisteredLaspClient,
@@ -138,6 +140,36 @@ export class LaspHubEventCoordinator {
     }
     if (eventType === "lasp.message.appended" && payload.message) {
       store.appendMessage(payload.message as HubGroupMessage)
+      return
+    }
+    if (
+      (eventType === "lasp.dispatch.created" || eventType === "lasp.dispatch.updated")
+      && payload.dispatch
+    ) {
+      store.upsertDispatch(payload.dispatch as HubPendingDispatch)
+      return
+    }
+    if (
+      eventType === "lasp.dispatch.batch_synced"
+      && payload.primary_id
+      && Array.isArray(payload.dispatches)
+    ) {
+      store.syncDispatchBatch(
+        String(payload.primary_id),
+        payload.dispatches as HubPendingDispatch[],
+      )
+      return
+    }
+    if (eventType === "lasp.dispatch.removed" && payload.dispatch_id) {
+      store.removeDispatch(String(payload.dispatch_id))
+      return
+    }
+    if (eventType === "lasp.system_error" && payload.error) {
+      store.appendSystemError(payload.error as HubSystemErrorNotice)
+      return
+    }
+    if (eventType === "lasp.system_error.cleared" && payload.dispatch_id) {
+      store.clearSystemErrorsForDispatch(String(payload.dispatch_id))
       return
     }
     if (

@@ -3,7 +3,9 @@ import { getFrontendWebEntryReference } from "@/shared/api/runtimeAccess"
 
 import type {
   HubAttachmentRef,
+  HubComposerDraftRestore,
   HubGroupMessage,
+  HubPendingDispatch,
   LaspHubSettings,
   LaspHubSnapshot,
   ManagedLaspInstance,
@@ -65,13 +67,29 @@ export function submitLaspComposerMessage(body: {
   return requestJson<{
     mode: "direct" | "router"
     target_instance_id?: string
-    forwarded_instance_ids?: string[]
-    messages: HubGroupMessage[]
-    error?: string
+    dispatch: HubPendingDispatch
   }>("/api/lasp-hub/messages", {
     method: "POST",
     body,
-    timeoutMs: 120_000,
+    timeoutMs: 30_000,
+  })
+}
+
+export function retryLaspDispatch(dispatchId: string) {
+  return requestJson<{ dispatch: HubPendingDispatch }>(
+    `/api/lasp-hub/dispatches/${encodeURIComponent(dispatchId)}/retry`,
+    { method: "POST" },
+  )
+}
+
+export function cancelLaspDispatch(dispatchId: string, keepAttachments = false) {
+  const qs = keepAttachments ? "?keep_attachments=true" : ""
+  return requestJson<{
+    deleted: boolean
+    dispatch_id: string
+    restore?: HubComposerDraftRestore
+  }>(`/api/lasp-hub/dispatches/${encodeURIComponent(dispatchId)}${qs}`, {
+    method: "DELETE",
   })
 }
 

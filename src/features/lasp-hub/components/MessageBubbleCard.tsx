@@ -1,4 +1,4 @@
-import { Bot, Box, CheckCircle2, FileText, Paperclip } from "lucide-react"
+import { Box, CheckCircle2, FileText, Paperclip } from "lucide-react"
 import type { MouseEvent } from "react"
 
 import { appendRuntimeAccessToken } from "@/shared/api/runtimeAccess"
@@ -21,9 +21,10 @@ export function MessageBubbleCard({
   onOpenContextMenu,
   onReplyInteraction,
 }: MessageBubbleCardProps) {
+  if (message.role === "router" || message.role === "system") {
+    return null
+  }
   const isUser = message.role === "user"
-  const isRouter = message.role === "router"
-  const isSystem = message.role === "system"
   const hasInstanceMeta = Boolean(message.instance_id)
 
   const clientProduct = clientProductDisplayName(message.client_type, message.client_id)
@@ -116,43 +117,14 @@ export function MessageBubbleCard({
         onOpenContextMenu(e, message)
       }}
     >
-      <div
-        className={cn(
-          "mt-0.5 flex size-[30px] shrink-0 items-center justify-center rounded-[9px] border",
-          isRouter
-            ? "border-app-border bg-app-selected/70 text-app-accent"
-            : isSystem
-              ? "border-app-danger-border bg-app-danger-surface text-app-danger"
-              : "border-app-border bg-app-surface text-app-secondary shadow-sm",
-        )}
-      >
-        {isRouter ? <Bot size={15} /> : <Box size={15} />}
+      <div className="mt-0.5 flex size-[30px] shrink-0 items-center justify-center rounded-[9px] border border-app-border bg-app-surface text-app-secondary shadow-sm">
+        <Box size={15} />
       </div>
 
-      <div
-        className={cn(
-          "max-w-[78%] rounded-2xl border px-4 py-3 text-sm shadow-card-soft",
-          isSystem
-            ? "border-app-danger-border bg-app-danger-surface text-app-danger"
-            : "border-app-border/80 bg-app-surface text-app-primary",
-        )}
-      >
+      <div className="max-w-[78%] rounded-2xl border border-app-border/80 bg-app-surface px-4 py-3 text-sm text-app-primary shadow-card-soft">
         <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-app-muted">
-          {isRouter && (
-            <>
-              <span className="font-semibold text-app-secondary">全局路由管家</span>
-              {message.routed_by_steward && message.routing_summary && (
-                <>
-                  <span>·</span>
-                  <span>{message.routing_summary}</span>
-                </>
-              )}
-            </>
-          )}
-
           {hasInstanceMeta && (
             <>
-              {isRouter && <span>·</span>}
               <span title={message.client_id || undefined}>{clientProduct}</span>
               <span>·</span>
               <span title={message.workspace_path || undefined}>{shortDir}</span>
@@ -163,7 +135,7 @@ export function MessageBubbleCard({
 
           {timestamp && (
             <>
-              {(isRouter || hasInstanceMeta) && <span>·</span>}
+              {hasInstanceMeta && <span>·</span>}
               <span className="tabular-nums text-app-subtle">{timestamp}</span>
             </>
           )}

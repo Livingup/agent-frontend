@@ -202,6 +202,89 @@ test("laspHubStore enforces generation guard, deduplication, epoch isolation, an
   )
 })
 
+test("dispatch queue rules & store partition outbound vs waiting items, clear ephemeral errors, and protect re-edit boundary", () => {
+  const mkDispatch = (overrides) => ({
+    dispatch_id: "d-1",
+    seq_no: 1,
+    sub_index: 0,
+    mode: "router",
+    state: "queued",
+    client_msg_id: "",
+    raw_content: "msg",
+    attachments: [],
+    include_attachments: true,
+    created_at: "2026-11-27T00:00:00Z",
+    updated_at: "2026-11-27T00:00:00Z",
+    ...overrides,
+  })
+
+  // Outbound vs waiting partition keeps queued-only in bottom tray & everything in-flight/failed in right stack
+  const mixed = [
+    mkDispatch({ dispatch_id: "d-wait-2", seq_no: 4, state: "queued" }),
+    mkDispatch({ dispatch_id: "d-fail-1", seq_no: 1, state: "send_failed", target_instance_id: "inst-alpha-01", target_client_type: "spread-ai", target_nickname: "后端重构" }),
+    mkDispatch({ dispatch_id: "d-qsend-2", seq_no: 2, state: "queued_send", target_instance_id: "inst-alpha-01" }),
+    mkDispatch({ dispatch_id: "d-rfail-3", seq_no: 3, state: "routing_failed" }),
+  ]
+  const { outbound, waiting } = rulesMod.partitionDispatchesForUi(mixed)
+  assert.deepEqual(
+    outbound.map((d) => d.dispatch_id),
+    ["d-fail-1", "d-qsend-2", "d-rfail-3"],
+  )
+  assert.deepEqual(
+    waiting.map((d) => d.dispatch_id),
+    ["d-wait-2"],
+  )
+  assert.equal(rulesMod.formatDispatchTargetSummary(outbound[0]), "Spread AI · 后端重构")
+
+  // Store syncs dispatches, prunes orphan systemErrors on hydrateSnapshot, and resets systemErrors cleanly
+  const store = storeMod.useLaspHubStore
+  store.getState().resetAll()
+  store.getState().upsertDispatch(mkDispatch({ dispatch_id: "d-live", seq_no: 10, state: "routing" }))
+  store.getState().syncDispatchBatch("d-live", [
+    mkDispatch({ dispatch_id: "d-live", seq_no: 10, sub_index: 0, state: "sending", target_instance_id: "inst-alpha-01" }),
+    mkDispatch({ dispatch_id: "d-live-2", seq_no: 10, sub_index: 1, state: "queued_send", target_instance_id: "inst-beta-02" }),
+  ])
+  assert.deepEqual(
+    store.getState().dispatches.map((d) => d.dispatch_id),
+    ["d-live", "d-live-2"],
+  )
+
+  store.getState().appendSystemError({
+    error_id: "err-1",
+    dispatch_id: "d-live",
+    stage: "send",
+    error_code: "HOST_DISCONNECTED",
+    message: "离线断连",
+    target_instance_id: "inst-alpha-01",
+    created_at: "2026-11-27T00:00:05Z",
+  })
+  store.getState().appendSystemError({
+    error_id: "err-orphan",
+    dispatch_id: "d-gone",
+    stage: "routing",
+    error_code: "LLM_ERROR",
+    message: "502",
+    created_at: "2026-11-27T00:00:06Z",
+  })
+  assert.equal(rulesMod.filterSystemErrorsByInstance(store.getState().systemErrors, "inst-alpha-01").length, 1)
+
+  // Snapshot hydrate removes orphan errors while keeping active dispatch errors; clearSystemErrorsForDispatch removes exact error
+  const snapGen = store.getState().generation
+  store.getState().hydrateSnapshot({
+    stream_id: "lasp-hub-global",
+    event_stream_url: "/api/communication/streams/lasp-hub-global/events",
+    settings: { router_llm_policy_group_id: null, api_key_configured: false, api_key_preview: "", require_api_key_on_loopback: false },
+    clients: sampleClients,
+    instances: sampleInstances,
+    messages: [],
+    dispatches: [mkDispatch({ dispatch_id: "d-live", seq_no: 10, state: "send_failed" })],
+    limits: { max_attachments_per_message: 4, max_attachment_total_bytes: 2 * 1024 * 1024 },
+  }, snapGen)
+  assert.deepEqual(store.getState().systemErrors.map((e) => e.error_id), ["err-1"])
+  store.getState().clearSystemErrorsForDispatch("d-live")
+  assert.equal(store.getState().systemErrors.length, 0)
+})
+
 test("Shell header, Electron main singleton, redesigned UI boundaries, and router stay compliant", () => {
   const headerSource = readFileSync(
     path.join(projectRoot, "src/shared/layout/ShellHeaderActions.tsx"),
@@ -224,6 +307,22 @@ test("Shell header, Electron main singleton, redesigned UI boundaries, and route
   )
   const modalSource = readFileSync(
     path.join(projectRoot, "src/features/lasp-hub/components/LaspHubSettingsModal.tsx"),
+    "utf8",
+  )
+  const outboundSource = readFileSync(
+    path.join(projectRoot, "src/features/lasp-hub/components/OutboundDispatchList.tsx"),
+    "utf8",
+  )
+  const waitingSource = readFileSync(
+    path.join(projectRoot, "src/features/lasp-hub/components/WaitingDispatchQueue.tsx"),
+    "utf8",
+  )
+  const timelineSource = readFileSync(
+    path.join(projectRoot, "src/features/lasp-hub/components/GroupChatTimeline.tsx"),
+    "utf8",
+  )
+  const bubbleSource = readFileSync(
+    path.join(projectRoot, "src/features/lasp-hub/components/MessageBubbleCard.tsx"),
     "utf8",
   )
 
@@ -250,4 +349,17 @@ test("Shell header, Electron main singleton, redesigned UI boundaries, and route
   assert.match(modalSource, /createPortal/)
   assert.match(modalSource, /bg-app-surface/)
   assert.doesNotMatch(modalSource, /require_api_key_on_loopback|use_local_hub|router_llm_policy_group_id/)
+
+  // Three-zone dispatch UI invariants: no re-edit on processed/failed right bubbles, neutral waiting queue flush with composer, no router bubbles
+  assert.doesNotMatch(outboundSource, /Pencil|onReedit|\.\.\/api\/laspHubApi/)
+  assert.match(outboundSource, /onRetry/)
+  assert.match(outboundSource, /onCancel/)
+  assert.match(waitingSource, /onReedit/)
+  assert.match(waitingSource, /onCancel/)
+  assert.match(waitingSource, /rounded-t-2xl border border-b-0/)
+  assert.doesNotMatch(waitingSource, /app-danger-border|系统错误|\.\.\/api\/laspHubApi/)
+  assert.match(composerSource, /flushTop/)
+  assert.match(timelineSource, /OutboundDispatchList/)
+  assert.match(timelineSource, /WaitingDispatchQueue/)
+  assert.doesNotMatch(bubbleSource, /全局路由管家/)
 })

@@ -1,7 +1,11 @@
 import { create } from "zustand"
 
+import { sortDispatchesFifo } from "./laspHubRules"
 import type {
+  HubComposerDraftRestore,
   HubGroupMessage,
+  HubPendingDispatch,
+  HubSystemErrorNotice,
   LaspHubSettings,
   LaspHubSnapshot,
   ManagedLaspInstance,
@@ -20,6 +24,9 @@ export type LaspHubStoreState = {
   clients: RegisteredLaspClient[]
   instances: ManagedLaspInstance[]
   messages: HubGroupMessage[]
+  dispatches: HubPendingDispatch[]
+  systemErrors: HubSystemErrorNotice[]
+  draftRestore: (HubComposerDraftRestore & { nonce: number }) | null
   limits: {
     max_attachments_per_message: number
     max_attachment_total_bytes: number
@@ -39,6 +46,12 @@ export type LaspHubStoreState = {
   resetInstanceEpoch: (instance: ManagedLaspInstance, previousEpoch: number) => void
   appendMessage: (message: HubGroupMessage) => void
   markInteractionResolved: (instanceId: string, epoch: number, interactionId: string) => void
+  upsertDispatch: (dispatch: HubPendingDispatch) => void
+  syncDispatchBatch: (primaryId: string, dispatches: HubPendingDispatch[]) => void
+  removeDispatch: (dispatchId: string) => void
+  appendSystemError: (error: HubSystemErrorNotice) => void
+  clearSystemErrorsForDispatch: (dispatchId: string) => void
+  setDraftRestore: (restore: HubComposerDraftRestore | null) => void
   updateSettings: (settings: LaspHubSettings) => void
   setFilterInstanceId: (instanceId: string | null) => void
   setHighlightedInstanceId: (instanceId: string | null) => void
@@ -59,6 +72,9 @@ const DEFAULT_LIMITS = {
 }
 
 const MAX_STORE_MESSAGES = 400
+const MAX_SYSTEM_ERRORS = 40
+
+let draftRestoreNonce = 1
 
 export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
   generation: 0,
@@ -72,6 +88,9 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
   clients: [],
   instances: [],
   messages: [],
+  dispatches: [],
+  systemErrors: [],
+  draftRestore: null,
   limits: DEFAULT_LIMITS,
   filterInstanceId: null,
   highlightedInstanceId: null,
@@ -91,7 +110,9 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
     if (expectedGeneration !== undefined && expectedGeneration !== get().generation) {
       return false
     }
-    set({
+    const nextDispatches = sortDispatchesFifo(snapshot.dispatches ?? [])
+    const activeIds = new Set(nextDispatches.map((d) => d.dispatch_id))
+    set((state) => ({
       hydrated: true,
       loading: false,
       errorMessage: null,
@@ -101,8 +122,11 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
       clients: snapshot.clients,
       instances: snapshot.instances.filter((i) => !i.deleted),
       messages: snapshot.messages.slice(-MAX_STORE_MESSAGES),
+      dispatches: nextDispatches,
+      // 系统错误仅保留仍对应存活失败/待重发队列项的内存提示；刷新或重启天然清空
+      systemErrors: state.systemErrors.filter((e) => activeIds.has(e.dispatch_id)),
       limits: snapshot.limits ?? DEFAULT_LIMITS,
-    })
+    }))
     return true
   },
 
@@ -172,6 +196,43 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
       ),
     })),
 
+  upsertDispatch: (dispatch) =>
+    set((state) => {
+      const filtered = state.dispatches.filter((d) => d.dispatch_id !== dispatch.dispatch_id)
+      return { dispatches: sortDispatchesFifo([...filtered, dispatch]) }
+    }),
+
+  syncDispatchBatch: (primaryId, dispatches) =>
+    set((state) => {
+      const incomingIds = new Set(dispatches.map((d) => d.dispatch_id))
+      incomingIds.add(primaryId)
+      const remaining = state.dispatches.filter((d) => !incomingIds.has(d.dispatch_id))
+      return { dispatches: sortDispatchesFifo([...remaining, ...dispatches]) }
+    }),
+
+  removeDispatch: (dispatchId) =>
+    set((state) => ({
+      dispatches: state.dispatches.filter((d) => d.dispatch_id !== dispatchId),
+    })),
+
+  appendSystemError: (error) =>
+    set((state) => {
+      if (state.systemErrors.some((e) => e.error_id === error.error_id)) {
+        return state
+      }
+      return { systemErrors: [...state.systemErrors, error].slice(-MAX_SYSTEM_ERRORS) }
+    }),
+
+  clearSystemErrorsForDispatch: (dispatchId) =>
+    set((state) => ({
+      systemErrors: state.systemErrors.filter((e) => e.dispatch_id !== dispatchId),
+    })),
+
+  setDraftRestore: (restore) =>
+    set({
+      draftRestore: restore ? { ...restore, nonce: draftRestoreNonce++ } : null,
+    }),
+
   updateSettings: (settings) => set({ settings }),
   setFilterInstanceId: (filterInstanceId) => set({ filterInstanceId }),
   setHighlightedInstanceId: (highlightedInstanceId) => set({ highlightedInstanceId }),
@@ -187,6 +248,9 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
       clients: [],
       instances: [],
       messages: [],
+      dispatches: [],
+      systemErrors: [],
+      draftRestore: null,
       filterInstanceId: null,
       highlightedInstanceId: null,
       pinnedTargetInstanceId: null,
