@@ -11,6 +11,7 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 let viteServer
 let rulesMod
 let storeMod
+let sanitizerMod
 
 before(async () => {
   viteServer = await createServer({
@@ -21,6 +22,7 @@ before(async () => {
   })
   rulesMod = await viteServer.ssrLoadModule("/src/features/lasp-hub/model/laspHubRules.ts")
   storeMod = await viteServer.ssrLoadModule("/src/features/lasp-hub/model/laspHubStore.ts")
+  sanitizerMod = await viteServer.ssrLoadModule("/src/shared/components/htmlSanitizer.ts")
 })
 
 after(async () => {
@@ -221,7 +223,15 @@ test("dispatch queue rules & store partition outbound vs waiting items, clear ep
   // Outbound vs waiting partition keeps queued-only in bottom tray & everything in-flight/failed in right stack
   const mixed = [
     mkDispatch({ dispatch_id: "d-wait-2", seq_no: 4, state: "queued" }),
-    mkDispatch({ dispatch_id: "d-fail-1", seq_no: 1, state: "send_failed", target_instance_id: "inst-alpha-01", target_client_type: "spread-ai", target_nickname: "后端重构" }),
+    mkDispatch({
+      dispatch_id: "d-fail-1",
+      seq_no: 1,
+      state: "send_failed",
+      target_instance_id: "inst-alpha-01",
+      target_client_type: "spread-ai",
+      target_workspace_path: "G:/repos/agent",
+      target_nickname: "后端重构",
+    }),
     mkDispatch({ dispatch_id: "d-qsend-2", seq_no: 2, state: "queued_send", target_instance_id: "inst-alpha-01" }),
     mkDispatch({ dispatch_id: "d-rfail-3", seq_no: 3, state: "routing_failed" }),
   ]
@@ -234,7 +244,20 @@ test("dispatch queue rules & store partition outbound vs waiting items, clear ep
     waiting.map((d) => d.dispatch_id),
     ["d-wait-2"],
   )
-  assert.equal(rulesMod.formatDispatchTargetSummary(outbound[0]), "Spread AI · 后端重构")
+  assert.equal(rulesMod.formatDispatchTargetSummary(outbound[0]), "Spread AI · agent · 后端重构")
+  assert.equal(
+    rulesMod.formatDispatchTargetSummary(mkDispatch({ dispatch_id: "d-min", seq_no: 5, state: "sending", target_instance_id: "inst-1", target_client_type: "antigravity", target_nickname: "回信" })),
+    "Antigravity · 回信",
+  )
+
+  // normalizeHubTextFormat supports html / markdown / plain_text with safe role defaults
+  assert.equal(rulesMod.normalizeHubTextFormat("html", "assistant"), "html")
+  assert.equal(rulesMod.normalizeHubTextFormat("TXT", "assistant"), "plain_text")
+  assert.equal(rulesMod.normalizeHubTextFormat("md", "user"), "markdown")
+  assert.equal(rulesMod.normalizeHubTextFormat(undefined, "assistant"), "markdown")
+  assert.equal(rulesMod.normalizeHubTextFormat(undefined, "interaction"), "markdown")
+  assert.equal(rulesMod.normalizeHubTextFormat(undefined, "user"), "plain_text")
+  assert.equal(rulesMod.normalizeHubTextFormat("unknown_fmt", "assistant"), "markdown")
 
   // Store syncs dispatches, prunes orphan systemErrors on hydrateSnapshot, and resets systemErrors cleanly
   const store = storeMod.useLaspHubStore
@@ -362,4 +385,27 @@ test("Shell header, Electron main singleton, redesigned UI boundaries, and route
   assert.match(timelineSource, /OutboundDispatchList/)
   assert.match(timelineSource, /WaitingDispatchQueue/)
   assert.doesNotMatch(bubbleSource, /全局路由管家/)
+  // User attribution header ("发往 · 产品 · 项目 · 会话") + shared RichMessageContent renderer + no cross-feature import
+  assert.match(bubbleSource, /"发往"/)
+  assert.match(bubbleSource, /"原端同步"/)
+  assert.match(bubbleSource, /RichMessageContent/)
+  assert.match(bubbleSource, /plainTextVariant="inline"/)
+  assert.doesNotMatch(bubbleSource, /features\/chat/)
+
+  // HTML sanitizer strips XSS vectors while keeping safe rich document markup
+  const dirtyHtml = [
+    '<article><h1>总结</h1><p>结果：<strong>通过</strong></p>',
+    '<script>alert(1)</script>',
+    '<iframe src="https://evil.example"></iframe>',
+    '<svg onload="alert(2)"><circle /></svg>',
+    '<img src="https://example.com/a.png" onerror="alert(3)" alt="预览">',
+    '<a href="javascript:alert(4)" onclick="bad()">坏链接</a>',
+    '<a href="https://example.com/doc" target="_blank">文档</a>',
+    '</article>',
+  ].join("")
+  const safeHtml = sanitizerMod.sanitizeHtmlFragmentString(dirtyHtml)
+  assert.match(safeHtml, /<article><h1>总结<\/h1><p>结果：<strong>通过<\/strong><\/p>/)
+  assert.match(safeHtml, /<img src="https:\/\/example\.com\/a\.png" alt="预览">/)
+  assert.match(safeHtml, /<a href="https:\/\/example\.com\/doc" target="_blank">文档<\/a>/)
+  assert.doesNotMatch(safeHtml, /<script|<iframe|<svg|onerror=|onclick=|javascript:/i)
 })

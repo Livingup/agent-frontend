@@ -1,23 +1,28 @@
 import { Box, CheckCircle2, FileText, Paperclip } from "lucide-react"
-import type { MouseEvent } from "react"
+import { useMemo, type MouseEvent } from "react"
 
 import { appendRuntimeAccessToken } from "@/shared/api/runtimeAccess"
+import { createMarkdownRenderCacheKey } from "@/shared/components/markdownRenderCache"
+import { RichMessageContent } from "@/shared/components/RichMessageContent"
 import { cn, themeClassNames } from "@/shared/theme/classes"
 import {
   clientProductDisplayName,
   instanceShortTag,
+  normalizeHubTextFormat,
   shortWorkspaceName,
 } from "../model/laspHubRules"
-import type { HubGroupMessage } from "../model/laspHubTypes"
+import type { HubGroupMessage, ManagedLaspInstance } from "../model/laspHubTypes"
 
 type MessageBubbleCardProps = {
   message: HubGroupMessage
+  instance?: ManagedLaspInstance | null
   onOpenContextMenu: (event: MouseEvent, message: HubGroupMessage) => void
   onReplyInteraction: (instanceId: string, interactionId: string, optionText: string) => void
 }
 
 export function MessageBubbleCard({
   message,
+  instance = null,
   onOpenContextMenu,
   onReplyInteraction,
 }: MessageBubbleCardProps) {
@@ -25,15 +30,22 @@ export function MessageBubbleCard({
     return null
   }
   const isUser = message.role === "user"
-  const hasInstanceMeta = Boolean(message.instance_id)
+  const effectiveInstanceId = message.instance_id ?? message.target_instance_id ?? instance?.instance_id ?? null
+  const hasInstanceMeta = Boolean(effectiveInstanceId)
 
-  const clientProduct = clientProductDisplayName(message.client_type, message.client_id)
+  const clientProduct = clientProductDisplayName(
+    message.client_type ?? instance?.client_type,
+    message.client_id ?? instance?.client_id,
+  )
   const sessionTitle =
     (message.nickname ?? "").trim()
     || (message.agent_name ?? "").trim()
-    || instanceShortTag(message.instance_id)
+    || (instance?.nickname ?? "").trim()
+    || (instance?.agent_name ?? "").trim()
+    || instanceShortTag(effectiveInstanceId)
 
-  const shortDir = shortWorkspaceName(message.workspace_path)
+  const effectiveWorkspace = message.workspace_path ?? instance?.workspace_path ?? null
+  const shortDir = shortWorkspaceName(effectiveWorkspace)
   const timestamp = message.created_at
     ? new Date(message.created_at).toLocaleTimeString([], {
         hour: "2-digit",
@@ -41,8 +53,22 @@ export function MessageBubbleCard({
         second: "2-digit",
       })
     : ""
+  const textFormat = normalizeHubTextFormat(message.text_format, message.role)
+  const markdownCacheKey = useMemo(
+    () =>
+      textFormat === "markdown" && message.content
+        ? createMarkdownRenderCacheKey({
+            ownerId: effectiveInstanceId || "lasp-hub",
+            slot: message.entry_id,
+            text: message.content,
+            inverted: isUser,
+          })
+        : null,
+    [effectiveInstanceId, isUser, message.content, message.entry_id, textFormat],
+  )
 
   if (isUser) {
+    const userSourcePrefix = message.source === "native_app" ? "原端同步" : hasInstanceMeta ? "发往" : ""
     return (
       <div
         className="flex w-full justify-end"
@@ -53,18 +79,40 @@ export function MessageBubbleCard({
         }}
       >
         <div className="max-w-[74%] rounded-2xl border border-app-accent-hover bg-app-accent-hover px-4 py-3 text-sm text-white shadow-card-soft">
-          {(message.source === "native_app" || timestamp) && (
-            <div className="mb-1 flex items-center justify-end gap-1.5 text-[11px] text-white/75">
-              {message.source === "native_app" && <span>原端同步</span>}
-              {message.source === "native_app" && timestamp && <span>·</span>}
-              {timestamp && <span className="tabular-nums">{timestamp}</span>}
+          {(userSourcePrefix || hasInstanceMeta || timestamp) && (
+            <div className="mb-1 flex flex-wrap items-center justify-end gap-1.5 text-[11px] text-white/75">
+              {userSourcePrefix && <span>{userSourcePrefix}</span>}
+              {hasInstanceMeta && (
+                <>
+                  {userSourcePrefix && <span>·</span>}
+                  <span title={(message.client_id ?? instance?.client_id) || undefined}>{clientProduct}</span>
+                  {shortDir && (
+                    <>
+                      <span>·</span>
+                      <span title={effectiveWorkspace || undefined}>{shortDir}</span>
+                    </>
+                  )}
+                  <span>·</span>
+                  <span className="font-medium text-white/95">{sessionTitle}</span>
+                </>
+              )}
+              {timestamp && (
+                <>
+                  {(userSourcePrefix || hasInstanceMeta) && <span>·</span>}
+                  <span className="tabular-nums">{timestamp}</span>
+                </>
+              )}
             </div>
           )}
 
           {message.content && (
-            <div className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed">
-              {message.content}
-            </div>
+            <RichMessageContent
+              text={message.content}
+              format={textFormat}
+              inverted
+              plainTextVariant="inline"
+              markdownCacheKey={markdownCacheKey}
+            />
           )}
 
           {message.attachments.length > 0 && (
@@ -125,9 +173,13 @@ export function MessageBubbleCard({
         <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-app-muted">
           {hasInstanceMeta && (
             <>
-              <span title={message.client_id || undefined}>{clientProduct}</span>
-              <span>·</span>
-              <span title={message.workspace_path || undefined}>{shortDir}</span>
+              <span title={(message.client_id ?? instance?.client_id) || undefined}>{clientProduct}</span>
+              {shortDir && (
+                <>
+                  <span>·</span>
+                  <span title={effectiveWorkspace || undefined}>{shortDir}</span>
+                </>
+              )}
               <span>·</span>
               <span className="font-medium text-app-accent">{sessionTitle}</span>
             </>
@@ -142,9 +194,12 @@ export function MessageBubbleCard({
         </div>
 
         {message.content && (
-          <div className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-app-primary">
-            {message.content}
-          </div>
+          <RichMessageContent
+            text={message.content}
+            format={textFormat}
+            plainTextVariant="inline"
+            markdownCacheKey={markdownCacheKey}
+          />
         )}
 
         {message.attachments.length > 0 && (

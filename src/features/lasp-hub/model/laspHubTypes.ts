@@ -59,6 +59,8 @@ export type HubAttachmentRef = {
   size_bytes?: number | null
 }
 
+export type HubTextFormat = "plain_text" | "markdown" | "html"
+
 export type HubGroupMessage = {
   entry_id: string
   role: "user" | "assistant" | "router" | "interaction" | "system"
@@ -82,6 +84,7 @@ export type HubGroupMessage = {
   target_instance_id?: string | null
   routed_by_steward: boolean
   routing_summary?: string | null
+  text_format?: HubTextFormat
 }
 
 export type HubDispatchMode = "router" | "direct"

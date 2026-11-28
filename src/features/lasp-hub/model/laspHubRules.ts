@@ -295,23 +295,41 @@ export function partitionDispatchesForUi(dispatches: readonly HubPendingDispatch
   return { outbound, waiting }
 }
 
+export function normalizeHubTextFormat(
+  rawFormat: unknown,
+  role?: string | null,
+): "html" | "markdown" | "plain_text" {
+  const fallback = role === "user" ? "plain_text" : "markdown"
+  if (typeof rawFormat !== "string") return fallback
+  const cleaned = rawFormat.trim().toLowerCase()
+  if (!cleaned) return fallback
+  if (cleaned === "html" || cleaned === "htm") return "html"
+  if (cleaned === "plain_text" || cleaned === "plaintext" || cleaned === "plain" || cleaned === "txt" || cleaned === "text") {
+    return "plain_text"
+  }
+  if (cleaned === "markdown" || cleaned === "md") return "markdown"
+  return fallback
+}
+
 export function formatDispatchTargetSummary(
   dispatch: Pick<
     HubPendingDispatch,
     | "target_instance_id"
     | "target_client_id"
     | "target_client_type"
+    | "target_workspace_path"
     | "target_nickname"
     | "target_agent_name"
   >,
 ): string | null {
   if (!dispatch.target_instance_id) return null
   const product = clientProductDisplayName(dispatch.target_client_type, dispatch.target_client_id)
+  const shortDir = dispatch.target_workspace_path ? shortWorkspaceName(dispatch.target_workspace_path) : ""
   const session =
     (dispatch.target_nickname ?? "").trim()
     || (dispatch.target_agent_name ?? "").trim()
     || instanceShortTag(dispatch.target_instance_id)
-  return `${product} · ${session}`
+  return [product, shortDir, session].filter(Boolean).join(" · ")
 }
 
 export function filterSystemErrorsByInstance(

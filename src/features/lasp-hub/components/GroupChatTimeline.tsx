@@ -145,9 +145,14 @@ export function GroupChatTimeline({
     [dispatches],
   )
 
+  const instanceById = useMemo(
+    () => new Map(instances.map((inst) => [inst.instance_id, inst])),
+    [instances],
+  )
+
   const filteredInstance = useMemo(
-    () => (filterInstanceId ? instances.find((i) => i.instance_id === filterInstanceId) ?? null : null),
-    [filterInstanceId, instances],
+    () => (filterInstanceId ? instanceById.get(filterInstanceId) ?? null : null),
+    [filterInstanceId, instanceById],
   )
 
   useEffect(() => {
@@ -258,6 +263,11 @@ export function GroupChatTimeline({
                 <MessageBubbleCard
                   key={entry.message.entry_id}
                   message={entry.message}
+                  instance={
+                    (entry.message.instance_id ?? entry.message.target_instance_id)
+                      ? instanceById.get(entry.message.instance_id ?? entry.message.target_instance_id!) ?? null
+                      : null
+                  }
                   onOpenContextMenu={handleOpenContextMenu}
                   onReplyInteraction={onReplyInteraction}
                 />
