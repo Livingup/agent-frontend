@@ -13,6 +13,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react"
 
 import { cn, themeClassNames } from "@/shared/theme/classes"
 import {
+  buildInteractionKey,
   filterMessagesByInstance,
   filterSystemErrorsByInstance,
   instanceDisplayName,
@@ -22,9 +23,12 @@ import type {
   HubAttachmentRef,
   HubComposerDraftRestore,
   HubGroupMessage,
+  HubInteractionAnswerPayload,
   HubPendingDispatch,
   HubSystemErrorNotice,
+  InteractionSubmissionState,
   ManagedLaspInstance,
+  RegisteredLaspClient,
 } from "../model/laspHubTypes"
 import { ComposerBar } from "./ComposerBar"
 import { MessageBubbleCard } from "./MessageBubbleCard"
@@ -35,8 +39,10 @@ type GroupChatTimelineProps = {
   messages: HubGroupMessage[]
   dispatches: HubPendingDispatch[]
   systemErrors: HubSystemErrorNotice[]
+  interactionSubmissions: Record<string, InteractionSubmissionState>
   busyDispatchIds: string[]
   draftRestore: (HubComposerDraftRestore & { nonce: number }) | null
+  clients: RegisteredLaspClient[]
   instances: ManagedLaspInstance[]
   policies: Array<{ policy_group_id: string; name?: string | null }>
   routerPolicyGroupId: string
@@ -58,7 +64,15 @@ type GroupChatTimelineProps = {
   onInterruptInstance: (instanceId: string) => void
   onResetInstance: (instanceId: string) => void
   onDeleteInstance: (instanceId: string) => void
-  onReplyInteraction: (instanceId: string, interactionId: string, optionText: string) => void
+  onUpdateInteractionDraft: (key: string, answers: HubInteractionAnswerPayload[]) => void
+  onRespondInteraction: (payload: {
+    instanceId: string
+    epoch: number
+    interactionId: string
+    action: "submit" | "skip"
+    answers: HubInteractionAnswerPayload[]
+    reuseRequestId?: string | null
+  }) => void
   onSendMessage: (payload: {
     content: string
     targetInstanceId: string | null
@@ -78,8 +92,10 @@ export function GroupChatTimeline({
   messages,
   dispatches,
   systemErrors,
+  interactionSubmissions,
   busyDispatchIds,
   draftRestore,
+  clients,
   instances,
   policies,
   routerPolicyGroupId,
@@ -96,7 +112,8 @@ export function GroupChatTimeline({
   onInterruptInstance,
   onResetInstance,
   onDeleteInstance,
-  onReplyInteraction,
+  onUpdateInteractionDraft,
+  onRespondInteraction,
   onSendMessage,
   onRetryDispatch,
   onCancelDispatch,
@@ -148,6 +165,11 @@ export function GroupChatTimeline({
   const instanceById = useMemo(
     () => new Map(instances.map((inst) => [inst.instance_id, inst])),
     [instances],
+  )
+
+  const clientById = useMemo(
+    () => new Map(clients.map((cli) => [cli.client_id, cli])),
+    [clients],
   )
 
   const filteredInstance = useMemo(
@@ -259,17 +281,30 @@ export function GroupChatTimeline({
                   </div>
                 )
               }
+              const msgInstanceId = entry.message.instance_id ?? entry.message.target_instance_id ?? null
+              const matchedInstance = msgInstanceId ? (instanceById.get(msgInstanceId) ?? null) : null
+              const msgClientId = entry.message.client_id ?? matchedInstance?.client_id ?? null
+              const matchedClient = msgClientId ? (clientById.get(msgClientId) ?? null) : null
+              const interactionKey =
+                msgInstanceId && entry.message.interaction_id
+                  ? buildInteractionKey(
+                      msgInstanceId,
+                      entry.message.epoch ?? matchedInstance?.active_epoch,
+                      entry.message.interaction_id,
+                    )
+                  : ""
               return (
                 <MessageBubbleCard
                   key={entry.message.entry_id}
                   message={entry.message}
-                  instance={
-                    (entry.message.instance_id ?? entry.message.target_instance_id)
-                      ? instanceById.get(entry.message.instance_id ?? entry.message.target_instance_id!) ?? null
-                      : null
+                  instance={matchedInstance}
+                  client={matchedClient}
+                  interactionSubmission={
+                    interactionKey ? interactionSubmissions[interactionKey] : undefined
                   }
                   onOpenContextMenu={handleOpenContextMenu}
-                  onReplyInteraction={onReplyInteraction}
+                  onUpdateInteractionDraft={onUpdateInteractionDraft}
+                  onRespondInteraction={onRespondInteraction}
                 />
               )
             })

@@ -19,6 +19,7 @@ export type RegisteredLaspClient = {
     can_reset?: boolean
     can_delete?: boolean
     can_interrupt?: boolean
+    can_respond_interaction?: boolean
     attachments?: {
       kinds?: string[]
       max_count?: number
@@ -61,6 +62,43 @@ export type HubAttachmentRef = {
 
 export type HubTextFormat = "plain_text" | "markdown" | "html"
 
+export type HubInteractionOption = {
+  option_id: string
+  label: string
+  description?: string | null
+}
+
+export type HubInteractionQuestion = {
+  question_id: string
+  prompt: string
+  text_format?: HubTextFormat
+  is_multi_select: boolean
+  allow_write_in: boolean
+  allow_skip?: boolean | null
+  write_in_placeholder?: string | null
+  options: HubInteractionOption[]
+}
+
+export type HubInteractionResolution = "submitted" | "skipped" | "external"
+
+export type HubInteractionAnswerPayload = {
+  question_id: string
+  selected_option_ids: string[]
+  write_in_text: string | null
+  skipped?: boolean
+}
+
+export type InteractionSubmissionPhase = "idle" | "submitting" | "unknown" | "error"
+
+export type InteractionSubmissionState = {
+  phase: InteractionSubmissionPhase
+  requestId: string
+  lastAction: "submit" | "skip"
+  draftAnswers: HubInteractionAnswerPayload[]
+  errorCode?: string | null
+  errorMessage?: string | null
+}
+
 export type HubGroupMessage = {
   entry_id: string
   role: "user" | "assistant" | "router" | "interaction" | "system"
@@ -80,7 +118,12 @@ export type HubGroupMessage = {
   interaction_id?: string | null
   interaction_subtype?: string | null
   interaction_options: string[]
+  interaction_questions?: HubInteractionQuestion[]
+  interaction_allow_skip?: boolean
   interaction_resolved: boolean
+  interaction_resolution?: HubInteractionResolution | null
+  interaction_resolved_summary?: string | null
+  interaction_answers?: HubInteractionAnswerPayload[]
   target_instance_id?: string | null
   routed_by_steward: boolean
   routing_summary?: string | null

@@ -4,8 +4,11 @@ import { sortDispatchesFifo } from "./laspHubRules"
 import type {
   HubComposerDraftRestore,
   HubGroupMessage,
+  HubInteractionAnswerPayload,
+  HubInteractionResolution,
   HubPendingDispatch,
   HubSystemErrorNotice,
+  InteractionSubmissionState,
   LaspHubSettings,
   LaspHubSnapshot,
   ManagedLaspInstance,
@@ -26,6 +29,7 @@ export type LaspHubStoreState = {
   messages: HubGroupMessage[]
   dispatches: HubPendingDispatch[]
   systemErrors: HubSystemErrorNotice[]
+  interactionSubmissions: Record<string, InteractionSubmissionState>
   draftRestore: (HubComposerDraftRestore & { nonce: number }) | null
   limits: {
     max_attachments_per_message: number
@@ -45,7 +49,17 @@ export type LaspHubStoreState = {
   markInstanceDeleted: (instanceId: string) => void
   resetInstanceEpoch: (instance: ManagedLaspInstance, previousEpoch: number) => void
   appendMessage: (message: HubGroupMessage) => void
-  markInteractionResolved: (instanceId: string, epoch: number, interactionId: string) => void
+  markInteractionResolved: (
+    instanceId: string,
+    epoch: number,
+    interactionId: string,
+    meta?: {
+      resolution?: HubInteractionResolution | null
+      resolved_summary?: string | null
+      answers?: HubInteractionAnswerPayload[]
+    },
+  ) => void
+  setInteractionSubmission: (key: string, next: InteractionSubmissionState | null) => void
   upsertDispatch: (dispatch: HubPendingDispatch) => void
   syncDispatchBatch: (primaryId: string, dispatches: HubPendingDispatch[]) => void
   removeDispatch: (dispatchId: string) => void
@@ -90,6 +104,7 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
   messages: [],
   dispatches: [],
   systemErrors: [],
+  interactionSubmissions: {},
   draftRestore: null,
   limits: DEFAULT_LIMITS,
   filterInstanceId: null,
@@ -112,6 +127,11 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
     }
     const nextDispatches = sortDispatchesFifo(snapshot.dispatches ?? [])
     const activeIds = new Set(nextDispatches.map((d) => d.dispatch_id))
+    const resolvedKeys = new Set(
+      snapshot.messages
+        .filter((m) => m.interaction_resolved && m.instance_id && m.interaction_id)
+        .map((m) => `${m.instance_id}:${m.epoch ?? 1}:${m.interaction_id}`),
+    )
     set((state) => ({
       hydrated: true,
       loading: false,
@@ -125,6 +145,9 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
       dispatches: nextDispatches,
       // 系统错误仅保留仍对应存活失败/待重发队列项的内存提示；刷新或重启天然清空
       systemErrors: state.systemErrors.filter((e) => activeIds.has(e.dispatch_id)),
+      interactionSubmissions: Object.fromEntries(
+        Object.entries(state.interactionSubmissions).filter(([k]) => !resolvedKeys.has(k)),
+      ),
       limits: snapshot.limits ?? DEFAULT_LIMITS,
     }))
     return true
@@ -159,6 +182,11 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
     set((state) => ({
       instances: state.instances.filter((i) => i.instance_id !== instanceId),
       messages: state.messages.filter((m) => m.instance_id !== instanceId),
+      interactionSubmissions: Object.fromEntries(
+        Object.entries(state.interactionSubmissions).filter(
+          ([k]) => !k.startsWith(`${instanceId}:`),
+        ),
+      ),
       filterInstanceId: state.filterInstanceId === instanceId ? null : state.filterInstanceId,
       pinnedTargetInstanceId: state.pinnedTargetInstanceId === instanceId ? null : state.pinnedTargetInstanceId,
       highlightedInstanceId: state.highlightedInstanceId === instanceId ? null : state.highlightedInstanceId,
@@ -174,7 +202,11 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
       const messages = state.messages.filter(
         (m) => !(m.instance_id === instance.instance_id && m.epoch === previousEpoch),
       )
-      return { instances, messages }
+      const oldPrefix = `${instance.instance_id}:${previousEpoch}:`
+      const interactionSubmissions = Object.fromEntries(
+        Object.entries(state.interactionSubmissions).filter(([k]) => !k.startsWith(oldPrefix)),
+      )
+      return { instances, messages, interactionSubmissions }
     }),
 
   appendMessage: (message) =>
@@ -185,16 +217,44 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
       return { messages: [...state.messages, message].slice(-MAX_STORE_MESSAGES) }
     }),
 
-  markInteractionResolved: (instanceId, epoch, interactionId) =>
-    set((state) => ({
-      messages: state.messages.map((m) =>
-        m.instance_id === instanceId
-        && m.epoch === epoch
-        && m.interaction_id === interactionId
-          ? { ...m, interaction_resolved: true }
-          : m,
-      ),
-    })),
+  markInteractionResolved: (instanceId, epoch, interactionId, meta) =>
+    set((state) => {
+      const targetKey = `${instanceId}:${epoch}:${interactionId}`
+      const nextSubmissions = { ...state.interactionSubmissions }
+      delete nextSubmissions[targetKey]
+      return {
+        interactionSubmissions: nextSubmissions,
+        messages: state.messages.map((m) =>
+          m.instance_id === instanceId
+          && m.epoch === epoch
+          && m.interaction_id === interactionId
+            ? {
+                ...m,
+                interaction_resolved: true,
+                interaction_resolution:
+                  meta?.resolution ?? m.interaction_resolution ?? "submitted",
+                interaction_resolved_summary:
+                  meta?.resolved_summary ?? m.interaction_resolved_summary ?? null,
+                interaction_answers:
+                  meta?.answers && meta.answers.length > 0
+                    ? meta.answers
+                    : m.interaction_answers,
+              }
+            : m,
+        ),
+      }
+    }),
+
+  setInteractionSubmission: (key, next) =>
+    set((state) => {
+      const nextSubmissions = { ...state.interactionSubmissions }
+      if (next === null) {
+        delete nextSubmissions[key]
+      } else {
+        nextSubmissions[key] = next
+      }
+      return { interactionSubmissions: nextSubmissions }
+    }),
 
   upsertDispatch: (dispatch) =>
     set((state) => {
@@ -250,6 +310,7 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
       messages: [],
       dispatches: [],
       systemErrors: [],
+      interactionSubmissions: {},
       draftRestore: null,
       filterInstanceId: null,
       highlightedInstanceId: null,

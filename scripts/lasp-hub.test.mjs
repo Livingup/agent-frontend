@@ -348,6 +348,10 @@ test("Shell header, Electron main singleton, redesigned UI boundaries, and route
     path.join(projectRoot, "src/features/lasp-hub/components/MessageBubbleCard.tsx"),
     "utf8",
   )
+  const questionCardSource = readFileSync(
+    path.join(projectRoot, "src/features/lasp-hub/components/InteractionQuestionCard.tsx"),
+    "utf8",
+  )
 
   assert.match(headerSource, /runtimeSession\.authenticated\s*&&\s*!isMobileShell/)
   assert.match(headerSource, /window\.open\("\/lasp-hub",\s*"spread-ai-lasp-hub"\)/)
@@ -408,4 +412,120 @@ test("Shell header, Electron main singleton, redesigned UI boundaries, and route
   assert.match(safeHtml, /<img src="https:\/\/example\.com\/a\.png" alt="预览">/)
   assert.match(safeHtml, /<a href="https:\/\/example\.com\/doc" target="_blank">文档<\/a>/)
   assert.doesNotMatch(safeHtml, /<script|<iframe|<svg|onerror=|onclick=|javascript:/i)
+
+  // Interaction question card invariants: delegates from MessageBubbleCard, zero API imports, no border-l-4, opt-in skip
+  assert.match(bubbleSource, /InteractionQuestionCard/)
+  assert.doesNotMatch(questionCardSource, /\.\.\/api\/laspHubApi|border-l-4|themeClassNames\.badge/)
+  assert.match(questionCardSource, /RichMessageContent/)
+  assert.match(questionCardSource, /effectiveQuestionAllowSkip/)
+  assert.match(questionCardSource, /重新确认提交/)
+  assert.match(questionCardSource, /跳过本题/)
+})
+
+test("structured interaction rules enforce single-select XOR write-in, dual-granularity skip, and store lifecycle", () => {
+  const multiMsg = {
+    entry_id: "uplink:inst-alpha-01:1:9",
+    role: "interaction",
+    kind: "interaction_request",
+    source: "agent",
+    content: "请确认以下两项",
+    created_at: "2026-11-28T00:00:00Z",
+    instance_id: "inst-alpha-01",
+    epoch: 1,
+    seq: 9,
+    attachments: [],
+    interaction_id: "int-multi-ui",
+    interaction_options: ["A"],
+    interaction_allow_skip: false,
+    interaction_questions: [
+      {
+        question_id: "q1",
+        prompt: "单选测试",
+        is_multi_select: false,
+        allow_write_in: true,
+        allow_skip: null,
+        options: [
+          { option_id: "1", label: "选项一", description: "描述" },
+          { option_id: "2", label: "选项二" },
+        ],
+      },
+      {
+        question_id: "q2",
+        prompt: "多选 + 可跳过",
+        is_multi_select: true,
+        allow_write_in: true,
+        allow_skip: true,
+        options: [
+          { option_id: "a", label: "M1" },
+          { option_id: "b", label: "M2" },
+        ],
+      },
+    ],
+    interaction_resolved: false,
+    routed_by_steward: false,
+  }
+
+  const questions = rulesMod.resolveInteractionQuestions(multiMsg)
+  assert.equal(questions.length, 2)
+  assert.equal(rulesMod.effectiveQuestionAllowSkip(questions[0], multiMsg.interaction_allow_skip), false)
+  assert.equal(rulesMod.effectiveQuestionAllowSkip(questions[1], multiMsg.interaction_allow_skip), true)
+
+  let draft = rulesMod.buildInitialInteractionDraft(questions)
+  assert.equal(rulesMod.evaluateInteractionSubmissionReadiness(questions, false, draft).ready, false)
+
+  // Single-select preset then typing custom text clears preset (mutual exclusion)
+  draft = rulesMod.applyOptionSelectionChange(questions, draft, "q1", "1")
+  assert.deepEqual(draft[0].selected_option_ids, ["1"])
+  draft = rulesMod.applyWriteInTextChange(questions, draft, "q1", "自定义原因")
+  assert.deepEqual(draft[0].selected_option_ids, [])
+  assert.equal(draft[0].write_in_text, "自定义原因")
+  // Re-clicking preset clears custom write-in
+  draft = rulesMod.applyOptionSelectionChange(questions, draft, "q1", "2")
+  assert.deepEqual(draft[0].selected_option_ids, ["2"])
+  assert.equal(draft[0].write_in_text, null)
+
+  // q1 has effectiveAllowSkip === false -> toggleQuestionSkip is a no-op
+  draft = rulesMod.toggleQuestionSkip(questions, draft, "q1", false)
+  assert.equal(draft[0].skipped, false)
+
+  // q2 allows per-question skip and multi-select + write-in coexistence
+  draft = rulesMod.applyOptionSelectionChange(questions, draft, "q2", "a")
+  draft = rulesMod.applyOptionSelectionChange(questions, draft, "q2", "b")
+  draft = rulesMod.applyWriteInTextChange(questions, draft, "q2", "补充")
+  assert.deepEqual(draft[1].selected_option_ids, ["a", "b"])
+  assert.equal(draft[1].write_in_text, "补充")
+  assert.equal(rulesMod.evaluateInteractionSubmissionReadiness(questions, false, draft).ready, true)
+
+  // Skipping q2 clears preset & write-in and remains ready
+  draft = rulesMod.toggleQuestionSkip(questions, draft, "q2", false)
+  assert.equal(draft[1].skipped, true)
+  assert.deepEqual(draft[1].selected_option_ids, [])
+  assert.equal(draft[1].write_in_text, null)
+  const ready = rulesMod.evaluateInteractionSubmissionReadiness(questions, false, draft)
+  assert.equal(ready.ready, true)
+  assert.equal(ready.completedCount, 2)
+
+  // Store cleans submission state on resolve and maps settled labels accurately
+  const store = storeMod.useLaspHubStore
+  store.getState().resetAll()
+  store.getState().appendMessage(multiMsg)
+  const key = rulesMod.buildInteractionKey("inst-alpha-01", 1, "int-multi-ui")
+  store.getState().setInteractionSubmission(key, {
+    phase: "unknown",
+    requestId: "ir-test-1",
+    lastAction: "submit",
+    draftAnswers: draft,
+  })
+  assert.equal(store.getState().interactionSubmissions[key].phase, "unknown")
+  store.getState().markInteractionResolved("inst-alpha-01", 1, "int-multi-ui", {
+    resolution: "external",
+    resolved_summary: "原端已处理",
+  })
+  assert.equal(store.getState().interactionSubmissions[key], undefined)
+  assert.equal(store.getState().messages[0].interaction_resolved, true)
+  assert.equal(store.getState().messages[0].interaction_resolution, "external")
+  assert.equal(
+    rulesMod.describeInteractionResolution("external", "原端已处理").statusLabel,
+    "已在原端处理",
+  )
 })

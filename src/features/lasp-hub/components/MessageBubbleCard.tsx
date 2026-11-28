@@ -1,37 +1,70 @@
-import { Box, CheckCircle2, FileText, Paperclip } from "lucide-react"
+import { Box, FileText, Paperclip } from "lucide-react"
 import { useMemo, type MouseEvent } from "react"
 
 import { appendRuntimeAccessToken } from "@/shared/api/runtimeAccess"
 import { createMarkdownRenderCacheKey } from "@/shared/components/markdownRenderCache"
 import { RichMessageContent } from "@/shared/components/RichMessageContent"
-import { cn, themeClassNames } from "@/shared/theme/classes"
 import {
   clientProductDisplayName,
   instanceShortTag,
   normalizeHubTextFormat,
   shortWorkspaceName,
 } from "../model/laspHubRules"
-import type { HubGroupMessage, ManagedLaspInstance } from "../model/laspHubTypes"
+import type {
+  HubGroupMessage,
+  HubInteractionAnswerPayload,
+  InteractionSubmissionState,
+  ManagedLaspInstance,
+  RegisteredLaspClient,
+} from "../model/laspHubTypes"
+import { InteractionQuestionCard } from "./InteractionQuestionCard"
 
 type MessageBubbleCardProps = {
   message: HubGroupMessage
   instance?: ManagedLaspInstance | null
+  client?: RegisteredLaspClient | null
+  interactionSubmission?: InteractionSubmissionState
   onOpenContextMenu: (event: MouseEvent, message: HubGroupMessage) => void
-  onReplyInteraction: (instanceId: string, interactionId: string, optionText: string) => void
+  onUpdateInteractionDraft: (key: string, answers: HubInteractionAnswerPayload[]) => void
+  onRespondInteraction: (payload: {
+    instanceId: string
+    epoch: number
+    interactionId: string
+    action: "submit" | "skip"
+    answers: HubInteractionAnswerPayload[]
+    reuseRequestId?: string | null
+  }) => void
 }
 
 export function MessageBubbleCard({
   message,
   instance = null,
+  client = null,
+  interactionSubmission,
   onOpenContextMenu,
-  onReplyInteraction,
+  onUpdateInteractionDraft,
+  onRespondInteraction,
 }: MessageBubbleCardProps) {
-  if (message.role === "router" || message.role === "system") {
-    return null
-  }
   const isUser = message.role === "user"
   const effectiveInstanceId = message.instance_id ?? message.target_instance_id ?? instance?.instance_id ?? null
   const hasInstanceMeta = Boolean(effectiveInstanceId)
+  const textFormat = normalizeHubTextFormat(message.text_format, message.role)
+  const markdownCacheKey = useMemo(
+    () =>
+      textFormat === "markdown" && message.content
+        ? createMarkdownRenderCacheKey({
+            ownerId: effectiveInstanceId || "lasp-hub",
+            slot: message.entry_id,
+            text: message.content,
+            inverted: isUser,
+          })
+        : null,
+    [effectiveInstanceId, isUser, message.content, message.entry_id, textFormat],
+  )
+
+  if (message.role === "router" || message.role === "system") {
+    return null
+  }
 
   const clientProduct = clientProductDisplayName(
     message.client_type ?? instance?.client_type,
@@ -53,19 +86,24 @@ export function MessageBubbleCard({
         second: "2-digit",
       })
     : ""
-  const textFormat = normalizeHubTextFormat(message.text_format, message.role)
-  const markdownCacheKey = useMemo(
-    () =>
-      textFormat === "markdown" && message.content
-        ? createMarkdownRenderCacheKey({
-            ownerId: effectiveInstanceId || "lasp-hub",
-            slot: message.entry_id,
-            text: message.content,
-            inverted: isUser,
-          })
-        : null,
-    [effectiveInstanceId, isUser, message.content, message.entry_id, textFormat],
-  )
+
+  if (message.kind === "interaction_request" && message.interaction_id && effectiveInstanceId) {
+    return (
+      <InteractionQuestionCard
+        message={message}
+        instance={instance}
+        client={client}
+        clientProduct={clientProduct}
+        shortDir={shortDir}
+        sessionTitle={sessionTitle}
+        timestamp={timestamp}
+        submissionState={interactionSubmission}
+        onOpenContextMenu={onOpenContextMenu}
+        onUpdateDraftAnswers={onUpdateInteractionDraft}
+        onRespondInteraction={onRespondInteraction}
+      />
+    )
+  }
 
   if (isUser) {
     const userSourcePrefix = message.source === "native_app" ? "原端同步" : hasInstanceMeta ? "发往" : ""
@@ -239,38 +277,6 @@ export function MessageBubbleCard({
           </div>
         )}
 
-        {message.kind === "interaction_request" && message.interaction_id && message.instance_id && (
-          <div className="mt-3 pt-1">
-            {message.interaction_resolved ? (
-              <div className="inline-flex items-center gap-1 text-xs text-app-success">
-                <CheckCircle2 size={13} />
-                <span>已回应此提问</span>
-              </div>
-            ) : message.interaction_options.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                {message.interaction_options.map((opt) => (
-                  <button
-                    key={opt}
-                    type="button"
-                    onClick={() =>
-                      onReplyInteraction(message.instance_id!, message.interaction_id!, opt)
-                    }
-                    className={cn(
-                      themeClassNames.button.secondary,
-                      "h-8 rounded-lg px-3 py-1 text-xs font-medium text-app-primary",
-                    )}
-                  >
-                    {opt}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="text-[11px] text-app-warning">
-                请在下方输入或右键「回复 / @此实例」直接回复该提问。
-              </p>
-            )}
-          </div>
-        )}
       </div>
     </div>
   )

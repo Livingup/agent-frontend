@@ -4,7 +4,8 @@ import { getFrontendWebEntryReference } from "@/shared/api/runtimeAccess"
 import type {
   HubAttachmentRef,
   HubComposerDraftRestore,
-  HubGroupMessage,
+  HubInteractionAnswerPayload,
+  HubInteractionResolution,
   HubPendingDispatch,
   LaspHubSettings,
   LaspHubSnapshot,
@@ -114,12 +115,24 @@ export function interruptLaspManagedInstance(instanceId: string) {
   )
 }
 
-export function replyLaspInstanceInteraction(
+export function respondLaspInstanceInteraction(
   instanceId: string,
-  body: { interaction_id: string; reply_text: string },
+  body: {
+    interaction_id: string
+    action: "submit" | "skip"
+    answers: HubInteractionAnswerPayload[]
+    request_id?: string | null
+  },
 ) {
-  return requestJson<{ message: HubGroupMessage }>(
-    `/api/lasp-hub/instances/${encodeURIComponent(instanceId)}/interaction-reply`,
-    { method: "POST", body },
+  return requestJson<{
+    instance_id: string
+    epoch: number
+    interaction_id: string
+    resolution: HubInteractionResolution
+    resolved_summary?: string | null
+    answers?: HubInteractionAnswerPayload[]
+  }>(
+    `/api/lasp-hub/instances/${encodeURIComponent(instanceId)}/interaction-respond`,
+    { method: "POST", body, timeoutMs: 25_000 },
   )
 }

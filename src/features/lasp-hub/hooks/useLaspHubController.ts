@@ -2,25 +2,58 @@ import { useQuery } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
 
 import { listLlmExecutionPolicies } from "@/features/settings/settingsApi"
+import { HttpError } from "@/shared/api/httpClient"
 import { useAppConfirm, useAppNotification } from "@/shared/interaction/AppInteractionProvider"
+import { createClientId } from "@/shared/utils/clientId"
 import {
   cancelLaspDispatch,
   deleteLaspManagedInstance,
   fetchLaspHubSettings,
   getLaspHubDiscoveryUrl,
   interruptLaspManagedInstance,
-  replyLaspInstanceInteraction,
   resetLaspManagedInstance,
+  respondLaspInstanceInteraction,
   retryLaspDispatch,
   rotateLaspHubApiKey,
   submitLaspComposerMessage,
   updateLaspHubSettings,
   uploadLaspHubAttachment,
 } from "../api/laspHubApi"
-import { instanceDisplayName } from "../model/laspHubRules"
+import { buildInteractionKey, instanceDisplayName } from "../model/laspHubRules"
 import { useLaspHubStore } from "../model/laspHubStore"
-import type { ManagedLaspInstance } from "../model/laspHubTypes"
+import type {
+  HubInteractionAnswerPayload,
+  ManagedLaspInstance,
+} from "../model/laspHubTypes"
 import { LaspHubEventCoordinator } from "../runtime/laspHubEventCoordinator"
+
+function extractRpcErrorDetail(err: unknown): {
+  errorCode: string | null
+  message: string
+  status: number | null
+} {
+  if (err instanceof HttpError) {
+    const body = err.body as
+      | { detail?: { error_code?: unknown; message?: unknown }; error_code?: unknown; message?: unknown }
+      | null
+      | undefined
+    const detail = body?.detail && typeof body.detail === "object" ? body.detail : body
+    const rawCode = detail && typeof detail.error_code === "string" ? detail.error_code : null
+    const rawMsg =
+      detail && typeof detail.message === "string" && detail.message.trim()
+        ? detail.message
+        : err.message
+    const inferredCode = rawCode ?? (err.status === 504 ? "DELIVERY_UNCERTAIN" : null)
+    return { errorCode: inferredCode, message: rawMsg, status: err.status }
+  }
+  const msg = err instanceof Error ? err.message : "提交交互失败"
+  const maybeTimeout = /timeout|aborted|timed out/i.test(msg)
+  return {
+    errorCode: maybeTimeout ? "DELIVERY_UNCERTAIN" : null,
+    message: msg,
+    status: null,
+  }
+}
 
 export function useLaspHubController() {
   const confirm = useAppConfirm()
@@ -36,6 +69,7 @@ export function useLaspHubController() {
   const messages = useLaspHubStore((s) => s.messages)
   const dispatches = useLaspHubStore((s) => s.dispatches)
   const systemErrors = useLaspHubStore((s) => s.systemErrors)
+  const interactionSubmissions = useLaspHubStore((s) => s.interactionSubmissions)
   const draftRestore = useLaspHubStore((s) => s.draftRestore)
   const limits = useLaspHubStore((s) => s.limits)
   const filterInstanceId = useLaspHubStore((s) => s.filterInstanceId)
@@ -46,10 +80,10 @@ export function useLaspHubController() {
   const setHighlightedInstanceId = useLaspHubStore((s) => s.setHighlightedInstanceId)
   const setPinnedTargetInstanceId = useLaspHubStore((s) => s.setPinnedTargetInstanceId)
   const updateStoreSettings = useLaspHubStore((s) => s.updateSettings)
-  const appendMessage = useLaspHubStore((s) => s.appendMessage)
   const upsertDispatch = useLaspHubStore((s) => s.upsertDispatch)
   const removeDispatch = useLaspHubStore((s) => s.removeDispatch)
   const clearSystemErrorsForDispatch = useLaspHubStore((s) => s.clearSystemErrorsForDispatch)
+  const setInteractionSubmission = useLaspHubStore((s) => s.setInteractionSubmission)
   const setDraftRestore = useLaspHubStore((s) => s.setDraftRestore)
 
   const [sending, setSending] = useState(false)
@@ -331,30 +365,89 @@ export function useLaspHubController() {
     }
   }
 
-  async function handleReplyInteraction(
-    instanceId: string,
-    interactionId: string,
-    replyText: string,
-  ) {
+  function handleUpdateInteractionDraft(key: string, answers: HubInteractionAnswerPayload[]) {
+    const current = useLaspHubStore.getState().interactionSubmissions[key]
+    if (current?.phase === "submitting" || current?.phase === "unknown") return
+    setInteractionSubmission(key, {
+      phase: current?.phase === "error" ? "error" : "idle",
+      requestId: createClientId("ir"),
+      lastAction: current?.lastAction ?? "submit",
+      draftAnswers: answers,
+      errorCode: current?.errorCode ?? null,
+      errorMessage: current?.errorMessage ?? null,
+    })
+  }
+
+  async function handleRespondInteraction(payload: {
+    instanceId: string
+    epoch: number
+    interactionId: string
+    action: "submit" | "skip"
+    answers: HubInteractionAnswerPayload[]
+    reuseRequestId?: string | null
+  }) {
+    const key = buildInteractionKey(payload.instanceId, payload.epoch, payload.interactionId)
+    const current = useLaspHubStore.getState().interactionSubmissions[key]
+    if (current?.phase === "submitting") return
+
+    const requestId = payload.reuseRequestId || createClientId("ir")
+    setInteractionSubmission(key, {
+      phase: "submitting",
+      requestId,
+      lastAction: payload.action,
+      draftAnswers: payload.answers,
+      errorCode: null,
+      errorMessage: null,
+    })
     try {
-      const res = await replyLaspInstanceInteraction(instanceId, {
-        interaction_id: interactionId,
-        reply_text: replyText,
+      const res = await respondLaspInstanceInteraction(payload.instanceId, {
+        interaction_id: payload.interactionId,
+        action: payload.action,
+        answers: payload.answers,
+        request_id: requestId,
       })
-      if (res.message) {
-        appendMessage(res.message)
-      }
-      const inst = resolveInstanceById(instanceId)
-      if (inst) {
-        useLaspHubStore
-          .getState()
-          .markInteractionResolved(instanceId, inst.active_epoch, interactionId)
-      }
+      useLaspHubStore.getState().markInteractionResolved(
+        payload.instanceId,
+        res.epoch ?? payload.epoch,
+        payload.interactionId,
+        {
+          resolution: res.resolution,
+          resolved_summary: res.resolved_summary ?? null,
+          answers: res.answers,
+        },
+      )
     } catch (err) {
-      notify({
-        title: "回复交互提问失败",
-        message: err instanceof Error ? err.message : "操作失败",
-        tone: "error",
+      const detail = extractRpcErrorDetail(err)
+      if (detail.errorCode === "INTERACTION_NOT_FOUND") {
+        useLaspHubStore.getState().markInteractionResolved(
+          payload.instanceId,
+          payload.epoch,
+          payload.interactionId,
+          {
+            resolution: "external",
+            resolved_summary: detail.message || "该询问已在原端处理或已关闭。",
+          },
+        )
+        return
+      }
+      if (detail.errorCode === "DELIVERY_UNCERTAIN") {
+        setInteractionSubmission(key, {
+          phase: "unknown",
+          requestId,
+          lastAction: payload.action,
+          draftAnswers: payload.answers,
+          errorCode: "DELIVERY_UNCERTAIN",
+          errorMessage: detail.message,
+        })
+        return
+      }
+      setInteractionSubmission(key, {
+        phase: "error",
+        requestId,
+        lastAction: payload.action,
+        draftAnswers: payload.answers,
+        errorCode: detail.errorCode,
+        errorMessage: detail.message,
       })
     }
   }
@@ -375,6 +468,7 @@ export function useLaspHubController() {
     messages,
     dispatches,
     systemErrors,
+    interactionSubmissions,
     draftRestore,
     busyDispatchIds,
     limits,
@@ -400,6 +494,7 @@ export function useLaspHubController() {
     handleInterrupt,
     handleReset,
     handleDelete,
-    handleReplyInteraction,
+    handleUpdateInteractionDraft,
+    handleRespondInteraction,
   }
 }

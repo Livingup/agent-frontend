@@ -83,8 +83,10 @@ export function LaspHubPage() {
           messages={ctrl.messages}
           dispatches={ctrl.dispatches}
           systemErrors={ctrl.systemErrors}
+          interactionSubmissions={ctrl.interactionSubmissions}
           busyDispatchIds={ctrl.busyDispatchIds}
           draftRestore={ctrl.draftRestore}
+          clients={ctrl.clients}
           instances={ctrl.instances}
           policies={ctrl.policies}
           routerPolicyGroupId={ctrl.settings.router_llm_policy_group_id ?? ""}
@@ -101,9 +103,8 @@ export function LaspHubPage() {
           onInterruptInstance={(id) => void ctrl.handleInterrupt(id)}
           onResetInstance={(id) => void ctrl.handleReset(id)}
           onDeleteInstance={(id) => void ctrl.handleDelete(id)}
-          onReplyInteraction={(instId, interactionId, optionText) =>
-            void ctrl.handleReplyInteraction(instId, interactionId, optionText)
-          }
+          onUpdateInteractionDraft={ctrl.handleUpdateInteractionDraft}
+          onRespondInteraction={(payload) => void ctrl.handleRespondInteraction(payload)}
           onSendMessage={ctrl.handleSendComposerMessage}
           onRetryDispatch={(id) => void ctrl.handleRetryDispatch(id)}
           onCancelDispatch={(id) => void ctrl.handleCancelDispatch(id)}

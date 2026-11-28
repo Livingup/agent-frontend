@@ -2,6 +2,9 @@ import type {
   ClientProjectGroup,
   ClientTreeNode,
   HubGroupMessage,
+  HubInteractionAnswerPayload,
+  HubInteractionQuestion,
+  HubInteractionResolution,
   HubPendingDispatch,
   HubSystemErrorNotice,
   LaspInstanceState,
@@ -346,4 +349,273 @@ export function formatBytes(bytes: number | null | undefined): string {
   if (n < 1024) return `${n} B`
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
   return `${(n / (1024 * 1024)).toFixed(2)} MB`
+}
+
+export function buildInteractionKey(
+  instanceId: string,
+  epoch: number | null | undefined,
+  interactionId: string,
+): string {
+  return `${instanceId}:${epoch ?? 1}:${interactionId}`
+}
+
+export function resolveInteractionQuestions(message: HubGroupMessage): HubInteractionQuestion[] {
+  const existing = message.interaction_questions
+  if (Array.isArray(existing) && existing.length > 0) {
+    return existing.map((q, idx) => ({
+      question_id: (q.question_id || `q${idx + 1}`).trim() || `q${idx + 1}`,
+      prompt: q.prompt ?? "",
+      text_format: normalizeHubTextFormat(q.text_format ?? message.text_format, "interaction"),
+      is_multi_select: Boolean(q.is_multi_select),
+      allow_write_in: typeof q.allow_write_in === "boolean"
+        ? q.allow_write_in
+        : message.interaction_subtype !== "approval",
+      allow_skip: typeof q.allow_skip === "boolean" ? q.allow_skip : null,
+      write_in_placeholder: q.write_in_placeholder ?? null,
+      options: (q.options ?? []).map((opt, oIdx) => ({
+        option_id: (opt.option_id || String(oIdx + 1)).trim() || String(oIdx + 1),
+        label: (opt.label || opt.option_id || String(oIdx + 1)).trim(),
+        description: opt.description ?? null,
+      })),
+    }))
+  }
+  const fallbackOptions = (message.interaction_options ?? [])
+    .map((label) => label.trim())
+    .filter(Boolean)
+    .map((label, idx) => ({
+      option_id: String(idx + 1),
+      label,
+      description: null,
+    }))
+  return [
+    {
+      question_id: "q1",
+      prompt: message.content ?? "",
+      text_format: normalizeHubTextFormat(message.text_format, "interaction"),
+      is_multi_select: false,
+      allow_write_in: message.interaction_subtype !== "approval",
+      allow_skip: null,
+      write_in_placeholder: null,
+      options: fallbackOptions,
+    },
+  ]
+}
+
+export function effectiveQuestionAllowSkip(
+  question: Pick<HubInteractionQuestion, "allow_skip">,
+  requestAllowSkip: boolean | undefined,
+): boolean {
+  if (typeof question.allow_skip === "boolean") {
+    return question.allow_skip
+  }
+  return requestAllowSkip === true
+}
+
+export function buildInitialInteractionDraft(
+  questions: readonly HubInteractionQuestion[],
+): HubInteractionAnswerPayload[] {
+  return questions.map((q) => ({
+    question_id: q.question_id,
+    selected_option_ids: [],
+    write_in_text: null,
+    skipped: false,
+  }))
+}
+
+function updateQuestionDraft(
+  questions: readonly HubInteractionQuestion[],
+  drafts: readonly HubInteractionAnswerPayload[],
+  questionId: string,
+  updater: (current: HubInteractionAnswerPayload, question: HubInteractionQuestion) => HubInteractionAnswerPayload,
+): HubInteractionAnswerPayload[] {
+  const draftMap = new Map(drafts.map((d) => [d.question_id, d]))
+  return questions.map((q) => {
+    const current = draftMap.get(q.question_id) ?? {
+      question_id: q.question_id,
+      selected_option_ids: [],
+      write_in_text: null,
+      skipped: false,
+    }
+    if (q.question_id !== questionId) return current
+    return updater(current, q)
+  })
+}
+
+export function applyOptionSelectionChange(
+  questions: readonly HubInteractionQuestion[],
+  drafts: readonly HubInteractionAnswerPayload[],
+  questionId: string,
+  optionId: string,
+): HubInteractionAnswerPayload[] {
+  return updateQuestionDraft(questions, drafts, questionId, (current, q) => {
+    if (!q.is_multi_select) {
+      // 单选模式下选预设会自动互斥清空自定义输入与跳过标志
+      return {
+        question_id: q.question_id,
+        selected_option_ids: [optionId],
+        write_in_text: null,
+        skipped: false,
+      }
+    }
+    const exists = current.selected_option_ids.includes(optionId)
+    const nextIds = exists
+      ? current.selected_option_ids.filter((id) => id !== optionId)
+      : [...current.selected_option_ids, optionId]
+    return {
+      question_id: q.question_id,
+      selected_option_ids: nextIds,
+      write_in_text: current.write_in_text,
+      skipped: false,
+    }
+  })
+}
+
+export function applyWriteInTextChange(
+  questions: readonly HubInteractionQuestion[],
+  drafts: readonly HubInteractionAnswerPayload[],
+  questionId: string,
+  nextText: string,
+): HubInteractionAnswerPayload[] {
+  return updateQuestionDraft(questions, drafts, questionId, (current, q) => {
+    if (!q.allow_write_in) return current
+    const hasNonBlank = nextText.trim().length > 0
+    if (!q.is_multi_select) {
+      // 单选模式下填写非空自定义内容自动取消上方预设选中
+      return {
+        question_id: q.question_id,
+        selected_option_ids: hasNonBlank ? [] : current.selected_option_ids,
+        write_in_text: nextText || null,
+        skipped: false,
+      }
+    }
+    return {
+      question_id: q.question_id,
+      selected_option_ids: current.selected_option_ids,
+      write_in_text: nextText || null,
+      skipped: false,
+    }
+  })
+}
+
+export function toggleQuestionSkip(
+  questions: readonly HubInteractionQuestion[],
+  drafts: readonly HubInteractionAnswerPayload[],
+  questionId: string,
+  requestAllowSkip: boolean | undefined,
+): HubInteractionAnswerPayload[] {
+  return updateQuestionDraft(questions, drafts, questionId, (current, q) => {
+    if (!effectiveQuestionAllowSkip(q, requestAllowSkip)) {
+      return current
+    }
+    const nextSkipped = !current.skipped
+    return nextSkipped
+      ? {
+          question_id: q.question_id,
+          selected_option_ids: [],
+          write_in_text: null,
+          skipped: true,
+        }
+      : {
+          question_id: q.question_id,
+          selected_option_ids: [],
+          write_in_text: null,
+          skipped: false,
+        }
+  })
+}
+
+export function evaluateInteractionSubmissionReadiness(
+  questions: readonly HubInteractionQuestion[],
+  requestAllowSkip: boolean | undefined,
+  drafts: readonly HubInteractionAnswerPayload[],
+): {
+  ready: boolean
+  completedCount: number
+  totalCount: number
+  cleanAnswers: HubInteractionAnswerPayload[]
+} {
+  const totalCount = questions.length
+  if (totalCount === 0) {
+    return { ready: false, completedCount: 0, totalCount: 0, cleanAnswers: [] }
+  }
+  const draftMap = new Map(drafts.map((d) => [d.question_id, d]))
+  let completedCount = 0
+  const cleanAnswers: HubInteractionAnswerPayload[] = []
+
+  for (const q of questions) {
+    const raw = draftMap.get(q.question_id) ?? {
+      question_id: q.question_id,
+      selected_option_ids: [],
+      write_in_text: null,
+      skipped: false,
+    }
+    const effSkip = effectiveQuestionAllowSkip(q, requestAllowSkip)
+    const isSkipped = Boolean(raw.skipped) && effSkip
+    const selected = raw.selected_option_ids.filter(Boolean)
+    const cleanWriteIn =
+      q.allow_write_in && typeof raw.write_in_text === "string" && raw.write_in_text.trim().length > 0
+        ? raw.write_in_text.trim()
+        : null
+
+    if (isSkipped) {
+      completedCount += 1
+      cleanAnswers.push({
+        question_id: q.question_id,
+        selected_option_ids: [],
+        write_in_text: null,
+        skipped: true,
+      })
+      continue
+    }
+
+    const validSingle =
+      q.is_multi_select || !(selected.length > 0 && cleanWriteIn !== null)
+    const hasAnswer = selected.length > 0 || cleanWriteIn !== null
+    if (hasAnswer && validSingle) {
+      completedCount += 1
+    }
+    cleanAnswers.push({
+      question_id: q.question_id,
+      selected_option_ids: !q.is_multi_select && cleanWriteIn !== null ? [] : selected,
+      write_in_text: cleanWriteIn,
+      skipped: false,
+    })
+  }
+
+  return {
+    ready: completedCount === totalCount,
+    completedCount,
+    totalCount,
+    cleanAnswers,
+  }
+}
+
+export function describeInteractionResolution(
+  resolution: HubInteractionResolution | null | undefined,
+  resolvedSummary: string | null | undefined,
+): {
+  statusLabel: string
+  statusTone: "success" | "muted"
+  summaryText: string
+} {
+  const summary = (resolvedSummary ?? "").trim()
+  if (resolution === "skipped") {
+    return {
+      statusLabel: "已跳过",
+      statusTone: "muted",
+      summaryText: summary || "已跳过该询问，会话已继续执行",
+    }
+  }
+  if (resolution === "external") {
+    return {
+      statusLabel: "已在原端处理",
+      statusTone: "muted",
+      summaryText: summary || "该询问已在原端窗口完成处理，已自动锁定为只读状态。",
+    }
+  }
+  return {
+    statusLabel: "已提交作答",
+    statusTone: "success",
+    summaryText: summary ? (summary.startsWith("已提交") ? summary : `已提交：${summary}`) : "已提交作答",
+  }
 }

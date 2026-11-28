@@ -5,6 +5,8 @@ import { fetchLaspHubSnapshot } from "../api/laspHubApi"
 import { useLaspHubStore } from "../model/laspHubStore"
 import type {
   HubGroupMessage,
+  HubInteractionAnswerPayload,
+  HubInteractionResolution,
   HubPendingDispatch,
   HubSystemErrorNotice,
   LaspHubSettings,
@@ -177,10 +179,25 @@ export class LaspHubEventCoordinator {
       && payload.instance_id
       && payload.interaction_id
     ) {
+      const rawRes = payload.resolution
+      const resolution: HubInteractionResolution | null =
+        rawRes === "submitted" || rawRes === "skipped" || rawRes === "external"
+          ? rawRes
+          : null
+      const resolvedSummary =
+        typeof payload.resolved_summary === "string" ? payload.resolved_summary : null
+      const answers = Array.isArray(payload.answers)
+        ? (payload.answers as HubInteractionAnswerPayload[])
+        : undefined
       store.markInteractionResolved(
         String(payload.instance_id),
         Number(payload.epoch ?? 1),
         String(payload.interaction_id),
+        {
+          resolution,
+          resolved_summary: resolvedSummary,
+          answers,
+        },
       )
       return
     }
