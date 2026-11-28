@@ -58,6 +58,7 @@ import {
   releaseScene,
   subscribeOccupiedKeys,
 } from "@/features/chat/sceneClaimRegistry"
+import { useLaspDesktopSessionBridge } from "@/features/chat/lasp/useLaspDesktopSessionBridge"
 import { useChatBubblePersistence } from "@/features/chat/hooks/useChatBubblePersistence"
 import { useChatPageController } from "@/features/chat/hooks/useChatPageController"
 import {
@@ -796,7 +797,7 @@ export function ChatPage() {
       chatTimelineDebug("attach.connect_sse", { sceneId, streamId: response.communication_stream_id, afterSeq: sceneCommunication.getCursor(sceneId) })
       sceneCommunication.connectEventStream(sceneId, response.event_stream_url)
       // 启动心跳定时器，维持后端按 client_session_id 区分的 scene presence 活跃。
-      sceneCommunication.startHeartbeat(sceneId, currentWorkspacePath ?? null, response.client_session_id ?? null)
+      sceneCommunication.startHeartbeat(sceneId, variables.workspacePath ?? currentWorkspacePath ?? null, response.client_session_id ?? null)
     },
     onError: (error, variables) => {
       if (attachSceneInFlightRef.current.get(variables.sceneId) !== variables.attachClaim) return
@@ -853,6 +854,17 @@ export function ChatPage() {
     return true
   }
 
+  const attachSceneAsync = async (
+    args: Omit<Parameters<typeof attachSceneMutation.mutateAsync>[0], "attachClaim">,
+  ) => {
+    if (attachSceneInFlightRef.current.has(args.sceneId)) {
+      throw new Error(`Scene ${args.sceneId} 正在建立通信附着，请稍后重试。`)
+    }
+    const claim = Symbol(args.sceneId)
+    attachSceneInFlightRef.current.set(args.sceneId, claim)
+    return await attachSceneMutation.mutateAsync({ ...args, attachClaim: claim })
+  }
+
   function enqueueInteractionAnsweredPatch(
     sceneId: string,
     agentInstanceId: string,
@@ -891,6 +903,7 @@ export function ChatPage() {
   const {
     currentProject,
     openWorkspace,
+    openWorkspaceProgrammatic,
     projectMutation,
     recentWorkspacesQuery,
     recallQueuedMessageMutation,
@@ -1082,6 +1095,19 @@ export function ChatPage() {
 
   const { mutate: recallMessage } = recallQueuedMessageMutation
   const { mutate: sendMessage } = sendMessageMutation
+
+  useLaspDesktopSessionBridge({
+    currentWorkspacePath,
+    openWorkspaceProgrammatic,
+    attachSceneAsync,
+    sendUserMessage: (args) => sendMessageMutation.mutateAsync(args),
+    activateScene,
+    closeSceneTab: handleCloseTab,
+    sceneCommunication,
+    onClaimSceneKey: (key) => {
+      claimedSceneKeysRef.current.add(key)
+    },
+  })
   const recallQueuedUserMessage = useCallback((message: QueuedUserMessage) => {
     const sceneId = activeSceneIdRef.current
     if (!sceneId) return

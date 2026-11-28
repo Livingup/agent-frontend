@@ -29,6 +29,24 @@ interface SpreadDesktopBridge {
   getFileUri?: (file: File) => string | null | Promise<string | null>
   appendPerformanceLog?: (records: unknown) => Promise<{ ok?: boolean; error?: string; queued?: number }>
   getRuntimeApiBaseUrl?: () => string | null
+  syncDesktopAuthState?: (state: { ready: boolean; accessToken: string | null }) => Promise<{ ok: boolean }>
+  reportWorkspaceState?: (state: { workspacePath: string | null }) => Promise<{ ok: boolean }>
+  claimProjectWorkspace?: (workspacePath: string) => Promise<{
+    ok: boolean
+    focusedExisting: boolean
+    existingWebContentsId?: number
+  }>
+  reportLaspSessionReady?: (ready: boolean) => Promise<{ ok: boolean }>
+  onLaspBridgeRequest?: (
+    handler: (request: { rpcId: string; requestType: string; payload: Record<string, unknown> }) => void,
+  ) => () => void
+  sendLaspBridgeResult?: (result: {
+    rpcId: string
+    success: boolean
+    result?: Record<string, unknown>
+    error_code?: string
+    message?: string
+  }) => void
 }
 
 interface Window {

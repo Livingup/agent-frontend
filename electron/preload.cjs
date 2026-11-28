@@ -42,4 +42,15 @@ contextBridge.exposeInMainWorld("spreadDesktop", {
   appendPerformanceLog: (records) => ipcRenderer.invoke("spread:append-performance-log", records),
   restartRuntime: () => ipcRenderer.invoke("spread:restart-runtime"),
   getRuntimeApiBaseUrl: () => ipcRenderer.sendSync("spread:get-runtime-api-base-url"),
+  syncDesktopAuthState: (state) => ipcRenderer.invoke("spread:sync-desktop-auth-state", state),
+  reportWorkspaceState: (state) => ipcRenderer.invoke("spread:report-workspace-state", state),
+  claimProjectWorkspace: (workspacePath) => ipcRenderer.invoke("spread:claim-project-workspace", workspacePath),
+  reportLaspSessionReady: (ready) => ipcRenderer.invoke("spread:lasp-session-ready", ready),
+  onLaspBridgeRequest: (handler) => {
+    if (typeof handler !== "function") return () => {}
+    const listener = (_event, request) => handler(request)
+    ipcRenderer.on("spread:lasp-bridge-request", listener)
+    return () => ipcRenderer.removeListener("spread:lasp-bridge-request", listener)
+  },
+  sendLaspBridgeResult: (result) => ipcRenderer.send("spread:lasp-bridge-result", result),
 })

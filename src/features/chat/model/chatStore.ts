@@ -140,7 +140,7 @@ export type SceneSlice = {
 export type ChatStore = {
   scenes: Record<string, SceneSlice>
   activeSceneId: string | null
-  openScene: (sceneId: string, sceneName: string) => void
+  openScene: (sceneId: string, sceneName: string, options?: { activate?: boolean }) => void
   renameScene: (sceneId: string, sceneName: string) => void
   closeScene: (sceneId: string) => void
   setActiveScene: (sceneId: string | null) => void
@@ -208,16 +208,29 @@ function createEmptySceneSlice(sceneId: string, sceneName: string): SceneSlice {
 export const useChatStore = create<ChatStore>((set) => ({
   scenes: {},
   activeSceneId: null,
-  openScene: (sceneId, sceneName) =>
+  openScene: (sceneId, sceneName, options) =>
     set((state) => {
       const now = Date.now()
       const existing = state.scenes[sceneId]
+      const shouldActivate = options?.activate ?? true
+      const activateNow = shouldActivate || !state.activeSceneId || state.activeSceneId === sceneId
       const slice = existing
-        ? { ...existing, sceneName, cacheTier: "hot" as const, lastActivatedAt: now, lastBackgroundAt: null }
-        : createEmptySceneSlice(sceneId, sceneName)
+        ? {
+            ...existing,
+            sceneName,
+            cacheTier: activateNow ? ("hot" as const) : existing.cacheTier,
+            lastActivatedAt: activateNow ? now : existing.lastActivatedAt,
+            lastBackgroundAt: activateNow ? null : (existing.lastBackgroundAt ?? now),
+          }
+        : {
+            ...createEmptySceneSlice(sceneId, sceneName),
+            cacheTier: activateNow ? ("hot" as const) : ("warm" as const),
+            lastActivatedAt: now,
+            lastBackgroundAt: activateNow ? null : now,
+          }
       return applyCachePolicyToState({
         scenes: { ...state.scenes, [sceneId]: slice },
-        activeSceneId: sceneId,
+        activeSceneId: activateNow ? sceneId : state.activeSceneId,
       })
     }),
   renameScene: (sceneId, sceneName) =>

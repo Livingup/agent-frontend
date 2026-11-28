@@ -29,7 +29,16 @@ export function useSendChatMessage({
   const markQueuedUserMessageFailed = useChatStore((state) => state.markQueuedUserMessageFailed)
   const [pendingCounts, setPendingCounts] = useState<PendingOperationCounts>({})
   const sendMessageMutation = useMutation({
-    mutationFn: (args: { sceneId: string; instanceId: string; streamId: string | null; message: string; attachments: UserMessageAttachment[]; clientMessageId: string; interactionSelection?: InteractionSelection }) => {
+    mutationFn: (args: {
+      sceneId: string
+      instanceId: string
+      streamId: string | null
+      message: string
+      attachments: UserMessageAttachment[]
+      clientMessageId: string
+      interactionSelection?: InteractionSelection
+      messageMetadata?: Record<string, unknown>
+    }) => {
       recordMobileChatDebugLog("send.api.start", {
         sceneId: args.sceneId,
         instanceId: args.instanceId,
@@ -49,6 +58,7 @@ export function useSendChatMessage({
           preferred_text_format: "html",
           supported_text_formats: ["html", "markdown", "plain_text", "json"],
         },
+        ...(args.messageMetadata ? { message_metadata: args.messageMetadata } : {}),
       })
     },
     onMutate: (variables) => {

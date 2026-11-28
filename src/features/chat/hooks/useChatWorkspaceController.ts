@@ -115,6 +115,8 @@ export function useChatWorkspaceController({
     },
   })
 
+  const suppressAutoProjectPathRef = useRef<string | null>(null)
+
   const projectMutation = useMutation({
     mutationFn: (workspaceArgs: { workspace_path: string; name: string }) =>
       openOrCreateProject({ workspace_path: workspaceArgs.workspace_path, name: workspaceArgs.name }),
@@ -125,6 +127,8 @@ export function useChatWorkspaceController({
   useEffect(() => {
     if (!workspace) return
     if (currentWorkspacePath === workspace.path) return
+    const suppressed = suppressAutoProjectPathRef.current
+    if (suppressed && suppressed.replace(/[\\/]+$/, "").toLowerCase() === workspace.path.replace(/[\\/]+$/, "").toLowerCase()) return
     if (projectMutation.isPending) return
     projectMutation.mutate({ workspace_path: workspace.path, name: workspace.name })
   }, [workspace, currentWorkspacePath])
@@ -133,6 +137,16 @@ export function useChatWorkspaceController({
     const path = directoryPath.trim()
     if (!path || workspaceMutation.isPending || workspaceOpenInFlightPathRef.current !== null) return
     const sourceWorkspacePath = currentWorkspacePath
+    if (path !== sourceWorkspacePath) {
+      const desktopBridge = typeof window === "undefined" ? undefined : window.spreadDesktop
+      if (desktopBridge?.isElectron === true && typeof desktopBridge.claimProjectWorkspace === "function") {
+        try {
+          const claim = await desktopBridge.claimProjectWorkspace(path)
+          if (claim?.focusedExisting) return
+        } catch {
+        }
+      }
+    }
     if (path !== sourceWorkspacePath) {
       if (workspaceSwitchConfirmationPathRef.current !== null) return
       const guard = readMemoryDraftGuardSnapshot()
@@ -168,6 +182,28 @@ export function useChatWorkspaceController({
     autoLoadedWorkspacePathRef.current = path
     workspaceOpenInFlightPathRef.current = path
     workspaceMutation.mutate({ directoryPath: path, mode: "open" })
+  }
+
+  const openWorkspaceProgrammatic = async (directoryPath: string) => {
+    const path = directoryPath.trim()
+    if (!path) throw new Error("workspace_path 不能为空。")
+    if (workspaceMutation.isPending || workspaceOpenInFlightPathRef.current !== null) {
+      throw new Error("当前窗口正在切换项目工作区，请稍后重试。")
+    }
+    autoLoadedWorkspacePathRef.current = path
+    workspaceOpenInFlightPathRef.current = path
+    suppressAutoProjectPathRef.current = path
+    try {
+      const tree = await workspaceMutation.mutateAsync({ directoryPath: path, mode: "open" })
+      autoLoadedWorkspacePathRef.current = tree.path
+      suppressAutoProjectPathRef.current = tree.path
+      const project = await projectMutation.mutateAsync({ workspace_path: tree.path, name: tree.name })
+      return { workspacePath: tree.path, project }
+    } finally {
+      if (suppressAutoProjectPathRef.current === path || suppressAutoProjectPathRef.current === useWorkspaceUiStore.getState().currentWorkspace?.path) {
+        suppressAutoProjectPathRef.current = null
+      }
+    }
   }
 
   const refreshWorkspaceTree = (directoryPath: string | null | undefined) => {
@@ -291,6 +327,7 @@ export function useChatWorkspaceController({
     loadingDirectoryPaths,
     loadWorkspaceDirectory,
     openWorkspace,
+    openWorkspaceProgrammatic,
     openWorkspaceNodeWithSystem,
     projectMutation,
     recentWorkspacesQuery,

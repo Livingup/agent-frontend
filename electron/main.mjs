@@ -7,6 +7,7 @@ import https from "node:https"
 import { createServer } from "node:net"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { createLaspDesktopBridge } from "./laspDesktopBridge.mjs"
 import { createElectronMainPerformanceRecorder, createPerformanceLogWriter } from "./performanceLog.mjs"
 
 // 这是开发者本地自用的 Agent 工作台，渲染端只加载我们自己仓库里的前端源码，
@@ -207,6 +208,7 @@ const performanceLogWriter = createPerformanceLogWriter({
 const electronMainPerformanceRecorder = createElectronMainPerformanceRecorder({
   writer: performanceLogWriter, app, BrowserWindow,
 })
+let laspDesktopBridge = null
 
 function electronErrorLogFilePath() {
   let userDataPath
@@ -1677,6 +1679,7 @@ function createMainWindow(loadPath = "/", options = {}) {
 
   windows.add(window)
   if (isPrimaryWindow) primaryWindow = window
+  laspDesktopBridge?.registerWindow(window, loadPath)
 
   window.on("close", (event) => {
     if (isPrimaryWindow && isRuntimeTrayEnabled() && !explicitQuitRequested) {
@@ -1689,8 +1692,13 @@ function createMainWindow(loadPath = "/", options = {}) {
   window.once("ready-to-show", () => {
     appendElectronMainLog("main window ready-to-show")
     window.setMenuBarVisibility(false)
-    window.show()
-    appendElectronMainLog("main window shown")
+    if (options.showInactive) {
+      window.showInactive()
+      appendElectronMainLog("main window shown (inactive)")
+    } else {
+      window.show()
+      appendElectronMainLog("main window shown")
+    }
   })
 
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -1903,6 +1911,30 @@ app.whenReady().then(async () => {
   ipcMain.on("spread:get-runtime-api-base-url", (event) => {
     event.returnValue = desktopApiBaseUrl()
   })
+  laspDesktopBridge = createLaspDesktopBridge({
+    getBaseUrl: () => desktopApiBaseUrl(),
+    getPrimaryWindow: () => primaryWindow,
+    createChatWindow: (loadPath, opts) => createMainWindow(loadPath, opts),
+    log: (msg, err) => appendElectronMainLog(msg, err),
+  })
+  ipcMain.handle("spread:sync-desktop-auth-state", (event, state) => {
+    laspDesktopBridge?.updateRendererAuth(event.sender.id, state)
+    return { ok: true }
+  })
+  ipcMain.handle("spread:report-workspace-state", (event, state) => {
+    laspDesktopBridge?.updateRendererWorkspace(event.sender.id, state)
+    return { ok: true }
+  })
+  ipcMain.handle("spread:claim-project-workspace", (event, workspacePath) => {
+    return laspDesktopBridge?.claimProjectWorkspace(event.sender.id, workspacePath) ?? { ok: true, focusedExisting: false }
+  })
+  ipcMain.handle("spread:lasp-session-ready", (event, ready) => {
+    laspDesktopBridge?.updateRendererLaspReady(event.sender.id, ready)
+    return { ok: true }
+  })
+  ipcMain.on("spread:lasp-bridge-result", (_event, message) => {
+    laspDesktopBridge?.resolveRendererCommand(message)
+  })
   electronMainPerformanceRecorder.start()
   createRuntimeTray()
   try {
@@ -1935,6 +1967,7 @@ app.on("before-quit", (event) => {
     `before-quit received cleanupStarted=${packagedBackendCleanupStarted} cleanupFinished=${packagedBackendCleanupFinished}`,
   )
   explicitQuitRequested = true
+  laspDesktopBridge?.stop()
   void electronMainPerformanceRecorder.stop()
   if (!app.isPackaged || devServerUrl || packagedBackendCleanupFinished) return
 

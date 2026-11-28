@@ -232,6 +232,18 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
   }, [handleRuntimeAuthInvalid])
 
   useEffect(() => {
+    const desktopBridge = typeof window === "undefined" ? undefined : window.spreadDesktop
+    if (desktopBridge?.isElectron !== true || typeof desktopBridge.syncDesktopAuthState !== "function") return
+    const ready = mode === "ready"
+    void desktopBridge
+      .syncDesktopAuthState({
+        ready,
+        accessToken: ready ? getRuntimeAccessToken() : null,
+      })
+      .catch(() => {})
+  }, [mode, me])
+
+  useEffect(() => {
     void refreshRuntimeAuth()
   }, [refreshRuntimeAuth, runtimeBaseVersion])
 
