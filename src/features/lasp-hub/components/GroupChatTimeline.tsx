@@ -35,6 +35,7 @@ import type {
 import { ComposerBar } from "./ComposerBar"
 import { MessageBubbleCard } from "./MessageBubbleCard"
 import { OutboundDispatchList } from "./OutboundDispatchList"
+import { RoutingClarificationCard } from "./RoutingClarificationCard"
 import { WaitingDispatchQueue } from "./WaitingDispatchQueue"
 
 type GroupChatTimelineProps = {
@@ -85,6 +86,18 @@ type GroupChatTimelineProps = {
     attachmentIds: string[]
   }) => Promise<void>
   onRetryDispatch: (dispatchId: string) => void
+  onClarifyDispatch: (
+    dispatchId: string,
+    payload: {
+      clarification_id?: string | null
+      action: "select_instance" | "create_instance"
+      target_instance_id?: string | null
+      client_id?: string | null
+      agent_id?: string | null
+      workspace_path?: string | null
+      nickname?: string | null
+    },
+  ) => Promise<void>
   onCancelDispatch: (dispatchId: string) => void
   onReeditDispatch: (dispatchId: string) => void
   onConsumeDraftRestore: () => void
@@ -126,6 +139,7 @@ export function GroupChatTimeline({
   onRespondInteraction,
   onSendMessage,
   onRetryDispatch,
+  onClarifyDispatch,
   onCancelDispatch,
   onReeditDispatch,
   onConsumeDraftRestore,
@@ -175,7 +189,11 @@ export function GroupChatTimeline({
     return items
   }, [visibleMessages, visibleSystemErrors])
 
-  const { outbound: outboundDispatches, waiting: waitingDispatches } = useMemo(
+  const {
+    clarifying: clarifyingDispatches,
+    outbound: outboundDispatches,
+    waiting: waitingDispatches,
+  } = useMemo(
     () => partitionDispatchesForUi(dispatches, filterInstanceId),
     [dispatches, filterInstanceId],
   )
@@ -240,7 +258,8 @@ export function GroupChatTimeline({
         ? lastItem.message.entry_id
         : lastItem.error.error_id
       : null
-    const totalDispatches = outboundDispatches.length + waitingDispatches.length
+    const totalDispatches =
+      clarifyingDispatches.length + outboundDispatches.length + waitingDispatches.length
     const filterChanged = prevFilterRef.current !== filterInstanceId
     const prependedAtTop =
       !filterChanged
@@ -281,7 +300,13 @@ export function GroupChatTimeline({
       scrollHeight: el.scrollHeight,
       clientHeight: el.clientHeight,
     }
-  }, [timelineItems, outboundDispatches.length, waitingDispatches.length, filterInstanceId])
+  }, [
+    timelineItems,
+    clarifyingDispatches.length,
+    outboundDispatches.length,
+    waitingDispatches.length,
+    filterInstanceId,
+  ])
 
   async function handleComposerSubmit(payload: {
     content: string
@@ -382,7 +407,10 @@ export function GroupChatTimeline({
             ) : null
           )}
 
-          {timelineItems.length === 0 && outboundDispatches.length === 0 && waitingDispatches.length === 0 ? (
+          {timelineItems.length === 0
+          && clarifyingDispatches.length === 0
+          && outboundDispatches.length === 0
+          && waitingDispatches.length === 0 ? (
             <div className="flex min-h-[240px] flex-col items-center justify-center text-center text-xs text-app-muted">
               <p className="font-medium text-app-secondary">
                 {filterInstanceId ? "该受管会话暂无可展示消息" : "直接描述需求，全局路由管家将自动调度会话"}
@@ -460,6 +488,18 @@ export function GroupChatTimeline({
               )
             })
           )}
+          {clarifyingDispatches.map((dispatch) => (
+            <RoutingClarificationCard
+              key={dispatch.dispatch_id}
+              dispatch={dispatch}
+              clients={clients}
+              instances={instances}
+              busy={busyDispatchIds.includes(dispatch.dispatch_id)}
+              onClarify={onClarifyDispatch}
+              onReedit={onReeditDispatch}
+              onCancel={onCancelDispatch}
+            />
+          ))}
           <div ref={listEndRef} />
         </div>
       </div>

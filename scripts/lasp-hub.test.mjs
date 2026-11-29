@@ -662,3 +662,96 @@ test("global timeline upward pagination, delete cleanup, filtered outbound scopi
     ["d-wait", "d-rfail", "d-beta-fail"],
   )
 })
+
+test("routing clarification rules handle waiting_clarification partitioning, cascade client/agent pickers, and UI compliance", () => {
+  const mkDispatch = (overrides) => ({
+    dispatch_id: "d-1",
+    seq_no: 1,
+    sub_index: 0,
+    mode: "router",
+    state: "queued",
+    client_msg_id: "",
+    raw_content: "帮我建会话分析需求",
+    attachments: [],
+    include_attachments: true,
+    created_at: "2026-11-29T00:00:00Z",
+    updated_at: "2026-11-29T00:00:00Z",
+    ...overrides,
+  })
+
+  const partitioned = rulesMod.partitionDispatchesForUi(
+    [
+      mkDispatch({ dispatch_id: "d-clr", seq_no: 1, state: "waiting_clarification", target_instance_id: null }),
+      mkDispatch({ dispatch_id: "d-wait", seq_no: 2, state: "queued", target_instance_id: null }),
+      mkDispatch({ dispatch_id: "d-send", seq_no: 3, state: "send_failed", target_instance_id: "inst-alpha-01" }),
+    ],
+    "inst-alpha-01",
+  )
+  assert.deepEqual(partitioned.clarifying.map((d) => d.dispatch_id), ["d-clr"])
+  assert.deepEqual(partitioned.waiting.map((d) => d.dispatch_id), ["d-wait"])
+  assert.deepEqual(partitioned.outbound.map((d) => d.dispatch_id), ["d-send"])
+
+  const multiClients = [
+    {
+      client_id: "cli-spread",
+      client_type: "spread-ai",
+      capabilities: { can_create: true },
+      agents: [
+        { agent_id: "general", name: "通用助手" },
+        { agent_id: "architect", name: "架构师" },
+      ],
+      online: true,
+    },
+    {
+      client_id: "cli-ant",
+      client_type: "antigravity",
+      capabilities: { can_create: true },
+      agents: [{ agent_id: "default", name: "Antigravity Agent" }],
+      online: true,
+    },
+  ]
+  const clrRequest = {
+    clarification_id: "clr-123",
+    reason: "未指定客户端、Agent 与工作目录",
+    missing_fields: ["client_id", "agent_id", "workspace_path"],
+    allow_new_instance: true,
+    allow_custom_workspace: true,
+    candidate_instances: [],
+    candidate_clients: [
+      {
+        client_id: "cli-spread",
+        client_type: "spread-ai",
+        online: true,
+        agents: multiClients[0].agents,
+        known_workspaces: ["G:\\project\\agent"],
+      },
+      {
+        client_id: "cli-ant",
+        client_type: "antigravity",
+        online: true,
+        agents: multiClients[1].agents,
+        known_workspaces: [],
+      },
+    ],
+    workspace_suggestions: ["G:\\project\\agent"],
+  }
+
+  const draft0 = rulesMod.buildInitialClarificationDraft(clrRequest, multiClients)
+  assert.equal(draft0.action, "create_instance")
+  assert.equal(draft0.clientId, "")
+  assert.equal(rulesMod.isClarificationDraftComplete(draft0), false)
+
+  const completeDraft = {
+    ...draft0,
+    clientId: "cli-spread",
+    agentId: "architect",
+    workspacePath: "G:\\project\\agent",
+  }
+  assert.equal(rulesMod.isClarificationDraftComplete(completeDraft), true)
+
+  const cardSrc = readFileSync(
+    path.join(projectRoot, "src/features/lasp-hub/components/RoutingClarificationCard.tsx"),
+    "utf8",
+  )
+  assert.equal(/#[0-9a-fA-F]{3,8}/.test(cardSrc), false, "No hardcoded hex colors in RoutingClarificationCard")
+})

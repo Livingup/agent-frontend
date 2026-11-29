@@ -6,6 +6,8 @@ import type {
   HubInteractionQuestion,
   HubInteractionResolution,
   HubPendingDispatch,
+  HubRoutingClarificationCandidateClient,
+  HubRoutingClarificationRequest,
   HubSystemErrorNotice,
   LaspInstanceState,
   ManagedLaspInstance,
@@ -275,26 +277,33 @@ export function sortDispatchesFifo(
 }
 
 /**
- * 严格互斥双区投影：
- * - `waiting`: 仅尚未进入路由的 `queued` 排队项（渲染在贴合输入框上方的待发送队列）；
- * - `outbound`: 一旦开始进入路由或 `@` 直发且尚未最终 `inject_ack` 入流的全部项
+ * 严格互斥三区投影：
+ * - `clarifying`: 正在等待用户结构化补齐路由信息的 `waiting_clarification` 条目（全局串行头项）；
+ * - `waiting`: 尚未进入路由的 `queued` 排队项（渲染在贴合输入框上方的待发送队列）；
+ * - `outbound`: 已进入路由或 `@` 直发且尚未最终 `inject_ack` 入流的全部项
  *   （`routing` / `queued_send` / `sending` / `send_failed` / `routing_failed`），
  *   按顺序呈现于右侧悬浮气泡列表，确保任意未送达项绝不丢失；
- *   当启用单实例筛选 (`filterInstanceId !== null`) 时，右侧仅保留「未绑定目标的全局路由项 + 绑定到当前实例的项」。
+ *   当启用单实例筛选 (`filterInstanceId !== null`) 时，仅保留「未绑定目标的全局项 + 绑定到当前实例的项」。
  */
 export function partitionDispatchesForUi(
   dispatches: readonly HubPendingDispatch[],
   filterInstanceId: string | null = null,
 ): {
+  clarifying: HubPendingDispatch[]
   outbound: HubPendingDispatch[]
   waiting: HubPendingDispatch[]
 } {
   const ordered = sortDispatchesFifo(dispatches)
+  const clarifying: HubPendingDispatch[] = []
   const outbound: HubPendingDispatch[] = []
   const waiting: HubPendingDispatch[] = []
   for (const item of ordered) {
     if (item.state === "queued") {
       waiting.push(item)
+    } else if (item.state === "waiting_clarification") {
+      if (!filterInstanceId || !item.target_instance_id || item.target_instance_id === filterInstanceId) {
+        clarifying.push(item)
+      }
     } else if (
       !filterInstanceId
       || !item.target_instance_id
@@ -303,7 +312,127 @@ export function partitionDispatchesForUi(
       outbound.push(item)
     }
   }
-  return { outbound, waiting }
+  return { clarifying, outbound, waiting }
+}
+
+export type ClarificationDraft = {
+  action: "select_instance" | "create_instance"
+  targetInstanceId: string
+  clientId: string
+  agentId: string
+  workspacePath: string
+  nickname: string
+}
+
+export function resolveClarificationClients(
+  request: HubRoutingClarificationRequest,
+  liveClients: readonly RegisteredLaspClient[],
+): HubRoutingClarificationCandidateClient[] {
+  const liveById = new Map(liveClients.map((c) => [c.client_id, c]))
+  const base = request.candidate_clients.length > 0
+    ? request.candidate_clients
+    : liveClients
+        .filter((c) => c.capabilities?.can_create)
+        .map((c) => ({
+          client_id: c.client_id,
+          client_type: c.client_type,
+          online: c.online,
+          agents: c.agents,
+          known_workspaces: [],
+        }))
+
+  return base.map((item) => {
+    const live = liveById.get(item.client_id)
+    if (!live) return item
+    return {
+      ...item,
+      client_type: live.client_type || item.client_type,
+      online: live.online,
+      agents: item.agents.length > 0 ? item.agents : live.agents,
+    }
+  })
+}
+
+export function buildInitialClarificationDraft(
+  request: HubRoutingClarificationRequest,
+  liveClients: readonly RegisteredLaspClient[],
+): ClarificationDraft {
+  const candidates = resolveClarificationClients(request, liveClients)
+  const hasInstanceCandidates = request.candidate_instances.length > 0
+  const needsCreation = request.missing_fields.some(
+    (f) => f === "client_id" || f === "agent_id" || f === "workspace_path",
+  )
+  const defaultAction: "select_instance" | "create_instance" =
+    !hasInstanceCandidates || needsCreation
+      ? (request.allow_new_instance || candidates.length > 0 ? "create_instance" : "select_instance")
+      : "select_instance"
+
+  const initialClientId =
+    (request.fixed_client_id ?? "").trim()
+    || (!request.missing_fields.includes("client_id") && candidates.length === 1
+      ? candidates[0].client_id
+      : "")
+    || (candidates.length === 1 ? candidates[0].client_id : "")
+
+  const selectedClient = candidates.find((c) => c.client_id === initialClientId) ?? null
+  const initialAgentId =
+    (request.fixed_agent_id ?? "").trim()
+    || (selectedClient && selectedClient.agents.length === 1 ? selectedClient.agents[0].agent_id : "")
+
+  const initialWs =
+    (request.fixed_workspace_path ?? "").trim()
+    || (request.workspace_suggestions.length === 1 && !request.allow_custom_workspace
+      ? request.workspace_suggestions[0]
+      : "")
+
+  return {
+    action: defaultAction,
+    targetInstanceId:
+      request.candidate_instances.length === 1 && defaultAction === "select_instance"
+        ? request.candidate_instances[0].instance_id
+        : "",
+    clientId: initialClientId,
+    agentId: initialAgentId,
+    workspacePath: initialWs,
+    nickname: (request.proposed_nickname ?? "").trim(),
+  }
+}
+
+export function collectWorkspaceOptionsForClient(
+  request: HubRoutingClarificationRequest,
+  client: HubRoutingClarificationCandidateClient | null,
+  liveInstances: readonly ManagedLaspInstance[],
+): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  const add = (raw: string | null | undefined) => {
+    const clean = (raw ?? "").trim()
+    if (clean && !seen.has(clean)) {
+      seen.add(clean)
+      out.push(clean)
+    }
+  }
+  if (client) {
+    for (const ws of client.known_workspaces ?? []) add(ws)
+    for (const inst of liveInstances) {
+      if (!inst.deleted && inst.client_id === client.client_id) {
+        add(inst.workspace_path)
+      }
+    }
+  }
+  for (const ws of request.workspace_suggestions) add(ws)
+  return out
+}
+
+export function isClarificationDraftComplete(draft: ClarificationDraft): boolean {
+  if (draft.action === "select_instance") {
+    return Boolean(draft.targetInstanceId.trim())
+  }
+  return Boolean(
+    draft.clientId.trim()
+    && draft.agentId.trim()
+    && draft.workspacePath.trim(),
+  )
 }
 
 export function normalizeHubTextFormat(

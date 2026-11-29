@@ -17,6 +17,7 @@ import {
   retryLaspDispatch,
   rotateLaspHubApiKey,
   submitLaspComposerMessage,
+  submitLaspDispatchClarification,
   updateLaspHubSettings,
   uploadLaspHubAttachment,
 } from "../api/laspHubApi"
@@ -241,6 +242,37 @@ export function useLaspHubController() {
         message: err instanceof Error ? err.message : "请稍后再试",
         tone: "error",
       })
+    } finally {
+      markDispatchBusy(dispatchId, false)
+    }
+  }
+
+  async function handleClarifyDispatch(
+    dispatchId: string,
+    payload: {
+      clarification_id?: string | null
+      action: "select_instance" | "create_instance"
+      target_instance_id?: string | null
+      client_id?: string | null
+      agent_id?: string | null
+      workspace_path?: string | null
+      nickname?: string | null
+    },
+  ) {
+    markDispatchBusy(dispatchId, true)
+    try {
+      const res = await submitLaspDispatchClarification(dispatchId, payload)
+      if (res.dispatch) {
+        upsertDispatch(res.dispatch)
+      }
+    } catch (err) {
+      const extracted = extractRpcErrorDetail(err)
+      notify({
+        title: "提交路由确认失败",
+        message: extracted.message,
+        tone: "error",
+      })
+      throw err
     } finally {
       markDispatchBusy(dispatchId, false)
     }
@@ -543,6 +575,7 @@ export function useLaspHubController() {
     handleUploadAttachment,
     handleSendComposerMessage,
     handleRetryDispatch,
+    handleClarifyDispatch,
     handleCancelDispatch,
     handleReeditDispatch,
     consumeDraftRestore,

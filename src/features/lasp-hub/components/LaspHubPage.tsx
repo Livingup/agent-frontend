@@ -111,6 +111,7 @@ export function LaspHubPage() {
           onRespondInteraction={(payload) => void ctrl.handleRespondInteraction(payload)}
           onSendMessage={ctrl.handleSendComposerMessage}
           onRetryDispatch={(id) => void ctrl.handleRetryDispatch(id)}
+          onClarifyDispatch={ctrl.handleClarifyDispatch}
           onCancelDispatch={(id) => void ctrl.handleCancelDispatch(id)}
           onReeditDispatch={(id) => void ctrl.handleReeditDispatch(id)}
           onConsumeDraftRestore={ctrl.consumeDraftRestore}

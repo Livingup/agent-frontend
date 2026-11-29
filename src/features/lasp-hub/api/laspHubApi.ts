@@ -99,6 +99,24 @@ export function retryLaspDispatch(dispatchId: string) {
   )
 }
 
+export function submitLaspDispatchClarification(
+  dispatchId: string,
+  body: {
+    clarification_id?: string | null
+    action: "select_instance" | "create_instance"
+    target_instance_id?: string | null
+    client_id?: string | null
+    agent_id?: string | null
+    workspace_path?: string | null
+    nickname?: string | null
+  },
+) {
+  return requestJson<{ dispatch: HubPendingDispatch }>(
+    `/api/lasp-hub/dispatches/${encodeURIComponent(dispatchId)}/clarify`,
+    { method: "POST", body },
+  )
+}
+
 export function cancelLaspDispatch(dispatchId: string, keepAttachments = false) {
   const qs = keepAttachments ? "?keep_attachments=true" : ""
   return requestJson<{

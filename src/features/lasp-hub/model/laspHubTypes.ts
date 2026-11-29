@@ -137,12 +137,66 @@ export type HubDispatchMode = "router" | "direct"
 export type HubDispatchState =
   | "queued"
   | "routing"
+  | "waiting_clarification"
   | "queued_send"
   | "sending"
   | "send_failed"
   | "routing_failed"
 
 export type HubDispatchBindType = "verbatim" | "adjusted"
+
+export type HubRoutingClarificationField =
+  | "target_instance"
+  | "client_id"
+  | "agent_id"
+  | "workspace_path"
+
+export type HubRoutingClarificationCandidateInstance = {
+  instance_id: string
+  title: string
+  client_id: string
+  client_type: string
+  agent_id: string
+  agent_name: string
+  workspace_path: string
+  task_summary?: string | null
+}
+
+export type HubRoutingClarificationCandidateClient = {
+  client_id: string
+  client_type: string
+  online?: boolean
+  agents: LaspAgentDescriptor[]
+  known_workspaces?: string[]
+}
+
+export type HubRoutingClarificationRequest = {
+  clarification_id: string
+  reason: string
+  missing_fields: HubRoutingClarificationField[]
+  allow_new_instance: boolean
+  allow_custom_workspace: boolean
+  fixed_client_id?: string | null
+  fixed_agent_id?: string | null
+  fixed_workspace_path?: string | null
+  proposed_nickname?: string | null
+  proposed_task_summary?: string | null
+  candidate_instances: HubRoutingClarificationCandidateInstance[]
+  candidate_clients: HubRoutingClarificationCandidateClient[]
+  workspace_suggestions: string[]
+  created_at?: string
+}
+
+export type HubRoutingClarificationResponse = {
+  clarification_id?: string | null
+  action: "select_instance" | "create_instance"
+  target_instance_id?: string | null
+  client_id?: string | null
+  agent_id?: string | null
+  workspace_path?: string | null
+  nickname?: string | null
+  submitted_at?: string
+}
 
 export type HubPendingDispatch = {
   dispatch_id: string
@@ -164,6 +218,8 @@ export type HubPendingDispatch = {
   pending_task_summary?: string | null
   pending_nickname?: string | null
   include_attachments: boolean
+  clarification_request?: HubRoutingClarificationRequest | null
+  clarification_response?: HubRoutingClarificationResponse | null
   error_code?: string | null
   error_message?: string | null
   created_at: string
