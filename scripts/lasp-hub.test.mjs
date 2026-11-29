@@ -754,4 +754,26 @@ test("routing clarification rules handle waiting_clarification partitioning, cas
     "utf8",
   )
   assert.equal(/#[0-9a-fA-F]{3,8}/.test(cardSrc), false, "No hardcoded hex colors in RoutingClarificationCard")
+  assert.equal(/border-l-4/.test(cardSrc), false, "No border-l-4 decoration in RoutingClarificationCard")
+  assert.match(cardSrc, /工具执行授权/)
+  assert.match(cardSrc, /操作类型：/)
+  assert.match(cardSrc, /目标会话：/)
+  assert.match(cardSrc, /任务内容：/)
+  assert.match(cardSrc, /工作目录：/)
+  assert.match(cardSrc, /拒绝原因（选填）/)
+  assert.match(cardSrc, /approve_tool/)
+  assert.match(cardSrc, /reject_tool/)
+
+  const composerSrc = readFileSync(
+    path.join(projectRoot, "src/features/lasp-hub/components/ComposerBar.tsx"),
+    "utf8",
+  )
+  const waitingSrc = readFileSync(
+    path.join(projectRoot, "src/features/lasp-hub/components/WaitingDispatchQueue.tsx"),
+    "utf8",
+  )
+  assert.match(composerSrc, /路由指令/)
+  assert.match(composerSrc, /仅路由管家可见/)
+  assert.match(composerSrc, /draftRestore\.router_instruction/)
+  assert.doesNotMatch(waitingSrc, /仅路由指令|指令：/)
 })

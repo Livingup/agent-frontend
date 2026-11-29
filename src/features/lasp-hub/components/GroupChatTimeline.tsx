@@ -82,6 +82,7 @@ type GroupChatTimelineProps = {
   }) => void
   onSendMessage: (payload: {
     content: string
+    routerInstruction?: string | null
     targetInstanceId: string | null
     attachmentIds: string[]
   }) => Promise<void>
@@ -90,12 +91,13 @@ type GroupChatTimelineProps = {
     dispatchId: string,
     payload: {
       clarification_id?: string | null
-      action: "select_instance" | "create_instance"
+      action: "select_instance" | "create_instance" | "approve_tool" | "reject_tool"
       target_instance_id?: string | null
       client_id?: string | null
       agent_id?: string | null
       workspace_path?: string | null
       nickname?: string | null
+      rejection_reason?: string | null
     },
   ) => Promise<void>
   onCancelDispatch: (dispatchId: string) => void

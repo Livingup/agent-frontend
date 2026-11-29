@@ -46,7 +46,9 @@ export function OutboundDispatchList({
       {dispatches.map((dispatch) => {
         const busy = busyDispatchIds.includes(dispatch.dispatch_id)
         const targetLabel = formatDispatchTargetSummary(dispatch)
-        const bodyText = dispatch.resolved_content ?? dispatch.raw_content
+        const bodyText =
+          dispatch.resolved_content
+          ?? (dispatch.raw_content.trim() || (dispatch.router_instruction ?? "").trim())
         const visibleAtts = dispatch.include_attachments ? dispatch.attachments : []
 
         const isRouting = dispatch.state === "routing"

@@ -78,6 +78,7 @@ export function uploadLaspHubAttachment(body: {
 
 export function submitLaspComposerMessage(body: {
   content: string
+  router_instruction?: string | null
   target_instance_id?: string | null
   attachment_ids?: string[]
 }) {
@@ -103,12 +104,13 @@ export function submitLaspDispatchClarification(
   dispatchId: string,
   body: {
     clarification_id?: string | null
-    action: "select_instance" | "create_instance"
+    action: "select_instance" | "create_instance" | "approve_tool" | "reject_tool"
     target_instance_id?: string | null
     client_id?: string | null
     agent_id?: string | null
     workspace_path?: string | null
     nickname?: string | null
+    rejection_reason?: string | null
   },
 ) {
   return requestJson<{ dispatch: HubPendingDispatch }>(

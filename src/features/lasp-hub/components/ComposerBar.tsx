@@ -1,5 +1,6 @@
 import {
   ChevronDown,
+  Compass,
   FileText,
   Loader2,
   Paperclip,
@@ -55,6 +56,7 @@ type ComposerBarProps = {
   onPinTarget: (instanceId: string | null) => void
   onSubmit: (payload: {
     content: string
+    routerInstruction?: string | null
     targetInstanceId: string | null
     attachmentIds: string[]
   }) => Promise<void>
@@ -87,6 +89,7 @@ export function ComposerBar({
   onSubmit,
 }: ComposerBarProps) {
   const [text, setText] = useState("")
+  const [routerInstruction, setRouterInstruction] = useState("")
   const [attachments, setAttachments] = useState<HubAttachmentRef[]>([])
   const [uploading, setUploading] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
@@ -138,6 +141,12 @@ export function ComposerBar({
         ? `${prev}\n${draftRestore.raw_content}`
         : draftRestore.raw_content || prev,
     )
+    if (draftRestore.router_instruction?.trim()) {
+      const incomingInstr = draftRestore.router_instruction.trim()
+      setRouterInstruction((prev) =>
+        prev.trim() ? `${prev.trim()} ${incomingInstr}` : incomingInstr,
+      )
+    }
     if (draftRestore.attachments.length > 0) {
       setAttachments((prev) => {
         const merged = [...prev]
@@ -213,7 +222,12 @@ export function ComposerBar({
       setErrorMsg(dispatch.error)
       return
     }
-    if (!dispatch.body.trim() && attachments.length === 0) {
+    const cleanInstruction = dispatch.mode === "direct" ? "" : routerInstruction.trim()
+    if (dispatch.mode === "direct") {
+      if (!dispatch.body.trim() && attachments.length === 0) {
+        return
+      }
+    } else if (!dispatch.body.trim() && attachments.length === 0 && !cleanInstruction) {
       return
     }
     const attachmentIds = attachments
@@ -223,10 +237,14 @@ export function ComposerBar({
     try {
       await onSubmit({
         content: dispatch.mode === "direct" ? dispatch.body : text.trim(),
+        routerInstruction: cleanInstruction || null,
         targetInstanceId: dispatch.mode === "direct" ? dispatch.targetInstanceId : null,
         attachmentIds,
       })
       setText("")
+      if (dispatch.mode === "router") {
+        setRouterInstruction("")
+      }
       setAttachments([])
       onClearPinnedTarget()
     } catch (err) {
@@ -263,7 +281,14 @@ export function ComposerBar({
     }
   }
 
-  const canSubmit = !sending && !uploading && Boolean(text.trim() || attachments.length > 0)
+  const canSubmit =
+    !sending
+    && !uploading
+    && Boolean(
+      text.trim()
+      || attachments.length > 0
+      || (!pinnedInstance && routerInstruction.trim()),
+    )
 
   return (
     <div className="relative w-full">
@@ -332,10 +357,61 @@ export function ComposerBar({
         {/* 悬浮白底统一输入容器（上方紧贴等待队列时顶部扁平无缝衔接） */}
         <div
           className={cn(
-            "border border-app-border bg-app-surface px-3.5 pb-2.5 pt-3 shadow-card transition focus-within:border-app-border-strong",
+            "overflow-hidden border border-app-border bg-app-surface shadow-card transition focus-within:border-app-border-strong",
             flushTop ? "rounded-b-2xl rounded-t-none border-t-app-border/75" : "rounded-2xl",
           )}
         >
+          {/* 顶部常驻紧凑单行「路由指令（可选）」栏；@直发锁定时自动置灰禁用 */}
+          <div
+            className={cn(
+              "flex h-[34px] items-center gap-2 border-b border-app-border/75 bg-app-shell px-3.5 transition",
+              pinnedInstance && "opacity-60",
+            )}
+          >
+            <Compass size={13.5} className="shrink-0 text-app-muted" />
+            <span className="shrink-0 text-xs font-semibold text-app-primary">路由指令</span>
+            <span className="shrink-0 rounded bg-app-surface px-1.5 py-0.5 text-[10.5px] font-medium text-app-muted">
+              可选
+            </span>
+            <input
+              type="text"
+              value={pinnedInstance ? "" : routerInstruction}
+              disabled={Boolean(pinnedInstance) || sending}
+              onChange={(e) => setRouterInstruction(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault()
+                  void triggerSend()
+                }
+              }}
+              aria-label="路由指令（可选）"
+              placeholder={
+                pinnedInstance
+                  ? "已锁定 @目标会话直发（不经路由管家，此处无需填写）"
+                  : "可选：向路由管家说明如何路由、新建、或主动要求结束/删除会话（绝不发给目标 Agent）..."
+              }
+              className="min-w-0 flex-1 bg-transparent text-xs text-app-primary outline-none placeholder:text-app-subtle disabled:cursor-not-allowed"
+            />
+            {!pinnedInstance && routerInstruction.trim() && (
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => setRouterInstruction("")}
+                aria-label="清空路由指令"
+                title="清空路由指令"
+                className="inline-flex size-5 shrink-0 items-center justify-center rounded text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary"
+              >
+                <X size={12} />
+              </button>
+            )}
+            {!pinnedInstance && (
+              <span className="hidden shrink-0 whitespace-nowrap text-[11px] text-app-muted sm:inline">
+                仅路由管家可见
+              </span>
+            )}
+          </div>
+
+          <div className="px-3.5 pb-2.5 pt-2.5">
           {errorMsg && <div className={cn(themeClassNames.state.dangerAlert, "mb-2")}>{errorMsg}</div>}
 
           {attachments.length > 0 && (
@@ -387,7 +463,7 @@ export function ComposerBar({
               placeholder={
                 pinnedInstance
                   ? `继续输入发往「${instanceDisplayName(pinnedInstance)}」的内容…`
-                  : "直接输入指令由路由管家判断分配，或在最开头输入 @ / 选择已有会话直发…"
+                  : "输入发往目标 Agent 的消息正文（或最开头输入 @ / 选择已有会话直发）..."
               }
               className="w-full resize-none bg-transparent text-sm leading-relaxed text-app-primary outline-none placeholder:text-app-subtle"
             />
@@ -465,6 +541,7 @@ export function ComposerBar({
               {sending ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
               <span>{sending ? "发送中" : "发送"}</span>
             </button>
+          </div>
           </div>
         </div>
     </div>

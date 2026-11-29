@@ -172,6 +172,18 @@ export type HubRoutingClarificationCandidateClient = {
 
 export type HubRoutingClarificationRequest = {
   clarification_id: string
+  kind?: "route_clarification" | "tool_authorization"
+  tool_name?: "reset_instance" | "delete_instance"
+  operation_type?: "reset" | "delete"
+  force_abort?: boolean
+  target_instance?: {
+    instance_id: string
+    title: string
+    task_summary?: string | null
+    client_id: string
+    client_type: string
+    workspace_path: string
+  } | null
   reason: string
   missing_fields: HubRoutingClarificationField[]
   allow_new_instance: boolean
@@ -189,12 +201,17 @@ export type HubRoutingClarificationRequest = {
 
 export type HubRoutingClarificationResponse = {
   clarification_id?: string | null
-  action: "select_instance" | "create_instance"
+  action: "select_instance" | "create_instance" | "approve_tool" | "reject_tool"
   target_instance_id?: string | null
   client_id?: string | null
   agent_id?: string | null
   workspace_path?: string | null
   nickname?: string | null
+  rejection_reason?: string | null
+  operation_type?: "reset" | "delete"
+  approved?: boolean
+  rejected_by_user?: boolean
+  executed?: boolean
   submitted_at?: string
 }
 
@@ -206,6 +223,7 @@ export type HubPendingDispatch = {
   state: HubDispatchState
   client_msg_id: string
   raw_content: string
+  router_instruction?: string | null
   attachments: HubAttachmentRef[]
   target_instance_id?: string | null
   target_client_id?: string | null
@@ -239,6 +257,7 @@ export type HubSystemErrorNotice = {
 
 export type HubComposerDraftRestore = {
   raw_content: string
+  router_instruction?: string | null
   attachments: HubAttachmentRef[]
   mode: HubDispatchMode
   target_instance_id?: string | null

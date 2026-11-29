@@ -59,6 +59,7 @@ export function WaitingDispatchQueue({
             const extraCount = item.attachments.length > 1 ? item.attachments.length - 1 : 0
             const displayText =
               item.raw_content.trim()
+              || (item.router_instruction ?? "").trim()
               || (firstAtt ? `[${firstAtt.kind === "pdf" ? "PDF" : "图片"}] ${firstAtt.name ?? ""}`.trim() : "")
 
             return (

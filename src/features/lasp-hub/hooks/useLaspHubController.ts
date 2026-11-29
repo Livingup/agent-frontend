@@ -202,6 +202,7 @@ export function useLaspHubController() {
 
   async function handleSendComposerMessage(payload: {
     content: string
+    routerInstruction?: string | null
     targetInstanceId: string | null
     attachmentIds: string[]
   }) {
@@ -209,6 +210,7 @@ export function useLaspHubController() {
     try {
       const res = await submitLaspComposerMessage({
         content: payload.content,
+        router_instruction: payload.routerInstruction ?? null,
         target_instance_id: payload.targetInstanceId,
         attachment_ids: payload.attachmentIds,
       })
@@ -251,12 +253,13 @@ export function useLaspHubController() {
     dispatchId: string,
     payload: {
       clarification_id?: string | null
-      action: "select_instance" | "create_instance"
+      action: "select_instance" | "create_instance" | "approve_tool" | "reject_tool"
       target_instance_id?: string | null
       client_id?: string | null
       agent_id?: string | null
       workspace_path?: string | null
       nickname?: string | null
+      rejection_reason?: string | null
     },
   ) {
     markDispatchBusy(dispatchId, true)

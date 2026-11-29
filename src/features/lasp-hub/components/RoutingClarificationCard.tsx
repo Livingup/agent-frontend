@@ -7,6 +7,7 @@ import {
   Loader2,
   Paperclip,
   Pencil,
+  ShieldCheck,
   Trash2,
 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
@@ -38,12 +39,13 @@ type RoutingClarificationCardProps = {
     dispatchId: string,
     payload: {
       clarification_id?: string | null
-      action: "select_instance" | "create_instance"
+      action: "select_instance" | "create_instance" | "approve_tool" | "reject_tool"
       target_instance_id?: string | null
       client_id?: string | null
       agent_id?: string | null
       workspace_path?: string | null
       nickname?: string | null
+      rejection_reason?: string | null
     },
   ) => Promise<void>
   onReedit: (dispatchId: string) => void
@@ -99,12 +101,30 @@ export function RoutingClarificationCard({
   const [draft, setDraft] = useState<ClarificationDraft>(() =>
     buildInitialClarificationDraft(request, clients),
   )
+  const [rejectionReason, setRejectionReason] = useState("")
   const [submitError, setSubmitError] = useState<string | null>(null)
 
   useEffect(() => {
     setDraft(buildInitialClarificationDraft(request, clients))
+    setRejectionReason("")
     setSubmitError(null)
   }, [dispatch.dispatch_id, request.clarification_id])
+
+  const isToolAuth = request.kind === "tool_authorization"
+  const authOpType = request.operation_type === "delete" ? "delete" : "reset"
+  const authOpHeaderTag = authOpType === "delete" ? "删除会话" : "结束 / 重置会话"
+  const authOpDetailLabel = authOpType === "delete" ? "删除会话" : "结束并重置会话"
+  const authTarget = request.target_instance ?? null
+  const authTargetTitle =
+    (authTarget?.title ?? "").trim()
+    || authTarget?.instance_id
+    || "未知会话"
+  const authTaskSummary = (authTarget?.task_summary ?? "").trim() || "暂无任务内容摘要"
+  const authWorkDir = (() => {
+    if (!authTarget) return "未知工作目录"
+    const product = clientProductDisplayName(authTarget.client_type, authTarget.client_id)
+    return authTarget.workspace_path ? `${product} · ${authTarget.workspace_path}` : product
+  })()
 
   const selectedClient = useMemo(
     () => candidateClients.find((c) => c.client_id === draft.clientId) ?? null,
@@ -155,6 +175,24 @@ export function RoutingClarificationCard({
     }
   }
 
+  async function handleAuthorizeDecision(action: "approve_tool" | "reject_tool") {
+    if (busy) return
+    setSubmitError(null)
+    try {
+      await onClarify(dispatch.dispatch_id, {
+        clarification_id: request.clarification_id || null,
+        action,
+        target_instance_id: authTarget?.instance_id ?? null,
+        rejection_reason:
+          action === "reject_tool" && rejectionReason.trim()
+            ? rejectionReason.trim()
+            : null,
+      })
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "提交授权结果失败，请重试")
+    }
+  }
+
   const fixedClientObj = request.fixed_client_id
     ? candidateClients.find((c) => c.client_id === request.fixed_client_id) ?? null
     : null
@@ -184,17 +222,27 @@ export function RoutingClarificationCard({
       className="flex w-full items-start gap-3"
     >
       <div className="mt-0.5 flex size-[30px] shrink-0 items-center justify-center rounded-[9px] border border-app-border bg-app-surface text-app-accent shadow-sm">
-        <Compass size={15} />
+        {isToolAuth ? <ShieldCheck size={15} /> : <Compass size={15} />}
       </div>
 
       <div className="min-w-0 max-w-[82%] flex-1 rounded-2xl border border-app-border-strong/75 bg-app-surface px-4 py-3.5 text-sm text-app-primary shadow-card-soft">
         {/* 头部状态与操作 */}
         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
-          <div className="flex min-w-0 items-center gap-1.5 text-app-secondary">
-            <span className="font-semibold text-app-primary">需要补齐路由目标</span>
-            <span className="text-app-subtle">·</span>
-            <span className="text-app-warning font-medium">等待确认后继续派发</span>
-          </div>
+          {isToolAuth ? (
+            <div className="flex min-w-0 items-center gap-1.5 text-app-secondary">
+              <span className="text-[14px] font-semibold text-app-primary">工具执行授权</span>
+              <span className="text-app-subtle">·</span>
+              <span className="rounded bg-app-shell px-2 py-0.5 text-xs font-medium text-app-secondary">
+                {authOpHeaderTag}
+              </span>
+            </div>
+          ) : (
+            <div className="flex min-w-0 items-center gap-1.5 text-app-secondary">
+              <span className="font-semibold text-app-primary">需要补齐路由目标</span>
+              <span className="text-app-subtle">·</span>
+              <span className="text-app-warning font-medium">等待确认后继续派发</span>
+            </div>
+          )}
 
           <div className="flex shrink-0 items-center gap-1">
             <button
@@ -220,6 +268,71 @@ export function RoutingClarificationCard({
           </div>
         </div>
 
+        {isToolAuth ? (
+          <>
+            <div className="mt-1 space-y-1 rounded-lg bg-app-shell px-3.5 py-2.5 text-[13px] leading-relaxed">
+              <div className="flex flex-wrap gap-x-1.5">
+                <span className="shrink-0 text-app-muted">操作类型：</span>
+                <span className="font-semibold text-app-primary">{authOpDetailLabel}</span>
+              </div>
+              <div className="flex flex-wrap gap-x-1.5">
+                <span className="shrink-0 text-app-muted">目标会话：</span>
+                <span className="font-semibold text-app-primary">{authTargetTitle}</span>
+              </div>
+              <div className="flex flex-wrap gap-x-1.5">
+                <span className="shrink-0 text-app-muted">任务内容：</span>
+                <span className="text-app-primary">{authTaskSummary}</span>
+              </div>
+              <div className="flex flex-wrap gap-x-1.5">
+                <span className="shrink-0 text-app-muted">工作目录：</span>
+                <span className="break-all font-mono text-xs text-app-primary">{authWorkDir}</span>
+              </div>
+            </div>
+
+            {submitError && (
+              <div className="mt-2.5 flex items-start gap-1.5 rounded-lg bg-app-danger-surface px-3 py-2 text-xs text-app-danger">
+                <AlertCircle size={13.5} className="mt-0.5 shrink-0" />
+                <span>{submitError}</span>
+              </div>
+            )}
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={rejectionReason}
+                disabled={busy}
+                onChange={(e) => {
+                  setRejectionReason(e.target.value)
+                  setSubmitError(null)
+                }}
+                aria-label="拒绝原因（选填）"
+                placeholder="拒绝原因（选填）..."
+                className={cn(
+                  themeClassNames.form.input,
+                  "h-8 min-w-[180px] flex-1 rounded-lg px-3 text-xs text-app-primary",
+                )}
+              />
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleAuthorizeDecision("reject_tool")}
+                className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-app-border-strong bg-app-surface px-3.5 text-xs font-medium text-app-secondary transition hover:bg-app-surface-hover hover:text-app-primary disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                拒绝
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleAuthorizeDecision("approve_tool")}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-app-accent px-4 text-xs font-medium text-white transition hover:bg-app-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {busy && <Loader2 size={13} className="animate-spin" />}
+                <span>同意</span>
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
         {/* 路由原因（单行简述） */}
         <p className="text-[13px] leading-relaxed text-app-primary">{request.reason}</p>
 
@@ -560,6 +673,8 @@ export function RoutingClarificationCard({
             <span>{busy ? "正在继续路由…" : "确认并继续路由"}</span>
           </button>
         </div>
+          </>
+        )}
       </div>
     </div>
   )
