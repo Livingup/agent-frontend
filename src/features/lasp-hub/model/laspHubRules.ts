@@ -412,6 +412,7 @@ export function collectWorkspaceOptionsForClient(
       out.push(clean)
     }
   }
+  for (const ws of request.workspace_suggestions) add(ws)
   if (client) {
     for (const ws of client.known_workspaces ?? []) add(ws)
     for (const inst of liveInstances) {
@@ -420,7 +421,6 @@ export function collectWorkspaceOptionsForClient(
       }
     }
   }
-  for (const ws of request.workspace_suggestions) add(ws)
   return out
 }
 

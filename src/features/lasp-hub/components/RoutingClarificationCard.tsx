@@ -196,6 +196,10 @@ export function RoutingClarificationCard({
   const fixedClientObj = request.fixed_client_id
     ? candidateClients.find((c) => c.client_id === request.fixed_client_id) ?? null
     : null
+  const fixedAgentObj =
+    request.fixed_agent_id && selectedClient && !request.missing_fields.includes("agent_id")
+      ? selectedClient.agents.find((a) => a.agent_id === request.fixed_agent_id) ?? null
+      : null
   const productCounts = useMemo(() => {
     const counts = new Map<string, number>()
     for (const cli of candidateClients) {
@@ -547,12 +551,12 @@ export function RoutingClarificationCard({
                   <div className="rounded-lg bg-app-danger-surface px-3 py-2 text-xs text-app-danger">
                     该客户端当前未暴露可用 Agent 定义，请等待同步或切换客户端。
                   </div>
-                ) : selectedClient.agents.length === 1 && !request.missing_fields.includes("agent_id") ? (
+                ) : fixedAgentObj || (selectedClient.agents.length === 1 && !request.missing_fields.includes("agent_id")) ? (
                   <div className="rounded-lg bg-app-shell px-3 py-1.5 text-xs text-app-primary">
-                    <span className="font-medium">{selectedClient.agents[0].name}</span>
-                    {selectedClient.agents[0].description && (
+                    <span className="font-medium">{(fixedAgentObj ?? selectedClient.agents[0]).name}</span>
+                    {(fixedAgentObj ?? selectedClient.agents[0]).description && (
                       <span className="ml-2 text-[11px] text-app-muted">
-                        {selectedClient.agents[0].description}
+                        {(fixedAgentObj ?? selectedClient.agents[0]).description}
                       </span>
                     )}
                   </div>

@@ -763,6 +763,17 @@ test("routing clarification rules handle waiting_clarification partitioning, cas
   assert.match(cardSrc, /拒绝原因（选填）/)
   assert.match(cardSrc, /approve_tool/)
   assert.match(cardSrc, /reject_tool/)
+  assert.match(cardSrc, /fixedAgentObj/)
+
+  const wsOpts = rulesMod.collectWorkspaceOptionsForClient(
+    {
+      ...clrRequest,
+      workspace_suggestions: ["G:\\project\\AIStudio2API"],
+    },
+    clrRequest.candidate_clients[0],
+    [],
+  )
+  assert.deepEqual(wsOpts, ["G:\\project\\AIStudio2API", "G:\\project\\agent"])
 
   const composerSrc = readFileSync(
     path.join(projectRoot, "src/features/lasp-hub/components/ComposerBar.tsx"),
