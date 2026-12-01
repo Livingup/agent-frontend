@@ -101,7 +101,7 @@ const MAX_ALERT_KEYS = 128
 // IDs, paths, byte sizes, exact counts and timestamps are diagnostics, not series labels.
 const AGGREGATE_DIMENSIONS = new Set([
   "event_type", "event_name", "entry_name", "initiator_type", "method", "operation", "request_type",
-  "status", "ready_state", "profiler_id", "phase", "mode", "background", "has_active_aggregation",
+  "status", "ready_state", "profiler_id", "phase", "mode", "outcome", "background", "has_active_aggregation",
   "bubble_kind", "cache_tier", "text_length_bucket",
 ])
 const SINK_RETRY_BACKOFF_MS = 10_000

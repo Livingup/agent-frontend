@@ -114,6 +114,7 @@ export type HubGroupMessage = {
   nickname?: string | null
   epoch?: number | null
   seq?: number | null
+  order_ns?: number | null
   attachments: HubAttachmentRef[]
   interaction_id?: string | null
   interaction_subtype?: string | null

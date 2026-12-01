@@ -1,6 +1,10 @@
 import { create } from "zustand"
 
-import { sortDispatchesFifo } from "./laspHubRules"
+import {
+  compareHubMessages,
+  estimateHubMessageBytes,
+  sortDispatchesFifo,
+} from "./laspHubRules"
 import type {
   HubComposerDraftRestore,
   HubGroupMessage,
@@ -16,6 +20,10 @@ import type {
   RegisteredLaspClient,
 } from "./laspHubTypes"
 
+export type HydrateSnapshotOptions = {
+  preserveHistoryIfViewing?: boolean
+}
+
 export type LaspHubStoreState = {
   generation: number
   hydrated: boolean
@@ -28,6 +36,12 @@ export type LaspHubStoreState = {
   clients: RegisteredLaspClient[]
   instances: ManagedLaspInstance[]
   messages: HubGroupMessage[]
+  messagesApproxBytes: number
+  messageBytesById: Map<string, number>
+  isViewingHistory: boolean
+  hasNewerUnloadedMessages: boolean
+  unseenNewerMessageCount: number
+  firstItemIndex: number
   messagePageHasMore: boolean
   messageNextBeforeOrderNs: number | null
   messageNextBeforeEntryId: string | null
@@ -49,7 +63,12 @@ export type LaspHubStoreState = {
   setLoading: (loading: boolean) => void
   setSseState: (sseState: LaspHubStoreState["sseState"]) => void
   setErrorMessage: (message: string | null) => void
-  hydrateSnapshot: (snapshot: LaspHubSnapshot, expectedGeneration?: number) => boolean
+  setViewingHistory: (viewing: boolean) => void
+  hydrateSnapshot: (
+    snapshot: LaspHubSnapshot,
+    expectedGeneration?: number,
+    options?: HydrateSnapshotOptions,
+  ) => boolean
   setLoadingOlderMessages: (loading: boolean) => void
   setOlderMessagesError: (message: string | null) => void
   prependMessagesPage: (page: HubGroupMessagePage, expectedGeneration?: number) => boolean
@@ -95,7 +114,9 @@ const DEFAULT_LIMITS = {
 }
 
 export const LASP_HUB_MESSAGE_PAGE_SIZE = 50
-const MAX_STORE_MESSAGES = 2000
+export const MAX_STORE_MESSAGES = 2000
+export const MAX_STORE_BYTES = 8 * 1024 * 1024
+export const INITIAL_FIRST_ITEM_INDEX = 1_000_000
 const MAX_SYSTEM_ERRORS = 40
 
 let draftRestoreNonce = 1
@@ -112,6 +133,58 @@ function isAllowedActiveMessage(
   return message.epoch == null || message.epoch === matched.active_epoch
 }
 
+function buildWindowFromTail(
+  orderedMessages: readonly HubGroupMessage[],
+  maxCount: number,
+  maxBytes: number,
+): {
+  messages: HubGroupMessage[]
+  bytesById: Map<string, number>
+  totalBytes: number
+  trimmedHeadCount: number
+} {
+  const bytesById = new Map<string, number>()
+  if (orderedMessages.length === 0) {
+    return { messages: [], bytesById, totalBytes: 0, trimmedHeadCount: 0 }
+  }
+  const sizes = orderedMessages.map((m) => estimateHubMessageBytes(m))
+  let totalBytes = 0
+  let startIdx = orderedMessages.length
+  for (let i = orderedMessages.length - 1; i >= 0; i -= 1) {
+    const count = orderedMessages.length - i
+    const nextBytes = totalBytes + sizes[i]
+    if (count > 1 && (count > maxCount || nextBytes > maxBytes)) {
+      break
+    }
+    totalBytes = nextBytes
+    startIdx = i
+  }
+  const kept = orderedMessages.slice(startIdx)
+  for (let i = startIdx; i < orderedMessages.length; i += 1) {
+    bytesById.set(orderedMessages[i].entry_id, sizes[i])
+  }
+  return {
+    messages: kept,
+    bytesById,
+    totalBytes,
+    trimmedHeadCount: startIdx,
+  }
+}
+
+function rebuildMessageMetrics(messages: readonly HubGroupMessage[]): {
+  bytesById: Map<string, number>
+  totalBytes: number
+} {
+  const bytesById = new Map<string, number>()
+  let totalBytes = 0
+  for (const m of messages) {
+    const size = estimateHubMessageBytes(m)
+    bytesById.set(m.entry_id, size)
+    totalBytes += size
+  }
+  return { bytesById, totalBytes }
+}
+
 export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
   generation: 0,
   hydrated: false,
@@ -124,6 +197,12 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
   clients: [],
   instances: [],
   messages: [],
+  messagesApproxBytes: 0,
+  messageBytesById: new Map(),
+  isViewingHistory: false,
+  hasNewerUnloadedMessages: false,
+  unseenNewerMessageCount: 0,
+  firstItemIndex: INITIAL_FIRST_ITEM_INDEX,
   messagePageHasMore: false,
   messageNextBeforeOrderNs: null,
   messageNextBeforeEntryId: null,
@@ -149,45 +228,133 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
   setErrorMessage: (errorMessage) => set({ errorMessage }),
   setLoadingOlderMessages: (loadingOlderMessages) => set({ loadingOlderMessages }),
   setOlderMessagesError: (olderMessagesError) => set({ olderMessagesError }),
+  setViewingHistory: (viewing) =>
+    set((state) => ({
+      isViewingHistory: viewing,
+      unseenNewerMessageCount: !viewing && !state.hasNewerUnloadedMessages
+        ? 0
+        : state.unseenNewerMessageCount,
+    })),
 
-  hydrateSnapshot: (snapshot, expectedGeneration) => {
+  hydrateSnapshot: (snapshot, expectedGeneration, options) => {
     if (expectedGeneration !== undefined && expectedGeneration !== get().generation) {
       return false
     }
     const liveInstances = snapshot.instances.filter((i) => !i.deleted)
-    const filteredMessages = snapshot.messages
-      .filter((m) => isAllowedActiveMessage(m, true, liveInstances))
-      .slice(-MAX_STORE_MESSAGES)
+    const seenSnapIds = new Set<string>()
+    const dedupedSnapMessages: HubGroupMessage[] = []
+    for (const msg of snapshot.messages) {
+      if (!msg.entry_id || seenSnapIds.has(msg.entry_id)) continue
+      if (!isAllowedActiveMessage(msg, true, liveInstances)) continue
+      seenSnapIds.add(msg.entry_id)
+      dedupedSnapMessages.push(msg)
+    }
     const nextDispatches = sortDispatchesFifo(snapshot.dispatches ?? [])
     const activeIds = new Set(nextDispatches.map((d) => d.dispatch_id))
-    const resolvedKeys = new Set(
-      filteredMessages
-        .filter((m) => m.interaction_resolved && m.instance_id && m.interaction_id)
-        .map((m) => `${m.instance_id}:${m.epoch ?? 1}:${m.interaction_id}`),
-    )
-    set((state) => ({
-      hydrated: true,
-      loading: false,
-      errorMessage: null,
-      streamId: snapshot.stream_id,
-      eventStreamUrl: snapshot.event_stream_url,
-      settings: snapshot.settings,
-      clients: snapshot.clients,
-      instances: liveInstances,
-      messages: filteredMessages,
-      messagePageHasMore: Boolean(snapshot.message_page?.has_more),
-      messageNextBeforeOrderNs: snapshot.message_page?.next_before_order_ns ?? null,
-      messageNextBeforeEntryId: snapshot.message_page?.next_before_entry_id ?? null,
-      loadingOlderMessages: false,
-      olderMessagesError: null,
-      dispatches: nextDispatches,
-      // 系统错误仅保留仍对应存活失败/待重发队列项的内存提示；刷新或重启天然清空
-      systemErrors: state.systemErrors.filter((e) => activeIds.has(e.dispatch_id)),
-      interactionSubmissions: Object.fromEntries(
-        Object.entries(state.interactionSubmissions).filter(([k]) => !resolvedKeys.has(k)),
-      ),
-      limits: snapshot.limits ?? DEFAULT_LIMITS,
-    }))
+
+    set((state) => {
+      const commonMeta = {
+        hydrated: true,
+        loading: false,
+        errorMessage: null,
+        streamId: snapshot.stream_id,
+        eventStreamUrl: snapshot.event_stream_url,
+        settings: snapshot.settings,
+        clients: snapshot.clients,
+        instances: liveInstances,
+        loadingOlderMessages: false,
+        olderMessagesError: null,
+        dispatches: nextDispatches,
+        // 系统错误仅保留仍对应存活失败/待重发队列项的内存提示；刷新或重启天然清空
+        systemErrors: state.systemErrors.filter((e) => activeIds.has(e.dispatch_id)),
+        limits: snapshot.limits ?? DEFAULT_LIMITS,
+      }
+
+      if (options?.preserveHistoryIfViewing && state.isViewingHistory && state.messages.length > 0) {
+        const retained = state.messages.filter((m) => isAllowedActiveMessage(m, true, liveInstances))
+        if (retained.length > 0) {
+          const retainedMetrics = rebuildMessageMetrics(retained)
+          const tailMsg = retained[retained.length - 1]
+          const hasOverlap = dedupedSnapMessages.some((m) => retainedMetrics.bytesById.has(m.entry_id))
+          const freshNewer = dedupedSnapMessages.filter(
+            (m) => !retainedMetrics.bytesById.has(m.entry_id) && compareHubMessages(m, tailMsg) > 0,
+          )
+
+          let finalMessages = retained
+          let finalMap = retainedMetrics.bytesById
+          let finalBytes = retainedMetrics.totalBytes
+          let nextDetached = state.hasNewerUnloadedMessages
+          let nextUnseen = state.unseenNewerMessageCount
+
+          if (freshNewer.length > 0) {
+            nextUnseen += freshNewer.length
+            let freshBytes = 0
+            for (const item of freshNewer) freshBytes += estimateHubMessageBytes(item)
+            const canAppendContinuous =
+              !state.hasNewerUnloadedMessages
+              && hasOverlap
+              && retained.length + freshNewer.length <= MAX_STORE_MESSAGES
+              && retainedMetrics.totalBytes + freshBytes <= MAX_STORE_BYTES
+            if (canAppendContinuous) {
+              finalMessages = [...retained, ...freshNewer]
+              finalMap = new Map(retainedMetrics.bytesById)
+              for (const item of freshNewer) {
+                const sz = estimateHubMessageBytes(item)
+                finalMap.set(item.entry_id, sz)
+                finalBytes += sz
+              }
+            } else {
+              nextDetached = true
+            }
+          }
+
+          const resolvedKeys = new Set(
+            finalMessages
+              .filter((m) => m.interaction_resolved && m.instance_id && m.interaction_id)
+              .map((m) => `${m.instance_id}:${m.epoch ?? 1}:${m.interaction_id}`),
+          )
+          return {
+            ...commonMeta,
+            messages: finalMessages,
+            messagesApproxBytes: finalBytes,
+            messageBytesById: finalMap,
+            hasNewerUnloadedMessages: nextDetached,
+            unseenNewerMessageCount: nextUnseen,
+            interactionSubmissions: Object.fromEntries(
+              Object.entries(state.interactionSubmissions).filter(([k]) => !resolvedKeys.has(k)),
+            ),
+          }
+        }
+      }
+
+      const windowed = buildWindowFromTail(dedupedSnapMessages, MAX_STORE_MESSAGES, MAX_STORE_BYTES)
+      const headTrimmed = windowed.trimmedHeadCount > 0 && windowed.messages.length > 0
+      const resolvedKeys = new Set(
+        windowed.messages
+          .filter((m) => m.interaction_resolved && m.instance_id && m.interaction_id)
+          .map((m) => `${m.instance_id}:${m.epoch ?? 1}:${m.interaction_id}`),
+      )
+      return {
+        ...commonMeta,
+        messages: windowed.messages,
+        messagesApproxBytes: windowed.totalBytes,
+        messageBytesById: windowed.bytesById,
+        firstItemIndex: INITIAL_FIRST_ITEM_INDEX,
+        isViewingHistory: false,
+        hasNewerUnloadedMessages: false,
+        unseenNewerMessageCount: 0,
+        messagePageHasMore: headTrimmed ? true : Boolean(snapshot.message_page?.has_more),
+        messageNextBeforeOrderNs: headTrimmed
+          ? (windowed.messages[0].order_ns ?? snapshot.message_page?.next_before_order_ns ?? null)
+          : (snapshot.message_page?.next_before_order_ns ?? null),
+        messageNextBeforeEntryId: headTrimmed
+          ? windowed.messages[0].entry_id
+          : (snapshot.message_page?.next_before_entry_id ?? null),
+        interactionSubmissions: Object.fromEntries(
+          Object.entries(state.interactionSubmissions).filter(([k]) => !resolvedKeys.has(k)),
+        ),
+      }
+    })
     return true
   },
 
@@ -196,14 +363,41 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
       return false
     }
     set((state) => {
-      const existingIds = new Set(state.messages.map((m) => m.entry_id))
-      const freshOlder = page.messages.filter(
-        (m) =>
-          !existingIds.has(m.entry_id)
-          && isAllowedActiveMessage(m, state.hydrated, state.instances),
-      )
+      const nextMap = new Map(state.messageBytesById)
+      const freshOlder: HubGroupMessage[] = []
+      const seenBatch = new Set<string>()
+      let prependedBytes = 0
+      for (const msg of page.messages) {
+        if (!msg.entry_id || seenBatch.has(msg.entry_id) || nextMap.has(msg.entry_id)) continue
+        if (!isAllowedActiveMessage(msg, state.hydrated, state.instances)) continue
+        seenBatch.add(msg.entry_id)
+        const sz = estimateHubMessageBytes(msg)
+        freshOlder.push(msg)
+        nextMap.set(msg.entry_id, sz)
+        prependedBytes += sz
+      }
+
+      const combined = [...freshOlder, ...state.messages]
+      let totalBytes = state.messagesApproxBytes + prependedBytes
+      let nextFirstItemIndex = Math.max(1, state.firstItemIndex - freshOlder.length)
+      let evictedTail = false
+      while (
+        (combined.length > MAX_STORE_MESSAGES || totalBytes > MAX_STORE_BYTES)
+        && combined.length > 1
+      ) {
+        const removed = combined.pop()!
+        const sz = nextMap.get(removed.entry_id) ?? estimateHubMessageBytes(removed)
+        nextMap.delete(removed.entry_id)
+        totalBytes = Math.max(0, totalBytes - sz)
+        evictedTail = true
+      }
+
       return {
-        messages: [...freshOlder, ...state.messages],
+        messages: combined,
+        messagesApproxBytes: totalBytes,
+        messageBytesById: nextMap,
+        firstItemIndex: nextFirstItemIndex,
+        hasNewerUnloadedMessages: state.hasNewerUnloadedMessages || evictedTail,
         messagePageHasMore: Boolean(page.has_more),
         messageNextBeforeOrderNs: page.next_before_order_ns ?? null,
         messageNextBeforeEntryId: page.next_before_entry_id ?? null,
@@ -240,31 +434,37 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
     }),
 
   markInstanceDeleted: (instanceId) =>
-    set((state) => ({
-      instances: state.instances.filter((i) => i.instance_id !== instanceId),
-      messages: state.messages.filter(
+    set((state) => {
+      const nextMessages = state.messages.filter(
         (m) =>
           Boolean(m.instance_id)
           && m.instance_id !== instanceId
           && m.target_instance_id !== instanceId,
-      ),
-      dispatches: state.dispatches.filter(
-        (d) =>
-          !(
-            d.target_instance_id === instanceId
-            && (d.state === "queued_send" || d.state === "send_failed")
-          ),
-      ),
-      systemErrors: state.systemErrors.filter((e) => e.target_instance_id !== instanceId),
-      interactionSubmissions: Object.fromEntries(
-        Object.entries(state.interactionSubmissions).filter(
-          ([k]) => !k.startsWith(`${instanceId}:`),
+      )
+      const metrics = rebuildMessageMetrics(nextMessages)
+      return {
+        instances: state.instances.filter((i) => i.instance_id !== instanceId),
+        messages: nextMessages,
+        messagesApproxBytes: metrics.totalBytes,
+        messageBytesById: metrics.bytesById,
+        dispatches: state.dispatches.filter(
+          (d) =>
+            !(
+              d.target_instance_id === instanceId
+              && (d.state === "queued_send" || d.state === "send_failed")
+            ),
         ),
-      ),
-      filterInstanceId: state.filterInstanceId === instanceId ? null : state.filterInstanceId,
-      pinnedTargetInstanceId: state.pinnedTargetInstanceId === instanceId ? null : state.pinnedTargetInstanceId,
-      highlightedInstanceId: state.highlightedInstanceId === instanceId ? null : state.highlightedInstanceId,
-    })),
+        systemErrors: state.systemErrors.filter((e) => e.target_instance_id !== instanceId),
+        interactionSubmissions: Object.fromEntries(
+          Object.entries(state.interactionSubmissions).filter(
+            ([k]) => !k.startsWith(`${instanceId}:`),
+          ),
+        ),
+        filterInstanceId: state.filterInstanceId === instanceId ? null : state.filterInstanceId,
+        pinnedTargetInstanceId: state.pinnedTargetInstanceId === instanceId ? null : state.pinnedTargetInstanceId,
+        highlightedInstanceId: state.highlightedInstanceId === instanceId ? null : state.highlightedInstanceId,
+      }
+    }),
 
   resetInstanceEpoch: (instance, previousEpoch) =>
     set((state) => {
@@ -276,22 +476,84 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
       const messages = state.messages.filter(
         (m) => !(m.instance_id === instance.instance_id && m.epoch === previousEpoch),
       )
+      const metrics = rebuildMessageMetrics(messages)
       const oldPrefix = `${instance.instance_id}:${previousEpoch}:`
       const interactionSubmissions = Object.fromEntries(
         Object.entries(state.interactionSubmissions).filter(([k]) => !k.startsWith(oldPrefix)),
       )
-      return { instances, messages, interactionSubmissions }
+      return {
+        instances,
+        messages,
+        messagesApproxBytes: metrics.totalBytes,
+        messageBytesById: metrics.bytesById,
+        interactionSubmissions,
+      }
     }),
 
   appendMessage: (message) =>
     set((state) => {
-      if (!message.instance_id) {
+      if (!message.instance_id || !message.entry_id) {
         return state
       }
-      if (state.messages.some((m) => m.entry_id === message.entry_id)) {
+      if (state.messageBytesById.has(message.entry_id)) {
         return state
       }
-      return { messages: [...state.messages, message].slice(-MAX_STORE_MESSAGES) }
+      const msgBytes = estimateHubMessageBytes(message)
+      if (state.isViewingHistory) {
+        if (state.hasNewerUnloadedMessages) {
+          return { unseenNewerMessageCount: state.unseenNewerMessageCount + 1 }
+        }
+        const canFit =
+          state.messages.length + 1 <= MAX_STORE_MESSAGES
+          && state.messagesApproxBytes + msgBytes <= MAX_STORE_BYTES
+        if (!canFit) {
+          return {
+            hasNewerUnloadedMessages: true,
+            unseenNewerMessageCount: state.unseenNewerMessageCount + 1,
+          }
+        }
+        const nextMap = new Map(state.messageBytesById)
+        nextMap.set(message.entry_id, msgBytes)
+        return {
+          messages: [...state.messages, message],
+          messagesApproxBytes: state.messagesApproxBytes + msgBytes,
+          messageBytesById: nextMap,
+          unseenNewerMessageCount: state.unseenNewerMessageCount + 1,
+        }
+      }
+
+      const nextMap = new Map(state.messageBytesById)
+      nextMap.set(message.entry_id, msgBytes)
+      const nextMessages = [...state.messages, message]
+      let nextBytes = state.messagesApproxBytes + msgBytes
+      let evictedHead = 0
+      while (
+        (nextMessages.length - evictedHead > MAX_STORE_MESSAGES || nextBytes > MAX_STORE_BYTES)
+        && nextMessages.length - evictedHead > 1
+      ) {
+        const dropped = nextMessages[evictedHead]
+        const sz = nextMap.get(dropped.entry_id) ?? estimateHubMessageBytes(dropped)
+        nextMap.delete(dropped.entry_id)
+        nextBytes = Math.max(0, nextBytes - sz)
+        evictedHead += 1
+      }
+      const finalMessages = evictedHead > 0 ? nextMessages.slice(evictedHead) : nextMessages
+      if (evictedHead > 0 && finalMessages.length > 0) {
+        return {
+          messages: finalMessages,
+          messagesApproxBytes: nextBytes,
+          messageBytesById: nextMap,
+          firstItemIndex: state.firstItemIndex + evictedHead,
+          messagePageHasMore: true,
+          messageNextBeforeEntryId: finalMessages[0].entry_id,
+          messageNextBeforeOrderNs: finalMessages[0].order_ns ?? state.messageNextBeforeOrderNs,
+        }
+      }
+      return {
+        messages: finalMessages,
+        messagesApproxBytes: nextBytes,
+        messageBytesById: nextMap,
+      }
     }),
 
   markInteractionResolved: (instanceId, epoch, interactionId, meta) =>
@@ -299,26 +561,41 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
       const targetKey = `${instanceId}:${epoch}:${interactionId}`
       const nextSubmissions = { ...state.interactionSubmissions }
       delete nextSubmissions[targetKey]
-      return {
-        interactionSubmissions: nextSubmissions,
-        messages: state.messages.map((m) =>
+      let changed = false
+      const nextMap = new Map(state.messageBytesById)
+      let nextBytes = state.messagesApproxBytes
+      const nextMessages = state.messages.map((m) => {
+        if (
           m.instance_id === instanceId
           && m.epoch === epoch
           && m.interaction_id === interactionId
-            ? {
-                ...m,
-                interaction_resolved: true,
-                interaction_resolution:
-                  meta?.resolution ?? m.interaction_resolution ?? "submitted",
-                interaction_resolved_summary:
-                  meta?.resolved_summary ?? m.interaction_resolved_summary ?? null,
-                interaction_answers:
-                  meta?.answers && meta.answers.length > 0
-                    ? meta.answers
-                    : m.interaction_answers,
-              }
-            : m,
-        ),
+        ) {
+          changed = true
+          const updated: HubGroupMessage = {
+            ...m,
+            interaction_resolved: true,
+            interaction_resolution:
+              meta?.resolution ?? m.interaction_resolution ?? "submitted",
+            interaction_resolved_summary:
+              meta?.resolved_summary ?? m.interaction_resolved_summary ?? null,
+            interaction_answers:
+              meta?.answers && meta.answers.length > 0
+                ? meta.answers
+                : m.interaction_answers,
+          }
+          const prevSz = nextMap.get(m.entry_id) ?? estimateHubMessageBytes(m)
+          const nextSz = estimateHubMessageBytes(updated)
+          nextMap.set(m.entry_id, nextSz)
+          nextBytes = Math.max(0, nextBytes - prevSz + nextSz)
+          return updated
+        }
+        return m
+      })
+      return {
+        interactionSubmissions: nextSubmissions,
+        messages: changed ? nextMessages : state.messages,
+        messagesApproxBytes: changed ? nextBytes : state.messagesApproxBytes,
+        messageBytesById: changed ? nextMap : state.messageBytesById,
       }
     }),
 
@@ -385,6 +662,12 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
       clients: [],
       instances: [],
       messages: [],
+      messagesApproxBytes: 0,
+      messageBytesById: new Map(),
+      isViewingHistory: false,
+      hasNewerUnloadedMessages: false,
+      unseenNewerMessageCount: 0,
+      firstItemIndex: INITIAL_FIRST_ITEM_INDEX,
       messagePageHasMore: false,
       messageNextBeforeOrderNs: null,
       messageNextBeforeEntryId: null,

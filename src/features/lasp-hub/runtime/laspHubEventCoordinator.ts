@@ -1,4 +1,5 @@
 import { requestJson } from "@/shared/api/httpClient"
+import { performanceMonitor } from "@/shared/performance/performanceMonitor"
 import { SseClient } from "@/shared/api/sseClient"
 
 import { fetchLaspHubSnapshot } from "../api/laspHubApi"
@@ -30,9 +31,14 @@ export class LaspHubEventCoordinator {
 
   async start(): Promise<void> {
     this.disposed = false
-    await this.hydrateSnapshotAndCursor()
+    await this.hydrateSnapshotAndCursor("initial")
     if (this.disposed) return
     this.connectSse()
+  }
+
+  async resyncLatest(): Promise<void> {
+    if (this.disposed) return
+    await this.hydrateSnapshotAndCursor("jump_to_latest")
   }
 
   dispose(): void {
@@ -44,17 +50,31 @@ export class LaspHubEventCoordinator {
     useLaspHubStore.getState().resetAll()
   }
 
-  private async hydrateSnapshotAndCursor(): Promise<void> {
+  private async hydrateSnapshotAndCursor(
+    mode: "initial" | "reconnect" | "jump_to_latest" = "initial",
+  ): Promise<void> {
+    const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now()
+    let outcome: "ok" | "stale" | "error" = "ok"
     const store = useLaspHubStore.getState()
     const gen = store.bumpGeneration()
-    store.setLoading(true)
+    if (mode === "initial") {
+      store.setLoading(true)
+    }
     try {
       const snapshot = await fetchLaspHubSnapshot({
         limit: LASP_HUB_MESSAGE_PAGE_SIZE,
       })
-      if (this.disposed) return
-      const applied = useLaspHubStore.getState().hydrateSnapshot(snapshot, gen)
-      if (!applied) return
+      if (this.disposed) {
+        outcome = "stale"
+        return
+      }
+      const applied = useLaspHubStore.getState().hydrateSnapshot(snapshot, gen, {
+        preserveHistoryIfViewing: mode === "reconnect",
+      })
+      if (!applied) {
+        outcome = "stale"
+        return
+      }
       this.streamId = snapshot.stream_id || "lasp-hub-global"
       this.eventStreamUrl =
         snapshot.event_stream_url || `/api/communication/streams/${this.streamId}/events`
@@ -68,11 +88,18 @@ export class LaspHubEventCoordinator {
         }
       }
     } catch (error) {
+      outcome = "error"
       if (this.disposed) return
       useLaspHubStore
         .getState()
         .setErrorMessage(error instanceof Error ? error.message : "加载 LASP 全局群聊快照失败")
       useLaspHubStore.getState().setLoading(false)
+    } finally {
+      const now = typeof performance !== "undefined" ? performance.now() : Date.now()
+      performanceMonitor.observe("span", "lasp_hub.store.resync", Math.max(0, now - startedAt), {
+        mode,
+        outcome,
+      })
     }
   }
 
@@ -98,7 +125,7 @@ export class LaspHubEventCoordinator {
         this.hadConnectedOnce = true
         useLaspHubStore.getState().setSseState("live")
         if (wasReconnect) {
-          void this.hydrateSnapshotAndCursor()
+          void this.hydrateSnapshotAndCursor("reconnect")
         }
       },
       onError: () => {
@@ -122,6 +149,16 @@ export class LaspHubEventCoordinator {
   }
 
   private applyEvent(eventType: string, payload: Record<string, unknown>): void {
+    performanceMonitor.measureSync(
+      "lasp_hub.sse.apply_event",
+      { event_type: eventType || "unknown" },
+      () => {
+        this.applyEventInner(eventType, payload)
+      },
+    )
+  }
+
+  private applyEventInner(eventType: string, payload: Record<string, unknown>): void {
     const store = useLaspHubStore.getState()
     if (eventType === "lasp.client.updated" && payload.client) {
       store.upsertClient(payload.client as RegisteredLaspClient)

@@ -466,3 +466,225 @@ test("laspSessionController enforces closed-loop create, rollback, silent reopen
   assert.equal(h.scenesDb.get("scene-2").status, "archived")
   assert.equal((h.sceneLists.get("proj-1") ?? []).some((s) => s.scene_id === "scene-2"), false)
 })
+
+test("Scenario S4: desktop bridge shared deadline aborts before action RPC and expires queued lock waiters", async () => {
+  let now = 1_000
+  const postedAcks = []
+  let actionInvocations = 0
+
+  const { default: http } = await import("node:http")
+  const sseSockets = new Set()
+  const ackServer = http.createServer((req, res) => {
+    if (req.method === "GET" && req.url?.startsWith("/api/lasp-client/desktop-bridge/events")) {
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" })
+      res.write(": ok\n\n")
+      sseSockets.add(res)
+      req.on("close", () => sseSockets.delete(res))
+      return
+    }
+    let raw = ""
+    req.on("data", (c) => { raw += c })
+    req.on("end", () => {
+      if (raw.trim()) {
+        postedAcks.push({ url: req.url, body: JSON.parse(raw) })
+      }
+      res.writeHead(200, { "Content-Type": "application/json" })
+      res.end(JSON.stringify({ ok: true }))
+    })
+  })
+  await new Promise((resolve) => ackServer.listen(0, "127.0.0.1", resolve))
+  const port = ackServer.address().port
+
+  const primaryWin = makeFakeElectronWindow(1, { visible: true })
+  const winLock = makeFakeElectronWindow(12, { visible: true })
+  const bridgeMetrics = []
+  let bridgeS4
+  let createdCount = 0
+  bridgeS4 = createLaspDesktopBridge({
+    getBaseUrl: () => `http://127.0.0.1:${port}`,
+    getPrimaryWindow: () => primaryWin,
+    createChatWindow: (loadPath) => {
+      createdCount += 1
+      bridgeS4.registerWindow(winLock, loadPath)
+      queueMicrotask(() => {
+        bridgeS4.updateRendererAuth(12, { ready: true, accessToken: "tok-s4" })
+        bridgeS4.updateRendererLaspReady(12, true)
+      })
+      return winLock
+    },
+    nowMs: () => now,
+    onMetric: (m) => bridgeMetrics.push(m),
+  })
+  const winS4 = makeFakeElectronWindow(11, { visible: true })
+  bridgeS4.registerWindow(winS4, "/")
+  bridgeS4.updateRendererAuth(11, { ready: true, accessToken: "tok-s4" })
+  bridgeS4.updateRendererLaspReady(11, true)
+
+  // ensure_workspace consumes 60ms, and workspace-ready confirmation is delayed so budget hits 0 (total > 100ms)
+  winS4.webContents.send = (_channel, req) => {
+    if (req.requestType === "ensure_workspace") {
+      setTimeout(() => {
+        now += 60
+        bridgeS4.resolveRendererCommand({
+          rpcId: req.rpcId,
+          success: true,
+          result: { workspace_path: req.payload.workspacePath },
+        })
+        setTimeout(() => {
+          now += 60
+          bridgeS4.updateRendererWorkspace(11, { workspacePath: req.payload.workspacePath })
+        }, 30)
+      }, 20)
+      return
+    }
+    actionInvocations += 1
+  }
+
+  try {
+    await bridgeS4.executeAndAckDesktopCommand({
+      command_id: "cmd-s4-1",
+      action: "session.reset",
+      timeout_ms: 100,
+      payload: { workspace_path: "G:/repo/s4", scene_id: "sc-1" },
+    })
+    assert.equal(actionInvocations, 0, "invokeRendererBridge(action) MUST NOT run after shared deadline expires")
+    assert.equal(postedAcks.length, 1)
+    assert.equal(postedAcks[0].body.success, false)
+    assert.equal(postedAcks[0].body.error_code, "FRONTEND_TIMEOUT")
+
+    // Lock wait expiry: occupy project lock via command A while command B has tight 40ms budget
+    postedAcks.length = 0
+    actionInvocations = 0
+    now = 5_000
+    let releaseFirstEnsure
+    const firstEnsureHeld = new Promise((resolve) => { releaseFirstEnsure = resolve })
+    let ensureCalls = 0
+    winLock.webContents.send = (_channel, req) => {
+      if (req.requestType === "ensure_workspace") {
+        ensureCalls += 1
+        void firstEnsureHeld.then(() => {
+          bridgeS4.updateRendererWorkspace(12, { workspacePath: req.payload.workspacePath })
+          bridgeS4.resolveRendererCommand({ rpcId: req.rpcId, success: true, result: {} })
+        })
+        return
+      }
+      actionInvocations += 1
+      bridgeS4.resolveRendererCommand({ rpcId: req.rpcId, success: true, result: { ok: true } })
+    }
+
+    const pFirst = bridgeS4.ensureProjectWindowReady("G:/repo/lock-other", now + 2_000)
+    await new Promise((r) => setTimeout(r, 15))
+    const pQueuedExpired = bridgeS4.executeAndAckDesktopCommand({
+      command_id: "cmd-lock-expire",
+      action: "session.create",
+      timeout_ms: 40,
+      payload: { workspace_path: "G:/repo/lock-other" },
+    })
+    await new Promise((r) => setTimeout(r, 90))
+    releaseFirstEnsure()
+    await Promise.allSettled([pFirst, pQueuedExpired])
+    const expiredAck = postedAcks.find((a) => a.url?.includes("cmd-lock-expire"))
+    assert.ok(expiredAck)
+    assert.equal(expiredAck.body.success, false)
+    assert.equal(expiredAck.body.error_code, "FRONTEND_TIMEOUT")
+    assert.equal(ensureCalls, 1, "expired queued command must NOT run ensure_workspace")
+    assert.equal(actionInvocations, 0, "expired queued command must NOT run action")
+    assert.equal(createdCount, 1)
+
+    // Verify Electron desktop command metrics emitted with low cardinality (zero IDs/paths/payloads)
+    assert.ok(bridgeMetrics.length >= 2)
+    for (const metric of bridgeMetrics) {
+      assert.equal(metric.name, "lasp_desktop.command")
+      assert.equal(typeof metric.total_ms, "number")
+      assert.equal(typeof metric.lock_wait_ms, "number")
+      assert.equal(typeof metric.prep_ms, "number")
+      assert.equal(typeof metric.renderer_ms, "number")
+      assert.equal("command_id" in metric, false)
+      assert.equal("workspace_path" in metric, false)
+      assert.equal("scene_id" in metric, false)
+      assert.equal("payload" in metric, false)
+    }
+    assert.ok(bridgeMetrics.some((m) => m.action === "session.reset" && (m.outcome === "expired" || m.outcome === "timeout")))
+    assert.ok(bridgeMetrics.some((m) => m.action === "session.create" && (m.outcome === "expired" || m.outcome === "timeout")))
+  } finally {
+    for (const s of sseSockets) s.destroy()
+    bridgeS4.stop()
+    await new Promise((resolve) => ackServer.close(resolve))
+  }
+})
+
+test("laspSessionController enforces shared timeout_ms before side effects and across force-abort retry loop", async () => {
+  let virtualNow = 10_000
+  const h = makeMockControllerHarness()
+  // Rebuild a clock-controlled controller sharing harness concepts
+  let createCalls = 0
+  let completeCalls = 0
+  const ctrl = sessionMod.createLaspSessionController({
+    getCurrentWorkspacePath: () => "G:/repo/demo",
+    getCurrentProject: () => ({ project_id: "proj-1", name: "demo" }),
+    openWorkspaceProgrammatic: async (wsPath) => ({ workspacePath: wsPath, project: { project_id: "proj-1", name: "demo" } }),
+    getSceneSlice: (sceneId) => h.slices.get(sceneId),
+    getPendingInteraction: () => null,
+    hasSceneCommunicationReady: (sceneId) => h.commsReady.has(sceneId),
+    claimScene: () => {},
+    openSceneInStore: () => {},
+    activateScene: () => {},
+    navigateToChat: () => {},
+    closeSceneTab: () => {},
+    attachSceneAsync: async () => ({}),
+    getScene: async (_ws, sceneId) => ({
+      scene_id: sceneId,
+      project_id: "proj-1",
+      name: sceneId,
+      status: "active",
+      bound_agent_definition_id: "coder",
+      created_at: "2026-11-28T00:00:00Z",
+      last_active_at: "2026-11-28T00:00:00Z",
+      metadata: {},
+    }),
+    createScene: async () => {
+      createCalls += 1
+      throw new Error("should not create scene once expired")
+    },
+    deleteScene: async () => {},
+    upsertSceneListCache: () => {},
+    removeSceneListCache: () => {},
+    sendUserMessage: async () => {
+      throw new Error("should not send message")
+    },
+    completeCurrentSceneTask: async () => {
+      completeCalls += 1
+      const err = Object.assign(new Error("busy"), { status: 409 })
+      throw err
+    },
+    stopScene: async () => ({ cancelled_task_count: 1, cancelled_instance_count: 1 }),
+    interruptAgentInstance: async () => ({ status: "ok", task_id: "t-1", agent_instance_id: "rt-1", interrupt_requested: true, reason: "lasp_interrupt" }),
+    sleep: async (ms) => {
+      virtualNow += ms
+    },
+    nowMs: () => virtualNow,
+  })
+
+  // 1. Pre-expired budget (timeout_ms: 0) refuses to create scene
+  await assert.rejects(
+    () => ctrl.executeRequest("session.create", {
+      workspace_path: "G:/repo/demo",
+      agent_definition_id: "coder",
+      timeout_ms: 0,
+    }),
+    (err) => err?.errorCode === "FRONTEND_TIMEOUT",
+  )
+  assert.equal(createCalls, 0)
+
+  // 2. Budget expires inside force_abort retry loop (200ms < sum(150+300...)) -> throws FRONTEND_TIMEOUT cleanly
+  await assert.rejects(
+    () => ctrl.executeRequest("session.reset", {
+      workspace_path: "G:/repo/demo",
+      scene_id: "scene-retry",
+      force_abort: true,
+      timeout_ms: 200,
+    }),
+    (err) => err?.errorCode === "FRONTEND_TIMEOUT",
+  )
+  assert.ok(completeCalls >= 1 && completeCalls <= 3)
+})

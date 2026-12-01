@@ -190,3 +190,44 @@ test("writer health is sampled on the existing main-process metrics timer", asyn
   assert.deepEqual(record.context, health)
   assert.equal(record.session_id, "electron-main-test-session")
 })
+
+test("electron main recorder writes sanitized low-cardinality lasp_desktop.command span metrics", () => {
+  const { writes, recorder } = networkRecorder()
+  recorder.recordLaspDesktopMetric({
+    name: "lasp_desktop.command",
+    action: "session.reset",
+    outcome: "ok",
+    total_ms: 42.5,
+    lock_wait_ms: 5.2,
+    prep_ms: 12.1,
+    renderer_ms: 24.8,
+  })
+  recorder.recordLaspDesktopMetric({
+    name: "lasp_desktop.command",
+    action: "unlisted_secret_action",
+    outcome: "weird_outcome",
+    total_ms: 10,
+    lock_wait_ms: 1,
+    prep_ms: 2,
+    renderer_ms: 3,
+    workspace_path: "G:/should/not/appear",
+    command_id: "cmd-secret",
+  })
+  assert.equal(writes.length, 2)
+  assert.equal(writes[0].category, "span")
+  assert.equal(writes[0].name, "lasp_desktop.command")
+  assert.equal(writes[0].duration_ms, 42.5)
+  assert.equal(writes[0].severity, "info")
+  assert.deepEqual(writes[0].context, {
+    action: "session.reset",
+    outcome: "ok",
+    lock_wait_ms: 5.2,
+    prep_ms: 12.1,
+    renderer_ms: 24.8,
+  })
+  assert.equal(writes[1].context.action, "other")
+  assert.equal(writes[1].context.outcome, "error")
+  assert.equal(writes[1].context.workspace_path, undefined)
+  assert.equal(writes[1].context.command_id, undefined)
+  assert.equal(writes[1].severity, "error")
+})

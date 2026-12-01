@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 import { listLlmExecutionPolicies } from "@/features/settings/settingsApi"
 import { HttpError } from "@/shared/api/httpClient"
 import { useAppConfirm, useAppNotification } from "@/shared/interaction/AppInteractionProvider"
+import { performanceMonitor } from "@/shared/performance/performanceMonitor"
 import { createClientId } from "@/shared/utils/clientId"
 import {
   cancelLaspDispatch,
@@ -69,6 +70,10 @@ export function useLaspHubController() {
   const clients = useLaspHubStore((s) => s.clients)
   const instances = useLaspHubStore((s) => s.instances)
   const messages = useLaspHubStore((s) => s.messages)
+  const isViewingHistory = useLaspHubStore((s) => s.isViewingHistory)
+  const hasNewerUnloadedMessages = useLaspHubStore((s) => s.hasNewerUnloadedMessages)
+  const unseenNewerMessageCount = useLaspHubStore((s) => s.unseenNewerMessageCount)
+  const firstItemIndex = useLaspHubStore((s) => s.firstItemIndex)
   const messagePageHasMore = useLaspHubStore((s) => s.messagePageHasMore)
   const loadingOlderMessages = useLaspHubStore((s) => s.loadingOlderMessages)
   const olderMessagesError = useLaspHubStore((s) => s.olderMessagesError)
@@ -84,6 +89,7 @@ export function useLaspHubController() {
   const setFilterInstanceId = useLaspHubStore((s) => s.setFilterInstanceId)
   const setHighlightedInstanceId = useLaspHubStore((s) => s.setHighlightedInstanceId)
   const setPinnedTargetInstanceId = useLaspHubStore((s) => s.setPinnedTargetInstanceId)
+  const setViewingHistory = useLaspHubStore((s) => s.setViewingHistory)
   const updateStoreSettings = useLaspHubStore((s) => s.updateSettings)
   const upsertDispatch = useLaspHubStore((s) => s.upsertDispatch)
   const removeDispatch = useLaspHubStore((s) => s.removeDispatch)
@@ -99,6 +105,7 @@ export function useLaspHubController() {
   const [rotatingKey, setRotatingKey] = useState(false)
   const [credentialsError, setCredentialsError] = useState<string | null>(null)
 
+  const coordinatorRef = useRef<LaspHubEventCoordinator | null>(null)
   const discoveryUrl = getLaspHubDiscoveryUrl()
 
   const { data: policies = [] } = useQuery({
@@ -107,9 +114,22 @@ export function useLaspHubController() {
   })
 
   useEffect(() => {
+    const unregisterGauges = performanceMonitor.registerGaugeProvider("lasp-hub", () => {
+      const s = useLaspHubStore.getState()
+      return [
+        { name: "lasp_hub.store.messages_count", value: s.messages.length, unit: "count" },
+        { name: "lasp_hub.store.messages_approx_bytes", value: s.messagesApproxBytes, unit: "bytes" },
+        { name: "lasp_hub.store.dispatches_count", value: s.dispatches.length, unit: "count" },
+        { name: "lasp_hub.store.system_errors_count", value: s.systemErrors.length, unit: "count" },
+        { name: "lasp_hub.store.viewing_history", value: s.isViewingHistory ? 1 : 0, unit: "count" },
+      ]
+    })
     const coordinator = new LaspHubEventCoordinator()
+    coordinatorRef.current = coordinator
     void coordinator.start()
     return () => {
+      unregisterGauges()
+      coordinatorRef.current = null
       coordinator.dispose()
     }
   }, [])
@@ -517,6 +537,8 @@ export function useLaspHubController() {
     ) {
       return
     }
+    const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now()
+    let outcome: "ok" | "stale" | "error" = "ok"
     const expectedGeneration = state.generation
     const beforeOrderNs = state.messageNextBeforeOrderNs
     const beforeEntryId = state.messageNextBeforeEntryId
@@ -528,13 +550,30 @@ export function useLaspHubController() {
         beforeOrderNs,
         beforeEntryId,
       })
-      useLaspHubStore.getState().prependMessagesPage(page, expectedGeneration)
+      const applied = useLaspHubStore.getState().prependMessagesPage(page, expectedGeneration)
+      if (!applied) outcome = "stale"
     } catch (err) {
+      outcome = "error"
       const current = useLaspHubStore.getState()
       if (current.generation === expectedGeneration) {
         current.setLoadingOlderMessages(false)
         current.setOlderMessagesError(err instanceof Error ? err.message : "加载更早历史消息失败")
       }
+    } finally {
+      const now = typeof performance !== "undefined" ? performance.now() : Date.now()
+      performanceMonitor.observe("span", "lasp_hub.store.page_load", Math.max(0, now - startedAt), {
+        mode: "older",
+        outcome,
+      })
+    }
+  }
+
+  async function handleJumpToLatest() {
+    const state = useLaspHubStore.getState()
+    if (state.hasNewerUnloadedMessages) {
+      await coordinatorRef.current?.resyncLatest()
+    } else {
+      state.setViewingHistory(false)
     }
   }
 
@@ -552,6 +591,10 @@ export function useLaspHubController() {
     clients,
     instances,
     messages,
+    isViewingHistory,
+    hasNewerUnloadedMessages,
+    unseenNewerMessageCount,
+    firstItemIndex,
     messagePageHasMore,
     loadingOlderMessages,
     olderMessagesError,
@@ -570,9 +613,11 @@ export function useLaspHubController() {
     setSettingsOpen,
     setFilterInstanceId,
     setPinnedTargetInstanceId,
+    setViewingHistory,
     locateInstanceInTree,
     handleSelectRouterPolicy,
     handleLoadOlderMessages,
+    handleJumpToLatest,
     handleRotateHubApiKey,
     handleCopyCredential,
     handleUploadAttachment,

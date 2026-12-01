@@ -817,3 +817,134 @@ export function formatCountdownDuration(remainingMs: number): string {
   }
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`
 }
+
+export type TimelineRenderItem =
+  | { kind: "message"; sortKey: string; message: HubGroupMessage }
+  | { kind: "error"; sortKey: string; error: HubSystemErrorNotice }
+
+/** O(1) 确定性估算单条 Hub 消息的驻留内存字节开销，用于条数+字节双预算防线。 */
+export function estimateHubMessageBytes(message: HubGroupMessage): number {
+  let bytes = 256
+  if (message.content) bytes += message.content.length * 2
+  if (message.routing_summary) bytes += message.routing_summary.length * 2
+  if (message.interaction_resolved_summary) bytes += message.interaction_resolved_summary.length * 2
+  if (Array.isArray(message.attachments)) {
+    for (const att of message.attachments) {
+      bytes += 96
+      if (att.url) bytes += att.url.length * 2
+      if (att.name) bytes += att.name.length * 2
+    }
+  }
+  if (Array.isArray(message.interaction_options)) {
+    for (const opt of message.interaction_options) {
+      bytes += 16 + opt.length * 2
+    }
+  }
+  if (Array.isArray(message.interaction_questions)) {
+    for (const q of message.interaction_questions) {
+      bytes += 64 + (q.prompt?.length ?? 0) * 2
+      for (const opt of q.options ?? []) {
+        bytes += 48 + (opt.label?.length ?? 0) * 2 + (opt.description?.length ?? 0) * 2
+      }
+    }
+  }
+  if (Array.isArray(message.interaction_answers)) {
+    for (const ans of message.interaction_answers) {
+      bytes += 48 + (ans.write_in_text?.length ?? 0) * 2
+    }
+  }
+  return bytes
+}
+
+export function compareHubMessages(a: HubGroupMessage, b: HubGroupMessage): number {
+  if (
+    typeof a.order_ns === "number"
+    && Number.isFinite(a.order_ns)
+    && typeof b.order_ns === "number"
+    && Number.isFinite(b.order_ns)
+    && a.order_ns !== b.order_ns
+  ) {
+    return a.order_ns - b.order_ns
+  }
+  const cmp = (a.created_at || "").localeCompare(b.created_at || "")
+  if (cmp !== 0) return cmp
+  return a.entry_id.localeCompare(b.entry_id)
+}
+
+/** O(M + E) 递增有序归并：假定 messages 已按时间有序，仅对最多 40 条系统错误排序并双指针归并。 */
+export function mergeTimelineItemsOrdered(
+  messages: readonly HubGroupMessage[],
+  errors: readonly HubSystemErrorNotice[],
+): TimelineRenderItem[] {
+  if (errors.length === 0) {
+    return messages.map((message) => ({
+      kind: "message" as const,
+      sortKey: message.created_at || "",
+      message,
+    }))
+  }
+  const sortedErrors = [...errors]
+    .map((error) => ({
+      kind: "error" as const,
+      sortKey: error.created_at || "",
+      error,
+    }))
+    .sort((a, b) => a.sortKey.localeCompare(b.sortKey))
+
+  const merged: TimelineRenderItem[] = []
+  let mi = 0
+  let ei = 0
+  while (mi < messages.length && ei < sortedErrors.length) {
+    const msg = messages[mi]
+    const msgSortKey = msg.created_at || ""
+    const errItem = sortedErrors[ei]
+    if (msgSortKey.localeCompare(errItem.sortKey) <= 0) {
+      merged.push({ kind: "message", sortKey: msgSortKey, message: msg })
+      mi += 1
+    } else {
+      merged.push(errItem)
+      ei += 1
+    }
+  }
+  while (mi < messages.length) {
+    const msg = messages[mi++]
+    merged.push({ kind: "message", sortKey: msg.created_at || "", message: msg })
+  }
+  while (ei < sortedErrors.length) {
+    merged.push(sortedErrors[ei++])
+  }
+  return merged
+}
+
+function timelineItemKey(item: TimelineRenderItem): string {
+  return item.kind === "message" ? item.message.entry_id : item.error.error_id
+}
+
+export function resolveNextTimelineFirstItemIndex(
+  previousFirstItemIndex: number,
+  previousItems: readonly TimelineRenderItem[],
+  nextItems: readonly TimelineRenderItem[],
+  isScopeSwitch: boolean,
+  initialIndex: number,
+): number {
+  if (isScopeSwitch || nextItems.length === 0) {
+    return initialIndex
+  }
+  if (previousItems.length === 0) {
+    return previousFirstItemIndex
+  }
+  const prevFirstKey = timelineItemKey(previousItems[0])
+  const nextFirstKey = timelineItemKey(nextItems[0])
+  if (prevFirstKey === nextFirstKey) {
+    return previousFirstItemIndex
+  }
+  const prependedCount = nextItems.findIndex((item) => timelineItemKey(item) === prevFirstKey)
+  if (prependedCount > 0) {
+    return Math.max(1, previousFirstItemIndex - prependedCount)
+  }
+  const evictedCount = previousItems.findIndex((item) => timelineItemKey(item) === nextFirstKey)
+  if (evictedCount > 0) {
+    return previousFirstItemIndex + evictedCount
+  }
+  return previousFirstItemIndex
+}

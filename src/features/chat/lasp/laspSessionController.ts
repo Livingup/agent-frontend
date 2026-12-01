@@ -74,6 +74,7 @@ export type LaspSessionControllerDeps = {
   stopScene: (sceneId: string, body: { workspace_path: string }) => Promise<DetachSceneResponse>
   interruptAgentInstance: (instanceId: string, body: { reason?: string }) => Promise<AgentInterruptResponse>
   sleep?: (ms: number) => Promise<void>
+  nowMs?: () => number
 }
 
 const FORCE_ABORT_RETRY_DELAYS_MS = [150, 300, 500, 800, 1200]
@@ -134,9 +135,26 @@ function parseAttachments(raw: unknown): UserMessageAttachment[] {
 
 export function createLaspSessionController(deps: LaspSessionControllerDeps) {
   const sleep = deps.sleep ?? defaultSleep
+  const nowMs = deps.nowMs ?? (() => Date.now())
   const locks = new Map<string, Promise<void>>()
 
-  async function withLock<T>(lockKey: string, fn: () => Promise<T>): Promise<T> {
+  function resolveDeadlineMs(payload: Record<string, unknown>): number | null {
+    const raw = payload.timeout_ms
+    if (typeof raw !== "number" || !Number.isFinite(raw)) return null
+    return nowMs() + Math.max(0, raw)
+  }
+
+  function assertWithinDeadline(deadlineMs: number | null, phase = "渲染进程命令准备"): number | null {
+    if (deadlineMs === null) return null
+    const rem = deadlineMs - nowMs()
+    if (rem <= 0) {
+      throw new LaspSessionError("FRONTEND_TIMEOUT", `${phase}已超过共享截止时间，已拒绝启动。`)
+    }
+    return rem
+  }
+
+  async function withLock<T>(lockKey: string, fn: () => Promise<T>, deadlineMs: number | null = null): Promise<T> {
+    assertWithinDeadline(deadlineMs)
     const prev = locks.get(lockKey) ?? Promise.resolve()
     let release!: () => void
     const current = new Promise<void>((resolve) => {
@@ -146,6 +164,7 @@ export function createLaspSessionController(deps: LaspSessionControllerDeps) {
     locks.set(lockKey, chained)
     await prev.catch(() => {})
     try {
+      assertWithinDeadline(deadlineMs, "等待渲染进程会话锁")
       return await fn()
     } finally {
       release()
@@ -155,7 +174,11 @@ export function createLaspSessionController(deps: LaspSessionControllerDeps) {
     }
   }
 
-  async function ensureWorkspaceReady(requestedWorkspacePath: string): Promise<{ workspacePath: string; project: Project }> {
+  async function ensureWorkspaceReady(
+    requestedWorkspacePath: string,
+    deadlineMs: number | null = null,
+  ): Promise<{ workspacePath: string; project: Project }> {
+    assertWithinDeadline(deadlineMs)
     const requestedKey = normalizeWorkspaceComparisonKey(requestedWorkspacePath)
     if (!requestedKey) {
       throw new LaspSessionError("WORKSPACE_NOT_FOUND", "workspace_path 不能为空。")
@@ -181,7 +204,7 @@ export function createLaspSessionController(deps: LaspSessionControllerDeps) {
         return { workspacePath: latestPath, project: latestProject }
       }
       return await deps.openWorkspaceProgrammatic(requestedWorkspacePath)
-    })
+    }, deadlineMs)
 
     const verifiedKey = normalizeWorkspaceComparisonKey(deps.getCurrentWorkspacePath())
     const verifiedProject = deps.getCurrentProject()
@@ -262,16 +285,16 @@ export function createLaspSessionController(deps: LaspSessionControllerDeps) {
     return hydrated
   }
 
-  async function ensureWorkspace(payload: Record<string, unknown>) {
+  async function ensureWorkspace(payload: Record<string, unknown>, deadlineMs: number | null = resolveDeadlineMs(payload)) {
     const workspacePath = asNonEmptyString(payload.workspacePath ?? payload.workspace_path, "workspacePath")
-    const { workspacePath: openedPath, project } = await ensureWorkspaceReady(workspacePath)
+    const { workspacePath: openedPath, project } = await ensureWorkspaceReady(workspacePath, deadlineMs)
     return {
       workspace_path: openedPath,
       project_id: project.project_id,
     }
   }
 
-  async function createSession(payload: Record<string, unknown>) {
+  async function createSession(payload: Record<string, unknown>, deadlineMs: number | null = resolveDeadlineMs(payload)) {
     const workspacePath = asNonEmptyString(payload.workspace_path, "workspace_path")
     const agentDefinitionId = asNonEmptyString(payload.agent_definition_id, "agent_definition_id")
     const agentName = typeof payload.agent_name === "string" && payload.agent_name.trim()
@@ -284,7 +307,8 @@ export function createLaspSessionController(deps: LaspSessionControllerDeps) {
       ? payload.llm_policy_group_id.trim()
       : null
 
-    const { workspacePath: canonicalWs, project } = await ensureWorkspaceReady(workspacePath)
+    const { workspacePath: canonicalWs, project } = await ensureWorkspaceReady(workspacePath, deadlineMs)
+    assertWithinDeadline(deadlineMs, "创建受管会话")
     const createdScene = await deps.createScene({
       workspace_path: canonicalWs,
       project_id: project.project_id,
@@ -303,7 +327,7 @@ export function createLaspSessionController(deps: LaspSessionControllerDeps) {
           activateTab: true,
           sceneNameHint: createdScene.name,
         }),
-      )
+      deadlineMs)
       deps.upsertSceneListCache(project.project_id, createdScene)
       deps.navigateToChat()
       const rootInstance = attached.agentInstance!
@@ -327,7 +351,11 @@ export function createLaspSessionController(deps: LaspSessionControllerDeps) {
     }
   }
 
-  async function deliverMessageOrInteraction(payload: Record<string, unknown>, isInteractionResponse: boolean) {
+  async function deliverMessageOrInteraction(
+    payload: Record<string, unknown>,
+    isInteractionResponse: boolean,
+    deadlineMs: number | null = resolveDeadlineMs(payload),
+  ) {
     const workspacePath = asNonEmptyString(payload.workspace_path, "workspace_path")
     const sceneId = asNonEmptyString(payload.scene_id, "scene_id")
     const clientMessageId = asNonEmptyString(payload.client_message_id, "client_message_id")
@@ -345,7 +373,8 @@ export function createLaspSessionController(deps: LaspSessionControllerDeps) {
     const messageMetadata = asRecord(payload.message_metadata)
 
     return withLock(`scene:${sceneId}`, async () => {
-      const { workspacePath: canonicalWs } = await ensureWorkspaceReady(workspacePath)
+      const { workspacePath: canonicalWs } = await ensureWorkspaceReady(workspacePath, deadlineMs)
+      assertWithinDeadline(deadlineMs, "准备投递会话")
       const slice = await ensureSceneAttached({
         sceneId,
         workspacePath: canonicalWs,
@@ -397,16 +426,16 @@ export function createLaspSessionController(deps: LaspSessionControllerDeps) {
         pending_message_id: response.pending_message_id,
         queued_for_later: Boolean(response.queued_for_later),
       }
-    })
+    }, deadlineMs)
   }
 
-  async function endSessionTask(payload: Record<string, unknown>) {
+  async function endSessionTask(payload: Record<string, unknown>, deadlineMs: number | null = resolveDeadlineMs(payload)) {
     const workspacePath = asNonEmptyString(payload.workspace_path, "workspace_path")
     const sceneId = asNonEmptyString(payload.scene_id, "scene_id")
     const forceAbort = Boolean(payload.force_abort)
 
     return withLock(`scene:${sceneId}`, async () => {
-      const { workspacePath: canonicalWs } = await ensureWorkspaceReady(workspacePath)
+      const { workspacePath: canonicalWs } = await ensureWorkspaceReady(workspacePath, deadlineMs)
       let sceneRecord: Scene
       try {
         sceneRecord = await deps.getScene(canonicalWs, sceneId)
@@ -441,6 +470,7 @@ export function createLaspSessionController(deps: LaspSessionControllerDeps) {
         }
       }
 
+      assertWithinDeadline(deadlineMs, "结束受管会话任务")
       let attempt = await tryComplete()
       if (attempt.kind === "busy") {
         if (!forceAbort) {
@@ -457,7 +487,9 @@ export function createLaspSessionController(deps: LaspSessionControllerDeps) {
           }
         }
         for (const delayMs of FORCE_ABORT_RETRY_DELAYS_MS) {
-          await sleep(delayMs)
+          const rem = assertWithinDeadline(deadlineMs, "等待强制停止收敛")
+          await sleep(rem === null ? delayMs : Math.min(delayMs, rem))
+          assertWithinDeadline(deadlineMs, "等待强制停止收敛")
           attempt = await tryComplete()
           if (attempt.kind === "done") break
         }
@@ -475,15 +507,16 @@ export function createLaspSessionController(deps: LaspSessionControllerDeps) {
         task_id: attempt.result.task_id,
         root_agent_instance_id: attempt.result.root_agent_instance_id,
       }
-    })
+    }, deadlineMs)
   }
 
-  async function deleteSession(payload: Record<string, unknown>) {
+  async function deleteSession(payload: Record<string, unknown>, deadlineMs: number | null = resolveDeadlineMs(payload)) {
     const workspacePath = asNonEmptyString(payload.workspace_path, "workspace_path")
     const sceneId = asNonEmptyString(payload.scene_id, "scene_id")
 
     return withLock(`scene:${sceneId}`, async () => {
-      const { workspacePath: canonicalWs, project } = await ensureWorkspaceReady(workspacePath)
+      const { workspacePath: canonicalWs, project } = await ensureWorkspaceReady(workspacePath, deadlineMs)
+      assertWithinDeadline(deadlineMs, "删除受管会话")
       try {
         await deps.stopScene(sceneId, { workspace_path: canonicalWs })
       } catch (error) {
@@ -512,10 +545,10 @@ export function createLaspSessionController(deps: LaspSessionControllerDeps) {
         scene_id: sceneId,
         archived: true,
       }
-    })
+    }, deadlineMs)
   }
 
-  async function interruptSession(payload: Record<string, unknown>) {
+  async function interruptSession(payload: Record<string, unknown>, deadlineMs: number | null = resolveDeadlineMs(payload)) {
     const workspacePath = asNonEmptyString(payload.workspace_path, "workspace_path")
     const sceneId = asNonEmptyString(payload.scene_id, "scene_id")
     const fallbackRuntimeId = typeof payload.runtime_instance_id === "string" && payload.runtime_instance_id.trim()
@@ -523,7 +556,8 @@ export function createLaspSessionController(deps: LaspSessionControllerDeps) {
       : null
 
     return withLock(`scene:${sceneId}`, async () => {
-      await ensureWorkspaceReady(workspacePath)
+      await ensureWorkspaceReady(workspacePath, deadlineMs)
+      assertWithinDeadline(deadlineMs, "中断受管会话")
       const slice = deps.getSceneSlice(sceneId)
       const runtimeInstanceId = slice?.agentInstance?.instance_id ?? fallbackRuntimeId
       if (!runtimeInstanceId) {
@@ -541,26 +575,27 @@ export function createLaspSessionController(deps: LaspSessionControllerDeps) {
         }
         throw new LaspSessionError("FRONTEND_COMMAND_FAILED", errorMessageOf(error, "中断 Agent 执行失败。"))
       }
-    })
+    }, deadlineMs)
   }
 
   async function executeRequest(requestType: string, rawPayload: Record<string, unknown>) {
     const payload = asRecord(rawPayload)
+    const deadlineMs = resolveDeadlineMs(payload)
     switch (requestType) {
       case "ensure_workspace":
-        return await ensureWorkspace(payload)
+        return await ensureWorkspace(payload, deadlineMs)
       case "session.create":
-        return await createSession(payload)
+        return await createSession(payload, deadlineMs)
       case "session.send_message":
-        return await deliverMessageOrInteraction(payload, false)
+        return await deliverMessageOrInteraction(payload, false, deadlineMs)
       case "session.respond_interaction":
-        return await deliverMessageOrInteraction(payload, true)
+        return await deliverMessageOrInteraction(payload, true, deadlineMs)
       case "session.reset":
-        return await endSessionTask(payload)
+        return await endSessionTask(payload, deadlineMs)
       case "session.delete":
-        return await deleteSession(payload)
+        return await deleteSession(payload, deadlineMs)
       case "session.interrupt":
-        return await interruptSession(payload)
+        return await interruptSession(payload, deadlineMs)
       default:
         throw new LaspSessionError("INVALID_PAYLOAD", `未知的前端 LASP 操作类型: ${requestType}`)
     }

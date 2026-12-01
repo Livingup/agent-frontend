@@ -5,6 +5,16 @@ import path from "node:path"
 const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000]
 const DEFAULT_RENDERER_WAIT_MS = 15000
 const DEFAULT_COMMAND_WAIT_MS = 20000
+const LASP_DESKTOP_ACTIONS = new Set([
+  "session.create",
+  "session.send_message",
+  "session.respond_interaction",
+  "session.interrupt",
+  "session.reset",
+  "session.delete",
+  "ensure_workspace",
+])
+const LASP_DESKTOP_OUTCOMES = new Set(["ok", "timeout", "expired", "busy", "offline", "error"])
 
 /** 将 workspace_path 规范化为稳定的窗口单例匹配键。 */
 export function normalizeWorkspacePathKey(rawPath) {
@@ -31,6 +41,8 @@ export function createLaspDesktopBridge({
   getPrimaryWindow,
   createChatWindow,
   log = () => {},
+  nowMs = () => Date.now(),
+  onMetric = null,
 } = {}) {
   const windowStates = new Map()
   const projectLocks = new Map()
@@ -263,7 +275,20 @@ export function createLaspDesktopBridge({
     })
   }
 
-  async function withProjectLock(workspaceKey, fn) {
+  function computeRemainingMs(deadlineMs, capMs = null) {
+    if (deadlineMs == null) return capMs ?? DEFAULT_COMMAND_WAIT_MS
+    const rem = Math.floor(deadlineMs - nowMs())
+    if (rem <= 0) {
+      throw Object.assign(new Error("桌面端指令已超过共享截止时间，已拒绝继续执行。"), {
+        errorCode: "FRONTEND_TIMEOUT",
+        expired: true,
+      })
+    }
+    return capMs == null ? rem : Math.min(capMs, rem)
+  }
+
+  async function withProjectLock(workspaceKey, fn, deadlineMs = null, timingSink = null) {
+    const lockAcquireStartMs = nowMs()
     const prev = projectLocks.get(workspaceKey) || Promise.resolve()
     let release
     const current = new Promise((resolve) => {
@@ -271,13 +296,47 @@ export function createLaspDesktopBridge({
     })
     const chained = prev.catch(() => {}).then(() => current)
     projectLocks.set(workspaceKey, chained)
-    await prev.catch(() => {})
+    let lockTimedOut = false
     try {
+      if (deadlineMs == null) {
+        await prev.catch(() => {})
+      } else {
+        const waitBudget = computeRemainingMs(deadlineMs)
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            lockTimedOut = true
+            reject(Object.assign(new Error("等待项目锁已超过共享截止时间。"), {
+              errorCode: "FRONTEND_TIMEOUT",
+              expired: true,
+            }))
+          }, waitBudget)
+          prev.catch(() => {}).then(() => {
+            clearTimeout(timer)
+            resolve()
+          })
+        })
+      }
+      if (timingSink) {
+        timingSink.lockWaitMs = Math.max(0, nowMs() - lockAcquireStartMs)
+      }
+      computeRemainingMs(deadlineMs)
       return await fn()
     } finally {
-      release()
-      if (projectLocks.get(workspaceKey) === chained) {
-        projectLocks.delete(workspaceKey)
+      if (timingSink && !timingSink.lockWaitMs && lockTimedOut) {
+        timingSink.lockWaitMs = Math.max(0, nowMs() - lockAcquireStartMs)
+      }
+      if (lockTimedOut) {
+        prev.catch(() => {}).then(() => {
+          release()
+          if (projectLocks.get(workspaceKey) === chained) {
+            projectLocks.delete(workspaceKey)
+          }
+        })
+      } else {
+        release()
+        if (projectLocks.get(workspaceKey) === chained) {
+          projectLocks.delete(workspaceKey)
+        }
       }
     }
   }
@@ -354,7 +413,7 @@ export function createLaspDesktopBridge({
         reject,
         timer: setTimeout(() => {
           meta.waiters.delete(waiter)
-          reject(new Error(errorMessage))
+          reject(Object.assign(new Error(errorMessage), { errorCode: "FRONTEND_TIMEOUT" }))
         }, timeoutMs),
       }
       meta.waiters.add(waiter)
@@ -390,7 +449,7 @@ export function createLaspDesktopBridge({
     })
   }
 
-  async function ensureProjectWindowReady(workspacePath) {
+  async function ensureProjectWindowReady(workspacePath, deadlineMs = null, timingSink = null) {
     const targetKey = normalizeWorkspacePathKey(workspacePath)
     if (!targetKey) {
       throw Object.assign(new Error("workspace_path 不能为空。"), { errorCode: "WORKSPACE_NOT_FOUND" })
@@ -403,56 +462,65 @@ export function createLaspDesktopBridge({
     }
 
     return withProjectLock(targetKey, async () => {
-      let meta = findLiveWindowByWorkspaceKey(targetKey)
-      let reusedExistingProjectWindow = Boolean(meta)
-      if (!meta) {
-        meta = findIdleWelcomeChatWindow()
+      const prepStartMs = nowMs()
+      try {
+        computeRemainingMs(deadlineMs)
+        let meta = findLiveWindowByWorkspaceKey(targetKey)
+        let reusedExistingProjectWindow = Boolean(meta)
         if (!meta) {
-          const win = createChatWindow("/", { primary: false, showInactive: true })
-          const wcId = win?.webContents?.id
-          meta = wcId ? windowStates.get(wcId) : null
+          meta = findIdleWelcomeChatWindow()
           if (!meta) {
-            throw Object.assign(
-              new Error("无法创建项目 Electron 窗口。"),
-              { errorCode: "FRONTEND_NOT_AVAILABLE" },
-            )
+            const win = createChatWindow("/", { primary: false, showInactive: true })
+            const wcId = win?.webContents?.id
+            meta = wcId ? windowStates.get(wcId) : null
+            if (!meta) {
+              throw Object.assign(
+                new Error("无法创建项目 Electron 窗口。"),
+                { errorCode: "FRONTEND_NOT_AVAILABLE" },
+              )
+            }
           }
         }
-      }
 
-      showWindowWithoutFocus(meta.window)
-      await waitForWindowPredicate(
-        meta.webContentsId,
-        (current) => current.authReady && current.sessionBridgeReady,
-        DEFAULT_RENDERER_WAIT_MS,
-        "等待项目窗口登录态与前端会话模块就绪超时。",
-      )
-
-      if (meta.workspaceKey !== targetKey) {
-        const opened = await invokeRendererBridge(
-          meta,
-          "ensure_workspace",
-          { workspacePath },
-          DEFAULT_RENDERER_WAIT_MS,
-        )
-        if (!opened?.success) {
-          throw Object.assign(
-            new Error(opened?.message || "前端打开项目工作区失败。"),
-            { errorCode: opened?.error_code || "FRONTEND_COMMAND_FAILED" },
-          )
-        }
+        showWindowWithoutFocus(meta.window)
         await waitForWindowPredicate(
           meta.webContentsId,
-          (current) => current.workspaceKey === targetKey && current.sessionBridgeReady,
-          DEFAULT_RENDERER_WAIT_MS,
-          "前端工作区状态确认同步超时。",
+          (current) => current.authReady && current.sessionBridgeReady,
+          computeRemainingMs(deadlineMs, DEFAULT_RENDERER_WAIT_MS),
+          "等待项目窗口登录态与前端会话模块就绪超时。",
         )
-      } else if (!reusedExistingProjectWindow) {
-        showWindowWithoutFocus(meta.window)
-      }
 
-      return meta
-    })
+        if (meta.workspaceKey !== targetKey) {
+          const ensureWsMs = computeRemainingMs(deadlineMs, DEFAULT_RENDERER_WAIT_MS)
+          const opened = await invokeRendererBridge(
+            meta,
+            "ensure_workspace",
+            { workspacePath, timeout_ms: ensureWsMs },
+            ensureWsMs,
+          )
+          if (!opened?.success) {
+            throw Object.assign(
+              new Error(opened?.message || "前端打开项目工作区失败。"),
+              { errorCode: opened?.error_code || "FRONTEND_COMMAND_FAILED" },
+            )
+          }
+          await waitForWindowPredicate(
+            meta.webContentsId,
+            (current) => current.workspaceKey === targetKey && current.sessionBridgeReady,
+            computeRemainingMs(deadlineMs, DEFAULT_RENDERER_WAIT_MS),
+            "前端工作区状态确认同步超时。",
+          )
+        } else if (!reusedExistingProjectWindow) {
+          showWindowWithoutFocus(meta.window)
+        }
+
+        return meta
+      } finally {
+        if (timingSink) {
+          timingSink.prepMs = Math.max(0, nowMs() - prepStartMs)
+        }
+      }
+    }, deadlineMs, timingSink)
   }
 
   async function executeAndAckDesktopCommand(command) {
@@ -461,28 +529,77 @@ export function createLaspDesktopBridge({
     const payload = command.payload && typeof command.payload === "object" ? command.payload : {}
     if (!commandId || !action) return
 
+    const cmdStartMs = nowMs()
+    const timingSink = { lockWaitMs: 0, prepMs: 0 }
+    let rendererMs = 0
+    let metricOutcome = "error"
+
+    const hasBudget = command.timeout_ms != null && typeof command.timeout_ms !== "boolean"
+      && Number.isFinite(Number(command.timeout_ms))
+    const deadlineMs = hasBudget ? nowMs() + Math.max(0, Number(command.timeout_ms)) : null
+
     try {
+      computeRemainingMs(deadlineMs)
       const workspacePath = typeof payload.workspace_path === "string" ? payload.workspace_path : ""
-      const meta = await ensureProjectWindowReady(workspacePath)
-      const outcome = await invokeRendererBridge(meta, action, payload, DEFAULT_COMMAND_WAIT_MS)
+      const meta = await ensureProjectWindowReady(workspacePath, deadlineMs, timingSink)
+      const cmdBudgetMs = computeRemainingMs(deadlineMs, DEFAULT_COMMAND_WAIT_MS)
+      const rendererPayload = hasBudget ? { ...payload, timeout_ms: cmdBudgetMs } : payload
+      const rendererStartMs = nowMs()
+      let outcome
+      try {
+        outcome = await invokeRendererBridge(meta, action, rendererPayload, cmdBudgetMs)
+      } finally {
+        rendererMs = Math.max(0, nowMs() - rendererStartMs)
+      }
       if (outcome && outcome.success) {
+        metricOutcome = "ok"
         await postCommandAck(commandId, {
           success: true,
           result: outcome.result || {},
         })
       } else {
+        const errCode = outcome?.error_code || "FRONTEND_COMMAND_FAILED"
+        metricOutcome = errCode === "FRONTEND_TIMEOUT" ? "timeout" : errCode === "FRONTEND_BUSY" ? "busy" : errCode === "FRONTEND_NOT_AVAILABLE" ? "offline" : "error"
         await postCommandAck(commandId, {
           success: false,
-          error_code: outcome?.error_code || "FRONTEND_COMMAND_FAILED",
+          error_code: errCode,
           message: outcome?.message || `前端执行 ${action} 失败。`,
         })
       }
     } catch (error) {
+      const errCode = error?.errorCode || "FRONTEND_COMMAND_FAILED"
+      if (errCode === "FRONTEND_TIMEOUT") {
+        metricOutcome = error?.expired ? "expired" : "timeout"
+      } else if (errCode === "FRONTEND_BUSY") {
+        metricOutcome = "busy"
+      } else if (errCode === "FRONTEND_NOT_AVAILABLE") {
+        metricOutcome = "offline"
+      } else {
+        metricOutcome = "error"
+      }
       await postCommandAck(commandId, {
         success: false,
-        error_code: error?.errorCode || "FRONTEND_COMMAND_FAILED",
+        error_code: errCode,
         message: error?.message || String(error),
       })
+    } finally {
+      if (typeof onMetric === "function") {
+        const safeAction = LASP_DESKTOP_ACTIONS.has(action) ? action : "other"
+        const safeOutcome = LASP_DESKTOP_OUTCOMES.has(metricOutcome) ? metricOutcome : "error"
+        const roundMs = (v) => (Number.isFinite(v) && v >= 0 ? Math.round(v * 1000) / 1000 : 0)
+        try {
+          onMetric({
+            name: "lasp_desktop.command",
+            action: safeAction,
+            outcome: safeOutcome,
+            total_ms: roundMs(Math.max(0, nowMs() - cmdStartMs)),
+            lock_wait_ms: roundMs(timingSink.lockWaitMs),
+            prep_ms: roundMs(timingSink.prepMs),
+            renderer_ms: roundMs(rendererMs),
+          })
+        } catch {
+        }
+      }
     }
   }
 

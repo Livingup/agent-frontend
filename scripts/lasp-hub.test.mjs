@@ -567,10 +567,12 @@ test("global timeline upward pagination, delete cleanup, filtered outbound scopi
     path.join(projectRoot, "src/features/lasp-hub/components/OutboundDispatchList.tsx"),
     "utf8",
   )
-  // Upward pagination only fires in unfiltered global mode and keeps scrollHeight anchor; outbound keeps no error_message
+  // Upward pagination only fires in unfiltered global mode and keeps Virtuoso firstItemIndex anchor; outbound keeps no error_message
   assert.match(timelineSource, /filterInstanceId === null/)
-  assert.match(timelineSource, /lastScrollMetricsRef\.current\.scrollHeight/)
+  assert.match(timelineSource, /Virtuoso/)
+  assert.match(timelineSource, /firstItemIndex/)
   assert.match(timelineSource, /加载更早历史消息/)
+  assert.equal(/#[0-9a-fA-F]{3,8}/.test(timelineSource), false, "No hardcoded hex colors in GroupChatTimeline")
   assert.doesNotMatch(outboundSource, /error_message|error_code/)
 
   const mkMsg = (entryId, instanceId = "inst-alpha-01", epoch = 1) => ({
@@ -787,4 +789,222 @@ test("routing clarification rules handle waiting_clarification partitioning, cas
   assert.match(composerSrc, /仅路由管家可见/)
   assert.match(composerSrc, /draftRestore\.router_instruction/)
   assert.doesNotMatch(waitingSrc, /仅路由指令|指令：/)
+})
+
+test("Scenario S5: laspHubStore enforces dual budget (count + bytes), preserves reading position across arrivals & reconnect, and performs O(1) dedupe + O(M+E) merge", () => {
+  const store = storeMod.useLaspHubStore
+  store.getState().resetAll()
+  const gen = store.getState().generation
+
+  const instances = [
+    {
+      instance_id: "inst-f6",
+      client_id: "cli-1",
+      client_type: "spread-ai",
+      agent_id: "coder",
+      agent_name: "Coder",
+      workspace_path: "G:/repo/f6",
+      active_epoch: 1,
+      acked_seq: 0,
+      state: "waiting_input",
+      deleted: false,
+    },
+  ]
+  const mkPagedMsg = (idx, content = `msg-${idx}`, orderNs = idx * 1000) => ({
+    entry_id: `e-${idx}`,
+    role: "assistant",
+    kind: "assistant_message",
+    source: "lasp_client",
+    content,
+    created_at: `2026-12-01T00:00:${String(idx % 60).padStart(2, "0")}Z`,
+    order_ns: orderNs,
+    instance_id: "inst-f6",
+    epoch: 1,
+    attachments: [],
+    interaction_options: [],
+    interaction_allow_skip: false,
+    interaction_resolved: false,
+    routed_by_steward: false,
+  })
+  const baseSnap = (messages, hasMore = false) => ({
+    stream_id: "lasp-hub-global",
+    event_stream_url: "/api/communication/streams/lasp-hub-global/events",
+    settings: { router_llm_policy_group_id: null, api_key_configured: false, api_key_preview: "", require_api_key_on_loopback: false },
+    clients: [],
+    instances,
+    messages,
+    message_page: {
+      has_more: hasMore,
+      next_before_order_ns: messages[0]?.order_ns ?? null,
+      next_before_entry_id: messages[0]?.entry_id ?? null,
+    },
+    dispatches: [],
+    limits: { max_attachments_per_message: 4, max_attachment_total_bytes: 2 * 1024 * 1024 },
+  })
+
+  // 1. Dual byte budget trims HEAD on hydrateSnapshot even when message count is tiny (10 * 1MB chars > 8MB)
+  const bigBody = "x".repeat(600_000) // ~1.2MB UTF-16 weight each -> max 6 fit in 8MB
+  const bigMessages = Array.from({ length: 10 }, (_, idx) => mkPagedMsg(idx + 1, bigBody))
+  store.getState().hydrateSnapshot(baseSnap(bigMessages, false), gen)
+  const afterBigHydrate = store.getState()
+  assert.ok(afterBigHydrate.messages.length < 10)
+  assert.ok(afterBigHydrate.messagesApproxBytes <= storeMod.MAX_STORE_BYTES)
+  assert.equal(afterBigHydrate.messagePageHasMore, true)
+  assert.equal(afterBigHydrate.messageNextBeforeEntryId, afterBigHydrate.messages[0].entry_id)
+  assert.equal(afterBigHydrate.messageNextBeforeOrderNs, afterBigHydrate.messages[0].order_ns)
+
+  // 2. Reading-history mode: upward pagination shifts firstItemIndex down and evicts tail on byte overflow
+  store.getState().setViewingHistory(true)
+  const preIdx = store.getState().firstItemIndex
+  const olderBig = [mkPagedMsg(0, bigBody, 50), mkPagedMsg(1, bigBody, 60)]
+  store.getState().prependMessagesPage(
+    { messages: olderBig, has_more: true, next_before_order_ns: 50, next_before_entry_id: "e-0" },
+    gen,
+  )
+  const afterPrepend = store.getState()
+  assert.equal(afterPrepend.firstItemIndex, preIdx - 2)
+  assert.equal(afterPrepend.messages[0].entry_id, "e-0")
+  assert.equal(afterPrepend.hasNewerUnloadedMessages, true)
+  assert.ok(afterPrepend.messagesApproxBytes <= storeMod.MAX_STORE_BYTES)
+  const anchorHeadId = afterPrepend.messages[0].entry_id
+  const anchorLen = afterPrepend.messages.length
+
+  // Realtime message arrives while detached in history -> unseen counter rises, messages window & firstItemIndex stay pinned
+  store.getState().appendMessage(mkPagedMsg(99, "realtime-99", 99_000))
+  assert.equal(store.getState().messages[0].entry_id, anchorHeadId)
+  assert.equal(store.getState().messages.length, anchorLen)
+  assert.equal(store.getState().unseenNewerMessageCount >= 1, true)
+  assert.equal(store.getState().firstItemIndex, preIdx - 2)
+
+  // SSE reconnect with preserveHistoryIfViewing keeps user's history window intact
+  store.getState().hydrateSnapshot(
+    baseSnap([mkPagedMsg(98, "reconn-98", 98_000), mkPagedMsg(99, "realtime-99", 99_000)], true),
+    gen,
+    { preserveHistoryIfViewing: true },
+  )
+  assert.equal(store.getState().messages[0].entry_id, anchorHeadId)
+  assert.equal(store.getState().isViewingHistory, true)
+  assert.equal(store.getState().hasNewerUnloadedMessages, true)
+
+  // 3. Reconnect/continuous history within budget appends unseen newer messages cleanly without touching head
+  store.getState().hydrateSnapshot(baseSnap([mkPagedMsg(10, "m10", 10_000), mkPagedMsg(11, "m11", 11_000)], true), gen)
+  store.getState().setViewingHistory(true)
+  store.getState().appendMessage(mkPagedMsg(12, "m12", 12_000))
+  assert.equal(store.getState().hasNewerUnloadedMessages, false)
+  assert.equal(store.getState().unseenNewerMessageCount, 1)
+  assert.deepEqual(store.getState().messages.map((m) => m.entry_id), ["e-10", "e-11", "e-12"])
+  // Continuous reconnect overlaps tail -> appends only m13 without discarding e-10..e-12
+  store.getState().hydrateSnapshot(
+    baseSnap([mkPagedMsg(12, "m12", 12_000), mkPagedMsg(13, "m13", 13_000)], true),
+    gen,
+    { preserveHistoryIfViewing: true },
+  )
+  assert.deepEqual(store.getState().messages.map((m) => m.entry_id), ["e-10", "e-11", "e-12", "e-13"])
+  assert.equal(store.getState().hasNewerUnloadedMessages, false)
+  assert.equal(store.getState().unseenNewerMessageCount, 2)
+
+  // 4. Live tail head eviction (> MAX_STORE_MESSAGES) advances firstItemIndex & updates cursor from order_ns
+  const seed = Array.from({ length: storeMod.MAX_STORE_MESSAGES }, (_, i) =>
+    mkPagedMsg(i + 1, `short-${i + 1}`, (i + 1) * 100),
+  )
+  store.getState().hydrateSnapshot(baseSnap(seed, false), gen)
+  assert.equal(store.getState().messages.length, storeMod.MAX_STORE_MESSAGES)
+  // Duplicate entry_id is ignored in O(1) without eviction
+  store.getState().appendMessage(seed[seed.length - 1])
+  assert.equal(store.getState().messages.length, storeMod.MAX_STORE_MESSAGES)
+  assert.equal(store.getState().firstItemIndex, storeMod.INITIAL_FIRST_ITEM_INDEX)
+  // One genuinely new message evicts oldest item e-1 -> head is e-2, cursor updated, firstItemIndex += 1
+  store.getState().appendMessage(mkPagedMsg(storeMod.MAX_STORE_MESSAGES + 1, "newest", 999_999))
+  assert.equal(store.getState().messages.length, storeMod.MAX_STORE_MESSAGES)
+  assert.equal(store.getState().messages[0].entry_id, "e-2")
+  assert.equal(store.getState().firstItemIndex, storeMod.INITIAL_FIRST_ITEM_INDEX + 1)
+  assert.equal(store.getState().messagePageHasMore, true)
+  assert.equal(store.getState().messageNextBeforeEntryId, "e-2")
+  assert.equal(store.getState().messageNextBeforeOrderNs, 200)
+
+  // 5. Incremental ordered merge & firstItemIndex stability helpers
+  const mA = mkPagedMsg(1, "A", 100)
+  mA.created_at = "2026-12-01T00:00:01Z"
+  const mB = mkPagedMsg(2, "B", 200)
+  mB.created_at = "2026-12-01T00:00:05Z"
+  const errMid = {
+    error_id: "err-1",
+    dispatch_id: "d-1",
+    stage: "send",
+    error_code: "ERR",
+    message: "fail",
+    created_at: "2026-12-01T00:00:03Z",
+  }
+  const merged = rulesMod.mergeTimelineItemsOrdered([mA, mB], [errMid])
+  assert.deepEqual(
+    merged.map((x) => (x.kind === "message" ? x.message.entry_id : x.error.error_id)),
+    ["e-1", "err-1", "e-2"],
+  )
+  const m0 = mkPagedMsg(0, "Z", 50)
+  m0.created_at = "2026-12-01T00:00:00Z"
+  const prependedMerged = rulesMod.mergeTimelineItemsOrdered([m0, mA, mB], [errMid])
+  assert.equal(
+    rulesMod.resolveNextTimelineFirstItemIndex(1000, merged, prependedMerged, false, 1000),
+    999,
+  )
+  assert.equal(
+    rulesMod.resolveNextTimelineFirstItemIndex(999, prependedMerged, merged, false, 1000),
+    1000,
+  )
+  assert.equal(
+    rulesMod.resolveNextTimelineFirstItemIndex(999, prependedMerged, merged, true, 1000),
+    1000,
+  )
+
+  store.getState().resetAll()
+})
+
+test("lasp-hub runtime monitoring tracks SSE apply, resync, page_load, timeline profiler, and low-cardinality gauges", async () => {
+  const pageSrc = readFileSync(
+    path.join(projectRoot, "src/features/lasp-hub/components/LaspHubPage.tsx"),
+    "utf8",
+  )
+  const ctrlSrc = readFileSync(
+    path.join(projectRoot, "src/features/lasp-hub/hooks/useLaspHubController.ts"),
+    "utf8",
+  )
+  const coordSrc = readFileSync(
+    path.join(projectRoot, "src/features/lasp-hub/runtime/laspHubEventCoordinator.ts"),
+    "utf8",
+  )
+  assert.match(pageSrc, /PerformanceProfiler[^>]*id="lasp_hub\.timeline"/)
+  assert.match(ctrlSrc, /registerGaugeProvider\("lasp-hub"/)
+  assert.match(ctrlSrc, /lasp_hub\.store\.page_load/)
+  assert.match(coordSrc, /measureSync\(\s*"lasp_hub\.sse\.apply_event"/)
+  assert.match(coordSrc, /lasp_hub\.store\.resync/)
+
+  const monMod = await viteServer.ssrLoadModule("/src/shared/performance/performanceMonitor.ts")
+  const writes = []
+  const mon = new monMod.PerformanceMonitor({
+    enabled: true,
+    sessionId: "lasp-hub-perf-test",
+    release: "test",
+    mode: "test",
+    sink: async (records) => { writes.push(...records); return { ok: true } },
+  })
+  mon.observe("span", "lasp_hub.store.page_load", 14.5, {
+    mode: "older",
+    outcome: "ok",
+    instance_id: "should-not-become-aggregate-dimension",
+  })
+  mon.observe("span", "lasp_hub.store.resync", 22.0, { mode: "reconnect", outcome: "ok" })
+  mon.observe("span", "lasp_hub.sse.apply_event", 1.2, { event_type: "lasp.message.appended" })
+  await mon.flush()
+
+  const pageRec = writes.find((r) => r.name === "lasp_hub.store.page_load" && r.context?.outcome === "ok")
+  assert.ok(pageRec, "page_load should retain outcome as an aggregate dimension")
+  assert.equal(pageRec.context.mode, "older")
+  assert.equal(pageRec.context.instance_id, undefined)
+
+  const resyncRec = writes.find((r) => r.name === "lasp_hub.store.resync" && r.context?.mode === "reconnect")
+  assert.ok(resyncRec)
+  assert.equal(resyncRec.context.outcome, "ok")
+
+  const sseRec = writes.find((r) => r.name === "lasp_hub.sse.apply_event" && r.context?.event_type === "lasp.message.appended")
+  assert.ok(sseRec)
 })

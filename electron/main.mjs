@@ -1916,6 +1916,7 @@ app.whenReady().then(async () => {
     getPrimaryWindow: () => primaryWindow,
     createChatWindow: (loadPath, opts) => createMainWindow(loadPath, opts),
     log: (msg, err) => appendElectronMainLog(msg, err),
+    onMetric: (metric) => electronMainPerformanceRecorder.recordLaspDesktopMetric(metric),
   })
   ipcMain.handle("spread:sync-desktop-auth-state", (event, state) => {
     laspDesktopBridge?.updateRendererAuth(event.sender.id, state)

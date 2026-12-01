@@ -229,8 +229,37 @@ export function createElectronMainPerformanceRecorder({ writer, app, BrowserWind
     }
   }
 
+  const SAFE_LASP_ACTIONS = new Set([
+    "session.create", "session.send_message", "session.respond_interaction",
+    "session.interrupt", "session.reset", "session.delete", "ensure_workspace",
+  ])
+  const SAFE_LASP_OUTCOMES = new Set(["ok", "timeout", "expired", "busy", "offline", "error"])
+
+  function recordLaspDesktopMetric(metric) {
+    if (!metric || typeof metric !== "object" || Array.isArray(metric)) return
+    const action = SAFE_LASP_ACTIONS.has(metric.action) ? metric.action : "other"
+    const outcome = SAFE_LASP_OUTCOMES.has(metric.outcome) ? metric.outcome : "error"
+    const num = (v) => (Number.isFinite(v) && v >= 0 ? Math.round(v * 1000) / 1000 : 0)
+    const totalMs = num(metric.total_ms)
+    const severity = outcome === "ok"
+      ? (totalMs >= 3_000 ? "warning" : "info")
+      : (outcome === "timeout" || outcome === "expired" || outcome === "busy" ? "warning" : "error")
+    writer.append([{
+      ...baseRecord("span", "lasp_desktop.command", totalMs, "ms", {
+        action,
+        outcome,
+        lock_wait_ms: num(metric.lock_wait_ms),
+        prep_ms: num(metric.prep_ms),
+        renderer_ms: num(metric.renderer_ms),
+      }),
+      duration_ms: totalMs,
+      severity,
+    }])
+  }
+
   return {
     recordNetworkEvent,
+    recordLaspDesktopMetric,
     start() {
       if (timer) return
       writer.append([baseRecord("session", "electron.main.monitoring_started", undefined, undefined, {

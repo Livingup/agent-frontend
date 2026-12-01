@@ -1,5 +1,5 @@
 import { Box, FileText, Paperclip } from "lucide-react"
-import { useMemo, type MouseEvent } from "react"
+import { memo, useMemo, type MouseEvent } from "react"
 
 import { appendRuntimeAccessToken } from "@/shared/api/runtimeAccess"
 import { createMarkdownRenderCacheKey } from "@/shared/components/markdownRenderCache"
@@ -36,7 +36,7 @@ type MessageBubbleCardProps = {
   }) => void
 }
 
-export function MessageBubbleCard({
+export const MessageBubbleCard = memo(function MessageBubbleCard({
   message,
   instance = null,
   client = null,
@@ -280,4 +280,4 @@ export function MessageBubbleCard({
       </div>
     </div>
   )
-}
+})

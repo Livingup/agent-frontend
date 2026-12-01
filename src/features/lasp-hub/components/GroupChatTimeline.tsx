@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  ArrowDown,
   AtSign,
   Copy,
   Crosshair,
@@ -11,7 +12,17 @@ import {
   Trash2,
   X,
 } from "lucide-react"
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react"
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react"
+import { Virtuoso, type VirtuosoHandle } from "react-virtuoso"
 
 import { cn, themeClassNames } from "@/shared/theme/classes"
 import {
@@ -19,7 +30,10 @@ import {
   filterMessagesByInstance,
   filterSystemErrorsByInstance,
   instanceDisplayName,
+  mergeTimelineItemsOrdered,
   partitionDispatchesForUi,
+  resolveNextTimelineFirstItemIndex,
+  type TimelineRenderItem,
 } from "../model/laspHubRules"
 import type {
   HubAttachmentRef,
@@ -27,19 +41,26 @@ import type {
   HubGroupMessage,
   HubInteractionAnswerPayload,
   HubPendingDispatch,
-  HubSystemErrorNotice,
   InteractionSubmissionState,
   ManagedLaspInstance,
   RegisteredLaspClient,
 } from "../model/laspHubTypes"
+import type { HubSystemErrorNotice } from "../model/laspHubTypes"
 import { ComposerBar } from "./ComposerBar"
 import { MessageBubbleCard } from "./MessageBubbleCard"
 import { OutboundDispatchList } from "./OutboundDispatchList"
 import { RoutingClarificationCard } from "./RoutingClarificationCard"
 import { WaitingDispatchQueue } from "./WaitingDispatchQueue"
 
+const VIRTUOSO_BOTTOM_THRESHOLD_PX = 96
+const VIRTUOSO_INCREASE_VIEWPORT_BY = { top: 400, bottom: 600 }
+
 type GroupChatTimelineProps = {
   messages: HubGroupMessage[]
+  isViewingHistory: boolean
+  hasNewerUnloadedMessages: boolean
+  unseenNewerMessageCount: number
+  firstItemIndex: number
   hasMoreMessages: boolean
   loadingOlderMessages: boolean
   olderMessagesError: string | null
@@ -58,6 +79,8 @@ type GroupChatTimelineProps = {
   maxAttachmentTotalBytes: number
   sending: boolean
   onSelectFilter: (instanceId: string | null) => void
+  onViewingHistoryChange: (viewing: boolean) => void
+  onJumpToLatest: () => void | Promise<void>
   onLoadOlderMessages: () => void
   onPinTarget: (instanceId: string | null) => void
   onLocateTreeInstance: (instanceId: string) => void
@@ -105,12 +128,126 @@ type GroupChatTimelineProps = {
   onConsumeDraftRestore: () => void
 }
 
-type TimelineRenderItem =
-  | { kind: "message"; sortKey: string; message: HubGroupMessage }
-  | { kind: "error"; sortKey: string; error: HubSystemErrorNotice }
+type TimelineVirtuosoContext = {
+  filterInstanceId: string | null
+  hasMoreMessages: boolean
+  loadingOlderMessages: boolean
+  olderMessagesError: string | null
+  hasItems: boolean
+  showEmptyPlaceholder: boolean
+  clarifyingDispatches: HubPendingDispatch[]
+  clients: RegisteredLaspClient[]
+  instances: ManagedLaspInstance[]
+  busyDispatchIds: string[]
+  onLoadOlderMessages: () => void
+  onClarifyDispatch: GroupChatTimelineProps["onClarifyDispatch"]
+  onReeditDispatch: (dispatchId: string) => void
+  onCancelDispatch: (dispatchId: string) => void
+}
+
+const TimelineHeader = memo(function TimelineHeader({
+  context,
+}: {
+  context?: TimelineVirtuosoContext
+}) {
+  if (!context) return null
+  if (context.filterInstanceId !== null) {
+    return <div className="h-6" />
+  }
+  return (
+    <div className="mx-auto w-full max-w-[820px] px-6 pb-4 pt-6">
+      {context.olderMessagesError ? (
+        <div className="flex justify-center">
+          <button
+            type="button"
+            onClick={context.onLoadOlderMessages}
+            className="inline-flex items-center gap-1.5 rounded-full border border-app-danger-border bg-app-danger-surface px-3 py-1 text-[11.5px] text-app-danger transition hover:opacity-90"
+          >
+            <span>加载更早消息失败：{context.olderMessagesError}，点击重试</span>
+          </button>
+        </div>
+      ) : context.loadingOlderMessages ? (
+        <div className="flex justify-center py-1 text-[11.5px] text-app-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <Loader2 size={12.5} className="animate-spin" />
+            <span>正在加载更早历史消息…</span>
+          </span>
+        </div>
+      ) : context.hasMoreMessages ? (
+        <div className="flex justify-center">
+          <button
+            type="button"
+            onClick={context.onLoadOlderMessages}
+            className="inline-flex items-center gap-1.5 rounded-full border border-app-border bg-app-surface px-3 py-1 text-[11.5px] font-medium text-app-secondary shadow-card-soft transition hover:border-app-border-strong hover:text-app-primary"
+          >
+            <History size={12.5} />
+            <span>加载更早历史消息</span>
+          </button>
+        </div>
+      ) : context.hasItems ? (
+        <div className="flex justify-center py-0.5 text-[11px] text-app-subtle">
+          已显示全部历史消息
+        </div>
+      ) : null}
+    </div>
+  )
+})
+
+const TimelineFooter = memo(function TimelineFooter({
+  context,
+}: {
+  context?: TimelineVirtuosoContext
+}) {
+  if (!context) return null
+  if (context.clarifyingDispatches.length === 0) {
+    return <div className="h-2" />
+  }
+  return (
+    <div className="mx-auto flex w-full max-w-[820px] flex-col space-y-5 px-6 pb-6">
+      {context.clarifyingDispatches.map((dispatch) => (
+        <RoutingClarificationCard
+          key={dispatch.dispatch_id}
+          dispatch={dispatch}
+          clients={context.clients}
+          instances={context.instances}
+          busy={context.busyDispatchIds.includes(dispatch.dispatch_id)}
+          onClarify={context.onClarifyDispatch}
+          onReedit={context.onReeditDispatch}
+          onCancel={context.onCancelDispatch}
+        />
+      ))}
+    </div>
+  )
+})
+
+const TimelineEmptyPlaceholder = memo(function TimelineEmptyPlaceholder({
+  context,
+}: {
+  context?: TimelineVirtuosoContext
+}) {
+  if (!context || !context.showEmptyPlaceholder) return null
+  return (
+    <div className="mx-auto flex min-h-[240px] w-full max-w-[820px] flex-col items-center justify-center px-6 text-center text-xs text-app-muted">
+      <p className="font-medium text-app-secondary">
+        {context.filterInstanceId ? "该受管会话暂无可展示消息" : "直接描述需求，全局路由管家将自动调度会话"}
+      </p>
+      <p className="mt-1.5 max-w-md leading-relaxed text-app-subtle">
+        发送任务后管家会自动绑定目标并由程序投递；在下方输入最开头键入 <span className="font-mono">@</span> 或 <span className="font-mono">/</span> 可直发指定已有会话。
+      </p>
+    </div>
+  )
+})
+
+function computeTimelineItemKey(_index: number, item: TimelineRenderItem): string {
+  return item.kind === "message" ? item.message.entry_id : item.error.error_id
+}
 
 export function GroupChatTimeline({
   messages,
+  isViewingHistory,
+  hasNewerUnloadedMessages,
+  unseenNewerMessageCount,
+  firstItemIndex,
   hasMoreMessages,
   loadingOlderMessages,
   olderMessagesError,
@@ -129,6 +266,8 @@ export function GroupChatTimeline({
   maxAttachmentTotalBytes,
   sending,
   onSelectFilter,
+  onViewingHistoryChange,
+  onJumpToLatest,
   onLoadOlderMessages,
   onPinTarget,
   onLocateTreeInstance,
@@ -146,15 +285,11 @@ export function GroupChatTimeline({
   onReeditDispatch,
   onConsumeDraftRestore,
 }: GroupChatTimelineProps) {
-  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
-  const listEndRef = useRef<HTMLDivElement | null>(null)
-  const prevFirstKeyRef = useRef<string | null>(null)
-  const prevLastKeyRef = useRef<string | null>(null)
-  const prevCountRef = useRef(0)
+  const virtuosoRef = useRef<VirtuosoHandle | null>(null)
+  const firstItemIndexRef = useRef(firstItemIndex)
+  const prevItemsRef = useRef<TimelineRenderItem[]>([])
   const prevFilterRef = useRef<string | null>(filterInstanceId)
-  const prevDispatchCountRef = useRef(0)
-  const lastScrollMetricsRef = useRef({ scrollTop: 0, scrollHeight: 0, clientHeight: 0 })
-  const forceScrollBottomRef = useRef(false)
+  const pendingScrollBottomRef = useRef(false)
   const [contextMenu, setContextMenu] = useState<{
     x: number
     y: number
@@ -174,22 +309,25 @@ export function GroupChatTimeline({
     [systemErrors, filterInstanceId],
   )
 
-  const timelineItems = useMemo<TimelineRenderItem[]>(() => {
-    const items: TimelineRenderItem[] = [
-      ...visibleMessages.map((message) => ({
-        kind: "message" as const,
-        sortKey: message.created_at || "",
-        message,
-      })),
-      ...visibleSystemErrors.map((error) => ({
-        kind: "error" as const,
-        sortKey: error.created_at || "",
-        error,
-      })),
-    ]
-    items.sort((a, b) => a.sortKey.localeCompare(b.sortKey))
-    return items
-  }, [visibleMessages, visibleSystemErrors])
+  const timelineItems = useMemo<TimelineRenderItem[]>(
+    () => mergeTimelineItemsOrdered(visibleMessages, visibleSystemErrors),
+    [visibleMessages, visibleSystemErrors],
+  )
+
+  const filterChanged = prevFilterRef.current !== filterInstanceId
+  const effectiveFirstItemIndex = resolveNextTimelineFirstItemIndex(
+    firstItemIndexRef.current,
+    prevItemsRef.current,
+    timelineItems,
+    filterChanged,
+    firstItemIndex,
+  )
+
+  useLayoutEffect(() => {
+    firstItemIndexRef.current = effectiveFirstItemIndex
+    prevItemsRef.current = timelineItems
+    prevFilterRef.current = filterInstanceId
+  }, [effectiveFirstItemIndex, filterInstanceId, timelineItems])
 
   const {
     clarifying: clarifyingDispatches,
@@ -215,108 +353,124 @@ export function GroupChatTimeline({
     [filterInstanceId, instanceById],
   )
 
-  function handleTimelineScroll() {
-    const el = scrollContainerRef.current
-    if (!el) return
-    const prevTop = lastScrollMetricsRef.current.scrollTop
-    lastScrollMetricsRef.current = {
-      scrollTop: el.scrollTop,
-      scrollHeight: el.scrollHeight,
-      clientHeight: el.clientHeight,
-    }
+  const virtuosoComponents = useMemo(
+    () => ({
+      Header: TimelineHeader,
+      Footer: TimelineFooter,
+      EmptyPlaceholder: TimelineEmptyPlaceholder,
+    }),
+    [],
+  )
+
+  const showEmptyPlaceholder =
+    timelineItems.length === 0
+    && clarifyingDispatches.length === 0
+    && outboundDispatches.length === 0
+    && waitingDispatches.length === 0
+
+  const virtuosoContext = useMemo<TimelineVirtuosoContext>(
+    () => ({
+      filterInstanceId,
+      hasMoreMessages,
+      loadingOlderMessages,
+      olderMessagesError,
+      hasItems: timelineItems.length > 0,
+      showEmptyPlaceholder,
+      clarifyingDispatches,
+      clients,
+      instances,
+      busyDispatchIds,
+      onLoadOlderMessages,
+      onClarifyDispatch,
+      onReeditDispatch,
+      onCancelDispatch,
+    }),
+    [
+      filterInstanceId,
+      hasMoreMessages,
+      loadingOlderMessages,
+      olderMessagesError,
+      timelineItems.length,
+      showEmptyPlaceholder,
+      clarifyingDispatches,
+      clients,
+      instances,
+      busyDispatchIds,
+      onLoadOlderMessages,
+      onClarifyDispatch,
+      onReeditDispatch,
+      onCancelDispatch,
+    ],
+  )
+
+  const handleStartReached = useCallback(() => {
     if (
       filterInstanceId === null
       && hasMoreMessages
       && !loadingOlderMessages
-      && el.scrollTop <= 80
-      && el.scrollTop < prevTop
+      && !olderMessagesError
     ) {
       onLoadOlderMessages()
     }
-  }
-
-  useLayoutEffect(() => {
-    const el = scrollContainerRef.current
-    if (!el) return
-    lastScrollMetricsRef.current = {
-      scrollTop: el.scrollTop,
-      scrollHeight: el.scrollHeight,
-      clientHeight: el.clientHeight,
-    }
-  }, [loadingOlderMessages, olderMessagesError])
-
-  useLayoutEffect(() => {
-    const el = scrollContainerRef.current
-    if (!el) return
-    const firstItem = timelineItems[0]
-    const firstKey = firstItem
-      ? firstItem.kind === "message"
-        ? firstItem.message.entry_id
-        : firstItem.error.error_id
-      : null
-    const lastItem = timelineItems[timelineItems.length - 1]
-    const lastKey = lastItem
-      ? lastItem.kind === "message"
-        ? lastItem.message.entry_id
-        : lastItem.error.error_id
-      : null
-    const totalDispatches =
-      clarifyingDispatches.length + outboundDispatches.length + waitingDispatches.length
-    const filterChanged = prevFilterRef.current !== filterInstanceId
-    const prependedAtTop =
-      !filterChanged
-      && prevFirstKeyRef.current !== null
-      && firstKey !== prevFirstKeyRef.current
-      && lastKey === prevLastKeyRef.current
-      && timelineItems.length > prevCountRef.current
-
-    if (prependedAtTop) {
-      const delta = el.scrollHeight - lastScrollMetricsRef.current.scrollHeight
-      if (delta > 0) {
-        el.scrollTop = Math.max(0, lastScrollMetricsRef.current.scrollTop + delta)
-      }
-    } else {
-      const prevM = lastScrollMetricsRef.current
-      const distanceFromBottom = prevM.scrollHeight - prevM.scrollTop - prevM.clientHeight
-      const wasNearBottom = prevM.scrollHeight === 0 || distanceFromBottom <= 140
-      const hasNewTailMessage = lastKey !== prevLastKeyRef.current && timelineItems.length > 0
-      const hasNewDispatch = totalDispatches > prevDispatchCountRef.current
-      const shouldScrollBottom =
-        filterChanged
-        || forceScrollBottomRef.current
-        || (prevCountRef.current === 0 && timelineItems.length > 0)
-        || ((hasNewTailMessage || hasNewDispatch) && wasNearBottom)
-      if (shouldScrollBottom) {
-        el.scrollTop = el.scrollHeight
-        forceScrollBottomRef.current = false
-      }
-    }
-
-    prevFirstKeyRef.current = firstKey
-    prevLastKeyRef.current = lastKey
-    prevCountRef.current = timelineItems.length
-    prevFilterRef.current = filterInstanceId
-    prevDispatchCountRef.current = totalDispatches
-    lastScrollMetricsRef.current = {
-      scrollTop: el.scrollTop,
-      scrollHeight: el.scrollHeight,
-      clientHeight: el.clientHeight,
-    }
   }, [
-    timelineItems,
-    clarifyingDispatches.length,
-    outboundDispatches.length,
-    waitingDispatches.length,
     filterInstanceId,
+    hasMoreMessages,
+    loadingOlderMessages,
+    olderMessagesError,
+    onLoadOlderMessages,
   ])
+
+  const handleAtBottomStateChange = useCallback(
+    (atBottom: boolean) => {
+      onViewingHistoryChange(!atBottom)
+    },
+    [onViewingHistoryChange],
+  )
+
+  const followOutput = useCallback(
+    (isAtBottom: boolean) => {
+      if (!isViewingHistory && !hasNewerUnloadedMessages && isAtBottom) {
+        return "auto" as const
+      }
+      return false as const
+    },
+    [hasNewerUnloadedMessages, isViewingHistory],
+  )
+
+  const scrollTimelineToTail = useCallback((count: number) => {
+    if (count <= 0) return
+    virtuosoRef.current?.scrollToIndex({
+      index: count - 1,
+      align: "end",
+      behavior: "auto",
+    })
+  }, [])
+
+  useLayoutEffect(() => {
+    if (pendingScrollBottomRef.current && timelineItems.length > 0) {
+      pendingScrollBottomRef.current = false
+      scrollTimelineToTail(timelineItems.length)
+    }
+  }, [scrollTimelineToTail, timelineItems.length])
+
+  async function handleJumpToLatestClick() {
+    pendingScrollBottomRef.current = true
+    await onJumpToLatest()
+    scrollTimelineToTail(timelineItems.length)
+  }
 
   async function handleComposerSubmit(payload: {
     content: string
+    routerInstruction?: string | null
     targetInstanceId: string | null
     attachmentIds: string[]
   }) {
-    forceScrollBottomRef.current = true
+    pendingScrollBottomRef.current = true
+    if (hasNewerUnloadedMessages) {
+      await onJumpToLatest()
+    }
     await onSendMessage(payload)
+    scrollTimelineToTail(timelineItems.length)
   }
 
   useEffect(() => {
@@ -333,11 +487,97 @@ export function GroupChatTimeline({
     }
   }, [contextMenu])
 
-  function handleOpenContextMenu(event: MouseEvent, message: HubGroupMessage) {
+  const handleOpenContextMenu = useCallback((event: MouseEvent, message: HubGroupMessage) => {
     const x = Math.min(event.clientX, window.innerWidth - 210)
     const y = Math.min(event.clientY, window.innerHeight - 280)
     setContextMenu({ x: Math.max(8, x), y: Math.max(8, y), message })
-  }
+  }, [])
+
+  const renderTimelineItem = useCallback(
+    (_index: number, entry: TimelineRenderItem) => {
+      if (entry.kind === "error") {
+        const err = entry.error
+        const ts = err.created_at
+          ? new Date(err.created_at).toLocaleTimeString([], {
+              hour: "2-digit",
+              minute: "2-digit",
+              second: "2-digit",
+            })
+          : ""
+        return (
+          <div className="mx-auto w-full max-w-[820px] px-6 pb-5">
+            <div className="flex w-full items-start gap-3">
+              <div className="mt-0.5 flex size-[30px] shrink-0 items-center justify-center rounded-[9px] border border-app-danger-border bg-app-danger-surface text-app-danger">
+                <AlertTriangle size={14} />
+              </div>
+              <div className="max-w-[78%] rounded-2xl border border-app-danger-border bg-app-danger-surface px-4 py-2.5 shadow-card-soft">
+                <div className="mb-1 flex flex-wrap items-center gap-1.5 text-[11.5px] font-semibold text-app-danger">
+                  <span>
+                    系统错误 · {err.stage === "send" ? "发送失败" : "路由判断失败"} ({err.error_code})
+                  </span>
+                  {err.target_label && (
+                    <>
+                      <span>·</span>
+                      <span>{err.target_label}</span>
+                    </>
+                  )}
+                  {ts && (
+                    <>
+                      <span>·</span>
+                      <span className="tabular-nums">{ts}</span>
+                    </>
+                  )}
+                </div>
+                <div className="whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-app-danger">
+                  {err.message}
+                </div>
+              </div>
+            </div>
+          </div>
+        )
+      }
+
+      const msgInstanceId = entry.message.instance_id ?? entry.message.target_instance_id ?? null
+      const matchedInstance = msgInstanceId ? (instanceById.get(msgInstanceId) ?? null) : null
+      const msgClientId = entry.message.client_id ?? matchedInstance?.client_id ?? null
+      const matchedClient = msgClientId ? (clientById.get(msgClientId) ?? null) : null
+      const interactionKey =
+        msgInstanceId && entry.message.interaction_id
+          ? buildInteractionKey(
+              msgInstanceId,
+              entry.message.epoch ?? matchedInstance?.active_epoch,
+              entry.message.interaction_id,
+            )
+          : ""
+      return (
+        <div className="mx-auto w-full max-w-[820px] px-6 pb-5">
+          <MessageBubbleCard
+            message={entry.message}
+            instance={matchedInstance}
+            client={matchedClient}
+            interactionSubmission={
+              interactionKey ? interactionSubmissions[interactionKey] : undefined
+            }
+            onOpenContextMenu={handleOpenContextMenu}
+            onUpdateInteractionDraft={onUpdateInteractionDraft}
+            onRespondInteraction={onRespondInteraction}
+          />
+        </div>
+      )
+    },
+    [
+      clientById,
+      handleOpenContextMenu,
+      instanceById,
+      interactionSubmissions,
+      onRespondInteraction,
+      onUpdateInteractionDraft,
+    ],
+  )
+
+  const showJumpToLatest =
+    hasNewerUnloadedMessages
+    || (isViewingHistory && timelineItems.length > 0)
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-app-bg">
@@ -366,144 +606,44 @@ export function GroupChatTimeline({
         </div>
       )}
 
-      {/* 居中群聊时间线（只展示正式送达消息与非持久化内存系统错误，零管家过程气泡） */}
-      <div
-        ref={scrollContainerRef}
-        onScroll={handleTimelineScroll}
-        className="min-h-0 flex-1 overflow-y-auto px-6 py-6"
-      >
-        <div className="mx-auto flex w-full max-w-[820px] flex-col space-y-5">
-          {filterInstanceId === null && (
-            olderMessagesError ? (
-              <div className="flex justify-center">
-                <button
-                  type="button"
-                  onClick={onLoadOlderMessages}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-app-danger-border bg-app-danger-surface px-3 py-1 text-[11.5px] text-app-danger transition hover:opacity-90"
-                >
-                  <span>加载更早消息失败：{olderMessagesError}，点击重试</span>
-                </button>
-              </div>
-            ) : loadingOlderMessages ? (
-              <div className="flex justify-center py-1 text-[11.5px] text-app-muted">
-                <span className="inline-flex items-center gap-1.5">
-                  <Loader2 size={12.5} className="animate-spin" />
-                  <span>正在加载更早历史消息…</span>
-                </span>
-              </div>
-            ) : hasMoreMessages ? (
-              <div className="flex justify-center">
-                <button
-                  type="button"
-                  onClick={onLoadOlderMessages}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-app-border bg-app-surface px-3 py-1 text-[11.5px] font-medium text-app-secondary shadow-card-soft transition hover:border-app-border-strong hover:text-app-primary"
-                >
-                  <History size={12.5} />
-                  <span>加载更早历史消息</span>
-                </button>
-              </div>
-            ) : timelineItems.length > 0 ? (
-              <div className="flex justify-center py-0.5 text-[11px] text-app-subtle">
-                已显示全部历史消息
-              </div>
-            ) : null
-          )}
+      {/* 居中群聊时间线（虚拟化渲染；只展示正式送达消息与非持久化内存系统错误，零管家过程气泡） */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <Virtuoso<TimelineRenderItem, TimelineVirtuosoContext>
+          key={filterInstanceId ?? "__global__"}
+          ref={virtuosoRef}
+          data={timelineItems}
+          context={virtuosoContext}
+          firstItemIndex={effectiveFirstItemIndex}
+          initialTopMostItemIndex={Math.max(0, timelineItems.length - 1)}
+          computeItemKey={computeTimelineItemKey}
+          startReached={handleStartReached}
+          atBottomThreshold={VIRTUOSO_BOTTOM_THRESHOLD_PX}
+          atBottomStateChange={handleAtBottomStateChange}
+          followOutput={followOutput}
+          increaseViewportBy={VIRTUOSO_INCREASE_VIEWPORT_BY}
+          components={virtuosoComponents}
+          itemContent={renderTimelineItem}
+          className="min-h-0 flex-1 overflow-y-auto"
+        />
 
-          {timelineItems.length === 0
-          && clarifyingDispatches.length === 0
-          && outboundDispatches.length === 0
-          && waitingDispatches.length === 0 ? (
-            <div className="flex min-h-[240px] flex-col items-center justify-center text-center text-xs text-app-muted">
-              <p className="font-medium text-app-secondary">
-                {filterInstanceId ? "该受管会话暂无可展示消息" : "直接描述需求，全局路由管家将自动调度会话"}
-              </p>
-              <p className="mt-1.5 max-w-md leading-relaxed text-app-subtle">
-                发送任务后管家会自动绑定目标并由程序投递；在下方输入最开头键入 <span className="font-mono">@</span> 或 <span className="font-mono">/</span> 可直发指定已有会话。
-              </p>
-            </div>
-          ) : (
-            timelineItems.map((entry) => {
-              if (entry.kind === "error") {
-                const err = entry.error
-                const ts = err.created_at
-                  ? new Date(err.created_at).toLocaleTimeString([], {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                      second: "2-digit",
-                    })
-                  : ""
-                return (
-                  <div key={err.error_id} className="flex w-full items-start gap-3">
-                    <div className="mt-0.5 flex size-[30px] shrink-0 items-center justify-center rounded-[9px] border border-app-danger-border bg-app-danger-surface text-app-danger">
-                      <AlertTriangle size={14} />
-                    </div>
-                    <div className="max-w-[78%] rounded-2xl border border-app-danger-border bg-app-danger-surface px-4 py-2.5 shadow-card-soft">
-                      <div className="mb-1 flex flex-wrap items-center gap-1.5 text-[11.5px] font-semibold text-app-danger">
-                        <span>
-                          系统错误 · {err.stage === "send" ? "发送失败" : "路由判断失败"} ({err.error_code})
-                        </span>
-                        {err.target_label && (
-                          <>
-                            <span>·</span>
-                            <span>{err.target_label}</span>
-                          </>
-                        )}
-                        {ts && (
-                          <>
-                            <span>·</span>
-                            <span className="tabular-nums">{ts}</span>
-                          </>
-                        )}
-                      </div>
-                      <div className="whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-app-danger">
-                        {err.message}
-                      </div>
-                    </div>
-                  </div>
-                )
-              }
-              const msgInstanceId = entry.message.instance_id ?? entry.message.target_instance_id ?? null
-              const matchedInstance = msgInstanceId ? (instanceById.get(msgInstanceId) ?? null) : null
-              const msgClientId = entry.message.client_id ?? matchedInstance?.client_id ?? null
-              const matchedClient = msgClientId ? (clientById.get(msgClientId) ?? null) : null
-              const interactionKey =
-                msgInstanceId && entry.message.interaction_id
-                  ? buildInteractionKey(
-                      msgInstanceId,
-                      entry.message.epoch ?? matchedInstance?.active_epoch,
-                      entry.message.interaction_id,
-                    )
-                  : ""
-              return (
-                <MessageBubbleCard
-                  key={entry.message.entry_id}
-                  message={entry.message}
-                  instance={matchedInstance}
-                  client={matchedClient}
-                  interactionSubmission={
-                    interactionKey ? interactionSubmissions[interactionKey] : undefined
-                  }
-                  onOpenContextMenu={handleOpenContextMenu}
-                  onUpdateInteractionDraft={onUpdateInteractionDraft}
-                  onRespondInteraction={onRespondInteraction}
-                />
-              )
-            })
-          )}
-          {clarifyingDispatches.map((dispatch) => (
-            <RoutingClarificationCard
-              key={dispatch.dispatch_id}
-              dispatch={dispatch}
-              clients={clients}
-              instances={instances}
-              busy={busyDispatchIds.includes(dispatch.dispatch_id)}
-              onClarify={onClarifyDispatch}
-              onReedit={onReeditDispatch}
-              onCancel={onCancelDispatch}
-            />
-          ))}
-          <div ref={listEndRef} />
-        </div>
+        {showJumpToLatest && (
+          <div className="pointer-events-none absolute bottom-4 right-6 z-20 flex justify-end">
+            <button
+              type="button"
+              onClick={() => void handleJumpToLatestClick()}
+              className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-app-border-strong bg-app-surface px-3.5 py-1.5 text-xs font-medium text-app-primary shadow-card-soft transition hover:border-app-accent hover:text-app-accent"
+            >
+              <ArrowDown size={13} className="text-app-accent" />
+              <span>
+                {unseenNewerMessageCount > 0
+                  ? `回到最新（${unseenNewerMessageCount} 条新消息）`
+                  : hasNewerUnloadedMessages
+                    ? "回到最新会话"
+                    : "回到底部"}
+              </span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* 底部三层堆叠：靠右未送达气泡区 + 与输入框 0px 等宽贴合的等待队列 + Composer */}

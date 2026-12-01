@@ -1,9 +1,10 @@
 import { KeyRound } from "lucide-react"
-import { useEffect } from "react"
+import { useEffect, useMemo } from "react"
 
 import { detectRuntimeClientKind } from "@/shared/api/runtimeAccess"
 import { getAppShellNavigation } from "@/shared/layout/appShellNavigation"
 import { DesktopShellHeader } from "@/shared/layout/DesktopShellHeader"
+import { PerformanceProfiler } from "@/shared/performance/PerformanceProfiler"
 import { cn, themeClassNames } from "@/shared/theme/classes"
 import { useLaspHubController } from "../hooks/useLaspHubController"
 import { GroupChatTimeline } from "./GroupChatTimeline"
@@ -14,6 +15,10 @@ export function LaspHubPage() {
   const isDesktopShell = detectRuntimeClientKind() === "electron-desktop"
   const navigation = getAppShellNavigation(false)
   const ctrl = useLaspHubController()
+  const timelineProfilerContext = useMemo(
+    () => ({ mode: ctrl.filterInstanceId ? "filtered" : "global" }),
+    [ctrl.filterInstanceId],
+  )
 
   useEffect(() => {
     document.title = "消息路由中心 · Spread AI"
@@ -79,43 +84,51 @@ export function LaspHubPage() {
       )}
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <GroupChatTimeline
-          messages={ctrl.messages}
-          hasMoreMessages={ctrl.messagePageHasMore}
-          loadingOlderMessages={ctrl.loadingOlderMessages}
-          olderMessagesError={ctrl.olderMessagesError}
-          dispatches={ctrl.dispatches}
-          systemErrors={ctrl.systemErrors}
-          interactionSubmissions={ctrl.interactionSubmissions}
-          busyDispatchIds={ctrl.busyDispatchIds}
-          draftRestore={ctrl.draftRestore}
-          clients={ctrl.clients}
-          instances={ctrl.instances}
-          policies={ctrl.policies}
-          routerPolicyGroupId={ctrl.settings.router_llm_policy_group_id ?? ""}
-          filterInstanceId={ctrl.filterInstanceId}
-          pinnedTargetInstanceId={ctrl.pinnedTargetInstanceId}
-          maxAttachments={ctrl.limits.max_attachments_per_message}
-          maxAttachmentTotalBytes={ctrl.limits.max_attachment_total_bytes}
-          sending={ctrl.sending}
-          onSelectFilter={ctrl.setFilterInstanceId}
-          onLoadOlderMessages={() => void ctrl.handleLoadOlderMessages()}
-          onPinTarget={ctrl.setPinnedTargetInstanceId}
-          onLocateTreeInstance={ctrl.locateInstanceInTree}
-          onSelectRouterPolicy={(id) => void ctrl.handleSelectRouterPolicy(id)}
-          onUploadAttachment={ctrl.handleUploadAttachment}
-          onInterruptInstance={(id) => void ctrl.handleInterrupt(id)}
-          onResetInstance={(id) => void ctrl.handleReset(id)}
-          onDeleteInstance={(id) => void ctrl.handleDelete(id)}
-          onUpdateInteractionDraft={ctrl.handleUpdateInteractionDraft}
-          onRespondInteraction={(payload) => void ctrl.handleRespondInteraction(payload)}
-          onSendMessage={ctrl.handleSendComposerMessage}
-          onRetryDispatch={(id) => void ctrl.handleRetryDispatch(id)}
-          onClarifyDispatch={ctrl.handleClarifyDispatch}
-          onCancelDispatch={(id) => void ctrl.handleCancelDispatch(id)}
-          onReeditDispatch={(id) => void ctrl.handleReeditDispatch(id)}
-          onConsumeDraftRestore={ctrl.consumeDraftRestore}
-        />
+        <PerformanceProfiler id="lasp_hub.timeline" context={timelineProfilerContext}>
+          <GroupChatTimeline
+            messages={ctrl.messages}
+            isViewingHistory={ctrl.isViewingHistory}
+            hasNewerUnloadedMessages={ctrl.hasNewerUnloadedMessages}
+            unseenNewerMessageCount={ctrl.unseenNewerMessageCount}
+            firstItemIndex={ctrl.firstItemIndex}
+            hasMoreMessages={ctrl.messagePageHasMore}
+            loadingOlderMessages={ctrl.loadingOlderMessages}
+            olderMessagesError={ctrl.olderMessagesError}
+            dispatches={ctrl.dispatches}
+            systemErrors={ctrl.systemErrors}
+            interactionSubmissions={ctrl.interactionSubmissions}
+            busyDispatchIds={ctrl.busyDispatchIds}
+            draftRestore={ctrl.draftRestore}
+            clients={ctrl.clients}
+            instances={ctrl.instances}
+            policies={ctrl.policies}
+            routerPolicyGroupId={ctrl.settings.router_llm_policy_group_id ?? ""}
+            filterInstanceId={ctrl.filterInstanceId}
+            pinnedTargetInstanceId={ctrl.pinnedTargetInstanceId}
+            maxAttachments={ctrl.limits.max_attachments_per_message}
+            maxAttachmentTotalBytes={ctrl.limits.max_attachment_total_bytes}
+            sending={ctrl.sending}
+            onSelectFilter={ctrl.setFilterInstanceId}
+            onViewingHistoryChange={ctrl.setViewingHistory}
+            onJumpToLatest={ctrl.handleJumpToLatest}
+            onLoadOlderMessages={() => void ctrl.handleLoadOlderMessages()}
+            onPinTarget={ctrl.setPinnedTargetInstanceId}
+            onLocateTreeInstance={ctrl.locateInstanceInTree}
+            onSelectRouterPolicy={(id) => void ctrl.handleSelectRouterPolicy(id)}
+            onUploadAttachment={ctrl.handleUploadAttachment}
+            onInterruptInstance={(id) => void ctrl.handleInterrupt(id)}
+            onResetInstance={(id) => void ctrl.handleReset(id)}
+            onDeleteInstance={(id) => void ctrl.handleDelete(id)}
+            onUpdateInteractionDraft={ctrl.handleUpdateInteractionDraft}
+            onRespondInteraction={(payload) => void ctrl.handleRespondInteraction(payload)}
+            onSendMessage={ctrl.handleSendComposerMessage}
+            onRetryDispatch={(id) => void ctrl.handleRetryDispatch(id)}
+            onClarifyDispatch={ctrl.handleClarifyDispatch}
+            onCancelDispatch={(id) => void ctrl.handleCancelDispatch(id)}
+            onReeditDispatch={(id) => void ctrl.handleReeditDispatch(id)}
+            onConsumeDraftRestore={ctrl.consumeDraftRestore}
+          />
+        </PerformanceProfiler>
 
         <ManagedTreeSidebar
           clients={ctrl.clients}
