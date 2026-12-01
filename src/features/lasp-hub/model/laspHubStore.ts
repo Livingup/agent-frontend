@@ -185,6 +185,70 @@ function rebuildMessageMetrics(messages: readonly HubGroupMessage[]): {
   return { bytesById, totalBytes }
 }
 
+function buildDeletedInstancePatch(
+  state: LaspHubStoreState,
+  instanceId: string,
+): Partial<LaspHubStoreState> {
+  const nextMessages = state.messages.filter(
+    (m) =>
+      Boolean(m.instance_id)
+      && m.instance_id !== instanceId
+      && m.target_instance_id !== instanceId,
+  )
+  const metrics = rebuildMessageMetrics(nextMessages)
+  return {
+    instances: state.instances.filter((i) => i.instance_id !== instanceId),
+    messages: nextMessages,
+    messagesApproxBytes: metrics.totalBytes,
+    messageBytesById: metrics.bytesById,
+    dispatches: state.dispatches.filter(
+      (d) =>
+        !(
+          d.target_instance_id === instanceId
+          && (d.state === "queued_send" || d.state === "send_failed")
+        ),
+    ),
+    systemErrors: state.systemErrors.filter((e) => e.target_instance_id !== instanceId),
+    interactionSubmissions: Object.fromEntries(
+      Object.entries(state.interactionSubmissions).filter(
+        ([k]) => !k.startsWith(`${instanceId}:`),
+      ),
+    ),
+    filterInstanceId: state.filterInstanceId === instanceId ? null : state.filterInstanceId,
+    pinnedTargetInstanceId: state.pinnedTargetInstanceId === instanceId ? null : state.pinnedTargetInstanceId,
+    highlightedInstanceId: state.highlightedInstanceId === instanceId ? null : state.highlightedInstanceId,
+  }
+}
+
+function buildResetEpochPatch(
+  state: LaspHubStoreState,
+  instance: ManagedLaspInstance,
+): Partial<LaspHubStoreState> {
+  const idx = state.instances.findIndex((i) => i.instance_id === instance.instance_id)
+  const instances =
+    idx >= 0
+      ? state.instances.map((i, k) => (k === idx ? instance : i))
+      : [...state.instances, instance]
+  const messages = state.messages.filter(
+    (m) => !(m.instance_id === instance.instance_id && m.epoch !== instance.active_epoch),
+  )
+  const metrics = rebuildMessageMetrics(messages)
+  const instPrefix = `${instance.instance_id}:`
+  const currentPrefix = `${instance.instance_id}:${instance.active_epoch}:`
+  const interactionSubmissions = Object.fromEntries(
+    Object.entries(state.interactionSubmissions).filter(
+      ([k]) => !k.startsWith(instPrefix) || k.startsWith(currentPrefix),
+    ),
+  )
+  return {
+    instances,
+    messages,
+    messagesApproxBytes: metrics.totalBytes,
+    messageBytesById: metrics.bytesById,
+    interactionSubmissions,
+  }
+}
+
 export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
   generation: 0,
   hydrated: false,
@@ -421,74 +485,23 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
   upsertInstance: (instance) =>
     set((state) => {
       if (instance.deleted) {
-        return {
-          instances: state.instances.filter((i) => i.instance_id !== instance.instance_id),
-        }
+        return buildDeletedInstancePatch(state, instance.instance_id)
       }
-      const idx = state.instances.findIndex((i) => i.instance_id === instance.instance_id)
-      const instances =
-        idx >= 0
-          ? state.instances.map((i, k) => (k === idx ? instance : i))
-          : [...state.instances, instance]
+      const existing = state.instances.find((i) => i.instance_id === instance.instance_id)
+      if (existing && instance.active_epoch > existing.active_epoch) {
+        return buildResetEpochPatch(state, instance)
+      }
+      const instances = existing
+        ? state.instances.map((i) => (i.instance_id === instance.instance_id ? instance : i))
+        : [...state.instances, instance]
       return { instances }
     }),
 
   markInstanceDeleted: (instanceId) =>
-    set((state) => {
-      const nextMessages = state.messages.filter(
-        (m) =>
-          Boolean(m.instance_id)
-          && m.instance_id !== instanceId
-          && m.target_instance_id !== instanceId,
-      )
-      const metrics = rebuildMessageMetrics(nextMessages)
-      return {
-        instances: state.instances.filter((i) => i.instance_id !== instanceId),
-        messages: nextMessages,
-        messagesApproxBytes: metrics.totalBytes,
-        messageBytesById: metrics.bytesById,
-        dispatches: state.dispatches.filter(
-          (d) =>
-            !(
-              d.target_instance_id === instanceId
-              && (d.state === "queued_send" || d.state === "send_failed")
-            ),
-        ),
-        systemErrors: state.systemErrors.filter((e) => e.target_instance_id !== instanceId),
-        interactionSubmissions: Object.fromEntries(
-          Object.entries(state.interactionSubmissions).filter(
-            ([k]) => !k.startsWith(`${instanceId}:`),
-          ),
-        ),
-        filterInstanceId: state.filterInstanceId === instanceId ? null : state.filterInstanceId,
-        pinnedTargetInstanceId: state.pinnedTargetInstanceId === instanceId ? null : state.pinnedTargetInstanceId,
-        highlightedInstanceId: state.highlightedInstanceId === instanceId ? null : state.highlightedInstanceId,
-      }
-    }),
+    set((state) => buildDeletedInstancePatch(state, instanceId)),
 
-  resetInstanceEpoch: (instance, previousEpoch) =>
-    set((state) => {
-      const idx = state.instances.findIndex((i) => i.instance_id === instance.instance_id)
-      const instances =
-        idx >= 0
-          ? state.instances.map((i, k) => (k === idx ? instance : i))
-          : [...state.instances, instance]
-      const messages = state.messages.filter(
-        (m) => !(m.instance_id === instance.instance_id && m.epoch === previousEpoch),
-      )
-      const metrics = rebuildMessageMetrics(messages)
-      const oldPrefix = `${instance.instance_id}:${previousEpoch}:`
-      const interactionSubmissions = Object.fromEntries(
-        Object.entries(state.interactionSubmissions).filter(([k]) => !k.startsWith(oldPrefix)),
-      )
-      return {
-        instances,
-        messages,
-        messagesApproxBytes: metrics.totalBytes,
-        messageBytesById: metrics.bytesById,
-        interactionSubmissions,
-      }
-    }),
+  resetInstanceEpoch: (instance, _previousEpoch) =>
+    set((state) => buildResetEpochPatch(state, instance)),
 
   appendMessage: (message) =>
     set((state) => {

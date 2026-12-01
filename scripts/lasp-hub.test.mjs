@@ -1008,3 +1008,143 @@ test("lasp-hub runtime monitoring tracks SSE apply, resync, page_load, timeline 
   const sseRec = writes.find((r) => r.name === "lasp_hub.sse.apply_event" && r.context?.event_type === "lasp.message.appended")
   assert.ok(sseRec)
 })
+
+test("laspHubStore resetInstanceEpoch and upsertInstance purge all stale epochs and deleted sessions consistently", () => {
+  const store = storeMod.useLaspHubStore
+  store.getState().resetAll()
+  const gen = store.getState().generation
+
+  const baseInst = {
+    instance_id: "inst-sync-1",
+    client_id: "cli-1",
+    client_type: "spread-ai",
+    agent_id: "coder",
+    agent_name: "默认Coder",
+    workspace_path: "G:/repo",
+    nickname: "自定义标题",
+    task_summary: "正在执行的任务",
+    active_epoch: 1,
+    acked_seq: 2,
+    state: "waiting_input",
+    deleted: false,
+  }
+  const otherInst = {
+    ...baseInst,
+    instance_id: "inst-keep",
+    nickname: "保留会话",
+    task_summary: "独立任务",
+  }
+
+  store.getState().hydrateSnapshot(
+    {
+      stream_id: "lasp-hub-global",
+      event_stream_url: "/api/communication/streams/lasp-hub-global/events",
+      settings: {
+        router_llm_policy_group_id: null,
+        api_key_configured: false,
+        api_key_preview: "",
+        require_api_key_on_loopback: false,
+      },
+      clients: [],
+      instances: [baseInst, otherInst],
+      messages: [
+        {
+          entry_id: "m-ep1",
+          role: "user",
+          kind: "user_message",
+          source: "native_app",
+          content: "epoch 1 msg",
+          created_at: "2026-12-01T00:00:00Z",
+          instance_id: "inst-sync-1",
+          epoch: 1,
+          seq: 1,
+          order_ns: 1,
+          attachments: [],
+          interaction_options: [],
+          interaction_allow_skip: false,
+          interaction_resolved: false,
+          routed_by_steward: false,
+        },
+        {
+          entry_id: "m-ep2",
+          role: "assistant",
+          kind: "assistant_message",
+          source: "lasp_client",
+          content: "epoch 2 msg",
+          created_at: "2026-12-01T00:00:01Z",
+          instance_id: "inst-sync-1",
+          epoch: 2,
+          seq: 1,
+          order_ns: 2,
+          attachments: [],
+          interaction_options: [],
+          interaction_allow_skip: false,
+          interaction_resolved: false,
+          routed_by_steward: false,
+        },
+        {
+          entry_id: "m-keep",
+          role: "user",
+          kind: "user_message",
+          source: "native_app",
+          content: "other session",
+          created_at: "2026-12-01T00:00:02Z",
+          instance_id: "inst-keep",
+          epoch: 1,
+          seq: 1,
+          order_ns: 3,
+          attachments: [],
+          interaction_options: [],
+          interaction_allow_skip: false,
+          interaction_resolved: false,
+          routed_by_steward: false,
+        },
+      ],
+      message_page: { has_more: false, next_before_order_ns: 1, next_before_entry_id: "m-ep1" },
+      dispatches: [
+        {
+          dispatch_id: "d-del",
+          seq_no: 1,
+          sub_index: 0,
+          mode: "direct",
+          state: "queued_send",
+          raw_content: "to deleted",
+          target_instance_id: "inst-keep",
+          created_at: "2026-12-01T00:00:00Z",
+          updated_at: "2026-12-01T00:00:00Z",
+        },
+      ],
+      limits: { max_attachments_per_message: 4, max_attachment_total_bytes: 2 * 1024 * 1024 },
+      latest_seq: 1,
+    },
+    gen,
+  )
+  store.getState().setInteractionSubmission("inst-sync-1:1:int-1", { status: "submitting" })
+  store.getState().setInteractionSubmission("inst-sync-1:2:int-2", { status: "submitting" })
+
+  // Multi-epoch jump reset (1 -> 3) clears nickname/task_summary & all epochs != 3
+  const resetInst = {
+    ...baseInst,
+    nickname: null,
+    task_summary: null,
+    active_epoch: 3,
+    acked_seq: 0,
+    state: "idle_empty",
+  }
+  store.getState().resetInstanceEpoch(resetInst, 2)
+  assert.equal(rulesMod.instanceDisplayName(resetInst), "默认Coder")
+  assert.deepEqual(store.getState().messages.map((m) => m.entry_id), ["m-keep"])
+  assert.equal(store.getState().interactionSubmissions["inst-sync-1:1:int-1"], undefined)
+  assert.equal(store.getState().interactionSubmissions["inst-sync-1:2:int-2"], undefined)
+  const storedReset = store.getState().instances.find((i) => i.instance_id === "inst-sync-1")
+  assert.equal(storedReset?.nickname ?? null, null)
+  assert.equal(storedReset?.task_summary ?? null, null)
+
+  // upsertInstance with deleted: true cleans instance, messages, and bound dispatches
+  store.getState().upsertInstance({ ...otherInst, deleted: true, state: "disconnected" })
+  assert.equal(store.getState().instances.some((i) => i.instance_id === "inst-keep"), false)
+  assert.equal(store.getState().messages.length, 0)
+  assert.equal(store.getState().dispatches.length, 0)
+
+  store.getState().resetAll()
+})
