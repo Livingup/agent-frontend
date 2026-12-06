@@ -40,6 +40,7 @@ const XTERM_THEME = {
 const TERMINAL_RIGHT_GUTTER_PX = 6
 const TERMINAL_BOTTOM_GUTTER_PX = 36
 const TERMINAL_BACKGROUND = XTERM_THEME.background
+const MAX_CACHED_XTERM_RUNTIMES = 3
 
 type XtermRuntime = {
   terminal: XtermTerminal
@@ -81,6 +82,8 @@ export function TerminalPanel({
 
   const activeRuntimeKey = activePane ? terminalRuntimeKey(terminalScopeId, activePane.terminalId) : null
   const activeRuntime = activeRuntimeKey ? runtimeByTerminalIdRef.current.get(activeRuntimeKey) ?? null : null
+  const activePaneRef = useRef<TerminalPane | null>(activePane)
+  activePaneRef.current = activePane
 
   useEffect(() => {
     activeTerminalIdRef.current = activeRuntimeKey
@@ -96,8 +99,8 @@ export function TerminalPanel({
   }, [activeTerminalId, panes])
 
   useEffect(() => {
-    // Phase-1 capacity protection: only keep a heavy xterm runtime for the focused tab.
-    // Background terminal metadata/output still live in chatStore; switching hydrates from store.
+    // Keep up to MAX_CACHED_XTERM_RUNTIMES (LRU) xterm runtimes so tab switching avoids re-replay,
+    // while pruning closed/removed panes and overflowing inactive tabs.
     const runtimeMap = runtimeByTerminalIdRef.current
     if (!activePane) {
       for (const runtimeKey of Array.from(runtimeMap.keys())) {
@@ -107,14 +110,24 @@ export function TerminalPanel({
       return
     }
 
-    const activeKey = terminalRuntimeKey(terminalScopeId, activePane.terminalId)
+    const livePaneKeys = new Set(panes.map((pane) => terminalRuntimeKey(terminalScopeId, pane.terminalId)))
     for (const runtimeKey of Array.from(runtimeMap.keys())) {
+      if (livePaneKeys.has(runtimeKey)) continue
+      disposeXtermRuntime(runtimeMap.get(runtimeKey) ?? null)
+      runtimeMap.delete(runtimeKey)
+    }
+
+    const activeKey = terminalRuntimeKey(terminalScopeId, activePane.terminalId)
+    const runtime = ensureXtermRuntime(activeKey, runtimeMap)
+    runtimeMap.delete(activeKey)
+    runtimeMap.set(activeKey, runtime)
+    for (const runtimeKey of Array.from(runtimeMap.keys())) {
+      if (runtimeMap.size <= MAX_CACHED_XTERM_RUNTIMES) break
       if (runtimeKey === activeKey) continue
       disposeXtermRuntime(runtimeMap.get(runtimeKey) ?? null)
       runtimeMap.delete(runtimeKey)
     }
 
-    const runtime = ensureXtermRuntime(activeKey, runtimeMap)
     const terminalContext = { terminal_id: activePane.terminalId, session_count: activePane.sessions.length }
     const chunks = performanceMonitor.measureSync("terminal.playback.build", terminalContext, () => buildTerminalPlaybackChunks(activePane))
     const currentChunkIds = new Set(chunks.map((chunk) => chunk.id))
@@ -138,7 +151,7 @@ export function TerminalPanel({
 
   useEffect(() => {
     const host = activeTerminalHostRef.current
-    if (!host || !activePane || !activeRuntimeKey) return
+    if (!host || !activeRuntimeKey || !activePaneRef.current) return
     const runtime = ensureXtermRuntime(activeRuntimeKey, runtimeByTerminalIdRef.current)
     if (runtime.terminal.element) {
       host.replaceChildren(runtime.terminal.element)
@@ -157,13 +170,13 @@ export function TerminalPanel({
       fitAndScrollToBottom(runtime)
     })
     return () => cancelAnimationFrame(animationFrame)
-  }, [activePane, activeRuntimeKey])
+  }, [activeRuntimeKey])
 
   useEffect(() => {
     if (!activeRuntime || !activeRuntimeKey) return
     const animationFrame = requestAnimationFrame(() => {
       if (runtimeByTerminalIdRef.current.get(activeRuntimeKey) !== activeRuntime) return
-      fitAndScrollToBottom(activeRuntime)
+      scrollTerminalToBottom(activeRuntime.terminal)
     })
     return () => cancelAnimationFrame(animationFrame)
   }, [activeRuntime, activeRuntimeKey, sessions])

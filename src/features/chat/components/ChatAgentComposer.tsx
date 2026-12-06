@@ -1,3 +1,4 @@
+import { useCallback } from "react"
 import { Composer } from "@/features/chat/components/Composer"
 import type { ChatViewProps } from "@/features/chat/components/chatViewTypes"
 import { useIsAgentTimelineRunning } from "@/features/chat/hooks/useAgentUiProjection"
@@ -17,8 +18,17 @@ export function ChatAgentComposer({
   showMobileSendDiagnostic,
   presentation,
 }: ChatViewProps & { presentation: "desktop" | "mobile" }) {
+  const instanceId = agentInstance?.instance_id ?? ""
+  const isTimelineRunning = useIsAgentTimelineRunning(activeSceneId ?? "", instanceId)
+  const interruptMutation = controller.interruptMutation
+  const handleInterrupt = useCallback(() => {
+    if (!activeSceneId || !instanceId) return
+    interruptMutation.mutate({
+      sceneId: activeSceneId,
+      instanceId,
+    })
+  }, [activeSceneId, instanceId, interruptMutation])
   if (!activeSceneId || !agentInstance) return null
-  const isTimelineRunning = useIsAgentTimelineRunning(activeSceneId, agentInstance.instance_id)
   const isReleasedChildAgent = isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations)
   const status = effectiveAgentPanelStatus(agentInstance, rootAgentInstanceId, parentChildRelations, isTimelineRunning)
   return (
@@ -32,10 +42,7 @@ export function ChatAgentComposer({
       isCompletingTask={controller.isTaskCompletionPending}
       textAreaElementRef={composerTextAreaRef}
       presentation={presentation}
-      onInterrupt={() => controller.interruptMutation.mutate({
-        sceneId: activeSceneId,
-        instanceId: agentInstance.instance_id,
-      })}
+      onInterrupt={handleInterrupt}
       onCompleteTask={isRootAgentPanel ? controller.requestCompleteCurrentTask : undefined}
       onSubmit={onSubmitUserMessage}
       onDebug={presentation === "mobile" ? recordMobileChatDebugLog : chatDebug}

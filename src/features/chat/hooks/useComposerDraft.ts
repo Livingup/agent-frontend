@@ -39,7 +39,7 @@ export function useComposerDraft(sceneId: string, agentInstanceId: string | null
 
   const writeLocalDraft = (scopeId: string, nextValue: string) => {
     localDraftsRef.current = { ...localDraftsRef.current, [scopeId]: nextValue }
-    setLocalDraftsByScopeId((current) => ({ ...current, [scopeId]: nextValue }))
+    setLocalDraftsByScopeId((current) => (current[scopeId] === nextValue ? current : { ...current, [scopeId]: nextValue }))
   }
 
   const flushDraftScope = (scopeId: string) => {

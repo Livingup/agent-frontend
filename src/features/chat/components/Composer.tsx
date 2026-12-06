@@ -614,7 +614,7 @@ export const Composer = memo(function Composer({
 
   return (
     <>
-      <div className={isMobilePresentation ? "shrink-0 border-t border-slate-200/80 bg-white px-3 pb-2 pt-2" : "shrink-0 border-t border-slate-200/80 bg-white/[0.36] px-3 pb-2 pt-4 backdrop-blur"}>
+      <div className={isMobilePresentation ? "shrink-0 border-t border-slate-200/80 bg-white px-3 pb-2 pt-2" : "shrink-0 border-t border-slate-200/80 bg-white/95 px-3 pb-2 pt-4"}>
       <div
         onDragOver={(event) => event.preventDefault()}
         onDrop={handleDrop}
