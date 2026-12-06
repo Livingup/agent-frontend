@@ -176,10 +176,6 @@ export function TerminalPanel({
     runtime.terminal.element?.querySelector<HTMLElement>(".xterm-scrollable-element")?.style.setProperty("background", TERMINAL_BACKGROUND)
     runtime.terminal.element?.querySelector<HTMLElement>(".xterm-viewport")?.style.setProperty("background", TERMINAL_BACKGROUND)
     runtime.terminal.element?.querySelector<HTMLElement>(".xterm-screen")?.style.setProperty("background", TERMINAL_BACKGROUND)
-    if (isXtermRuntimeConnected(runtime)) {
-      fitAndScrollToBottom(runtime)
-      scheduleTerminalResizeSync(runtime, onResizeTerminalRef, { immediate: true })
-    }
     const animationFrame = requestAnimationFrame(() => {
       if (runtimeByTerminalIdRef.current.get(activeRuntimeKey) !== runtime) return
       fitAndScrollToBottom(runtime)

@@ -795,12 +795,12 @@ export function resizeSceneTerminal(
     `/api/scene/${encodeURIComponent(sceneId)}/terminals/${encodeURIComponent(terminalId)}/resize`,
     {
       method: "POST",
-      body: JSON.stringify({
+      body: {
         workspace_path: body.workspace_path,
         agent_instance_id: requireAgentInstanceId(body.agent_instance_id),
         rows: body.rows,
         cols: body.cols,
-      }),
+      },
       timeoutMs: options.timeoutMs,
     },
   )
