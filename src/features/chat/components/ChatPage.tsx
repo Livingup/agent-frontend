@@ -79,6 +79,7 @@ import {
   sameCommunicationStatus,
   type CommunicationHealthState,
 } from "@/features/chat/runtime/communicationHealth"
+import { normalizeHydratedTerminalText } from "@/features/chat/components/terminalXtermPresentation"
 import { insertTextBlockAtRange } from "@/features/chat/model/composerText"
 import { useAgentInteractionSoundNotifications } from "@/features/chat/runtime/agentInteractionSound"
 import {
@@ -1675,7 +1676,7 @@ async function loadTerminalSession(
           terminal_id: terminal.terminal_id,
           tool_call_id: command.tool_call_id ?? command.command_id,
           stream: "pty",
-          chunk: output.text,
+          chunk: normalizeHydratedTerminalText(output.text),
           chunk_index: output.start_chunk_index ?? 0,
           encoding: "utf-8",
         }]

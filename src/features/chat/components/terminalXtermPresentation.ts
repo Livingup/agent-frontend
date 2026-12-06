@@ -73,6 +73,15 @@ export function buildTerminalPlaybackChunks(pane: TerminalPane): TerminalPlaybac
   return chunks
 }
 
+/**
+ * 后端 REST tail 经终端状态机规范化后仅含 LF（`\n`），而 xterm 在 `convertEol: false`
+ * 下遇到裸 `\n` 只下移光标不回零列，刷新回放会出现阶梯式缩进；回放前需恢复为 `\r\n`。
+ */
+export function normalizeHydratedTerminalText(text: string): string {
+  if (!text) return ""
+  return text.replace(/\r?\n/g, "\r\n")
+}
+
 /** 生成终端 tab 的人类可读标题，优先显示后端真实 terminal_id。 */
 export function terminalPaneTitle(pane: TerminalPane): string {
   return pane.terminalId

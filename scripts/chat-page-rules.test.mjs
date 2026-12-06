@@ -11,6 +11,7 @@ let viteServer
 let agentRules
 let workspaceRules
 let pendingRules
+let terminalPresentation
 
 before(async () => {
   viteServer = await createServer({
@@ -22,6 +23,7 @@ before(async () => {
   agentRules = await viteServer.ssrLoadModule("/src/features/chat/model/agentPanelRules.ts")
   workspaceRules = await viteServer.ssrLoadModule("/src/features/chat/model/workspaceTree.ts")
   pendingRules = await viteServer.ssrLoadModule("/src/features/chat/model/pendingOperationCounts.ts")
+  terminalPresentation = await viteServer.ssrLoadModule("/src/features/chat/components/terminalXtermPresentation.ts")
 })
 
 after(async () => {
@@ -113,4 +115,9 @@ test("workspace merge returns the original references when no folder matches", (
   assert.equal(result, workspace)
   assert.equal(nestedResult.updated, false)
   assert.equal(nestedResult.nodes, workspace.children)
+})
+
+test("normalizeHydratedTerminalText restores CRLF for LF-only REST hydration", () => {
+  assert.equal(terminalPresentation.normalizeHydratedTerminalText(""), "")
+  assert.equal(terminalPresentation.normalizeHydratedTerminalText("a\nb\r\nc\n"), "a\r\nb\r\nc\r\n")
 })
