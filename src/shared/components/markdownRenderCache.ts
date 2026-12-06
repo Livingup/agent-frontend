@@ -1,11 +1,35 @@
-const MARKDOWN_RENDER_CACHE_TTL_MS = 30 * 60 * 1000
+const DEFAULT_MARKDOWN_CACHE_SCOPE_ID = "__default__"
 
-type MarkdownRenderCacheEntry = {
-  html: string
-  timeoutId: number | null
+type MarkdownScopeCacheBucket = {
+  entries: Map<string, string>
+  slotToKey: Map<string, string>
 }
 
-const markdownRenderCache = new Map<string, MarkdownRenderCacheEntry>()
+const markdownRenderCacheBuckets = new Map<string, MarkdownScopeCacheBucket>()
+
+function resolveCacheScopeId(scopeId?: string | null): string {
+  const trimmed = scopeId?.trim()
+  return trimmed ? trimmed : DEFAULT_MARKDOWN_CACHE_SCOPE_ID
+}
+
+function extractSlotPrefix(cacheKey: string): string | null {
+  if (!cacheKey.startsWith("markdown:")) return null
+  const parts = cacheKey.split(":")
+  return parts.length >= 6 ? parts.slice(0, 4).join(":") : null
+}
+
+function getOrCreateScopeBucket(scopeId?: string | null): MarkdownScopeCacheBucket {
+  const resolvedScopeId = resolveCacheScopeId(scopeId)
+  let bucket = markdownRenderCacheBuckets.get(resolvedScopeId)
+  if (!bucket) {
+    bucket = {
+      entries: new Map(),
+      slotToKey: new Map(),
+    }
+    markdownRenderCacheBuckets.set(resolvedScopeId, bucket)
+  }
+  return bucket
+}
 
 export function createMarkdownRenderCacheKey({
   ownerId,
@@ -28,53 +52,62 @@ export function createMarkdownRenderCacheKey({
   ].join(":")
 }
 
-export function getCachedMarkdownRenderCacheHtml(cacheKey: string): string | null {
-  return markdownRenderCache.get(cacheKey)?.html ?? null
+export function isSameMarkdownCacheBubbleSlot(leftKey: string | null | undefined, rightKey: string | null | undefined): boolean {
+  if (!leftKey || !rightKey) return false
+  if (leftKey === rightKey) return true
+  const leftSlot = extractSlotPrefix(leftKey)
+  const rightSlot = extractSlotPrefix(rightKey)
+  return Boolean(leftSlot && rightSlot && leftSlot === rightSlot)
 }
 
-export function getOrCreateMarkdownRenderCacheHtml(cacheKey: string, renderHtml: () => string): string {
-  const existing = markdownRenderCache.get(cacheKey)
-  if (existing) return existing.html
-  return setMarkdownRenderCacheHtml(cacheKey, renderHtml())
+export function getCachedMarkdownRenderCacheHtml(cacheKey: string, scopeId?: string | null): string | null {
+  const bucket = markdownRenderCacheBuckets.get(resolveCacheScopeId(scopeId))
+  return bucket?.entries.get(cacheKey) ?? null
 }
 
-export function setMarkdownRenderCacheHtml(cacheKey: string, html: string): string {
-  const existing = markdownRenderCache.get(cacheKey)
-  if (existing) {
-    clearMarkdownRenderCacheEntry(existing)
-    markdownRenderCache.delete(cacheKey)
+export function getOrCreateMarkdownRenderCacheHtml(
+  cacheKey: string,
+  renderHtml: () => string,
+  scopeId?: string | null,
+): string {
+  const existing = getCachedMarkdownRenderCacheHtml(cacheKey, scopeId)
+  if (existing !== null) return existing
+  return setMarkdownRenderCacheHtml(cacheKey, renderHtml(), scopeId)
+}
+
+export function setMarkdownRenderCacheHtml(cacheKey: string, html: string, scopeId?: string | null): string {
+  const bucket = getOrCreateScopeBucket(scopeId)
+  const slotPrefix = extractSlotPrefix(cacheKey)
+  if (slotPrefix) {
+    const previousKey = bucket.slotToKey.get(slotPrefix)
+    if (previousKey && previousKey !== cacheKey) {
+      bucket.entries.delete(previousKey)
+    }
+    bucket.slotToKey.set(slotPrefix, cacheKey)
   }
-  const timeoutId = typeof window === "undefined"
-    ? null
-    : window.setTimeout(() => {
-      markdownRenderCache.delete(cacheKey)
-    }, MARKDOWN_RENDER_CACHE_TTL_MS)
-
-  markdownRenderCache.set(cacheKey, {
-    html,
-    timeoutId,
-  })
+  bucket.entries.set(cacheKey, html)
   return html
 }
 
-export function retainMarkdownRenderCacheKeys(activeCacheKeys: Iterable<string>): void {
-  const activeCacheKeySet = new Set(activeCacheKeys)
-  markdownRenderCache.forEach((entry, cacheKey) => {
-    if (activeCacheKeySet.has(cacheKey)) return
-    clearMarkdownRenderCacheEntry(entry)
-    markdownRenderCache.delete(cacheKey)
+export function getMarkdownRenderCacheSize(scopeId?: string | null): number {
+  if (scopeId !== undefined) {
+    return markdownRenderCacheBuckets.get(resolveCacheScopeId(scopeId))?.entries.size ?? 0
+  }
+  let total = 0
+  markdownRenderCacheBuckets.forEach((bucket) => {
+    total += bucket.entries.size
   })
+  return total
+}
+
+export function clearMarkdownRenderCacheScope(scopeId: string): void {
+  const trimmed = scopeId.trim()
+  if (!trimmed) return
+  markdownRenderCacheBuckets.delete(trimmed)
 }
 
 export function clearMarkdownRenderCache(): void {
-  markdownRenderCache.forEach(clearMarkdownRenderCacheEntry)
-  markdownRenderCache.clear()
-}
-
-function clearMarkdownRenderCacheEntry(entry: MarkdownRenderCacheEntry): void {
-  if (entry.timeoutId !== null && typeof window !== "undefined") {
-    window.clearTimeout(entry.timeoutId)
-  }
+  markdownRenderCacheBuckets.clear()
 }
 
 function encodeCacheSegment(value: string): string {

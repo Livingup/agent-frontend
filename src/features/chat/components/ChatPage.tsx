@@ -52,6 +52,7 @@ import {
   type SceneRestoreReason,
   type SceneSlice,
 } from "@/features/chat/model/chatStore"
+import { type WorkspaceGitStatusResponse } from "@/features/chat/api/workspacesApi"
 import { useSceneUiStore } from "@/features/chat/model/sceneStore"
 import {
   claimScene,
@@ -468,20 +469,6 @@ export function ChatPage() {
   }, [markBackendUnhealthy, updateCommunicationHealthState])
 
   const queryClient = useQueryClient()
-  const gitStatusRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const scheduleWorkspaceGitStatusRefresh = useCallback(() => {
-    if (gitStatusRefreshTimerRef.current) return
-    gitStatusRefreshTimerRef.current = setTimeout(() => {
-      gitStatusRefreshTimerRef.current = null
-      void queryClient.invalidateQueries({ queryKey: ["workspace", "git-status"] })
-    }, 1_500)
-  }, [queryClient])
-  useEffect(() => () => {
-    if (gitStatusRefreshTimerRef.current) {
-      clearTimeout(gitStatusRefreshTimerRef.current)
-      gitStatusRefreshTimerRef.current = null
-    }
-  }, [])
 
   // 通信运行时（SSE + heartbeat + gap replay + re-attach）由 useSceneCommunication 抽取的 manager 统一管理。
   // 该 hook 提供稳定的 manager 引用；unmount 时自动释放所有 SseClient / setInterval / setTimeout / buffer / cursor / workspace 映射。
@@ -491,9 +478,6 @@ export function ChatPage() {
       const scene = useChatStore.getState().scenes[sceneId]
       if (!scene) return
       chatEventCoordinator.dispatchLiveEvents(sceneId, events, scene.rootAgentInstanceId)
-      if (events.some((event) => event.type === "tool.call.completed" || event.type === "terminal.command.completed")) {
-        scheduleWorkspaceGitStatusRefresh()
-      }
     },
     requestReattach: (sceneId, reason) => restoreSceneCommunicationRef.current(sceneId, reason),
     updateCommunicationHealth: (sceneId, updater) => updateCommunicationHealthState(sceneId, updater),
@@ -529,6 +513,16 @@ export function ChatPage() {
           payload.registration,
         )
       }
+    },
+    onWorkspaceGitStatusUpdated: (payload: WorkspaceGitStatusResponse) => {
+      if (!payload || typeof payload.workspace_path !== "string" || !payload.workspace_path.trim()) return
+      const normalize = (value: string) => value.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
+      const incomingKey = normalize(payload.workspace_path)
+      const activeWorkspacePath = useSceneUiStore.getState().currentWorkspacePath
+      if (activeWorkspacePath && normalize(activeWorkspacePath) === incomingKey) {
+        queryClient.setQueryData(["workspace", "git-status", activeWorkspacePath], payload)
+      }
+      queryClient.setQueryData(["workspace", "git-status", payload.workspace_path], payload)
     },
   })
 

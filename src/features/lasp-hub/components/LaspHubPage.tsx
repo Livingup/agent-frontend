@@ -1,5 +1,5 @@
 import { KeyRound } from "lucide-react"
-import { useEffect, useMemo } from "react"
+import { useCallback, useEffect, useMemo } from "react"
 
 import { detectRuntimeClientKind } from "@/shared/api/runtimeAccess"
 import { getAppShellNavigation } from "@/shared/layout/appShellNavigation"
@@ -23,6 +23,37 @@ export function LaspHubPage() {
   useEffect(() => {
     document.title = "消息路由中心 · Spread AI"
   }, [])
+
+  const handleLoadOlderMessages = useCallback(() => {
+    void ctrl.handleLoadOlderMessages()
+  }, [ctrl.handleLoadOlderMessages])
+  const handleSelectRouterPolicy = useCallback((id: string) => {
+    void ctrl.handleSelectRouterPolicy(id)
+  }, [ctrl.handleSelectRouterPolicy])
+  const handleInterruptInstance = useCallback((id: string) => {
+    void ctrl.handleInterrupt(id)
+  }, [ctrl.handleInterrupt])
+  const handleResetInstance = useCallback((id: string) => {
+    void ctrl.handleReset(id)
+  }, [ctrl.handleReset])
+  const handleDeleteInstance = useCallback((id: string) => {
+    void ctrl.handleDelete(id)
+  }, [ctrl.handleDelete])
+  const handleRespondInteraction = useCallback(
+    (payload: Parameters<typeof ctrl.handleRespondInteraction>[0]) => {
+      void ctrl.handleRespondInteraction(payload)
+    },
+    [ctrl.handleRespondInteraction],
+  )
+  const handleRetryDispatch = useCallback((id: string) => {
+    void ctrl.handleRetryDispatch(id)
+  }, [ctrl.handleRetryDispatch])
+  const handleCancelDispatch = useCallback((id: string) => {
+    void ctrl.handleCancelDispatch(id)
+  }, [ctrl.handleCancelDispatch])
+  const handleReeditDispatch = useCallback((id: string) => {
+    void ctrl.handleReeditDispatch(id)
+  }, [ctrl.handleReeditDispatch])
 
   function handleSelectTopNavRoute(targetTo: string) {
     const desktopBridge = (
@@ -111,21 +142,21 @@ export function LaspHubPage() {
             onSelectFilter={ctrl.setFilterInstanceId}
             onViewingHistoryChange={ctrl.setViewingHistory}
             onJumpToLatest={ctrl.handleJumpToLatest}
-            onLoadOlderMessages={() => void ctrl.handleLoadOlderMessages()}
+            onLoadOlderMessages={handleLoadOlderMessages}
             onPinTarget={ctrl.setPinnedTargetInstanceId}
             onLocateTreeInstance={ctrl.locateInstanceInTree}
-            onSelectRouterPolicy={(id) => void ctrl.handleSelectRouterPolicy(id)}
+            onSelectRouterPolicy={handleSelectRouterPolicy}
             onUploadAttachment={ctrl.handleUploadAttachment}
-            onInterruptInstance={(id) => void ctrl.handleInterrupt(id)}
-            onResetInstance={(id) => void ctrl.handleReset(id)}
-            onDeleteInstance={(id) => void ctrl.handleDelete(id)}
+            onInterruptInstance={handleInterruptInstance}
+            onResetInstance={handleResetInstance}
+            onDeleteInstance={handleDeleteInstance}
             onUpdateInteractionDraft={ctrl.handleUpdateInteractionDraft}
-            onRespondInteraction={(payload) => void ctrl.handleRespondInteraction(payload)}
+            onRespondInteraction={handleRespondInteraction}
             onSendMessage={ctrl.handleSendComposerMessage}
-            onRetryDispatch={(id) => void ctrl.handleRetryDispatch(id)}
+            onRetryDispatch={handleRetryDispatch}
             onClarifyDispatch={ctrl.handleClarifyDispatch}
-            onCancelDispatch={(id) => void ctrl.handleCancelDispatch(id)}
-            onReeditDispatch={(id) => void ctrl.handleReeditDispatch(id)}
+            onCancelDispatch={handleCancelDispatch}
+            onReeditDispatch={handleReeditDispatch}
             onConsumeDraftRestore={ctrl.consumeDraftRestore}
           />
         </PerformanceProfiler>

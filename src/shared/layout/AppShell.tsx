@@ -86,10 +86,10 @@ export function AppShell() {
     queryFn: () => loadWorkspaceGitStatus({ workspace_path: currentWorkspacePath ?? "" }),
     enabled: Boolean(currentWorkspacePath),
     retry: false,
-    staleTime: 5_000,
-    refetchInterval: hasOpenedProject ? 30_000 : false,
+    staleTime: Infinity,
+    refetchInterval: false,
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: false,
   })
   const workspaceGitStatusItems = getWorkspaceGitStatusViewItems(workspaceGitStatusQuery.data)
   const workspaceGitStatusTitle = workspaceGitStatusItems.length

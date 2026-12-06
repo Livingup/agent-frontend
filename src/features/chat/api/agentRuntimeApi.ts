@@ -21,6 +21,7 @@ const SCENE_ATTACH_TIMEOUT_MS = 15000
 export const COMMUNICATION_SSE_PING_EVENT_TYPE = "communication.ping"
 export const COMMUNICATION_SSE_AUTH_INVALID_EVENT_TYPE = "communication.auth_invalid"
 export const COMMUNICATION_SSE_LACP_UPDATED_EVENT_TYPE = "communication.lacp_updated"
+export const COMMUNICATION_SSE_WORKSPACE_GIT_STATUS_UPDATED_EVENT_TYPE = "communication.workspace_git_status_updated"
 
 export type BackendHealthResponse = {
   status: string
@@ -855,7 +856,11 @@ export function createAgentCommunicationClient(
   return new SseClient<AgentEvent>({
     buildUrl: () => buildEventStreamUrl(eventStreamUrl, options.getAfterSeq?.() ?? 0),
     eventTypes: [COMMUNICATION_SSE_EVENT_TYPE],
-    activityEventTypes: [COMMUNICATION_SSE_PING_EVENT_TYPE, COMMUNICATION_SSE_LACP_UPDATED_EVENT_TYPE],
+    activityEventTypes: [
+      COMMUNICATION_SSE_PING_EVENT_TYPE,
+      COMMUNICATION_SSE_LACP_UPDATED_EVENT_TYPE,
+      COMMUNICATION_SSE_WORKSPACE_GIT_STATUS_UPDATED_EVENT_TYPE,
+    ],
     terminalEventTypes: [COMMUNICATION_SSE_AUTH_INVALID_EVENT_TYPE],
     onTerminalEvent: (_eventType, data) => {
       if (data && typeof data === "object") {

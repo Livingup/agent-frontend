@@ -150,6 +150,7 @@ export const MessageBubbleCard = memo(function MessageBubbleCard({
               inverted
               plainTextVariant="inline"
               markdownCacheKey={markdownCacheKey}
+              markdownCacheScopeId="lasp-hub"
             />
           )}
 
@@ -237,6 +238,7 @@ export const MessageBubbleCard = memo(function MessageBubbleCard({
             format={textFormat}
             plainTextVariant="inline"
             markdownCacheKey={markdownCacheKey}
+            markdownCacheScopeId="lasp-hub"
           />
         )}
 

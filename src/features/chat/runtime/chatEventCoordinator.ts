@@ -17,6 +17,7 @@ import { focusContextKeys } from "@/features/chat/api/focusContextApi"
 import { chatAgentRuntimeScopeId } from "@/features/chat/model/chatAgentScope"
 import { chatTimelineDebug } from "@/features/chat/runtime/chatTimelineDebug"
 import { fitsRetainedPayloads, retainedPayloadBytes } from "@/features/chat/runtime/retainedPayloadBudget"
+import { clearMarkdownRenderCache, clearMarkdownRenderCacheScope } from "@/shared/components/markdownRenderCache"
 import { performanceMonitor } from "@/shared/performance/performanceMonitor"
 import {
   useChatStore,
@@ -288,10 +289,12 @@ class ChatEventCoordinator {
 
   public releaseWorkingSet(sceneId?: string): void {
     if (sceneId !== undefined) {
+      clearMarkdownRenderCacheScope(sceneId)
       this.clearScene(sceneId)
       useConversationUiStore.getState().clearScene(sceneId)
       useTimelineUiStore.getState().clearScene(sceneId)
     } else {
+      clearMarkdownRenderCache()
       this.clearAll({ keepBindings: true })
       useConversationUiStore.getState().clearAll()
       useTimelineUiStore.getState().clearAll()

@@ -1,17 +1,70 @@
-import { marked } from "marked"
+import { marked, type Tokens } from "marked"
 
 /**
  * Pure Markdown-to-HTML rendering shared by the main thread and the dedicated Worker.
  * No ReactDOM, micromark or DOM API is allowed in this module or its dependency graph.
  * Raw HTML is discarded and dangerous link/image protocols are removed before HTML injection.
- * Safe links and local image URLs are left for HtmlDocumentContent's main-thread adapters.
+ * Safe link attributes are stamped here directly so Markdown bubbles avoid main-thread DOMParser passes.
  */
 const safeProtocol = /^(https?|ircs?|mailto|xmpp)$/i
+const BROWSER_LINK_PROTOCOL_RE = /^(https?|mailto):/i
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+}
+
+function resolveStaticLocalFilePath(href: string): string | null {
+  const trimmed = href.trim()
+  if (!trimmed || trimmed.startsWith("#")) return null
+  if (/^(https?|mailto|data|blob|javascript):/i.test(trimmed)) return null
+  if (/^file:\/\//i.test(trimmed)) {
+    try {
+      const url = new URL(trimmed)
+      let pathname = decodeURIComponent(url.pathname)
+      if (/^\/[a-zA-Z]:[/|\\]/.test(pathname)) {
+        pathname = pathname.slice(1)
+      }
+      return pathname.replace(/\//g, "\\")
+    } catch {
+      const clean = decodeURIComponent(trimmed.replace(/^file:\/{2,3}/i, ""))
+      return clean.replace(/\//g, "\\")
+    }
+  }
+  if (/^[a-zA-Z]:[/\\]/.test(trimmed)) {
+    return trimmed.replace(/\//g, "\\")
+  }
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+    return trimmed
+  }
+  return null
+}
 
 marked.use({
   gfm: true,
   renderer: {
     html: () => "",
+    link({ href, title, tokens }: Tokens.Link) {
+      const innerHtml = this.parser.parseInline(tokens)
+      const safeHref = href || ""
+      const attrs = [`href="${escapeHtmlAttr(safeHref)}"`]
+      if (BROWSER_LINK_PROTOCOL_RE.test(safeHref)) {
+        attrs.push('target="_blank"', 'rel="noopener noreferrer"')
+        if (title) {
+          attrs.push(`title="${escapeHtmlAttr(title)}"`)
+        }
+      } else {
+        const localPath = safeHref ? resolveStaticLocalFilePath(safeHref) : null
+        const resolvedTitle = title || (localPath ? `本地路径: ${localPath}` : null)
+        if (resolvedTitle) {
+          attrs.push(`title="${escapeHtmlAttr(resolvedTitle)}"`)
+        }
+      }
+      return `<a ${attrs.join(" ")}>${innerHtml}</a>`
+    },
   },
   walkTokens(token) {
     if (token.type === "link" || token.type === "image") {

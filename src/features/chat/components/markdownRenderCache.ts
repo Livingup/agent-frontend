@@ -1,8 +1,9 @@
 export {
   clearMarkdownRenderCache,
+  clearMarkdownRenderCacheScope,
   createMarkdownRenderCacheKey,
   getCachedMarkdownRenderCacheHtml,
+  getMarkdownRenderCacheSize,
   getOrCreateMarkdownRenderCacheHtml,
-  retainMarkdownRenderCacheKeys,
   setMarkdownRenderCacheHtml,
 } from "@/shared/components/markdownRenderCache"

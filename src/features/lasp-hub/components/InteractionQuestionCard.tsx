@@ -79,6 +79,7 @@ function QuestionMarkdownPrompt({
       format={format}
       plainTextVariant="inline"
       markdownCacheKey={markdownCacheKey}
+      markdownCacheScopeId="lasp-hub"
     />
   )
 }

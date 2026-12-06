@@ -1,4 +1,10 @@
+import {
+  getCachedMarkdownRenderCacheHtml,
+  setMarkdownRenderCacheHtml,
+} from "@/shared/components/markdownRenderCache"
+
 const MARKDOWN_WORKER_TIMEOUT_MS = 15_000
+const PREWARM_CONCURRENCY = 2
 
 type PendingMarkdownRender = {
   resolve: (html: string) => void
@@ -50,9 +56,60 @@ export function renderMarkdownHtmlInWorker(text: string): Promise<string> {
   })
 }
 
+const prewarmInFlightKeys = new Set<string>()
+const prewarmQueue: Array<{ scopeId?: string | null; cacheKey: string; text: string }> = []
+let activePrewarmCount = 0
+
+function pumpPrewarmQueue(): void {
+  if (typeof Worker === "undefined" || typeof window === "undefined") {
+    prewarmQueue.length = 0
+    return
+  }
+  while (activePrewarmCount < PREWARM_CONCURRENCY && prewarmQueue.length > 0) {
+    const nextItem = prewarmQueue.shift()
+    if (!nextItem) break
+    const compositeKey = `${nextItem.scopeId ?? "__default__"}::${nextItem.cacheKey}`
+    if (getCachedMarkdownRenderCacheHtml(nextItem.cacheKey, nextItem.scopeId) !== null) {
+      prewarmInFlightKeys.delete(compositeKey)
+      continue
+    }
+    activePrewarmCount += 1
+    void renderMarkdownHtmlInWorker(nextItem.text)
+      .then((html) => {
+        setMarkdownRenderCacheHtml(nextItem.cacheKey, html, nextItem.scopeId)
+      })
+      .catch(() => {
+        // Best-effort prewarm; visible mount handles fallback cleanly if Worker rejects.
+      })
+      .finally(() => {
+        prewarmInFlightKeys.delete(compositeKey)
+        activePrewarmCount = Math.max(0, activePrewarmCount - 1)
+        pumpPrewarmQueue()
+      })
+  }
+}
+
+export function prewarmMarkdownRenderCache(
+  items: ReadonlyArray<{ scopeId?: string | null; cacheKey: string; text: string }>,
+): void {
+  if (typeof Worker === "undefined" || typeof window === "undefined") return
+  for (const item of items) {
+    if (!item.cacheKey || !item.text) continue
+    if (getCachedMarkdownRenderCacheHtml(item.cacheKey, item.scopeId) !== null) continue
+    const compositeKey = `${item.scopeId ?? "__default__"}::${item.cacheKey}`
+    if (prewarmInFlightKeys.has(compositeKey)) continue
+    prewarmInFlightKeys.add(compositeKey)
+    prewarmQueue.push(item)
+  }
+  pumpPrewarmQueue()
+}
+
 export function terminateMarkdownRenderWorker(): void {
   worker?.terminate()
   worker = null
+  prewarmQueue.length = 0
+  prewarmInFlightKeys.clear()
+  activePrewarmCount = 0
   for (const pending of pendingRenders.values()) {
     window.clearTimeout(pending.timeoutId)
     pending.reject(new Error("Markdown Worker was terminated"))

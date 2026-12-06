@@ -15,6 +15,7 @@ type MessageContentProps = {
   format: TextFormat
   inverted?: boolean
   markdownCacheKey?: string | null
+  markdownCacheScopeId?: string | null
 }
 
 /**
@@ -25,6 +26,7 @@ export const MessageContent = memo(function MessageContent({
   format,
   inverted = false,
   markdownCacheKey = null,
+  markdownCacheScopeId = null,
 }: MessageContentProps) {
   return (
     <RichMessageContent
@@ -32,6 +34,7 @@ export const MessageContent = memo(function MessageContent({
       format={format}
       inverted={inverted}
       markdownCacheKey={markdownCacheKey}
+      markdownCacheScopeId={markdownCacheScopeId}
       plainTextVariant="block"
       resolveLocalImageUrl={localImageFileContentUrl}
     />

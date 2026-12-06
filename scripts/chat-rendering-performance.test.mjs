@@ -87,6 +87,36 @@ test("Markdown cache supports worker-safe peek and write-through without invokin
   assert.equal(factoryCalls, 0)
 })
 
+test("Markdown cache scopes isolate scene tabs, overwrite streaming slots in place, and release only closed tabs", () => {
+  markdownCache.clearMarkdownRenderCache()
+  const keyA1 = markdownCache.createMarkdownRenderCacheKey({ ownerId: "msg-a", slot: "chat-content", text: "chunk 1" })
+  const keyA2 = markdownCache.createMarkdownRenderCacheKey({ ownerId: "msg-a", slot: "chat-content", text: "chunk 1+2" })
+  const keyB1 = markdownCache.createMarkdownRenderCacheKey({ ownerId: "msg-b", slot: "chat-content", text: "scene b" })
+
+  markdownCache.setMarkdownRenderCacheHtml(keyA1, "<p>chunk 1</p>", "scene-a")
+  markdownCache.setMarkdownRenderCacheHtml(keyA2, "<p>chunk 1+2</p>", "scene-a")
+  markdownCache.setMarkdownRenderCacheHtml(keyB1, "<p>scene b</p>", "scene-b")
+
+  assert.equal(markdownCache.getCachedMarkdownRenderCacheHtml(keyA1, "scene-a"), null)
+  assert.equal(markdownCache.getCachedMarkdownRenderCacheHtml(keyA2, "scene-a"), "<p>chunk 1+2</p>")
+  assert.equal(markdownCache.getMarkdownRenderCacheSize("scene-a"), 1)
+  assert.equal(markdownCache.getCachedMarkdownRenderCacheHtml(keyB1, "scene-b"), "<p>scene b</p>")
+
+  markdownCache.clearMarkdownRenderCacheScope("scene-a")
+  assert.equal(markdownCache.getCachedMarkdownRenderCacheHtml(keyA2, "scene-a"), null)
+  assert.equal(markdownCache.getCachedMarkdownRenderCacheHtml(keyB1, "scene-b"), "<p>scene b</p>")
+})
+
+test("Markdown rendering pipeline avoids 8KB threshold and DOMParser sanitization while keeping HTML format sanitized", () => {
+  const richContent = readFileSync(path.join(projectRoot, "src/shared/components/RichMessageContent.tsx"), "utf8")
+  const coordinator = readFileSync(path.join(projectRoot, "src/features/chat/runtime/chatEventCoordinator.ts"), "utf8")
+  assert.equal(richContent.includes("LONG_MARKDOWN_WORKER_THRESHOLD"), false)
+  assert.equal(richContent.includes("LONG_MARKDOWN_WORKER_DELAY_MS"), false)
+  assert.ok(richContent.includes("MarkdownHtmlContent"))
+  assert.ok(richContent.includes("dangerouslySetInnerHTML"))
+  assert.ok(coordinator.includes("clearMarkdownRenderCacheScope(sceneId)"))
+})
+
 test("rendering hot paths keep local draft, non-reactive scroll restore, and bounded overscan safeguards", () => {
   const composer = component("Composer.tsx")
   const messageList = component("MessageList.tsx")

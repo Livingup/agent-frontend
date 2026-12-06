@@ -45,6 +45,7 @@ export function useSceneCommunication(callbacks: SceneCommunicationCallbacks): S
       chatDebug: (label, payload) => callbacksRef.current.chatDebug(label, payload),
       onGenerationReset: (sceneId, gen) => callbacksRef.current.onGenerationReset?.(sceneId, gen),
       onLacpUpdated: (payload) => callbacksRef.current.onLacpUpdated?.(payload),
+      onWorkspaceGitStatusUpdated: (payload) => callbacksRef.current.onWorkspaceGitStatusUpdated?.(payload),
     }),
     [],
   )

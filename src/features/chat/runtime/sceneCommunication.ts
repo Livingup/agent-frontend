@@ -26,12 +26,14 @@
 import { performanceMonitor } from "@/shared/performance/performanceMonitor"
 import {
   COMMUNICATION_SSE_LACP_UPDATED_EVENT_TYPE,
+  COMMUNICATION_SSE_WORKSPACE_GIT_STATUS_UPDATED_EVENT_TYPE,
   createAgentCommunicationClient,
   sceneHeartbeat,
   SCENE_HEARTBEAT_INTERVAL_MS,
   type HeartbeatResult,
   type LacpRealtimeUpdatePayload,
 } from "@/features/chat/api/agentRuntimeApi"
+import type { WorkspaceGitStatusResponse } from "@/features/chat/api/workspacesApi"
 import {
   CommunicationGapUnrecoverableError,
   listCommunicationMessagesWithMeta,
@@ -115,6 +117,8 @@ export type SceneCommunicationCallbacks = {
   onGenerationReset?: (sceneId: string, generation: { bootId?: string | null }) => void
   /** 后端通过 stream-scene 瞬态控制帧推送 LACP 全局状态或实例注册状态变更。 */
   onLacpUpdated?: (payload: LacpRealtimeUpdatePayload) => void
+  /** 后端通过 stream-scene 瞬态控制帧推送工作区 Git 分支/脏状态变更。 */
+  onWorkspaceGitStatusUpdated?: (payload: WorkspaceGitStatusResponse) => void
 }
 
 /**
@@ -337,6 +341,10 @@ export function createSceneCommunicationManager(
       if (activity.eventType === COMMUNICATION_SSE_LACP_UPDATED_EVENT_TYPE) {
         if (activity.data && typeof activity.data === "object" && !Array.isArray(activity.data)) {
           callbacks.onLacpUpdated?.(activity.data as LacpRealtimeUpdatePayload)
+        }
+      } else if (activity.eventType === COMMUNICATION_SSE_WORKSPACE_GIT_STATUS_UPDATED_EVENT_TYPE) {
+        if (activity.data && typeof activity.data === "object" && !Array.isArray(activity.data)) {
+          callbacks.onWorkspaceGitStatusUpdated?.(activity.data as WorkspaceGitStatusResponse)
         }
       } else {
         const bootId = runtimeBootIdFromActivityData(activity.data)

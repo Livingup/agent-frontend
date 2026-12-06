@@ -86,7 +86,12 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
     chatTimelineDebug("timeline_panel.snapshot", { sceneId, agentInstanceId: agentInstanceId ?? "", blockCount: blocks.length, hiddenBlockCount, visibleToolCallCount })
     const element = scrollRef.current
     if (!element) return
-    element.scrollTop = element.scrollHeight
+    const rafId = requestAnimationFrame(() => {
+      if (scrollRef.current === element) {
+        element.scrollTop = element.scrollHeight
+      }
+    })
+    return () => cancelAnimationFrame(rafId)
   }, [latestFingerprint])
 
 
@@ -137,7 +142,7 @@ export const ExecutionMonitorPanel = memo(function ExecutionMonitorPanel({
   )
 })
 
-function ExecutionMonitorBlockView({ block }: { block: ExecutionMonitorExecutionBlock }) {
+const ExecutionMonitorBlockView = memo(function ExecutionMonitorBlockView({ block }: { block: ExecutionMonitorExecutionBlock }) {
   const compressionKind = resolveCompressionKind(block.iteration.llm?.purpose)
   const isCompression = compressionKind !== null
   return (
@@ -158,9 +163,9 @@ function ExecutionMonitorBlockView({ block }: { block: ExecutionMonitorExecution
       <ExecutionMonitorIteration iteration={block.iteration} compressionKind={compressionKind} />
     </div>
   )
-}
+})
 
-function ExecutionMonitorTaskBoundaryView({ block }: { block: ExecutionMonitorTaskBoundaryBlock }) {
+const ExecutionMonitorTaskBoundaryView = memo(function ExecutionMonitorTaskBoundaryView({ block }: { block: ExecutionMonitorTaskBoundaryBlock }) {
   const failed = block.boundary.status === "failed"
   const cancelled = block.boundary.status === "cancelled"
   return (
@@ -178,9 +183,9 @@ function ExecutionMonitorTaskBoundaryView({ block }: { block: ExecutionMonitorTa
       {block.boundary.failureMessage ? <div className="mt-1 break-words px-1 text-[11px] text-app-danger">{block.boundary.failureMessage}</div> : null}
     </div>
   )
-}
+})
 
-function ExecutionMonitorIteration({ iteration, compressionKind }: { iteration: ExecutionProcessIterationView; compressionKind?: CompressionKind | null }) {
+const ExecutionMonitorIteration = memo(function ExecutionMonitorIteration({ iteration, compressionKind }: { iteration: ExecutionProcessIterationView; compressionKind?: CompressionKind | null }) {
   const isCompleted = iteration.llm?.status === "completed"
   const isFailed = iteration.llm?.status === "failed" || iteration.llm?.status === "cancelled"
   return (
@@ -209,7 +214,7 @@ function ExecutionMonitorIteration({ iteration, compressionKind }: { iteration: 
       {iteration.llm?.cost ? <LlmCostFooter cost={iteration.llm.cost} costTokens={iteration.llm.costTokens} /> : null}
     </section>
   )
-}
+})
 
 const COST_POPOVER_GAP_PX = 6
 const COST_POPOVER_VIEWPORT_PADDING_PX = 8
@@ -249,7 +254,7 @@ function computeCostPopoverPosition(
   return { top, left }
 }
 
-function LlmCostFooter({
+const LlmCostFooter = memo(function LlmCostFooter({
   cost,
   costTokens,
 }: {
@@ -414,9 +419,9 @@ function LlmCostFooter({
         : null}
     </div>
   )
-}
+})
 
-function LlmTimelineRow({ llm, hideContentHint }: { llm: ExecutionProcessLlmView; hideContentHint?: boolean }) {
+const LlmTimelineRow = memo(function LlmTimelineRow({ llm, hideContentHint }: { llm: ExecutionProcessLlmView; hideContentHint?: boolean }) {
   const durationLabel = llm.durationMs !== undefined ? formatDuration(llm.durationMs) : null
   return (
     <div className="flex min-w-0 items-start gap-1.5 rounded px-1 py-1 text-xs text-app-secondary">
@@ -441,9 +446,9 @@ function LlmTimelineRow({ llm, hideContentHint }: { llm: ExecutionProcessLlmView
       </div>
     </div>
   )
-}
+})
 
-function ToolTimelineRow({ tool }: { tool: ExecutionProcessToolView }) {
+const ToolTimelineRow = memo(function ToolTimelineRow({ tool }: { tool: ExecutionProcessToolView }) {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<ToolParameterTab>("request")
   return (
@@ -475,9 +480,9 @@ function ToolTimelineRow({ tool }: { tool: ExecutionProcessToolView }) {
       ) : null}
     </div>
   )
-}
+})
 
-function LlmRequestIdChip({ requestId }: { requestId: string }) {
+const LlmRequestIdChip = memo(function LlmRequestIdChip({ requestId }: { requestId: string }) {
   const [copied, setCopied] = useState(false)
   const copyFeedbackTimeoutRef = useRef<number | null>(null)
   useEffect(() => {
@@ -516,7 +521,7 @@ function LlmRequestIdChip({ requestId }: { requestId: string }) {
       </button>
     </span>
   )
-}
+})
 
 function ToolParametersDialog({
   tool,
@@ -641,7 +646,7 @@ function ToolParameterTabButton({
   )
 }
 
-function StatusIcon({
+const StatusIcon = memo(function StatusIcon({
   status,
   compact = false,
 }: {
@@ -662,7 +667,7 @@ function StatusIcon({
     return <XCircle size={size} className="mt-0.5 shrink-0 text-app-muted" />
   }
   return <Circle size={size} className="mt-0.5 shrink-0 text-app-muted" />
-}
+})
 
 export function buildExecutionMonitorBlocks(messages: ChatMessage[]): ExecutionMonitorBlock[] {
   const blocks: ExecutionMonitorBlock[] = []

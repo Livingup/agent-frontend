@@ -6,7 +6,8 @@ import { Link } from "react-router-dom"
 
 import { CopyablePreviewImage } from "@/features/chat/components/CopyablePreviewImage"
 import { HtmlDocumentContent, MessageContent } from "@/features/chat/components/MessageContent"
-import { createMarkdownRenderCacheKey, retainMarkdownRenderCacheKeys } from "@/features/chat/components/markdownRenderCache"
+import { createMarkdownRenderCacheKey } from "@/features/chat/components/markdownRenderCache"
+import { prewarmMarkdownRenderCache } from "@/shared/runtime/markdownRenderWorkerClient"
 import { MAX_CONVERSATION_VISIBLE_MESSAGES } from "@/features/chat/runtime/runtimeConfig"
 import { fileResourceContentUrl, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 import { ResourceLocatorPanel, useResourceLocatorDetails } from "@/features/chat/components/ResourceLocatorPanel"
@@ -711,10 +712,12 @@ export const MessageList = memo(function MessageList({
     revealPrevious()
   }, [revealPrevious])
 
-  const visibleMarkdownRenderCacheKeys = useMemo(() => collectVisibleMarkdownRenderCacheKeys(visibleMessages), [visibleMessages])
   useEffect(() => {
-    retainMarkdownRenderCacheKeys(visibleMarkdownRenderCacheKeys)
-  }, [visibleMarkdownRenderCacheKeys])
+    const items = collectVisibleMarkdownPrewarmItems(visibleMessages, sceneId)
+    if (items.length > 0) {
+      prewarmMarkdownRenderCache(items)
+    }
+  }, [sceneId, visibleMessages])
 
   const userMessageAnchors = useMemo(() => {
     const userMessages = visibleMessages.filter((message) => message.role === "user")
@@ -976,13 +979,14 @@ export const MessageList = memo(function MessageList({
 
   const itemContent = useCallback((_: number, message: ChatMessage) => (
     <MessageItemView
+      sceneId={sceneId}
       message={message}
       interactionResolution={interactionResolutionByIdentity[conversationProjectionMessageIdentity(message)]}
       interactionSelectedOptionId={interactionSelectedOptionIdByIdentity[conversationProjectionMessageIdentity(message)]}
       onSubmitUserMessage={onSubmitUserMessage}
       submitDisabled={submitDisabled}
     />
-  ), [interactionResolutionByIdentity, interactionSelectedOptionIdByIdentity, onSubmitUserMessage, submitDisabled])
+  ), [interactionResolutionByIdentity, interactionSelectedOptionIdByIdentity, onSubmitUserMessage, sceneId, submitDisabled])
 
   return (
     <div ref={containerRef} className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -1099,27 +1103,39 @@ function sizeRangesEqual(left: SizeRange[], right: SizeRange[]): boolean {
   })
 }
 
-function collectVisibleMarkdownRenderCacheKeys(messages: ChatMessage[]): string[] {
-  return messages.flatMap((message) => {
-    if (isExecutionProcessMessage(message)) return []
-    if (isContextCompressionMessage(message) || isTaskBoundaryMessage(message) || message.content.metadata?.bubble_kind === "tool_call" || isUserVisibleToolResultMessage(message)) {
-      return []
+function collectVisibleMarkdownPrewarmItems(
+  messages: ChatMessage[],
+  scopeId: string,
+): Array<{ scopeId: string; cacheKey: string; text: string }> {
+  const items: Array<{ scopeId: string; cacheKey: string; text: string }> = []
+  for (const message of messages) {
+    if (isExecutionProcessMessage(message)) continue
+    if (
+      isContextCompressionMessage(message)
+      || isTaskBoundaryMessage(message)
+      || message.content.metadata?.bubble_kind === "tool_call"
+      || isUserVisibleToolResultMessage(message)
+    ) {
+      continue
     }
     if (isLocalAgentMessage(message)) {
       const metadata = message.content.metadata ?? {}
       const displayText = textMetadata(metadata.display_text) ?? message.content.text
       const cacheKey = messageContentMarkdownRenderCacheKey(message, "local-agent-content", displayText)
-      return cacheKey ? [cacheKey] : []
+      if (cacheKey) items.push({ scopeId, cacheKey, text: displayText })
+      continue
     }
     if (isRemoteAgentMessage(message)) {
       const metadata = message.content.metadata ?? {}
       const displayText = textMetadata(metadata.display_text) ?? message.content.text
       const cacheKey = messageContentMarkdownRenderCacheKey(message, "remote-agent-content", displayText)
-      return cacheKey ? [cacheKey] : []
+      if (cacheKey) items.push({ scopeId, cacheKey, text: displayText })
+      continue
     }
     const cacheKey = messageContentMarkdownRenderCacheKey(message, "chat-content", message.content.text, message.role === "user")
-    return cacheKey ? [cacheKey] : []
-  })
+    if (cacheKey) items.push({ scopeId, cacheKey, text: message.content.text })
+  }
+  return items
 }
 
 const markdownRenderCacheKeyVariantsByMessage = new WeakMap<ChatMessage, Map<string, string | null>>()
@@ -1192,12 +1208,14 @@ function QueuedUserMessagePanel({ messages, onRecall }: { messages: QueuedUserMe
 }
 
 const MessageItemView = memo(function MessageItemView({
+  sceneId,
   message,
   interactionResolution,
   interactionSelectedOptionId,
   onSubmitUserMessage,
   submitDisabled,
 }: {
+  sceneId: string
   message: ChatMessage
   interactionResolution?: InteractionResolution
   interactionSelectedOptionId?: string
@@ -1208,7 +1226,7 @@ const MessageItemView = memo(function MessageItemView({
     return <TaskBoundaryBubble message={message} />
   }
   if (isContextCompressionMessage(message)) {
-    return <ContextCompressionBubble message={message} />
+    return <ContextCompressionBubble message={message} markdownCacheScopeId={sceneId} />
   }
   // execution_process belongs to the right timeline projection only. The left
   // conversation/result projection must not use it to carry user-visible web/image results.
@@ -1222,14 +1240,15 @@ const MessageItemView = memo(function MessageItemView({
     return <ToolCallBubble message={message} />
   }
   if (isLocalAgentMessage(message)) {
-    return <LocalAgentBubble message={message} />
+    return <LocalAgentBubble message={message} markdownCacheScopeId={sceneId} />
   }
   if (isRemoteAgentMessage(message)) {
-    return <RemoteAgentBubble message={message} />
+    return <RemoteAgentBubble message={message} markdownCacheScopeId={sceneId} />
   }
   return (
     <ChatBubble
       message={message}
+      markdownCacheScopeId={sceneId}
       interactionResolution={interactionResolution}
       interactionSelectedOptionId={interactionSelectedOptionId}
       onSubmitUserMessage={onSubmitUserMessage}
@@ -1458,7 +1477,13 @@ function ExecutionProcessBubble({ message }: { message: ChatMessage }) {
  * 不与前后的 execution_process 气泡合并。压缩成功后产生的新 LLM/tool 事件会路由到下一个 execution_process
  * 气泡中，在压缩气泡的下方出现；不会出现在压缩气泡上方。
  */
-function ContextCompressionBubble({ message }: { message: ChatMessage }) {
+function ContextCompressionBubble({
+  message,
+  markdownCacheScopeId,
+}: {
+  message: ChatMessage
+  markdownCacheScopeId: string
+}) {
   const compression = parseContextCompressionBubble(message.content.metadata ?? {})
   return (
     <div className={AGENT_MESSAGE_ROW_CLASS}>
@@ -1468,7 +1493,7 @@ function ContextCompressionBubble({ message }: { message: ChatMessage }) {
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
         </div>
         {compression ? (
-          <ContextCompressionStageBubble compression={compression} />
+          <ContextCompressionStageBubble compression={compression} markdownCacheScopeId={markdownCacheScopeId} />
         ) : (
           <article className={`${CHAT_SURFACE_CARD_CLASS} p-4`}>
             <div className="text-sm text-slate-600">{message.content.text}</div>
@@ -1479,7 +1504,13 @@ function ContextCompressionBubble({ message }: { message: ChatMessage }) {
   )
 }
 
-function ContextCompressionStageBubble({ compression }: { compression: ExecutionProcessContextCompressionView }) {
+function ContextCompressionStageBubble({
+  compression,
+  markdownCacheScopeId,
+}: {
+  compression: ExecutionProcessContextCompressionView
+  markdownCacheScopeId: string
+}) {
   const [markdown, setMarkdown] = useState<string | null>(compression.finalMarkdown ?? null)
   const [loadStatus, setLoadStatus] = useState<ContextCompressionMarkdownStatus>(
     compression.finalMarkdown ? "loaded" : compression.finalMarkdownStatus,
@@ -1561,6 +1592,7 @@ function ContextCompressionStageBubble({ compression }: { compression: Execution
           markdown={markdown}
           status={loadStatus}
           errorMessage={loadError}
+          markdownCacheScopeId={markdownCacheScopeId}
           onClose={() => setSummaryDialogOpen(false)}
         />
       ) : null}
@@ -1619,14 +1651,27 @@ function ContextCompressionSummaryDialog({
   markdown,
   status,
   errorMessage,
+  markdownCacheScopeId,
   onClose,
 }: {
   markdown: string | null
   status: ContextCompressionMarkdownStatus
   errorMessage: string | null
+  markdownCacheScopeId: string
   onClose: () => void
 }) {
   const trimmedMarkdown = markdown?.trim() ?? ""
+  const summaryCacheKey = useMemo(
+    () =>
+      trimmedMarkdown
+        ? createMarkdownRenderCacheKey({
+            ownerId: markdownCacheScopeId || "compression-summary",
+            slot: "compression-summary",
+            text: trimmedMarkdown,
+          })
+        : null,
+    [markdownCacheScopeId, trimmedMarkdown],
+  )
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -1669,7 +1714,12 @@ function ContextCompressionSummaryDialog({
               {errorMessage ?? "读取压缩摘要失败"}
             </div>
           ) : trimmedMarkdown ? (
-            <MessageContent text={trimmedMarkdown} format="markdown" />
+            <MessageContent
+              text={trimmedMarkdown}
+              format="markdown"
+              markdownCacheKey={summaryCacheKey}
+              markdownCacheScopeId={markdownCacheScopeId}
+            />
           ) : (
             <div className="rounded-xl border border-app-border/80 bg-app-surface-muted/90 px-3 py-2 text-sm text-app-secondary">
               本次压缩暂无可展示的 Markdown 摘要。
@@ -1852,7 +1902,13 @@ function LlmRequestIdChip({ requestId }: { requestId: string }) {
   )
 }
 
-function RemoteAgentBubble({ message }: { message: ChatMessage }) {
+function RemoteAgentBubble({
+  message,
+  markdownCacheScopeId,
+}: {
+  message: ChatMessage
+  markdownCacheScopeId: string
+}) {
   const metadata = message.content.metadata ?? {}
   const remoteAgent = recordMetadata(metadata.remote_agent) ?? {}
   const name = textMetadata(remoteAgent.name) ?? "Remote Agent"
@@ -1913,6 +1969,7 @@ function RemoteAgentBubble({ message }: { message: ChatMessage }) {
             text={displayText}
             format={message.content.text_format}
             markdownCacheKey={messageContentMarkdownRenderCacheKey(message, "remote-agent-content", displayText)}
+            markdownCacheScopeId={markdownCacheScopeId}
           />
           {message.attachments && message.attachments.length > 0 ? (
             <AttachmentGrid attachments={message.attachments} />
@@ -1923,7 +1980,13 @@ function RemoteAgentBubble({ message }: { message: ChatMessage }) {
   )
 }
 
-function LocalAgentBubble({ message }: { message: ChatMessage }) {
+function LocalAgentBubble({
+  message,
+  markdownCacheScopeId,
+}: {
+  message: ChatMessage
+  markdownCacheScopeId: string
+}) {
   const metadata = message.content.metadata ?? {}
   const localAgent = recordMetadata(metadata.local_agent) ?? {}
   const name = textMetadata(localAgent.name) ?? textMetadata(localAgent.agent_definition_id) ?? "本地 Agent"
@@ -1984,6 +2047,7 @@ function LocalAgentBubble({ message }: { message: ChatMessage }) {
             text={displayText}
             format={message.content.text_format}
             markdownCacheKey={messageContentMarkdownRenderCacheKey(message, "local-agent-content", displayText)}
+            markdownCacheScopeId={markdownCacheScopeId}
           />
           {message.attachments && message.attachments.length > 0 ? (
             <AttachmentGrid attachments={message.attachments} />
@@ -1996,12 +2060,14 @@ function LocalAgentBubble({ message }: { message: ChatMessage }) {
 
 function ChatBubble({
   message,
+  markdownCacheScopeId,
   interactionResolution,
   interactionSelectedOptionId,
   onSubmitUserMessage,
   submitDisabled,
 }: {
   message: ChatMessage
+  markdownCacheScopeId: string
   interactionResolution?: InteractionResolution
   interactionSelectedOptionId?: string
   onSubmitUserMessage: (text: string, interactionSelection?: InteractionSelection) => void
@@ -2076,6 +2142,7 @@ function ChatBubble({
             format={message.content.text_format}
             inverted={isUser}
             markdownCacheKey={messageContentMarkdownRenderCacheKey(message, "chat-content", message.content.text, isUser)}
+            markdownCacheScopeId={markdownCacheScopeId}
           />
           {message.attachments && message.attachments.length > 0 ? (
             <AttachmentGrid attachments={message.attachments} inverted={isUser} />

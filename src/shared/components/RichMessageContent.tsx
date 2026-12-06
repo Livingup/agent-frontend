@@ -1,14 +1,14 @@
-import ReactMarkdown, { type Components } from "react-markdown"
 import { memo, useEffect, useMemo, useRef, useState, type MouseEvent } from "react"
-import remarkGfm from "remark-gfm"
 
 import {
   renderSanitizedHtmlIntoElement,
   sanitizeHtmlFragmentString,
 } from "@/shared/components/htmlSanitizer"
 import {
+  createMarkdownRenderCacheKey,
   getCachedMarkdownRenderCacheHtml,
   getOrCreateMarkdownRenderCacheHtml,
+  isSameMarkdownCacheBubbleSlot,
   setMarkdownRenderCacheHtml,
 } from "@/shared/components/markdownRenderCache"
 import { renderStaticMarkdownHtml } from "@/shared/components/markdownStaticRenderer"
@@ -23,72 +23,25 @@ type RichMessageContentProps = {
   format: RichTextFormat
   inverted?: boolean
   markdownCacheKey?: string | null
+  markdownCacheScopeId?: string | null
   plainTextVariant?: "block" | "inline"
   resolveLocalImageUrl?: LocalImageUrlResolver
 }
 
 const BROWSER_URL_PROTOCOLS = new Set(["http:", "https:", "mailto:"])
-const MARKDOWN_REMARK_PLUGINS = [remarkGfm]
-const LONG_MARKDOWN_WORKER_THRESHOLD = 8_192
-const LONG_MARKDOWN_WORKER_DELAY_MS = 80
 
-/** 仅用于性能埋点的长度分桶；进入本路径的文本已不小于 Worker 阈值。 */
-function longMarkdownLengthBucket(text: string): string {
-  if (text.length < 10_240) return "8k-10k"
+function markdownLengthBucket(text: string): string {
+  if (text.length < 1_024) return "<1k"
+  if (text.length < 10_240) return "1k-10k"
   if (text.length < 102_400) return "10k-100k"
   return ">=100k"
-}
-
-function buildMarkdownComponents(resolveLocalImageUrl?: LocalImageUrlResolver): Components {
-  return {
-    a({ href, children, node: _node, ...props }) {
-      const browserUrl = resolveBrowserUrl(href)
-      if (browserUrl) {
-        return (
-          <a
-            {...props}
-            href={browserUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(event) => {
-              event.preventDefault()
-              openUrlInBrowser(browserUrl)
-            }}
-          >
-            {children}
-          </a>
-        )
-      }
-      const localFilePath = resolveLocalFilePath(href)
-      if (localFilePath) {
-        return (
-          <a
-            {...props}
-            href={href}
-            title={`本地路径: ${localFilePath}`}
-            onClick={(event) => {
-              event.preventDefault()
-              openLocalPath(localFilePath)
-            }}
-          >
-            {children}
-          </a>
-        )
-      }
-      return <a {...props} href={href}>{children}</a>
-    },
-    img({ src, alt, ...props }) {
-      const effectiveSrc = resolveLocalImageSrc(src, resolveLocalImageUrl) ?? src
-      return <img {...props} src={effectiveSrc} alt={alt} />
-    },
-  }
 }
 
 /**
  * 通用按 `text_format` 渲染消息正文（支持 html / markdown / plain_text / json / diff）：
  *
  * - `format="html"` 经过白名单安全净化后渲染为 .html-document 富文本，防止不可信 HTML XSS。
- * - `format="markdown"` 无缓存短文本使用 react-markdown (remark-gfm + skipHtml)；缓存与长文本走 Worker/静态 GFM 管线。
+ * - `format="markdown"` 统一经由 Worker/静态 marked 管线与场景 Tab 作用域缓存直接挂载 HTML，无主线程 DOMParser 二次净化。
  * - `format="plain_text"` 支持 `block`（独立浅底块）与 `inline`（无外框，贴合气泡配色）。
  */
 export const RichMessageContent = memo(function RichMessageContent({
@@ -96,14 +49,10 @@ export const RichMessageContent = memo(function RichMessageContent({
   format,
   inverted = false,
   markdownCacheKey = null,
+  markdownCacheScopeId = null,
   plainTextVariant = "block",
   resolveLocalImageUrl,
 }: RichMessageContentProps) {
-  const markdownComponents = useMemo(
-    () => buildMarkdownComponents(resolveLocalImageUrl),
-    [resolveLocalImageUrl],
-  )
-
   if (format === "html") {
     const htmlClassName = inverted
       ? "prose-stream prose prose-invert max-w-none text-sm leading-6 text-white prose-p:my-2 prose-ul:my-2 prose-li:my-1 prose-strong:text-white prose-code:text-slate-100 prose-a:text-white hover:prose-a:text-white"
@@ -137,64 +86,147 @@ export const RichMessageContent = memo(function RichMessageContent({
   const markdownClassName = inverted
     ? "prose-stream prose prose-invert max-w-none text-sm leading-6 text-white prose-p:my-2 prose-ul:my-2 prose-li:my-1 prose-strong:text-white prose-code:text-slate-100 prose-a:text-white hover:prose-a:text-white"
     : "html-document"
-  if (markdownCacheKey) {
-    if (text.length >= LONG_MARKDOWN_WORKER_THRESHOLD) {
-      return <DeferredWorkerMarkdownContent text={text} markdownCacheKey={markdownCacheKey} className={markdownClassName} />
-    }
-    const cachedHtml = getOrCreateMarkdownRenderCacheHtml(markdownCacheKey, () =>
-      performanceMonitor.measureSync("markdown.render_static", {
-        text_length_bucket: text.length < 1_024 ? "<1k" : text.length < 10_240 ? "1k-10k" : text.length < 102_400 ? "10k-100k" : ">=100k",
-      }, () => renderStaticMarkdownHtml(text)),
-    )
-    return <HtmlDocumentContent html={cachedHtml} className={markdownClassName} resolveLocalImageUrl={resolveLocalImageUrl} />
-  }
   return (
-    <div className={markdownClassName}>
-      <ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} skipHtml components={markdownComponents}>
-        {text}
-      </ReactMarkdown>
-    </div>
+    <WorkerMarkdownContent
+      text={text}
+      inverted={inverted}
+      markdownCacheKey={markdownCacheKey}
+      markdownCacheScopeId={markdownCacheScopeId}
+      className={markdownClassName}
+      resolveLocalImageUrl={resolveLocalImageUrl}
+    />
   )
 })
 
-function DeferredWorkerMarkdownContent({ text, markdownCacheKey, className }: { text: string; markdownCacheKey: string; className: string }) {
-  const [workerResult, setWorkerResult] = useState<{ cacheKey: string; html: string } | null>(null)
-  const cachedHtml = getCachedMarkdownRenderCacheHtml(markdownCacheKey)
+const MarkdownHtmlContent = memo(function MarkdownHtmlContent({
+  html,
+  className,
+  resolveLocalImageUrl,
+}: {
+  html: string
+  className: string
+  resolveLocalImageUrl?: LocalImageUrlResolver
+}) {
+  const transformedHtml = useMemo(
+    () => transformHtmlDocumentImages(html, resolveLocalImageUrl),
+    [html, resolveLocalImageUrl],
+  )
+  return (
+    <div
+      className={className}
+      onClick={handleHtmlDocumentLinkClick}
+      dangerouslySetInnerHTML={{ __html: transformedHtml }}
+    />
+  )
+})
+
+function WorkerMarkdownContent({
+  text,
+  inverted,
+  markdownCacheKey,
+  markdownCacheScopeId,
+  className,
+  resolveLocalImageUrl,
+}: {
+  text: string
+  inverted: boolean
+  markdownCacheKey?: string | null
+  markdownCacheScopeId?: string | null
+  className: string
+  resolveLocalImageUrl?: LocalImageUrlResolver
+}) {
+  const resolvedCacheKey = useMemo(
+    () =>
+      markdownCacheKey
+      || createMarkdownRenderCacheKey({
+        ownerId: markdownCacheScopeId || "inline",
+        slot: "content",
+        text,
+        inverted,
+      }),
+    [inverted, markdownCacheKey, markdownCacheScopeId, text],
+  )
+  const [workerResult, setWorkerResult] = useState<{ cacheKey: string; scopeId: string | null; html: string } | null>(
+    null,
+  )
+  const cachedHtml = getCachedMarkdownRenderCacheHtml(resolvedCacheKey, markdownCacheScopeId)
+  const workerUnavailable = typeof Worker === "undefined" || typeof window === "undefined"
+  const synchronousFallbackHtml =
+    cachedHtml === null && workerUnavailable
+      ? getOrCreateMarkdownRenderCacheHtml(
+          resolvedCacheKey,
+          () => renderStaticMarkdownHtml(text),
+          markdownCacheScopeId,
+        )
+      : null
 
   useEffect(() => {
-    if (getCachedMarkdownRenderCacheHtml(markdownCacheKey)) return
+    if (getCachedMarkdownRenderCacheHtml(resolvedCacheKey, markdownCacheScopeId) !== null) return
+    if (typeof Worker === "undefined" || typeof window === "undefined") return
     let cancelled = false
-    const timerId = window.setTimeout(() => {
-      const startedAt = performance.now()
-      void renderMarkdownHtmlInWorker(text).then((html) => {
-        setMarkdownRenderCacheHtml(markdownCacheKey, html)
+    const startedAt = performance.now()
+    void renderMarkdownHtmlInWorker(text)
+      .then((html) => {
+        setMarkdownRenderCacheHtml(resolvedCacheKey, html, markdownCacheScopeId)
         performanceMonitor.observe("span", "markdown.render_worker", performance.now() - startedAt, {
-          text_length_bucket: longMarkdownLengthBucket(text),
+          text_length_bucket: markdownLengthBucket(text),
         })
-        if (!cancelled) setWorkerResult({ cacheKey: markdownCacheKey, html })
-      }).catch((error: unknown) => {
+        if (!cancelled) {
+          setWorkerResult({
+            cacheKey: resolvedCacheKey,
+            scopeId: markdownCacheScopeId ?? null,
+            html,
+          })
+        }
+      })
+      .catch((error: unknown) => {
         if (cancelled) return
         console.warn("[rich-text] Markdown Worker rendering failed; falling back to the main thread", error)
         try {
-          const html = getOrCreateMarkdownRenderCacheHtml(markdownCacheKey, () =>
-            performanceMonitor.measureSync("markdown.render_static_fallback", {
-              text_length_bucket: longMarkdownLengthBucket(text),
-            }, () => renderStaticMarkdownHtml(text)),
+          const html = getOrCreateMarkdownRenderCacheHtml(
+            resolvedCacheKey,
+            () =>
+              performanceMonitor.measureSync(
+                "markdown.render_static_fallback",
+                {
+                  text_length_bucket: markdownLengthBucket(text),
+                },
+                () => renderStaticMarkdownHtml(text),
+              ),
+            markdownCacheScopeId,
           )
-          setWorkerResult({ cacheKey: markdownCacheKey, html })
+          setWorkerResult({
+            cacheKey: resolvedCacheKey,
+            scopeId: markdownCacheScopeId ?? null,
+            html,
+          })
         } catch (fallbackError) {
           console.warn("[rich-text] Markdown fallback rendering failed; keeping plain text visible", fallbackError)
         }
       })
-    }, LONG_MARKDOWN_WORKER_DELAY_MS)
     return () => {
       cancelled = true
-      window.clearTimeout(timerId)
     }
-  }, [markdownCacheKey, text])
+  }, [markdownCacheScopeId, resolvedCacheKey, text])
 
-  const html = cachedHtml ?? (workerResult?.cacheKey === markdownCacheKey ? workerResult.html : null)
-  if (html !== null) return <HtmlDocumentContent html={html} className={className} />
+  const retainedWorkerHtml =
+    workerResult &&
+    workerResult.scopeId === (markdownCacheScopeId ?? null) &&
+    (workerResult.cacheKey === resolvedCacheKey ||
+      isSameMarkdownCacheBubbleSlot(workerResult.cacheKey, resolvedCacheKey))
+      ? workerResult.html
+      : null
+
+  const html = cachedHtml ?? synchronousFallbackHtml ?? retainedWorkerHtml
+  if (html !== null) {
+    return (
+      <MarkdownHtmlContent
+        html={html}
+        className={className}
+        resolveLocalImageUrl={resolveLocalImageUrl}
+      />
+    )
+  }
   return <pre className={`${className} whitespace-pre-wrap`}>{text}</pre>
 }
 
