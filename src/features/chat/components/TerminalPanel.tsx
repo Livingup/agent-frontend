@@ -10,9 +10,12 @@ import type { TerminalSession } from "@/features/chat/model/chatTypes"
 import {
   buildTerminalPanes,
   buildTerminalPlaybackChunks,
+  normalizeTerminalResizeDimensions,
+  shouldSyncTerminalResize,
   TERMINAL_SCROLLBACK_LINE_LIMIT,
   terminalPaneTitle,
   type TerminalPane,
+  type TerminalViewportSize,
 } from "@/features/chat/components/terminalXtermPresentation"
 
 const XTERM_THEME = {
@@ -41,13 +44,17 @@ const TERMINAL_RIGHT_GUTTER_PX = 6
 const TERMINAL_BOTTOM_GUTTER_PX = 36
 const TERMINAL_BACKGROUND = XTERM_THEME.background
 const MAX_CACHED_XTERM_RUNTIMES = 3
+const TERMINAL_RESIZE_DEBOUNCE_MS = 150
 
 type XtermRuntime = {
+  terminalId: string
   terminal: XtermTerminal
   fitAddon: FitAddon
   isDisposed: boolean
   /** 已写入 xterm 的回放片段 ID，避免 terminal.output.delta 到达时重复写入历史。 */
   writtenChunkIds: Set<string>
+  lastSyncedSize: TerminalViewportSize | null
+  pendingResizeTimer: ReturnType<typeof setTimeout> | null
 }
 
 /**
@@ -62,10 +69,12 @@ export function TerminalPanel({
   terminalScopeId,
   sessions,
   onCloseTerminal,
+  onResizeTerminal,
 }: {
   terminalScopeId: string
   sessions: TerminalSession[]
   onCloseTerminal?: (terminalId: string) => Promise<void> | void
+  onResizeTerminal?: (terminalId: string, size: TerminalViewportSize) => Promise<void> | void
 }) {
   const panes = useMemo(() => buildTerminalPanes(sessions), [sessions])
   const [activeTerminalId, setActiveTerminalId] = useState<string | null>(null)
@@ -74,6 +83,8 @@ export function TerminalPanel({
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const activeTerminalHostRef = useRef<HTMLDivElement | null>(null)
   const runtimeByTerminalIdRef = useRef<Map<string, XtermRuntime>>(new Map())
+  const onResizeTerminalRef = useRef(onResizeTerminal)
+  onResizeTerminalRef.current = onResizeTerminal
 
   const activePane = useMemo(() => {
     if (panes.length === 0) return null
@@ -118,7 +129,7 @@ export function TerminalPanel({
     }
 
     const activeKey = terminalRuntimeKey(terminalScopeId, activePane.terminalId)
-    const runtime = ensureXtermRuntime(activeKey, runtimeMap)
+    const runtime = ensureXtermRuntime(activeKey, activePane.terminalId, runtimeMap)
     runtimeMap.delete(activeKey)
     runtimeMap.set(activeKey, runtime)
     for (const runtimeKey of Array.from(runtimeMap.keys())) {
@@ -152,7 +163,7 @@ export function TerminalPanel({
   useEffect(() => {
     const host = activeTerminalHostRef.current
     if (!host || !activeRuntimeKey || !activePaneRef.current) return
-    const runtime = ensureXtermRuntime(activeRuntimeKey, runtimeByTerminalIdRef.current)
+    const runtime = ensureXtermRuntime(activeRuntimeKey, activePaneRef.current.terminalId, runtimeByTerminalIdRef.current)
     if (runtime.terminal.element) {
       host.replaceChildren(runtime.terminal.element)
     } else {
@@ -165,12 +176,22 @@ export function TerminalPanel({
     runtime.terminal.element?.querySelector<HTMLElement>(".xterm-scrollable-element")?.style.setProperty("background", TERMINAL_BACKGROUND)
     runtime.terminal.element?.querySelector<HTMLElement>(".xterm-viewport")?.style.setProperty("background", TERMINAL_BACKGROUND)
     runtime.terminal.element?.querySelector<HTMLElement>(".xterm-screen")?.style.setProperty("background", TERMINAL_BACKGROUND)
+    if (isXtermRuntimeConnected(runtime)) {
+      fitAndScrollToBottom(runtime)
+      scheduleTerminalResizeSync(runtime, onResizeTerminalRef, { immediate: true })
+    }
     const animationFrame = requestAnimationFrame(() => {
       if (runtimeByTerminalIdRef.current.get(activeRuntimeKey) !== runtime) return
       fitAndScrollToBottom(runtime)
+      scheduleTerminalResizeSync(runtime, onResizeTerminalRef, { immediate: true })
     })
     return () => cancelAnimationFrame(animationFrame)
   }, [activeRuntimeKey])
+
+  useEffect(() => {
+    if (!activeRuntime || !onResizeTerminal || activeRuntime.lastSyncedSize !== null) return
+    scheduleTerminalResizeSync(activeRuntime, onResizeTerminalRef, { immediate: true })
+  }, [activeRuntime, onResizeTerminal])
 
   useEffect(() => {
     if (!activeRuntime || !activeRuntimeKey) return
@@ -186,7 +207,9 @@ export function TerminalPanel({
     if (!viewport) return
     const resizeObserver = new ResizeObserver(() => {
       const runtime = activeTerminalIdRef.current ? runtimeByTerminalIdRef.current.get(activeTerminalIdRef.current) : null
-      if (runtime) fitAndScrollToBottom(runtime)
+      if (!runtime) return
+      fitAndScrollToBottom(runtime)
+      scheduleTerminalResizeSync(runtime, onResizeTerminalRef, { immediate: runtime.lastSyncedSize === null })
     })
     resizeObserver.observe(viewport)
     return () => resizeObserver.disconnect()
@@ -309,7 +332,11 @@ function terminalRuntimeKey(terminalScopeId: string, terminalId: string): string
   return `${terminalScopeId}:${terminalId}`
 }
 
-function ensureXtermRuntime(terminalRuntimeId: string, runtimeByTerminalId: Map<string, XtermRuntime>): XtermRuntime {
+function ensureXtermRuntime(
+  terminalRuntimeId: string,
+  terminalId: string,
+  runtimeByTerminalId: Map<string, XtermRuntime>,
+): XtermRuntime {
   const existingRuntime = runtimeByTerminalId.get(terminalRuntimeId)
   if (existingRuntime) return existingRuntime
 
@@ -329,9 +356,57 @@ function ensureXtermRuntime(terminalRuntimeId: string, runtimeByTerminalId: Map<
   const fitAddon = new FitAddon()
   terminal.loadAddon(fitAddon)
 
-  const runtime: XtermRuntime = { terminal, fitAddon, isDisposed: false, writtenChunkIds: new Set() }
+  const runtime: XtermRuntime = {
+    terminalId,
+    terminal,
+    fitAddon,
+    isDisposed: false,
+    writtenChunkIds: new Set(),
+    lastSyncedSize: null,
+    pendingResizeTimer: null,
+  }
   runtimeByTerminalId.set(terminalRuntimeId, runtime)
   return runtime
+}
+
+function scheduleTerminalResizeSync(
+  runtime: XtermRuntime,
+  onResizeTerminalRef: { current: ((terminalId: string, size: TerminalViewportSize) => Promise<void> | void) | undefined },
+  { immediate }: { immediate: boolean },
+) {
+  if (runtime.isDisposed || !isXtermRuntimeConnected(runtime) || !onResizeTerminalRef.current) return
+  const next = normalizeTerminalResizeDimensions(runtime.terminal.rows, runtime.terminal.cols)
+  if (!next || !shouldSyncTerminalResize(runtime.lastSyncedSize, next)) {
+    if (runtime.pendingResizeTimer !== null) {
+      clearTimeout(runtime.pendingResizeTimer)
+      runtime.pendingResizeTimer = null
+    }
+    return
+  }
+  const flush = () => {
+    runtime.pendingResizeTimer = null
+    if (runtime.isDisposed || !isXtermRuntimeConnected(runtime)) return
+    const syncCallback = onResizeTerminalRef.current
+    if (!syncCallback) return
+    const latest = normalizeTerminalResizeDimensions(runtime.terminal.rows, runtime.terminal.cols)
+    if (!latest || !shouldSyncTerminalResize(runtime.lastSyncedSize, latest)) return
+    runtime.lastSyncedSize = latest
+    void Promise.resolve(syncCallback(runtime.terminalId, latest)).catch((error) => {
+      console.warn("[terminal] resize terminal failed:", error)
+    })
+  }
+  if (immediate || runtime.lastSyncedSize === null) {
+    if (runtime.pendingResizeTimer !== null) {
+      clearTimeout(runtime.pendingResizeTimer)
+      runtime.pendingResizeTimer = null
+    }
+    flush()
+    return
+  }
+  if (runtime.pendingResizeTimer !== null) {
+    clearTimeout(runtime.pendingResizeTimer)
+  }
+  runtime.pendingResizeTimer = setTimeout(flush, TERMINAL_RESIZE_DEBOUNCE_MS)
 }
 
 function fitAndScrollToBottom(runtime: XtermRuntime) {
@@ -361,6 +436,10 @@ function scrollTerminalToBottom(terminal: XtermTerminal) {
 function disposeXtermRuntime(runtime: XtermRuntime | null) {
   if (!runtime || runtime.isDisposed) return
   runtime.isDisposed = true
+  if (runtime.pendingResizeTimer !== null) {
+    clearTimeout(runtime.pendingResizeTimer)
+    runtime.pendingResizeTimer = null
+  }
   runtime.terminal.dispose()
 }
 

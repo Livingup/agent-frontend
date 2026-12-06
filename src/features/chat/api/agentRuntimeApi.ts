@@ -773,6 +773,39 @@ export function readSceneTerminalOutput(
   )
 }
 
+export type ResizeSceneTerminalResponse = {
+  terminal_id: string
+  rows: number
+  cols: number
+  applied: boolean
+}
+
+export function resizeSceneTerminal(
+  sceneId: string,
+  terminalId: string,
+  body: {
+    workspace_path: string
+    agent_instance_id: string
+    rows: number
+    cols: number
+  },
+  options: RequestOptions = {},
+) {
+  return requestJson<ResizeSceneTerminalResponse>(
+    `/api/scene/${encodeURIComponent(sceneId)}/terminals/${encodeURIComponent(terminalId)}/resize`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        workspace_path: body.workspace_path,
+        agent_instance_id: requireAgentInstanceId(body.agent_instance_id),
+        rows: body.rows,
+        cols: body.cols,
+      }),
+      timeoutMs: options.timeoutMs,
+    },
+  )
+}
+
 export function deleteSceneTerminal(
   sceneId: string,
   terminalId: string,

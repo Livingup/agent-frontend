@@ -121,3 +121,16 @@ test("normalizeHydratedTerminalText restores CRLF for LF-only REST hydration", (
   assert.equal(terminalPresentation.normalizeHydratedTerminalText(""), "")
   assert.equal(terminalPresentation.normalizeHydratedTerminalText("a\nb\r\nc\n"), "a\r\nb\r\nc\r\n")
 })
+
+test("normalizeTerminalResizeDimensions validates bounds and guards degenerate sizes", () => {
+  assert.equal(terminalPresentation.normalizeTerminalResizeDimensions(Number.NaN, 80), null)
+  assert.equal(terminalPresentation.normalizeTerminalResizeDimensions(4, 80), null)
+  assert.equal(terminalPresentation.normalizeTerminalResizeDimensions(30, 19), null)
+  assert.deepEqual(terminalPresentation.normalizeTerminalResizeDimensions(43.9, 85.4), { rows: 43, cols: 85 })
+  assert.deepEqual(terminalPresentation.normalizeTerminalResizeDimensions(999, 999), { rows: 500, cols: 500 })
+
+  assert.equal(terminalPresentation.shouldSyncTerminalResize(null, { rows: 43, cols: 85 }), true)
+  assert.equal(terminalPresentation.shouldSyncTerminalResize({ rows: 43, cols: 85 }, { rows: 43, cols: 85 }), false)
+  assert.equal(terminalPresentation.shouldSyncTerminalResize({ rows: 43, cols: 85 }, { rows: 44, cols: 85 }), true)
+  assert.equal(terminalPresentation.shouldSyncTerminalResize({ rows: 43, cols: 85 }, { rows: 43, cols: 86 }), true)
+})

@@ -2,6 +2,15 @@ import type { TerminalSession } from "@/features/chat/model/chatTypes"
 
 /** 每个 Agent 终端在前端最多保留和显示的输出行数，超出后丢弃最早历史。 */
 export const TERMINAL_SCROLLBACK_LINE_LIMIT = 1000
+export const TERMINAL_MIN_ROWS = 5
+export const TERMINAL_MAX_ROWS = 500
+export const TERMINAL_MIN_COLS = 20
+export const TERMINAL_MAX_COLS = 500
+
+export type TerminalViewportSize = {
+  rows: number
+  cols: number
+}
 
 export type TerminalPane = {
   /** 稳定业务终端 ID；缺失时使用 session id 兜底，保证 UI tab 有稳定业务键。 */
@@ -80,6 +89,26 @@ export function buildTerminalPlaybackChunks(pane: TerminalPane): TerminalPlaybac
 export function normalizeHydratedTerminalText(text: string): string {
   if (!text) return ""
   return text.replace(/\r?\n/g, "\r\n")
+}
+
+/** 校验并夹逼前端 xterm 可视尺寸，折叠/未挂载或过窄宽度（可能截断提示符 stamp）直接跳过同步。 */
+export function normalizeTerminalResizeDimensions(rows: number, cols: number): TerminalViewportSize | null {
+  if (!Number.isFinite(rows) || !Number.isFinite(cols)) return null
+  const normalizedRows = Math.floor(rows)
+  const normalizedCols = Math.floor(cols)
+  if (normalizedRows < TERMINAL_MIN_ROWS || normalizedCols < TERMINAL_MIN_COLS) return null
+  return {
+    rows: Math.min(TERMINAL_MAX_ROWS, normalizedRows),
+    cols: Math.min(TERMINAL_MAX_COLS, normalizedCols),
+  }
+}
+
+export function shouldSyncTerminalResize(
+  lastSynced: TerminalViewportSize | null,
+  next: TerminalViewportSize,
+): boolean {
+  if (!lastSynced) return true
+  return lastSynced.rows !== next.rows || lastSynced.cols !== next.cols
 }
 
 /** 生成终端 tab 的人类可读标题，优先显示后端真实 terminal_id。 */
