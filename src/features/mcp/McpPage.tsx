@@ -81,7 +81,19 @@ export function McpPage() {
         if (activeFacet === "disconnected" && service.connected) return false
         if (activeFacet?.startsWith("transport:") && service.transport_type !== activeFacet.slice("transport:".length)) return false
         return matchesQuery(
-          [service.service_id, service.name, service.description, service.group, service.transport_type, service.enabled ? "启用 enabled" : "禁用 disabled", service.connected ? "连接 connected" : "未连接 disconnected"],
+          [
+            service.service_id,
+            service.name,
+            service.description,
+            service.group,
+            service.transport_type,
+            service.enabled ? "启用 enabled" : "禁用 disabled",
+            service.connected
+              ? "连接 connected"
+              : service.enabled && service.connection_status === "idle"
+                ? "休眠中 按需 idle on_demand"
+                : "未连接 disconnected",
+          ],
           search,
         )
       }),
@@ -226,6 +238,7 @@ export function McpPage() {
 }
 
 function McpServiceCard({ service, onSelect, onToggle, onConnect }: { service: McpServiceSummary; onSelect: () => void; onToggle: () => void; onConnect: () => void }) {
+  const isIdle = service.enabled && !service.connected && service.connection_status === "idle"
   return (
     <ResourceCard
       title={service.name}
@@ -251,7 +264,10 @@ function McpServiceCard({ service, onSelect, onToggle, onConnect }: { service: M
         <>
           <span>{service.group || "default"}</span>
           <span className="font-mono">{service.transport_type}</span>
-          <span className={service.connected ? "text-emerald-400" : "text-app-muted"}>{service.connected ? "已连接" : "未连接"}</span>
+          {service.lifecycle_mode === "on_demand" && <span>按需</span>}
+          <span className={service.connected ? "text-emerald-400" : isIdle ? "text-sky-400" : "text-app-muted"}>
+            {service.connected ? "已连接" : isIdle ? "休眠中（按需）" : "未连接"}
+          </span>
           {!service.connected && service.enabled && (
             <button
               type="button"
@@ -272,8 +288,9 @@ function McpServiceCard({ service, onSelect, onToggle, onConnect }: { service: M
 
 function McpDetailStage({ serviceId, onEdit, onDelete }: { serviceId: string; onEdit: () => void; onDelete: () => void }) {
   const { data, isLoading, error } = useQuery({ queryKey: ["mcp-detail", serviceId], queryFn: () => getMcpService(serviceId) })
-  const { data: serverInfo } = useQuery({ queryKey: ["mcp-inspect", serviceId], queryFn: () => inspectMcpService(serviceId), enabled: !!data?.connected })
-  const { data: tools } = useQuery({ queryKey: ["mcp-tools", serviceId], queryFn: () => listMcpTools(serviceId), enabled: !!data?.connected })
+  const canInspectCache = Boolean(data?.connected || (data?.enabled && data?.connection_status === "idle"))
+  const { data: serverInfo } = useQuery({ queryKey: ["mcp-inspect", serviceId], queryFn: () => inspectMcpService(serviceId), enabled: canInspectCache })
+  const { data: tools } = useQuery({ queryKey: ["mcp-tools", serviceId], queryFn: () => listMcpTools(serviceId), enabled: canInspectCache })
 
   return (
     <DetailLayout
@@ -297,11 +314,23 @@ function McpDetailStage({ serviceId, onEdit, onDelete }: { serviceId: string; on
 }
 
 function McpDetailContent({ data, serverInfo, tools }: { data: McpServiceDetail; serverInfo?: Awaited<ReturnType<typeof inspectMcpService>>; tools?: Awaited<ReturnType<typeof listMcpTools>> }) {
+  const canInspectCache = Boolean(data.connected || (data.enabled && data.connection_status === "idle"))
+  const transportType = typeof data.transport.type === "string" ? data.transport.type : "stdio"
+  const effectiveConcurrency = data.effective_max_concurrent_calls ?? (transportType === "stdio" ? 4 : 16)
+  const queueTimeout = data.call_queue_timeout_seconds ?? 30
   return (
     <div className="space-y-5 pb-8">
       <div className="grid grid-cols-1 gap-4 rounded-lg border border-app-border/80 bg-app-surface/70 p-5 text-sm lg:grid-cols-2">
         <Field label="Service ID">{data.service_id}</Field>
         <Field label="分组">{data.group}</Field>
+        <Field label="运行模式">
+          {data.lifecycle_mode === "on_demand"
+            ? `按需唤醒（空闲 ${data.idle_timeout_seconds ?? 300}s 回收）`
+            : "常驻连接"}
+        </Field>
+        <Field label="并发护栏">
+          {`上限 ${effectiveConcurrency}${data.max_concurrent_calls == null ? "（默认）" : ""} · 排队超时 ${queueTimeout}s`}
+        </Field>
         {data.description && <Field label="描述">{data.description}</Field>}
       </div>
       <div>
@@ -314,9 +343,11 @@ function McpDetailContent({ data, serverInfo, tools }: { data: McpServiceDetail;
           <div className="whitespace-pre-wrap text-sm leading-relaxed text-app-secondary">{data.usage_guide}</div>
         </div>
       )}
-      {data.connected && (
+      {canInspectCache && (
         <div className="border-t border-app-border/80 pt-4">
-          <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-app-secondary">服务端信息</h3>
+          <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-app-secondary">
+            {data.connected ? "服务端信息" : "缓存服务端信息（按需休眠态）"}
+          </h3>
           {serverInfo && (
             <div className="mb-4 space-y-2">
               <div className="text-xs text-app-secondary"><span className="text-app-muted">Server </span>{serverInfo.server_name} v{serverInfo.server_version}</div>
@@ -336,10 +367,13 @@ function McpDetailContent({ data, serverInfo, tools }: { data: McpServiceDetail;
 
 function McpDetailBadges({ data }: { data: McpServiceDetail }) {
   const transportType = typeof data.transport.type === "string" ? data.transport.type : null
+  const isIdle = data.enabled && !data.connected && data.connection_status === "idle"
   return (
     <>
       <Badge tone={data.enabled ? "green" : "slate"}>{data.enabled ? "已启用" : "已禁用"}</Badge>
-      <Badge tone={data.connected ? "green" : "amber"}>{data.connected ? "已连接" : "未连接"}</Badge>
+      <Badge tone={data.connected ? "green" : isIdle ? "blue" : "amber"}>
+        {data.connected ? "已连接" : isIdle ? "休眠中（按需）" : "未连接"}
+      </Badge>
       {transportType && <span className="rounded-full border border-app-border/80 bg-app-surface/80 px-2 py-0.5 font-mono text-xs text-app-secondary">{transportType}</span>}
       {!data.connected && data.enabled && <ConnectButton serviceId={data.service_id} />}
     </>
@@ -448,6 +482,10 @@ function McpServiceForm({ mode, serviceId, onClose, onSaved }: { mode: "add" | "
   const [formName, setFormName] = useState("")
   const [formDesc, setFormDesc] = useState("")
   const [formGroup, setFormGroup] = useState("default")
+  const [formLifecycleMode, setFormLifecycleMode] = useState<"persistent" | "on_demand">("persistent")
+  const [formIdleTimeout, setFormIdleTimeout] = useState("300")
+  const [formMaxConcurrent, setFormMaxConcurrent] = useState("")
+  const [formQueueTimeout, setFormQueueTimeout] = useState("")
   const [formTransport, setFormTransport] = useState(STDIO_TEMPLATE)
   const [formGuide, setFormGuide] = useState("")
   const [errMsg, setErrMsg] = useState("")
@@ -458,6 +496,10 @@ function McpServiceForm({ mode, serviceId, onClose, onSaved }: { mode: "add" | "
     setFormName(existing.name)
     setFormDesc(existing.description ?? "")
     setFormGroup(existing.group)
+    setFormLifecycleMode(existing.lifecycle_mode === "on_demand" ? "on_demand" : "persistent")
+    setFormIdleTimeout(String(existing.idle_timeout_seconds ?? 300))
+    setFormMaxConcurrent(existing.max_concurrent_calls != null ? String(existing.max_concurrent_calls) : "")
+    setFormQueueTimeout(existing.call_queue_timeout_seconds != null ? String(existing.call_queue_timeout_seconds) : "")
     setFormTransport(JSON.stringify(existing.transport, null, 2))
     setFormGuide(existing.usage_guide ?? "")
   }, [existing, mode])
@@ -490,17 +532,57 @@ function McpServiceForm({ mode, serviceId, onClose, onSaved }: { mode: "add" | "
       setErrMsg("Transport JSON 格式错误")
       return
     }
+    const parsedIdle = Number(formIdleTimeout.trim() || "300")
+    if (formLifecycleMode === "on_demand" && (!Number.isInteger(parsedIdle) || parsedIdle < 30 || parsedIdle > 86400)) {
+      setErrMsg("空闲回收超时必须为 30~86400 之间的整数（秒）")
+      return
+    }
+    let parsedMaxConcurrent: number | undefined
+    if (formMaxConcurrent.trim() !== "") {
+      const value = Number(formMaxConcurrent.trim())
+      if (!Number.isInteger(value) || value < 1 || value > 128) {
+        setErrMsg("最大工具并发数必须为 1~128 之间的整数")
+        return
+      }
+      parsedMaxConcurrent = value
+    }
+    let parsedQueueTimeout: number | undefined
+    if (formQueueTimeout.trim() !== "") {
+      const value = Number(formQueueTimeout.trim())
+      if (!Number.isFinite(value) || value < 0 || value > 300) {
+        setErrMsg("排队等待超时必须为 0~300 之间的数值（秒）")
+        return
+      }
+      parsedQueueTimeout = value
+    }
     if (mode === "add") {
       if (!formId.trim()) { setErrMsg("Service ID 不能为空"); return }
       if (!formName.trim()) { setErrMsg("名称不能为空"); return }
-      addMut.mutate({ service_id: formId.trim(), name: formName.trim(), transport, description: formDesc.trim() || undefined, group: formGroup.trim() || "default", usage_guide: formGuide.trim() || undefined })
+      addMut.mutate({
+        service_id: formId.trim(),
+        name: formName.trim(),
+        transport,
+        description: formDesc.trim() || undefined,
+        group: formGroup.trim() || "default",
+        usage_guide: formGuide.trim() || undefined,
+        lifecycle_mode: formLifecycleMode,
+        idle_timeout_seconds: formLifecycleMode === "on_demand" ? parsedIdle : 300,
+        ...(parsedMaxConcurrent !== undefined ? { max_concurrent_calls: parsedMaxConcurrent } : {}),
+        ...(parsedQueueTimeout !== undefined ? { call_queue_timeout_seconds: parsedQueueTimeout } : {}),
+      })
       return
     }
-    const body: Parameters<typeof updateMcpService>[1] = { transport }
+    const body: Parameters<typeof updateMcpService>[1] = {
+      transport,
+      lifecycle_mode: formLifecycleMode,
+      idle_timeout_seconds: formLifecycleMode === "on_demand" ? parsedIdle : existing?.idle_timeout_seconds ?? 300,
+    }
     if (formName.trim() !== existing?.name) body.name = formName.trim()
     if ((formDesc.trim() || null) !== existing?.description) body.description = formDesc.trim() || null
     if (formGroup.trim() !== existing?.group) body.group = formGroup.trim() || "default"
     if (formGuide.trim() !== (existing?.usage_guide ?? "")) body.usage_guide = formGuide.trim() || null
+    if (parsedMaxConcurrent !== undefined) body.max_concurrent_calls = parsedMaxConcurrent
+    if (parsedQueueTimeout !== undefined) body.call_queue_timeout_seconds = parsedQueueTimeout
     updateMut.mutate(body)
   }
 
@@ -520,6 +602,54 @@ function McpServiceForm({ mode, serviceId, onClose, onSaved }: { mode: "add" | "
         <FormField label="名称"><input value={formName} onChange={(event) => setFormName(event.target.value)} placeholder="服务显示名称" className="w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none focus:border-blue-500" /></FormField>
         <FormField label="描述"><input value={formDesc} onChange={(event) => setFormDesc(event.target.value)} placeholder="可选" className="w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none focus:border-blue-500" /></FormField>
         <FormField label="分组"><input value={formGroup} onChange={(event) => setFormGroup(event.target.value)} placeholder="default" className="w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none focus:border-blue-500" /></FormField>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <FormField label="运行模式">
+            <select
+              value={formLifecycleMode}
+              onChange={(event) => setFormLifecycleMode(event.target.value === "on_demand" ? "on_demand" : "persistent")}
+              className="w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none focus:border-blue-500"
+            >
+              <option value="persistent">常驻连接（persistent）</option>
+              <option value="on_demand">按需唤醒 + 空闲回收（on_demand）</option>
+            </select>
+          </FormField>
+          {formLifecycleMode === "on_demand" && (
+            <FormField label="空闲回收超时（秒）">
+              <input
+                type="number"
+                min={30}
+                max={86400}
+                value={formIdleTimeout}
+                onChange={(event) => setFormIdleTimeout(event.target.value)}
+                placeholder="300"
+                className="w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none focus:border-blue-500"
+              />
+            </FormField>
+          )}
+          <FormField label="最大工具并发数（可选）">
+            <input
+              type="number"
+              min={1}
+              max={128}
+              value={formMaxConcurrent}
+              onChange={(event) => setFormMaxConcurrent(event.target.value)}
+              placeholder="默认（stdio=4 / http=16）"
+              className="w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none focus:border-blue-500"
+            />
+          </FormField>
+          <FormField label="排队等待超时（秒，可选）">
+            <input
+              type="number"
+              min={0}
+              max={300}
+              step="0.5"
+              value={formQueueTimeout}
+              onChange={(event) => setFormQueueTimeout(event.target.value)}
+              placeholder="默认 30，0 表示立即快速失败"
+              className="w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none focus:border-blue-500"
+            />
+          </FormField>
+        </div>
         <FormField label="Transport (JSON)">
           <div className="mb-1.5 flex gap-1">
             {(["stdio", "streamable-http"] as const).map((type) => <button key={type} type="button" onClick={() => setFormTransport(type === "stdio" ? STDIO_TEMPLATE : HTTP_TEMPLATE)} className="rounded bg-app-surface/70 px-2 py-0.5 text-xs text-app-secondary hover:bg-app-selected hover:text-app-primary">{type} 模板</button>)}

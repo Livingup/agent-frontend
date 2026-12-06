@@ -142,7 +142,9 @@ export function McpServiceLibraryPanel({
   }
 
   async function createDefaultBinding(service: McpServiceSummary): Promise<McpToolBinding> {
-    if (!service.connected) return { service_id: service.service_id, tool_ids: [] }
+    if (!service.connected && !(service.enabled && service.connection_status === "idle")) {
+      return { service_id: service.service_id, tool_ids: [] }
+    }
     try {
       const tools = await queryClient.fetchQuery(mcpToolsQueryOptions(service.service_id))
       return { service_id: service.service_id, tool_ids: uniqueStrings(tools.map((tool) => tool.name)) }
@@ -248,7 +250,7 @@ function McpToolPermissionPanel({ binding, service, onChange }: { binding: McpTo
   const [statusFilter, setStatusFilter] = useState<ToolStatusFilter>("all")
   const toolsQuery = useQuery({
     ...mcpToolsQueryOptions(binding.service_id),
-    enabled: Boolean(service?.connected),
+    enabled: Boolean(service?.connected || (service?.enabled && service?.connection_status === "idle")),
   })
   const tools = toolsQuery.data ?? []
   const selected = useMemo(() => new Set(binding.tool_ids), [binding.tool_ids])
@@ -256,7 +258,7 @@ function McpToolPermissionPanel({ binding, service, onChange }: { binding: McpTo
   const unknownSelectedToolIds = useMemo(() => binding.tool_ids.filter((toolId) => !knownToolNames.has(toolId)), [binding.tool_ids, knownToolNames])
   const filtered = useMemo(() => filterMcpTools(tools, selected, query, statusFilter), [query, selected, statusFilter, tools])
 
-  if (!service?.connected || toolsQuery.isError || tools.length === 0) {
+  if ((!service?.connected && !(service?.enabled && service?.connection_status === "idle")) || toolsQuery.isError || tools.length === 0) {
     return <ManualMcpToolIdsField value={binding.tool_ids} onChange={onChange} />
   }
 
@@ -374,6 +376,7 @@ function ConnectionBadge({ service }: { service?: McpServiceSummary }) {
   if (!service) return <McpBadge tone="warning">未知</McpBadge>
   if (!service.enabled) return <McpBadge tone="warning">已禁用</McpBadge>
   if (service.connected) return <McpBadge tone="success">已连接</McpBadge>
+  if (service.connection_status === "idle") return <McpBadge tone="default">休眠中</McpBadge>
   return <McpBadge tone="warning">未连接</McpBadge>
 }
 

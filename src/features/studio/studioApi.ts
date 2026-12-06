@@ -51,7 +51,16 @@ export type McpServiceSummary = {
   transport_type: string
   enabled: boolean
   connected: boolean
+  connection_status?: string
+  last_error?: string | null
+  retry_attempt?: number
+  next_retry_at?: number | null
   group: string
+  lifecycle_mode?: "persistent" | "on_demand" | string
+  idle_timeout_seconds?: number
+  max_concurrent_calls?: number | null
+  effective_max_concurrent_calls?: number
+  call_queue_timeout_seconds?: number | null
 }
 
 export type PromptSnippet = {
@@ -128,8 +137,17 @@ export type McpServiceDetail = {
   transport: Record<string, unknown>
   enabled: boolean
   connected: boolean
+  connection_status?: string
+  last_error?: string | null
+  retry_attempt?: number
+  next_retry_at?: number | null
   group: string
   usage_guide: string | null
+  lifecycle_mode?: "persistent" | "on_demand" | string
+  idle_timeout_seconds?: number
+  max_concurrent_calls?: number | null
+  effective_max_concurrent_calls?: number
+  call_queue_timeout_seconds?: number | null
 }
 
 export function listMcpServices() {
@@ -148,13 +166,27 @@ export function addMcpService(body: {
   enabled?: boolean
   group?: string
   usage_guide?: string | null
+  lifecycle_mode?: "persistent" | "on_demand"
+  idle_timeout_seconds?: number
+  max_concurrent_calls?: number | null
+  call_queue_timeout_seconds?: number | null
 }) {
   return requestJson<{ status: string; message: string }>("/api/mcp-config/", { method: "POST", body })
 }
 
 export function updateMcpService(
   serviceId: string,
-  body: { name?: string; description?: string | null; transport?: Record<string, unknown>; group?: string | null; usage_guide?: string | null },
+  body: {
+    name?: string
+    description?: string | null
+    transport?: Record<string, unknown>
+    group?: string | null
+    usage_guide?: string | null
+    lifecycle_mode?: "persistent" | "on_demand"
+    idle_timeout_seconds?: number
+    max_concurrent_calls?: number | null
+    call_queue_timeout_seconds?: number | null
+  },
 ) {
   return requestJson<{ status: string; message: string }>(`/api/mcp-config/${encodeURIComponent(serviceId)}`, {
     method: "PATCH",
