@@ -119,11 +119,17 @@ test("Markdown rendering pipeline avoids 8KB threshold and DOMParser sanitizatio
 
 test("rendering hot paths keep local draft, non-reactive scroll restore, and bounded overscan safeguards", () => {
   const composer = component("Composer.tsx")
+  const useComposerDraft = readFileSync(path.join(projectRoot, "src/features/chat/hooks/useComposerDraft.ts"), "utf8")
   const messageList = component("MessageList.tsx")
   const chatPage = component("ChatPage.tsx")
   assert.ok(composer.includes("useComposerDraft(sceneId, agentInstanceId)"))
   assert.equal(composer.includes("const value = useChatStore"), false)
   assert.ok(composer.includes("onBlur={flushDraft}"))
+  assert.ok(composer.includes("onCompositionStart={beginComposition}"))
+  assert.ok(composer.includes("onCompositionEnd={(event) => endComposition(event.currentTarget.value)}"))
+  assert.equal(composer.includes("onInput={(event) => updateComposerDraft"), false)
+  assert.ok(useComposerDraft.includes("isComposingRef"))
+  assert.ok(useComposerDraft.includes("endComposition"))
   assert.ok(messageList.includes("const savedScrollState = useMemo("))
   assert.equal(messageList.includes("const savedScrollState = useChatPanelUiStore((state)"), false)
   assert.ok(messageList.includes("VIRTUOSO_INCREASE_VIEWPORT_BY = { top: 400, bottom: 600 }"))

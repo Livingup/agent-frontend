@@ -78,7 +78,7 @@ export const Composer = memo(function Composer({
   onDiagnostic?: (message: string) => void
 }) {
   const composerScopeId = agentInstanceId ?? sceneId
-  const { value, updateDraft, replaceDraft, readDraft, flushDraft } = useComposerDraft(sceneId, agentInstanceId)
+  const { value, updateDraft, replaceDraft, readDraft, flushDraft, beginComposition, endComposition } = useComposerDraft(sceneId, agentInstanceId)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const textAreaRef = useRef<HTMLTextAreaElement | null>(null)
   const setTextAreaElement = useCallback((element: HTMLTextAreaElement | null) => {
@@ -640,8 +640,9 @@ export const Composer = memo(function Composer({
         <textarea
           ref={setTextAreaElement}
           value={value}
-          onInput={(event) => updateComposerDraft(event.currentTarget.value)}
+          onCompositionStart={beginComposition}
           onChange={(event) => updateComposerDraft(event.currentTarget.value)}
+          onCompositionEnd={(event) => endComposition(event.currentTarget.value)}
           onBlur={flushDraft}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}

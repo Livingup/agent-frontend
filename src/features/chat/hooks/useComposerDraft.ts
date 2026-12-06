@@ -35,6 +35,7 @@ export function useComposerDraft(sceneId: string, agentInstanceId: string | null
   const lastWrittenByScopeIdRef = useRef<Record<string, string>>({})
   const flushTimersByScopeIdRef = useRef<Map<string, number>>(new Map())
   const previousScopeIdRef = useRef(composerScopeId)
+  const isComposingRef = useRef(false)
   ownersByScopeIdRef.current[composerScopeId] = { sceneId, agentInstanceId }
 
   const writeLocalDraft = (scopeId: string, nextValue: string) => {
@@ -54,9 +55,18 @@ export function useComposerDraft(sceneId: string, agentInstanceId: string | null
     useChatStore.getState().setComposerDraft(owner.sceneId, nextValue, owner.agentInstanceId)
   }
 
+  const scheduleFlushScope = (scopeId: string) => {
+    const existingTimerId = flushTimersByScopeIdRef.current.get(scopeId)
+    if (existingTimerId !== undefined) window.clearTimeout(existingTimerId)
+    const timerId = window.setTimeout(() => flushDraftScope(scopeId), COMPOSER_STORE_SYNC_DELAY_MS)
+    flushTimersByScopeIdRef.current.set(scopeId, timerId)
+  }
+
   useEffect(() => {
     const scopeChanged = previousScopeIdRef.current !== composerScopeId
     previousScopeIdRef.current = composerScopeId
+    if (scopeChanged) isComposingRef.current = false
+    if (!scopeChanged && isComposingRef.current) return
     if (!scopeChanged && lastWrittenByScopeIdRef.current[composerScopeId] === storeDraft) return
     const hasPendingLocalWrite = flushTimersByScopeIdRef.current.has(composerScopeId)
     if (scopeChanged && hasPendingLocalWrite) return
@@ -78,18 +88,29 @@ export function useComposerDraft(sceneId: string, agentInstanceId: string | null
     }
   }, [])
 
+  const beginComposition = () => {
+    isComposingRef.current = true
+    const existingTimerId = flushTimersByScopeIdRef.current.get(composerScopeId)
+    if (existingTimerId !== undefined) window.clearTimeout(existingTimerId)
+    flushTimersByScopeIdRef.current.delete(composerScopeId)
+  }
+
   const updateDraft = (nextValue: string) => {
     const currentValue = localDraftsRef.current[composerScopeId] ?? storeDraft
     if (currentValue === nextValue) return
     writeLocalDraft(composerScopeId, nextValue)
-    const existingTimerId = flushTimersByScopeIdRef.current.get(composerScopeId)
-    if (existingTimerId !== undefined) window.clearTimeout(existingTimerId)
-    const scopeId = composerScopeId
-    const timerId = window.setTimeout(() => flushDraftScope(scopeId), COMPOSER_STORE_SYNC_DELAY_MS)
-    flushTimersByScopeIdRef.current.set(scopeId, timerId)
+    if (isComposingRef.current) return
+    scheduleFlushScope(composerScopeId)
+  }
+
+  const endComposition = (nextValue: string) => {
+    isComposingRef.current = false
+    writeLocalDraft(composerScopeId, nextValue)
+    scheduleFlushScope(composerScopeId)
   }
 
   const replaceDraft = (nextValue: string) => {
+    isComposingRef.current = false
     writeLocalDraft(composerScopeId, nextValue)
     flushDraftScope(composerScopeId)
   }
@@ -99,6 +120,11 @@ export function useComposerDraft(sceneId: string, agentInstanceId: string | null
     updateDraft,
     replaceDraft,
     readDraft: () => localDraftsRef.current[composerScopeId] ?? storeDraft,
-    flushDraft: () => flushDraftScope(composerScopeId),
+    flushDraft: () => {
+      isComposingRef.current = false
+      flushDraftScope(composerScopeId)
+    },
+    beginComposition,
+    endComposition,
   }
 }
