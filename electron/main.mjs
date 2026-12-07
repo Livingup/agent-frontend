@@ -105,6 +105,9 @@ let primaryWindow = null
 let laspHubWindow = null
 let tray = null
 let explicitQuitRequested = false
+let mainAppStartupReady = false
+let pendingPrimaryWindowShowAfterStartup = false
+let startupWaitingBalloonShown = false
 let packagedBackendProcess = null
 let packagedBackendBaseUrl = null
 let packagedBackendStartupPromise = null
@@ -167,7 +170,8 @@ if (app.isPackaged && !devServerUrl) {
     app.exit(0)
   } else {
     app.on("second-instance", () => {
-      app.whenReady().then(() => showOrCreateMainWindow())
+      appendElectronMainLog("second-instance received")
+      app.whenReady().then(() => showOrCreateMainWindow("/", { source: "second-instance" }))
     })
   }
 }
@@ -1750,9 +1754,69 @@ function isRuntimeTrayEnabled() {
   return app.isPackaged && !devServerUrl
 }
 
-function showOrCreateMainWindow(loadPath = "/") {
+function resolvePrimaryWindowAction({
+  existingWindowAvailable,
+  startupReady,
+  requiresBackendWait,
+  balloonAlreadyShown,
+}) {
+  if (existingWindowAvailable) {
+    return {
+      action: "focus_existing",
+      shouldDeferShow: false,
+      shouldNotifyWaiting: false,
+    }
+  }
+  if (requiresBackendWait && !startupReady) {
+    return {
+      action: "defer_until_ready",
+      shouldDeferShow: true,
+      shouldNotifyWaiting: !balloonAlreadyShown,
+    }
+  }
+  return {
+    action: "create_primary",
+    shouldDeferShow: false,
+    shouldNotifyWaiting: false,
+  }
+}
+
+function notifyPackagedStartupWaiting(source) {
+  appendElectronMainLog(`primary window open deferred while packaged backend is starting source=${source}`)
+  if (!tray || typeof tray.displayBalloon !== "function") return
+  try {
+    tray.displayBalloon({
+      iconType: "info",
+      title: "Spread AI 正在启动",
+      content: "后台服务正在初始化，请稍候，完成后将自动打开主窗口。",
+    })
+  } catch {
+  }
+}
+
+function showOrCreateMainWindow(loadPath = "/", options = {}) {
+  const source = options.source || "unknown"
   const existingWindow = primaryWindow && !primaryWindow.isDestroyed() ? primaryWindow : null
-  if (!existingWindow) return createMainWindow(loadPath, { primary: true })
+  const decision = resolvePrimaryWindowAction({
+    existingWindowAvailable: Boolean(existingWindow),
+    startupReady: mainAppStartupReady,
+    requiresBackendWait: isRuntimeTrayEnabled(),
+    balloonAlreadyShown: startupWaitingBalloonShown,
+  })
+  if (decision.action === "defer_until_ready") {
+    pendingPrimaryWindowShowAfterStartup = true
+    if (decision.shouldNotifyWaiting) {
+      startupWaitingBalloonShown = true
+      notifyPackagedStartupWaiting(source)
+    } else {
+      appendElectronMainLog(`primary window open still deferred while packaged backend is starting source=${source}`)
+    }
+    return null
+  }
+  if (decision.action === "create_primary") {
+    pendingPrimaryWindowShowAfterStartup = false
+    return createMainWindow(loadPath, { primary: true })
+  }
   if (existingWindow.isMinimized()) existingWindow.restore()
   existingWindow.show()
   existingWindow.focus()
@@ -1785,7 +1849,7 @@ function createRuntimeTray() {
     tray.setContextMenu(Menu.buildFromTemplate([
       {
         label: "打开 Spread AI",
-        click: () => showOrCreateMainWindow(),
+        click: () => showOrCreateMainWindow("/", { source: "tray-menu" }),
       },
       { type: "separator" },
       {
@@ -1797,8 +1861,8 @@ function createRuntimeTray() {
         },
       },
     ]))
-    tray.on("click", () => showOrCreateMainWindow())
-    tray.on("double-click", () => showOrCreateMainWindow())
+    tray.on("click", () => showOrCreateMainWindow("/", { source: "tray-click" }))
+    tray.on("double-click", () => showOrCreateMainWindow("/", { source: "tray-double-click" }))
     appendElectronMainLog(`runtime tray created icon=${iconPath}`)
   } catch (error) {
     tray = null
@@ -1848,12 +1912,10 @@ app.whenReady().then(async () => {
     if (typeof targetPath !== "string" || !targetPath.startsWith("/") || targetPath.startsWith("//")) {
       return { ok: false, error: "invalid targetPath" }
     }
-    const existing = primaryWindow && !primaryWindow.isDestroyed() ? primaryWindow : null
-    if (!existing) {
-      createMainWindow(targetPath, { primary: true })
-      return { ok: true }
+    const win = showOrCreateMainWindow(targetPath, { source: "ipc-open-main-window-route" })
+    if (!win) {
+      return { ok: false, error: "runtime startup not ready" }
     }
-    const win = showOrCreateMainWindow(targetPath)
     if (win.webContents.isLoading()) {
       win.webContents.once("did-finish-load", () => {
         if (!win.isDestroyed()) win.webContents.send("spread:navigate-route", targetPath)
@@ -1946,14 +2008,15 @@ app.whenReady().then(async () => {
     app.quit()
     return
   }
-  createMainWindow("/", { primary: true })
+  mainAppStartupReady = true
+  showOrCreateMainWindow("/", { source: pendingPrimaryWindowShowAfterStartup ? "startup-ready-deferred" : "startup-ready" })
 
   app.on("activate", () => {
     if (isRuntimeTrayEnabled()) {
-      showOrCreateMainWindow()
+      showOrCreateMainWindow("/", { source: "app-activate" })
       return
     }
-    if (BrowserWindow.getAllWindows().length === 0) createMainWindow("/", { primary: true })
+    if (BrowserWindow.getAllWindows().length === 0) showOrCreateMainWindow("/", { source: "app-activate" })
   })
 }).catch((error) => {
   appendElectronMainLog("app startup failed", error)

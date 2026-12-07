@@ -22,6 +22,7 @@
     "test:chat-view-composition": "node --test scripts/chat-view-composition.test.mjs",
     "test:mobile-chat-interactions": "node --test scripts/mobile-chat-interactions.test.mjs",
     "test:packaged-backend-env": "node --test scripts/packaged-backend-env.test.mjs",
+    "test:electron-startup-singleton": "node --test scripts/electron-startup-singleton.test.mjs",
     "test:chat-stream-performance": "node --test scripts/chat-stream-performance.test.mjs",
     "test:chat-rendering-performance": "node --test scripts/chat-rendering-performance.test.mjs",
     "test:markdown-worker-bundle": "npm run build && node --test scripts/markdown-worker-bundle.test.mjs",
