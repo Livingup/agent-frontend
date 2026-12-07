@@ -33,7 +33,7 @@ after(async () => {
   }
 })
 
-test("categoryValue recognizes all nine backend log categories including markdown and loop logs", () => {
+test("categoryValue recognizes all eleven backend log categories including orchestration and markdown logs", () => {
   const expected = [
     "communication_messages",
     "chat_bubbles",
@@ -41,9 +41,11 @@ test("categoryValue recognizes all nine backend log categories including markdow
     "llm_http_trace",
     "context_compression_archive",
     "focus_context",
+    "task_orchestration",
     "terminal_history",
     "agent_trace_markdown",
     "agent_execution_loop_log",
+    "orchestrator_logs",
   ]
   for (const cat of expected) {
     assert.equal(logsApi.categoryValue(cat), cat)

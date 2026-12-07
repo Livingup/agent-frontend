@@ -86,9 +86,11 @@ const CLEANUP_CATEGORY_LABELS: Record<LogsCleanupCategory, string> = {
   llm_http_trace: "LLM HTTP Trace",
   context_compression_archive: "Context Compression archive",
   focus_context: "Focus context (T1/T2 snapshots & edit audit)",
+  task_orchestration: "Task orchestration",
   terminal_history: "Terminal history",
   agent_trace_markdown: "Agent Trace Markdown",
   agent_execution_loop_log: "Agent execution-loop log",
+  orchestrator_logs: "Orchestrator process logs",
 }
 
 const MANUAL_CLEANUP_CATEGORY_OPTIONS: Array<{ value: LogsCleanupCategory; label: string }> = [
@@ -675,8 +677,8 @@ function LogsCleanupPanel() {
               <div className="flex items-center gap-2 font-semibold text-amber-950"><ShieldAlert size={14} className="text-amber-700" />自动治理与边界说明</div>
               <div className="mt-1 space-y-1 text-amber-900">
                 <div>1. 本页仅负责手动清理 <strong>Chat Bubbles</strong>，保护用户历史浏览与文件资源归档不被误删。</div>
-                <div>2. 执行期状态（Conversations / Focus context / Communication messages / Terminal history）在任务结束或终端删除后进入缓冲队列，每日 04:00 自动清理。</div>
-                <div>3. 排障诊断日志（LLM HTTP Trace / Agent Trace Markdown / execution-loop log）按保留天数与容量双水位自动滚动淘汰。</div>
+                <div>2. 执行期状态（Conversations / Focus context / Task orchestration / Communication messages / Terminal history）在任务结束或终端删除后进入缓冲队列，每日 04:00 自动清理并在空闲页超阈值时安全压缩。</div>
+                <div>3. 排障诊断日志（LLM HTTP Trace / Agent Trace Markdown / execution-loop log / Orchestrator process logs）按保留天数与容量双水位自动滚动淘汰。</div>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">

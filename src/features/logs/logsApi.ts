@@ -160,9 +160,11 @@ export type LogsCleanupCategory =
   | "llm_http_trace"
   | "context_compression_archive"
   | "focus_context"
+  | "task_orchestration"
   | "terminal_history"
   | "agent_trace_markdown"
   | "agent_execution_loop_log"
+  | "orchestrator_logs"
 
 export type LogsLifecycleFilter = "ended_tasks" | "archived_scenes"
 
@@ -580,6 +582,7 @@ function governanceGroupValue(value: unknown, storeId: string): LogsGovernanceGr
     storeId === "llm_http_trace"
     || storeId === "agent_trace_markdown"
     || storeId === "agent_execution_loop_log"
+    || storeId === "orchestrator_logs"
   ) {
     return "auto_diagnostic_log"
   }
@@ -594,9 +597,11 @@ export function categoryValue(value: unknown): LogsCleanupCategory | null {
     || value === "llm_http_trace"
     || value === "context_compression_archive"
     || value === "focus_context"
+    || value === "task_orchestration"
     || value === "terminal_history"
     || value === "agent_trace_markdown"
     || value === "agent_execution_loop_log"
+    || value === "orchestrator_logs"
   ) ? value : null
 }
 
