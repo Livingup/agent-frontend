@@ -119,6 +119,23 @@ export type LlmHttpTrace = {
   response_body_json: unknown | null
 }
 
+export type LogsGovernanceGroup =
+  | "manual_user_history"
+  | "auto_execution_state"
+  | "auto_diagnostic_log"
+
+export type LogsAutomationStatus = {
+  enabled: boolean
+  schedule_time: string
+  grace_window_hours: number
+  pending_queue_count: number
+  last_run_local_date: string | null
+  last_run_completed_at: string | null
+  last_run_status: string | null
+  next_run_at: string | null
+  last_run_summary: Record<string, unknown> | null
+}
+
 export type LogsOverviewItem = {
   store_id: string
   title: string
@@ -126,16 +143,20 @@ export type LogsOverviewItem = {
   record_count: number
   path: string
   available: boolean
+  governance_group: LogsGovernanceGroup
+  cleanup_policy: string | null
 }
 
 export type LogsOverview = {
   items: LogsOverviewItem[]
   total_size_bytes: number
+  automation: LogsAutomationStatus | null
 }
 
 export type LogsCleanupCategory =
   | "communication_messages"
   | "chat_bubbles"
+  | "conversations"
   | "llm_http_trace"
   | "context_compression_archive"
   | "focus_context"
@@ -174,6 +195,7 @@ export type LogsCapabilities = {
   release_only_retry_supported: boolean
   pending_compaction_count: number
   pending_compactions: LogsPendingCompactionSummary[]
+  manual_cleanup_categories: LogsCleanupCategory[]
 }
 
 export type LogsCleanupCategoryResult = {
@@ -286,7 +308,7 @@ export function getLlmHttpTrace(llmRequestId: string): Promise<LlmHttpTrace> {
 }
 
 export function getLogsOverview(): Promise<LogsOverview> {
-  return requestJson<LogsOverview>("/api/logs/overview")
+  return requestJson<unknown>("/api/logs/overview").then(normalizeLogsOverview)
 }
 
 export function getLogsCapabilities(): Promise<LogsCapabilities> {
@@ -321,7 +343,60 @@ export function getLogsCleanupJob(jobId: string): Promise<LogsCleanupJob> {
   return requestJson<unknown>(`/api/logs/cleanup/jobs/${encodeURIComponent(jobId)}`).then(normalizeLogsCleanupJob)
 }
 
-function normalizeLogsCleanupJob(payload: unknown): LogsCleanupJob {
+export function buildLogsCleanupRequestKey(payload: {
+  lifecycle_filters: readonly string[]
+  categories: readonly string[]
+  space_release_mode: string
+  release_only?: boolean
+}): string {
+  return JSON.stringify({
+    lifecycle_filters: [...payload.lifecycle_filters].sort(),
+    categories: [...payload.categories].sort(),
+    space_release_mode: payload.space_release_mode,
+    release_only: Boolean(payload.release_only),
+  })
+}
+
+export function normalizeLogsOverview(payload: unknown): LogsOverview {
+  const record = asRecord(payload) ?? {}
+  const items: LogsOverviewItem[] = Array.isArray(record.items)
+    ? record.items.map((item) => {
+        const entry = asRecord(item) ?? {}
+        const storeId = stringValue(entry.store_id) ?? ""
+        return {
+          store_id: storeId,
+          title: stringValue(entry.title) ?? storeId,
+          size_bytes: numberValue(entry.size_bytes),
+          record_count: numberValue(entry.record_count),
+          path: stringValue(entry.path) ?? "",
+          available: entry.available === true,
+          governance_group: governanceGroupValue(entry.governance_group, storeId),
+          cleanup_policy: stringValue(entry.cleanup_policy),
+        }
+      })
+    : []
+  const autoRecord = asRecord(record.automation)
+  const automation: LogsAutomationStatus | null = autoRecord
+    ? {
+        enabled: autoRecord.enabled !== false,
+        schedule_time: stringValue(autoRecord.schedule_time) ?? "04:00",
+        grace_window_hours: numberValue(autoRecord.grace_window_hours),
+        pending_queue_count: numberValue(autoRecord.pending_queue_count),
+        last_run_local_date: stringValue(autoRecord.last_run_local_date),
+        last_run_completed_at: stringValue(autoRecord.last_run_completed_at),
+        last_run_status: stringValue(autoRecord.last_run_status),
+        next_run_at: stringValue(autoRecord.next_run_at),
+        last_run_summary: asRecord(autoRecord.last_run_summary),
+      }
+    : null
+  return {
+    items,
+    total_size_bytes: numberValue(record.total_size_bytes),
+    automation,
+  }
+}
+
+export function normalizeLogsCleanupJob(payload: unknown): LogsCleanupJob {
   const record = asRecord(payload) ?? {}
   const status = cleanupJobStatusValue(record.status)
   const mode = cleanupModeValue(record.mode)
@@ -492,11 +567,40 @@ function phaseValue(value: unknown, status: LogsCleanupJobStatus): LogsCleanupJo
   return status === "succeeded" ? "completed" : status === "failed" ? "failed" : "resolving_scope"
 }
 
-function categoryValue(value: unknown): LogsCleanupCategory | null {
-  return value === "communication_messages" || value === "chat_bubbles" || value === "llm_http_trace" || value === "context_compression_archive" || value === "focus_context" || value === "terminal_history" ? value : null
+function governanceGroupValue(value: unknown, storeId: string): LogsGovernanceGroup {
+  if (
+    value === "manual_user_history"
+    || value === "auto_execution_state"
+    || value === "auto_diagnostic_log"
+  ) {
+    return value
+  }
+  if (storeId === "chat_bubbles") return "manual_user_history"
+  if (
+    storeId === "llm_http_trace"
+    || storeId === "agent_trace_markdown"
+    || storeId === "agent_execution_loop_log"
+  ) {
+    return "auto_diagnostic_log"
+  }
+  return "auto_execution_state"
 }
 
-function categoriesValue(value: unknown): LogsCleanupCategory[] {
+export function categoryValue(value: unknown): LogsCleanupCategory | null {
+  return (
+    value === "communication_messages"
+    || value === "chat_bubbles"
+    || value === "conversations"
+    || value === "llm_http_trace"
+    || value === "context_compression_archive"
+    || value === "focus_context"
+    || value === "terminal_history"
+    || value === "agent_trace_markdown"
+    || value === "agent_execution_loop_log"
+  ) ? value : null
+}
+
+export function categoriesValue(value: unknown): LogsCleanupCategory[] {
   return Array.isArray(value) ? value.map(categoryValue).filter((item): item is LogsCleanupCategory => item !== null) : []
 }
 

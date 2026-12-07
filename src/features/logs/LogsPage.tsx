@@ -4,6 +4,7 @@ import { AlertTriangle, Check, ChevronDown, ChevronRight, Clipboard, Database, F
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
 import {
+  buildLogsCleanupRequestKey,
   createLogsCleanupJob,
   getLlmHttpTrace,
   getLogsCleanupJob,
@@ -19,7 +20,9 @@ import {
   type LogsCleanupRequest,
   type LogsCleanupResponse,
   type LogsCleanupStoreSpaceRelease,
+  type LogsGovernanceGroup,
   type LogsLifecycleFilter,
+  type LogsOverviewItem,
   type LogsSpaceReleaseMode,
 } from "@/features/logs/logsApi"
 import { HttpError } from "@/shared/api/httpClient"
@@ -76,15 +79,42 @@ const CLEANUP_LIFECYCLE_OPTIONS: Array<{ value: LogsLifecycleFilter; label: stri
   { value: "archived_scenes", label: "已归档 Scene" },
 ]
 
-const CLEANUP_CATEGORY_OPTIONS: Array<{ value: LogsCleanupCategory; label: string }> = [
-  { value: "communication_messages", label: "Communication messages" },
+const CLEANUP_CATEGORY_LABELS: Record<LogsCleanupCategory, string> = {
+  communication_messages: "Communication messages",
+  chat_bubbles: "Chat Bubbles",
+  conversations: "Conversations (LLM context)",
+  llm_http_trace: "LLM HTTP Trace",
+  context_compression_archive: "Context Compression archive",
+  focus_context: "Focus context (T1/T2 snapshots & edit audit)",
+  terminal_history: "Terminal history",
+  agent_trace_markdown: "Agent Trace Markdown",
+  agent_execution_loop_log: "Agent execution-loop log",
+}
+
+const MANUAL_CLEANUP_CATEGORY_OPTIONS: Array<{ value: LogsCleanupCategory; label: string }> = [
   { value: "chat_bubbles", label: "Chat Bubbles" },
-  { value: "llm_http_trace", label: "LLM HTTP Trace" },
-  { value: "context_compression_archive", label: "Context Compression archive" },
-  { value: "focus_context", label: "Focus context (T1/T2 snapshots)" },
-  { value: "terminal_history", label: "Terminal history" },
-  { value: "agent_trace_markdown", label: "Agent Trace Markdown" },
-  { value: "agent_execution_loop_log", label: "Agent execution-loop log" },
+]
+
+const OVERVIEW_GOVERNANCE_GROUPS: Array<{
+  group: LogsGovernanceGroup
+  title: string
+  description: string
+}> = [
+  {
+    group: "manual_user_history",
+    title: "用户可见历史（仅手动清理）",
+    description: "用户可在界面浏览的历史聊天气泡，绝不自动删除；需在「日志清理」页手动预览并删除。",
+  },
+  {
+    group: "auto_execution_state",
+    title: "执行期状态（每日 04:00 延迟队列自动清理）",
+    description: "任务结束或终端删除后先保留缓冲期，由后台延迟删除队列在每日 04:00（含开机漏跑补偿）自动清理。",
+  },
+  {
+    group: "auto_diagnostic_log",
+    title: "排障诊断日志（保留天数 + 容量双水位自动淘汰）",
+    description: "按保留天数与容量高低水位自动滚动淘汰；活跃运行中的任务与实例日志不受影响。",
+  },
 ]
 
 export function LogsPage() {
@@ -133,14 +163,53 @@ function resolveLogsWorkspaceTab(pathname: string): LogsWorkspaceTab {
   return "overview"
 }
 
+function formatDateTimeText(isoText: string | null): string {
+  if (!isoText) return "暂无"
+  const parsed = Date.parse(isoText)
+  if (!Number.isFinite(parsed)) return isoText
+  return new Date(parsed).toLocaleString()
+}
+
 function LogsOverviewPanel() {
   const overviewQuery = useQuery({ queryKey: ["logs", "overview"], queryFn: getLogsOverview })
+  const items = overviewQuery.data?.items ?? []
+  const automation = overviewQuery.data?.automation ?? null
+  const groupedItems = new Map<LogsGovernanceGroup, LogsOverviewItem[]>([
+    ["manual_user_history", []],
+    ["auto_execution_state", []],
+    ["auto_diagnostic_log", []],
+  ])
+  for (const item of items) {
+    groupedItems.get(item.governance_group)?.push(item)
+  }
 
   return (
-    <div className="h-full overflow-auto p-5">
+    <div className="h-full overflow-auto p-5 space-y-4">
+      {automation ? (
+        <section className="rounded-lg border border-app-border/80 bg-app-surface/80 px-4 py-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-semibold text-app-primary">
+              自动生命周期治理：{automation.enabled ? "已启用" : "已停用"}（每日 {automation.schedule_time} · 终态缓冲 {automation.grace_window_hours} 小时）
+            </div>
+            <div className="font-mono text-app-secondary">
+              待清理延迟队列：{automation.pending_queue_count} 项
+            </div>
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-5 gap-y-1 text-app-muted">
+            <span>下次计划执行：{formatDateTimeText(automation.next_run_at)}</span>
+            <span>
+              最近执行：{formatDateTimeText(automation.last_run_completed_at)}
+              {automation.last_run_status ? `（${automation.last_run_status}）` : ""}
+            </span>
+          </div>
+        </section>
+      ) : null}
       <section className="overflow-hidden rounded-lg border border-app-border/80 bg-app-surface/80">
         <div className="flex items-center justify-between gap-3 border-b border-app-border/80 px-4 py-3">
-          <h2 className="text-sm font-semibold text-app-primary">日志统计总览</h2>
+          <div>
+            <h2 className="text-sm font-semibold text-app-primary">日志统计总览</h2>
+            <div className="mt-0.5 text-xs text-app-muted">Total：{formatBytes(overviewQuery.data?.total_size_bytes ?? 0)}</div>
+          </div>
           <button
             type="button"
             onClick={() => void overviewQuery.refetch()}
@@ -153,33 +222,47 @@ function LogsOverviewPanel() {
         {overviewQuery.isError ? (
           <div className="p-4 text-xs text-red-300">{errorText(overviewQuery.error)}</div>
         ) : (
-          <div className="overflow-auto">
-            <table className="min-w-full text-left text-xs">
-              <thead className="border-b border-app-border/80 text-app-muted">
-                <tr>
-                  <th className="px-4 py-3 font-medium">存储</th>
-                  <th className="px-4 py-3 font-medium">大小</th>
-                  <th className="px-4 py-3 font-medium">记录</th>
-                  <th className="px-4 py-3 font-medium">路径</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(overviewQuery.data?.items ?? []).map((item) => (
-                  <tr key={item.store_id} className="border-b border-app-border/50 last:border-0">
-                    <td className="px-4 py-3 text-app-primary">{item.title}</td>
-                    <td className="px-4 py-3 font-mono text-app-secondary">{formatBytes(item.size_bytes)}</td>
-                    <td className="px-4 py-3 font-mono text-app-secondary">{item.record_count}</td>
-                    <td className="break-all px-4 py-3 font-mono text-app-muted">{item.path}</td>
-                  </tr>
-                ))}
-                <tr className="bg-app-surface-muted/60">
-                  <td className="px-4 py-3 font-semibold text-app-primary">Total</td>
-                  <td className="px-4 py-3 font-mono font-semibold text-app-primary">{formatBytes(overviewQuery.data?.total_size_bytes ?? 0)}</td>
-                  <td className="px-4 py-3" />
-                  <td className="px-4 py-3" />
-                </tr>
-              </tbody>
-            </table>
+          <div className="divide-y divide-app-border/70">
+            {OVERVIEW_GOVERNANCE_GROUPS.map((section) => {
+              const sectionItems = groupedItems.get(section.group) ?? []
+              if (sectionItems.length === 0) return null
+              return (
+                <div key={section.group}>
+                  <div className="bg-app-surface-muted/40 px-4 py-2.5">
+                    <div className="text-xs font-semibold text-app-primary">{section.title}</div>
+                    <div className="mt-0.5 text-[11px] text-app-muted">{section.description}</div>
+                  </div>
+                  <div className="overflow-auto">
+                    <table className="min-w-full text-left text-xs">
+                      <thead className="border-b border-app-border/80 text-app-muted">
+                        <tr>
+                          <th className="px-4 py-2.5 font-medium">存储</th>
+                          <th className="px-4 py-2.5 font-medium">大小</th>
+                          <th className="px-4 py-2.5 font-medium">记录</th>
+                          <th className="px-4 py-2.5 font-medium">治理策略</th>
+                          <th className="px-4 py-2.5 font-medium">路径</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {sectionItems.map((item) => (
+                          <tr key={item.store_id} className="border-b border-app-border/50 last:border-0">
+                            <td className="px-4 py-2.5 text-app-primary">{item.title}</td>
+                            <td className="px-4 py-2.5 font-mono text-app-secondary">{formatBytes(item.size_bytes)}</td>
+                            <td className="px-4 py-2.5 font-mono text-app-secondary">{item.record_count}</td>
+                            <td className="px-4 py-2.5 text-app-secondary">{item.cleanup_policy ?? "—"}</td>
+                            <td className="break-all px-4 py-2.5 font-mono text-app-muted">{item.path}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )
+            })}
+            <div className="flex items-center justify-between bg-app-surface-muted/60 px-4 py-3 text-xs">
+              <span className="font-semibold text-app-primary">Total</span>
+              <span className="font-mono font-semibold text-app-primary">{formatBytes(overviewQuery.data?.total_size_bytes ?? 0)}</span>
+            </div>
           </div>
         )}
       </section>
@@ -207,13 +290,18 @@ function normalizeLogsCapabilities(value: LogsCapabilities | undefined): LogsCap
       release_only_retry_supported: false,
       pending_compaction_count: 0,
       pending_compactions: [],
+      manual_cleanup_categories: ["chat_bubbles"],
     }
   }
+  const manualCategories = Array.isArray(value.manual_cleanup_categories) && value.manual_cleanup_categories.length > 0
+    ? value.manual_cleanup_categories
+    : (["chat_bubbles"] as LogsCleanupCategory[])
   return {
     supported_space_release_modes: value.supported_space_release_modes,
     release_only_retry_supported: value.release_only_retry_supported,
     pending_compaction_count: Math.max(0, Math.trunc(value.pending_compaction_count)),
     pending_compactions: value.pending_compactions.filter((item) => Boolean(item && typeof item === "object")),
+    manual_cleanup_categories: manualCategories,
   }
 }
 
@@ -222,8 +310,8 @@ function LogsCleanupPanel() {
   const { notify } = useAppNotification()
   const queryClient = useQueryClient()
   const executeConfirmationRef = useRef(false)
-  const [selectedLifecycle, setSelectedLifecycle] = useState<LogsLifecycleFilter[]>([])
-  const [selectedCategories, setSelectedCategories] = useState<LogsCleanupCategory[]>([])
+  const [selectedLifecycle, setSelectedLifecycle] = useState<LogsLifecycleFilter[]>(["ended_tasks", "archived_scenes"])
+  const [selectedCategories, setSelectedCategories] = useState<LogsCleanupCategory[]>(["chat_bubbles"])
   const [spaceReleaseMode, setSpaceReleaseMode] = useState<LogsSpaceReleaseMode>("logical_only")
   const [currentJobId, setCurrentJobId] = useState<string | null>(null)
   const [lastPreviewJob, setLastPreviewJob] = useState<LogsCleanupJob | null>(null)
@@ -245,13 +333,8 @@ function LogsCleanupPanel() {
     space_release_mode: spaceReleaseMode,
     release_only: false,
   }), [selectedCategories, selectedLifecycle, spaceReleaseMode])
-  const requestKey = JSON.stringify(request)
-  const previewKey = lastPreviewJob?.result ? JSON.stringify({
-    lifecycle_filters: lastPreviewJob.result.lifecycle_filters,
-    categories: lastPreviewJob.result.categories,
-    space_release_mode: lastPreviewJob.result.space_release_mode,
-    release_only: lastPreviewJob.result.release_only,
-  }) : ""
+  const requestKey = buildLogsCleanupRequestKey(request)
+  const previewKey = lastPreviewJob?.result ? buildLogsCleanupRequestKey(lastPreviewJob.result) : ""
   const previewMatchesRequest = Boolean(
     lastPreviewJob?.result
     && previewKey === requestKey
@@ -357,16 +440,12 @@ function LogsCleanupPanel() {
     if (!resultMatchesJob) {
       setJobError(new Error("Runtime 未回显完整且与任务一致的清理/空间释放结果，已拒绝展示。"))
     } else if (activeJob.mode === "preview") {
-      const previewResultKey = activeJob.result ? JSON.stringify({
-        lifecycle_filters: activeJob.result.lifecycle_filters,
-        categories: activeJob.result.categories,
-        space_release_mode: activeJob.result.space_release_mode,
-        release_only: activeJob.result.release_only,
-      }) : ""
+      const previewResultKey = activeJob.result ? buildLogsCleanupRequestKey(activeJob.result) : ""
       if (previewResultKey === requestKey && activeJob.space_release_mode === spaceReleaseMode) {
         setLastPreviewJob(activeJob)
       } else {
         setLastPreviewJob(null)
+        setJobError(new Error("预览返回参数与当前选项不一致，请重试。"))
       }
     } else if (activeJob.mode === "execute") {
       if (activeJob.space_release_mode !== spaceReleaseMode && !activeJob.release_only) {
@@ -541,16 +620,19 @@ function LogsCleanupPanel() {
               </div>
             </div>
             <div>
-              <div className="text-xs font-medium text-app-secondary">清理类别</div>
+              <div className="text-xs font-medium text-app-secondary">手动清理目标</div>
               <div className="mt-2 space-y-2">
-                {CLEANUP_CATEGORY_OPTIONS.map((option) => (
-                  <label key={option.value} className="flex items-center gap-2 text-sm text-app-secondary">
+                {MANUAL_CLEANUP_CATEGORY_OPTIONS.filter((option) => capabilities.manual_cleanup_categories.includes(option.value)).map((option) => (
+                  <label key={option.value} className="flex items-center gap-2 rounded-md border border-app-border/70 bg-app-surface-muted/30 px-3 py-2 text-sm text-app-primary">
                     <input
                       type="checkbox"
                       checked={selectedCategories.includes(option.value)}
                       onChange={() => setSelectedCategories((current) => toggleSelection(current, option.value))}
                     />
-                    {option.label}
+                    <span>
+                      <strong>{option.label}</strong>
+                      <span className="mt-0.5 block text-xs text-app-muted">用户可见聊天消息气泡，绝不自动清理；仅在此页由用户主动触发删除。</span>
+                    </span>
                   </label>
                 ))}
               </div>
@@ -590,8 +672,12 @@ function LogsCleanupPanel() {
               ) : null}
             </div>
             <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">
-              <div className="flex items-center gap-2 font-semibold text-amber-950"><ShieldAlert size={14} className="text-amber-700" />受保护存储不会删除</div>
-              <div className="mt-1 text-amber-900">Conversation history / File resources/archive</div>
+              <div className="flex items-center gap-2 font-semibold text-amber-950"><ShieldAlert size={14} className="text-amber-700" />自动治理与边界说明</div>
+              <div className="mt-1 space-y-1 text-amber-900">
+                <div>1. 本页仅负责手动清理 <strong>Chat Bubbles</strong>，保护用户历史浏览与文件资源归档不被误删。</div>
+                <div>2. 执行期状态（Conversations / Focus context / Communication messages / Terminal history）在任务结束或终端删除后进入缓冲队列，每日 04:00 自动清理。</div>
+                <div>3. 排障诊断日志（LLM HTTP Trace / Agent Trace Markdown / execution-loop log）按保留天数与容量双水位自动滚动淘汰。</div>
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -1081,7 +1167,7 @@ function formatLifecycleFilters(filters: LogsLifecycleFilter[]): string {
 
 function formatCleanupCategories(categories: LogsCleanupCategory[]): string {
   if (categories.length === 0) return "未选择"
-  return categories.map((category) => CLEANUP_CATEGORY_OPTIONS.find((option) => option.value === category)?.label ?? category).join(" / ")
+  return categories.map((category) => CLEANUP_CATEGORY_LABELS[category] ?? category).join(" / ")
 }
 
 function formatSpaceReleaseStatus(status: NonNullable<LogsCleanupResponse["space_release"]>["status"]): string {
