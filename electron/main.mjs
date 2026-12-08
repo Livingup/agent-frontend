@@ -128,6 +128,9 @@ const PACKAGED_BACKEND_CLIENT_HEARTBEAT_MS = 10_000
 const PACKAGED_BACKEND_STOP_POLL_INTERVAL_MS = 250
 const PACKAGED_BACKEND_GRACEFUL_STOP_TIMEOUT_MS = 5_000
 const PACKAGED_BACKEND_FORCE_STOP_TIMEOUT_MS = 5_000
+const PACKAGED_BACKEND_PORT_RELEASE_TIMEOUT_MS = 8_000
+const PACKAGED_BACKEND_PORT_RETRY_INTERVAL_MS = 200
+const PACKAGED_BACKEND_RESTART_RETRY_DELAY_MS = 2_000
 const PACKAGED_BACKEND_TASKKILL_TIMEOUT_MS = 5_000
 const NETWORK_LOG_MAX_BYTES = 10 * 1024 * 1024
 const NETWORK_LOG_MAX_FILES = 5
@@ -1065,6 +1068,41 @@ function createPackagedBackendEnvironment(logFiles, rawConfigYaml) {
   return env
 }
 
+function isPackagedBackendPortConflictError(error) {
+  return String(error?.message ?? "").includes("正式版后端端口已被占用")
+}
+
+async function waitForPackagedBackendPortAvailable(runtimeMetadata) {
+  // 旧进程退出与操作系统真正释放监听端口之间存在竞态：只探测一次会把“端口还没释放”
+  // 误判成“端口被别的程序占用”。这里按进程退出的时间尺度做退避重试。
+  const deadline = Date.now() + PACKAGED_BACKEND_PORT_RELEASE_TIMEOUT_MS
+  let attempts = 0
+  for (;;) {
+    attempts += 1
+    try {
+      await assertPackagedBackendPortAvailable(runtimeMetadata)
+      if (attempts > 1) {
+        appendElectronMainLog(
+          `packaged backend port available after ${attempts} probes baseUrl=${runtimeMetadata.baseUrl}`
+        )
+      }
+      return
+    } catch (error) {
+      if (!isPackagedBackendPortConflictError(error)) throw error
+      if (Date.now() >= deadline) {
+        appendElectronMainLog(
+          `packaged backend port still occupied after ${attempts} probes baseUrl=${runtimeMetadata.baseUrl}`
+        )
+        throw error
+      }
+      appendElectronMainLog(
+        `packaged backend port not released yet, retry attempt=${attempts} baseUrl=${runtimeMetadata.baseUrl}`
+      )
+      await sleep(PACKAGED_BACKEND_PORT_RETRY_INTERVAL_MS)
+    }
+  }
+}
+
 function assertPackagedBackendPortAvailable(runtimeMetadata) {
   return new Promise((resolve, reject) => {
     const { host, port } = runtimeMetadata.serviceConfig
@@ -1418,7 +1456,7 @@ async function listActivePackagedBackendClientPids() {
 }
 
 async function launchPackagedBackend(backendExecutable, runtimeMetadata) {
-  await assertPackagedBackendPortAvailable(runtimeMetadata)
+  await waitForPackagedBackendPortAvailable(runtimeMetadata)
 
   const { configFilePath, rawYaml, serviceConfig, baseUrl } = runtimeMetadata
   const frontendDistDir = packagedFrontendDistDir()
@@ -1582,7 +1620,14 @@ async function restartPackagedBackendForBootstrap() {
     packagedBackendCleanupStarted = false
     packagedBackendCleanupFinished = false
     packagedBackendCleanupPromise = null
-    await startPackagedBackend()
+    try {
+      await startPackagedBackend()
+    } catch (error) {
+      // 旧后端已经被停掉，此时失败会让 Runtime 直接失联：先重试一次自愈，再如实上报。
+      appendElectronMainLog("bootstrap packaged backend start failed; retrying once", error)
+      await sleep(PACKAGED_BACKEND_RESTART_RETRY_DELAY_MS)
+      await startPackagedBackend()
+    }
     return { ok: true }
   } catch (error) {
     appendElectronMainLog("bootstrap packaged backend restart failed", error)
