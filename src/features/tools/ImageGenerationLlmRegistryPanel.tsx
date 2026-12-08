@@ -1291,7 +1291,6 @@ function isImageGenerationBinding(binding: LlmProviderModelBinding) {
   return (
     binding.api_format === IMAGE_API_FORMAT
     || binding.api_format === GPT_IMAGE_AGENT_API_FORMAT
-    || binding.api_format === "codex_responses"
   )
 }
 

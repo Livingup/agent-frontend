@@ -673,7 +673,7 @@ function collectImageBindings(providers: LlmProviderDefinition[]): ImageBindingI
 }
 
 function isImageGenerationBinding(binding: LlmProviderDefinition["models"][number]): boolean {
-  return binding.api_format === IMAGE_API_FORMAT || binding.api_format === GPT_IMAGE_AGENT_API_FORMAT || binding.api_format === "codex_responses"
+  return binding.api_format === IMAGE_API_FORMAT || binding.api_format === GPT_IMAGE_AGENT_API_FORMAT
 }
 
 function collectWebBindings(providers: LlmProviderDefinition[], supportedApiFormats: string[]): WebBindingInfo[] {

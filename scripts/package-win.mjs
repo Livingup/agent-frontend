@@ -10,9 +10,6 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const workspaceRoot = path.resolve(projectRoot, "..")
 const runtimeRoot = path.join(workspaceRoot, "agentruntime")
 const pythonCommand = process.env.PYTHON || "python"
-const louyiSourceRoot = process.env.SPREAD_AI_LOUYI_SOURCE_DIR
-  ? path.resolve(process.env.SPREAD_AI_LOUYI_SOURCE_DIR)
-  : path.resolve(workspaceRoot, "..", "louyi")
 const llmSdkSourceRoot = process.env.SPREAD_AI_LLM_SDK_SOURCE_DIR
   ? path.resolve(process.env.SPREAD_AI_LLM_SDK_SOURCE_DIR)
   : path.resolve(workspaceRoot, "..", "llm-sdk", "pythonsdk")
@@ -65,23 +62,6 @@ run(process.execPath, [npmCliPath(), "run", "build"], {
 })
 await fs.rm(frontendResourceDir, { recursive: true, force: true })
 await fs.cp(path.join(projectRoot, "dist"), frontendResourceDir, { recursive: true })
-
-const louyiPyproject = path.join(louyiSourceRoot, "pyproject.toml")
-const louyiPackageRoot = path.join(louyiSourceRoot, "src", "louyi_codex")
-if (!fsSync.existsSync(louyiPyproject) || !fsSync.existsSync(louyiPackageRoot)) {
-  throw new Error(`louyi-codex source repository not found at ${louyiSourceRoot}. Set SPREAD_AI_LOUYI_SOURCE_DIR to the current SDK source checkout.`)
-}
-const wheelDir = await fs.mkdtemp(path.join(os.tmpdir(), "spread-ai-louyi-wheel-"))
-try {
-  run(pythonCommand, ["-m", "pip", "wheel", ".", "--no-deps", "--wheel-dir", wheelDir], { cwd: louyiSourceRoot })
-  const wheels = (await fs.readdir(wheelDir)).filter((name) => /^louyi_codex-.*\.whl$/i.test(name))
-  if (wheels.length !== 1) {
-    throw new Error(`Expected exactly one louyi-codex wheel in ${wheelDir}, found ${wheels.length}.`)
-  }
-  run(pythonCommand, ["-m", "pip", "install", "--force-reinstall", "--no-deps", path.join(wheelDir, wheels[0])], { cwd: runtimeRoot })
-} finally {
-  await fs.rm(wheelDir, { recursive: true, force: true })
-}
 
 const llmSdkPyproject = path.join(llmSdkSourceRoot, "pyproject.toml")
 if (!fsSync.existsSync(llmSdkPyproject)) {

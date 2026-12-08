@@ -71,26 +71,12 @@ export function safeNetworkPath(input: string): string {
       const value = parsed.searchParams.get(key)
       if (value !== null) allowedParams.set(key, value)
     }
-    const pathname = redactCodexNetworkPath(parsed.pathname)
+    const pathname = parsed.pathname
     const query = allowedParams.toString()
     return query ? `${pathname}?${query}` : pathname
   } catch {
     return input.split("?")[0] || input
   }
-}
-
-function redactCodexNetworkPath(pathname: string): string {
-  if (!pathname.startsWith("/api/codex-oauth/")) return pathname
-  const segments = pathname.split("/")
-  if (segments.length > 5 && segments[3] === "auth") {
-    if (segments[4] === "attempts") segments[5] = "<attempt>"
-    else if ((segments[4] === "browser" || segments[4] === "device") && segments[5] !== "start") segments[5] = "<attempt>"
-  } else if (segments.length > 4 && segments[3] === "accounts" && segments[4] !== "reorder") {
-    segments[4] = "<account>"
-  } else if (segments.length > 4 && segments[3] === "operations") {
-    segments[4] = "<operation>"
-  }
-  return segments.join("/")
 }
 
 export function recordRendererNetworkEvent(event: Omit<RendererNetworkEvent, "layer" | "timestamp">) {

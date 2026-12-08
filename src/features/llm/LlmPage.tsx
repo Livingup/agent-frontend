@@ -25,7 +25,6 @@ import {
   type LlmProviderModelBinding,
   type LlmRetryPolicy,
 } from "@/features/settings/settingsApi"
-import { CodexAccountPanel } from "@/features/llm/CodexAccountPanel"
 import { DarkSelect } from "@/shared/components/DarkSelect"
 import {
   AdaptiveResourceLayout,
@@ -80,9 +79,6 @@ const INPUT_MODALITY_LABELS: Record<string, string> = { text: "文本", image: "
 const INPUT_MODALITY_ORDER = ["text", "image", "pdf"]
 const DEFAULT_UNSUPPORTED_INPUT_MODALITY_STRATEGY = "degrade"
 const UNSUPPORTED_INPUT_MODALITY_STRATEGY_SKIP_CANDIDATE = "skip_candidate"
-const CODEX_PROVIDER_ID = "openai_codex"
-const CODEX_DISPLAY_API_BASE_URL = "https://chatgpt.com/backend-api/codex"
-const CODEX_API_FORMAT = "codex_responses"
 const UNSUPPORTED_INPUT_MODALITY_STRATEGY_LABELS: Record<string, string> = {
   degrade: "降级调用（继续调用当前候选）",
   [UNSUPPORTED_INPUT_MODALITY_STRATEGY_SKIP_CANDIDATE]: "跳过候选（切换到下一个支持模态的候选）",
@@ -91,15 +87,15 @@ type BindingJsonTemplateField = "tool_choice" | "thinking"
 type BindingJsonTemplate = { id: string; field: BindingJsonTemplateField; apiFormats: string[]; label: string; value: string; note?: string }
 
 const BINDING_JSON_TEMPLATES: BindingJsonTemplate[] = [
-  { id: "openai_style_tool_required", field: "tool_choice", apiFormats: ["openai_chat_completions", "openai_responses", "codex_responses"], label: "OpenAI 风格 · 必须调用工具", value: jsonTemplate({ tool_choice: "required" }), note: "适用于 OpenAI Chat Completions / Responses、DeepSeek V4 等支持 required 的接口；Kimi K2.5/K2.6 开启思考时不要用。" },
-  { id: "openai_style_tool_auto", field: "tool_choice", apiFormats: ["openai_chat_completions", "openai_responses", "codex_responses"], label: "OpenAI 风格 · 自动工具选择", value: jsonTemplate({ tool_choice: "auto" }), note: "适用于 OpenAI 兼容接口、Kimi K2.5/K2.6 思考模式、GLM 5.1；有工具时让模型自行决定是否调用。" },
+  { id: "openai_style_tool_required", field: "tool_choice", apiFormats: ["openai_chat_completions", "openai_responses"], label: "OpenAI 风格 · 必须调用工具", value: jsonTemplate({ tool_choice: "required" }), note: "适用于 OpenAI Chat Completions / Responses、DeepSeek V4 等支持 required 的接口；Kimi K2.5/K2.6 开启思考时不要用。" },
+  { id: "openai_style_tool_auto", field: "tool_choice", apiFormats: ["openai_chat_completions", "openai_responses"], label: "OpenAI 风格 · 自动工具选择", value: jsonTemplate({ tool_choice: "auto" }), note: "适用于 OpenAI 兼容接口、Kimi K2.5/K2.6 思考模式、GLM 5.1；有工具时让模型自行决定是否调用。" },
   { id: "anthropic_messages_tool_auto", field: "tool_choice", apiFormats: ["anthropic_messages"], label: "Anthropic Messages · 自动工具选择", value: jsonTemplate({ tool_choice: { type: "auto" } }), note: "Claude extended thinking 只兼容 auto 或 none，不兼容 any / 指定 tool 的强制工具调用。" },
   { id: "gemini_generate_content_tool_any", field: "tool_choice", apiFormats: ["gemini_generate_content"], label: "Gemini generateContent · 必须调用工具", value: jsonTemplate({ toolConfig: { functionCallingConfig: { mode: "ANY" } } }), note: "Gemini 的工具选择放在 toolConfig.functionCallingConfig.mode，ANY 表示必须调用函数。" },
   { id: "openai_chat_completions_thinking_max", field: "thinking", apiFormats: ["openai_chat_completions"], label: "OpenAI Chat Completions · 开启最大推理", value: jsonTemplate({ reasoning_effort: "xhigh" }), note: "reasoning_effort 可取值依模型而定，官方列举包括 none / minimal / low / medium / high / xhigh；xhigh 是最高档。" },
   { id: "deepseek_v4_thinking_max", field: "thinking", apiFormats: ["openai_chat_completions"], label: "DeepSeek V4 · 开启最大推理", value: jsonTemplate({ thinking: { type: "enabled" }, reasoning_effort: "max" }), note: "thinking.type 取值 enabled / disabled；reasoning_effort 取值 high / max，兼容 low/medium→high、xhigh→max；max 是最高档。" },
   { id: "kimi_k25_k26_thinking_max", field: "thinking", apiFormats: ["openai_chat_completions"], label: "Kimi K2.5/K2.6 · 开启最大推理", value: jsonTemplate({ thinking: { type: "enabled" } }), note: "thinking.type 取值 enabled / disabled；官方未提供独立 max/effort/budget 档位，最大推理由模型默认思考策略和 max_tokens 共同决定；开启思考时 tool_choice 只能 auto 或 none。" },
   { id: "glm_51_thinking_max", field: "thinking", apiFormats: ["openai_chat_completions"], label: "GLM 5.1 · 开启最大推理", value: jsonTemplate({ thinking: { type: "enabled", clear_thinking: false } }), note: "thinking.type 取值 enabled / disabled；clear_thinking 取值 true / false；官方未提供独立 max/effort 档位，clear_thinking:false 用于保留 reasoning_content 支持多轮工具推理。" },
-  { id: "openai_responses_thinking_max", field: "thinking", apiFormats: ["openai_responses", "codex_responses"], label: "OpenAI Responses · 开启最大推理", value: jsonTemplate({ reasoning: { effort: "xhigh" } }), note: "reasoning.effort 可取值依模型而定，官方列举包括 none / minimal / low / medium / high / xhigh；xhigh 是最高档。默认不请求推理摘要；如需调试可手动添加 summary，常见取值为 auto / concise / detailed。" },
+  { id: "openai_responses_thinking_max", field: "thinking", apiFormats: ["openai_responses"], label: "OpenAI Responses · 开启最大推理", value: jsonTemplate({ reasoning: { effort: "xhigh" } }), note: "reasoning.effort 可取值依模型而定，官方列举包括 none / minimal / low / medium / high / xhigh；xhigh 是最高档。默认不请求推理摘要；如需调试可手动添加 summary，常见取值为 auto / concise / detailed。" },
   { id: "anthropic_messages_thinking_max", field: "thinking", apiFormats: ["anthropic_messages"], label: "Anthropic Messages · 开启最大推理", value: jsonTemplate({ thinking: { type: "adaptive" }, output_config: { effort: "max" } }), note: "新 Claude 使用 adaptive thinking + output_config.effort，effort 取值 low / medium / high / xhigh / max，max 是最高档；旧 Claude 使用 thinking.type: enabled + 数字 budget_tokens，现已是旧/兼容写法。" },
   { id: "gemini_25_thinking_max", field: "thinking", apiFormats: ["gemini_generate_content"], label: "Gemini 2.5 generateContent · 开启最大推理", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingBudget: 32768 } } }), note: "Gemini 2.5 不支持 thinkingLevel。thinkingBudget 是同一模板结构：2.5 Pro 范围 128-32768，Flash 范围 0-24576，Flash Lite 范围 512-24576；Flash / Lite 最大推理请把 32768 改为 24576；-1 是动态思考，不是最大预算。" },
   { id: "gemini_3_thinking_high", field: "thinking", apiFormats: ["gemini_generate_content"], label: "Gemini 3 generateContent · 开启最大推理", value: jsonTemplate({ generationConfig: { thinkingConfig: { thinkingLevel: "high" } } }), note: "Gemini 3 推荐 thinkingLevel，取值 minimal / low / medium / high；high 是最高思考层级。不要与 thinkingBudget 同时设置。" },
@@ -988,11 +984,10 @@ function ProviderEditor({
   const [bindings, setBindings] = useState<BindingRow[]>(() => (original?.models?.length ? original.models.map(bindingToRow) : []))
   const [localError, setLocalError] = useState("")
   const providerTitle = isCreate ? "新增服务商" : original?.provider_id
-  const isCodexProvider = providerId.trim() === CODEX_PROVIDER_ID || original?.provider_id === CODEX_PROVIDER_ID
   const providerIdError = providerId.trim() ? "" : "服务商 ID 必填"
   const groupError = group.trim() ? "" : "分组必填"
-  const apiBaseUrlError = isCodexProvider || apiBaseUrl.trim() ? "" : "默认 API Base URL 必填"
-  const defaultApiKeysError = isCodexProvider || normalizeApiKeys(apiKeys).length > 0 ? "" : "默认 API Keys 必填"
+  const apiBaseUrlError = apiBaseUrl.trim() ? "" : "默认 API Base URL 必填"
+  const defaultApiKeysError = normalizeApiKeys(apiKeys).length > 0 ? "" : "默认 API Keys 必填"
   const saveMut = useMutation({
     mutationFn: ({ id, body }: { id: string; body: LlmProviderDefinitionBody }) => registryApi.saveProvider(id, body),
     onSuccess: () => {
@@ -1006,19 +1001,17 @@ function ProviderEditor({
     try {
       if (!providerId.trim()) throw new Error("服务商 ID 不能为空")
       if (!group.trim()) throw new Error("分组不能为空")
-      if (!isCodexProvider && !apiBaseUrl.trim()) throw new Error("API Base URL 不能为空")
+      if (!apiBaseUrl.trim()) throw new Error("API Base URL 不能为空")
       const normalizedApiKeys = normalizeApiKeys(apiKeys)
-      if (!isCodexProvider && normalizedApiKeys.length === 0) throw new Error("默认 API Keys 不能为空")
-      const normalizedRetry: LlmRetryPolicy = isCodexProvider
-        ? { max_retries_per_key: 0, initial_delay_seconds: 0, max_delay_seconds: 0, retryable_status_codes: [] }
-        : { ...retry, retryable_status_codes: parseRetryableStatusCodes(retryStatusCodesText) }
+      if (normalizedApiKeys.length === 0) throw new Error("默认 API Keys 不能为空")
+      const normalizedRetry: LlmRetryPolicy = { ...retry, retryable_status_codes: parseRetryableStatusCodes(retryStatusCodesText) }
       const body: LlmProviderDefinitionBody = {
         group: group.trim(),
-        api_base_url: isCodexProvider ? CODEX_DISPLAY_API_BASE_URL : apiBaseUrl.trim(),
+        api_base_url: apiBaseUrl.trim(),
         custom_headers: rowsToObject(headers),
-        api_keys: isCodexProvider ? [] : normalizedApiKeys,
+        api_keys: normalizedApiKeys,
         retry: normalizedRetry,
-        models: normalizeBindings(bindings, isCodexProvider),
+        models: normalizeBindings(bindings),
       }
       saveMut.mutate({ id: providerId.trim(), body })
     } catch (error) {
@@ -1037,28 +1030,16 @@ function ProviderEditor({
             <TextField label="服务商 ID" value={providerId} onChange={setProviderId} disabled={!isCreate} mono required error={providerIdError} />
             <TextField label="分组" value={group} onChange={setGroup} mono required error={groupError} />
             <div className="lg:col-span-2">
-              {isCodexProvider ? (
-                <div className="rounded border border-app-accent-muted/25 bg-app-selected/40 px-3 py-2 text-xs leading-5 text-app-secondary">
-                  <div className="font-medium text-app-accent">Codex 托管连接</div>
-                  <div>固定地址仅用于兼容展示，不是可编辑的请求目标；账号服务统一管理请求连接、账号凭证、账号代理与账号选择。</div>
-                </div>
-              ) : (
-                <TextField label="默认 API Base URL" value={apiBaseUrl} onChange={setApiBaseUrl} mono required error={apiBaseUrlError} />
-              )}
+              <TextField label="默认 API Base URL" value={apiBaseUrl} onChange={setApiBaseUrl} mono required error={apiBaseUrlError} />
             </div>
           </div>
-          {isCodexProvider && <CodexAccountPanel />}
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             <KeyValueEditor title="自定义请求头" rows={headers} onChange={setHeaders} compact />
-            {!isCodexProvider && <ApiKeyEditor title="默认 API Keys" rows={apiKeys} onChange={setApiKeys} compact required error={defaultApiKeysError} />}
+            <ApiKeyEditor title="默认 API Keys" rows={apiKeys} onChange={setApiKeys} compact required error={defaultApiKeysError} />
           </div>
-          {isCodexProvider ? (
-            <div className="rounded border border-app-border/80 bg-app-surface/60 px-3 py-2 text-xs text-app-muted">账号服务统一管理 Codex 的请求连接、账号凭证、账号代理与账号选择；服务商级自定义请求头会随请求发送。</div>
-          ) : (
-            <RetryEditor value={retry} statusCodesText={retryStatusCodesText} onStatusCodesTextChange={setRetryStatusCodesText} onChange={setRetry} compact required />
-          )}
+          <RetryEditor value={retry} statusCodesText={retryStatusCodesText} onStatusCodesTextChange={setRetryStatusCodesText} onChange={setRetry} compact required />
         </ProviderEditorBlock>
-        <BindingEditor managedCodex={isCodexProvider} rows={bindings} models={models} modelById={modelById} apiFormats={apiFormats} onChange={setBindings} />
+        <BindingEditor rows={bindings} models={models} modelById={modelById} apiFormats={apiFormats} onChange={setBindings} />
       </div>
     </DetailLayout>
   )
@@ -1097,11 +1078,11 @@ function ProviderEditorBlock({ title, children }: { title: string; children: Rea
   )
 }
 
-function BindingEditor({ managedCodex, rows, models, modelById, apiFormats, onChange }: { managedCodex: boolean; rows: BindingRow[]; models: LlmModelMetadata[]; modelById: Map<string, LlmModelMetadata>; apiFormats: string[]; onChange: (rows: BindingRow[]) => void }) {
+function BindingEditor({ rows, models, modelById, apiFormats, onChange }: { rows: BindingRow[]; models: LlmModelMetadata[]; modelById: Map<string, LlmModelMetadata>; apiFormats: string[]; onChange: (rows: BindingRow[]) => void }) {
   const confirm = useAppConfirm()
   const [selectedUiId, setSelectedUiId] = useState(rows[0]?.uiId ?? "")
   const selectedRow = rows.find((row) => row.uiId === selectedUiId) ?? rows[0]
-  const selectableApiFormats = managedCodex ? [CODEX_API_FORMAT] : apiFormats.filter((item) => item !== CODEX_API_FORMAT)
+  const selectableApiFormats = apiFormats
 
   function addBinding() {
     const model = models[0]
@@ -1138,9 +1119,7 @@ function BindingEditor({ managedCodex, rows, models, modelById, apiFormats, onCh
   const selectedIdError = selectedRow && !selectedRow.id.trim() ? "自定义 ID 必填" : ""
   const selectedModelError = selectedRow && !selectedRow.model_id.trim() ? "模型型号必填" : ""
   const selectedAliasError = selectedRow && !selectedRow.model_alias.trim() ? "API 请求时模型名必填" : ""
-  const selectedApiFormatError = selectedRow && !managedCodex && selectedRow.api_format === CODEX_API_FORMAT
-    ? `${CODEX_API_FORMAT} 仅可用于 ${CODEX_PROVIDER_ID}`
-    : selectedRow && !(managedCodex || selectedRow.api_format.trim()) ? "API 协议必填" : ""
+  const selectedApiFormatError = selectedRow && !selectedRow.api_format.trim() ? "API 协议必填" : ""
   const selectedToolChoiceError = selectedRow && !selectedRow.tool_choice?.trim() ? "Tool Choice JSON 必填" : ""
   const selectedThinkingError = selectedRow && !selectedRow.thinking?.trim() ? "Thinking JSON 必填" : ""
   const selectedPriceMultiplierError = selectedRow ? validateOptionalPriceText(selectedRow.priceMultiplierText, "价格系数") : ""
@@ -1185,17 +1164,13 @@ function BindingEditor({ managedCodex, rows, models, modelById, apiFormats, onCh
                   <TextField label="自定义 ID" value={selectedRow.id} onChange={(value) => patchSelected({ id: value })} mono required error={selectedIdError} />
                   <SelectField label="模型型号" value={selectedRow.model_id} onChange={(value) => patchBindingModel(rows, selectedRow.uiId, value, onChange)} options={models.map((model) => ({ value: model.model_id, label: model.model_id }))} required error={selectedModelError} />
                   <TextField label="API 请求时模型名" value={selectedRow.model_alias} onChange={(value) => patchSelected({ model_alias: value })} mono required error={selectedAliasError} />
-                  {managedCodex ? (
-                    <TextField label="API 协议" value={CODEX_API_FORMAT} onChange={() => undefined} disabled mono required />
-                  ) : (
-                    <SelectField label="API 协议" value={selectedRow.api_format} onChange={(value) => {
-                      const patch: Partial<BindingRow> = { api_format: value }
-                      if (value !== "openai_responses") {
-                        patch.support_openai_responses_compact = false
-                      }
-                      patchSelected(patch)
-                    }} options={selectableApiFormats.map((item) => ({ value: item, label: item }))} required error={selectedApiFormatError} />
-                  )}
+                  <SelectField label="API 协议" value={selectedRow.api_format} onChange={(value) => {
+                    const patch: Partial<BindingRow> = { api_format: value }
+                    if (value !== "openai_responses") {
+                      patch.support_openai_responses_compact = false
+                    }
+                    patchSelected(patch)
+                  }} options={selectableApiFormats.map((item) => ({ value: item, label: item }))} required error={selectedApiFormatError} />
                 </div>
                 <div className="rounded border border-app-border/80 bg-app-surface/60 p-3">
                   <div className="mb-1 text-xs font-medium text-app-primary">价格系数（可选）</div>
@@ -1252,51 +1227,48 @@ function BindingEditor({ managedCodex, rows, models, modelById, apiFormats, onCh
                     </div>
                   </div>
                 </div>
-                {!managedCodex && (
-                  <div className="space-y-3">
-                    <TextField label="专属 Base URL（不填则使用服务商的 base url）" value={selectedRow.api_base_url ?? ""} onChange={(value) => patchSelected({ api_base_url: value || null })} mono />
-                    <div className="rounded border border-app-border/80 bg-app-surface/60 p-3">
-                      <div className="flex flex-col gap-1.5">
-                        <CheckField
-                          label="支持 OpenAI Responses 云端上下文压缩"
-                          checked={Boolean(selectedRow.support_openai_responses_compact)}
-                          disabled={selectedRow.api_format !== "openai_responses"}
-                          onChange={async (nextChecked) => {
-                            if (nextChecked) {
-                              const confirmed = await confirm({
-                                title: "风险提示",
-                                description: "⚠️ 风险提示：该功能依赖底层服务商原生支持 OpenAI Responses 协议的流内压缩（compaction_trigger）。请确认当前渠道为 OpenAI 官方直连或经实测支持该特性的兼容代理，否则可能在触发上下文压缩时发生报错。如果不清楚，请不要勾选！",
-                                confirmLabel: "确认支持",
-                                cancelLabel: "取消",
-                                tone: "warning",
-                              })
-                              if (confirmed) {
-                                patchSelected({ support_openai_responses_compact: true })
-                              }
-                            } else {
-                              patchSelected({ support_openai_responses_compact: false })
+                <div className="space-y-3">
+                  <TextField label="专属 Base URL（不填则使用服务商的 base url）" value={selectedRow.api_base_url ?? ""} onChange={(value) => patchSelected({ api_base_url: value || null })} mono />
+                  <div className="rounded border border-app-border/80 bg-app-surface/60 p-3">
+                    <div className="flex flex-col gap-1.5">
+                      <CheckField
+                        label="支持 OpenAI Responses 云端上下文压缩"
+                        checked={Boolean(selectedRow.support_openai_responses_compact)}
+                        disabled={selectedRow.api_format !== "openai_responses"}
+                        onChange={async (nextChecked) => {
+                          if (nextChecked) {
+                            const confirmed = await confirm({
+                              title: "风险提示",
+                              description: "⚠️ 风险提示：该功能依赖底层服务商原生支持 OpenAI Responses 协议的流内压缩（compaction_trigger）。请确认当前渠道为 OpenAI 官方直连或经实测支持该特性的兼容代理，否则可能在触发上下文压缩时发生报错。如果不清楚，请不要勾选！",
+                              confirmLabel: "确认支持",
+                              cancelLabel: "取消",
+                              tone: "warning",
+                            })
+                            if (confirmed) {
+                              patchSelected({ support_openai_responses_compact: true })
                             }
-                          }}
-                        />
-                        <div className="text-xs text-app-muted">
-                          {selectedRow.api_format !== "openai_responses"
-                            ? "仅当 API 协议为 openai_responses 时可选此项。"
-                            : "表示该模型服务商支持在请求末尾注入 compaction_trigger 进行云端原生无状态压缩。"}
-                        </div>
+                          } else {
+                            patchSelected({ support_openai_responses_compact: false })
+                          }
+                        }}
+                      />
+                      <div className="text-xs text-app-muted">
+                        {selectedRow.api_format !== "openai_responses"
+                          ? "仅当 API 协议为 openai_responses 时可选此项。"
+                          : "表示该模型服务商支持在请求末尾注入 compaction_trigger 进行云端原生无状态压缩。"}
                       </div>
                     </div>
                   </div>
-                )}
+                </div>
                 <div className="grid grid-cols-1 gap-3">
-                  <JsonTemplateField field="tool_choice" apiFormat={managedCodex ? CODEX_API_FORMAT : selectedRow.api_format} label="Tool Choice JSON" value={selectedRow.tool_choice ?? ""} onChange={(value) => patchSelected({ tool_choice: value || null })} required error={selectedToolChoiceError} />
-                  <JsonTemplateField field="thinking" apiFormat={managedCodex ? CODEX_API_FORMAT : selectedRow.api_format} label="Thinking JSON" value={selectedRow.thinking ?? ""} onChange={(value) => patchSelected({ thinking: value || null })} required error={selectedThinkingError} />
+                  <JsonTemplateField field="tool_choice" apiFormat={selectedRow.api_format} label="Tool Choice JSON" value={selectedRow.tool_choice ?? ""} onChange={(value) => patchSelected({ tool_choice: value || null })} required error={selectedToolChoiceError} />
+                  <JsonTemplateField field="thinking" apiFormat={selectedRow.api_format} label="Thinking JSON" value={selectedRow.thinking ?? ""} onChange={(value) => patchSelected({ thinking: value || null })} required error={selectedThinkingError} />
                   <MultilineField label="自定义请求参数（用于自定义Tool Choice/Thinking设置外的参数值）" value={selectedRow.custom_request_params ?? ""} onChange={(value) => patchSelected({ custom_request_params: value || null })} />
                 </div>
                 <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                   <KeyValueEditor title="自定义请求头（同名会覆盖服务商请求头）" rows={selectedRow.custom_headers} onChange={(value) => patchSelected({ custom_headers: value })} compact />
-                  {!managedCodex && <ApiKeyEditor title="模型专用 API Keys（不设置则使用服务商 API Keys）" rows={selectedRow.api_keys} onChange={(value) => patchSelected({ api_keys: value })} compact />}
+                  <ApiKeyEditor title="模型专用 API Keys（不设置则使用服务商 API Keys）" rows={selectedRow.api_keys} onChange={(value) => patchSelected({ api_keys: value })} compact />
                 </div>
-                {managedCodex && <div className="rounded border border-app-border/80 bg-app-surface/60 px-3 py-2 text-xs text-app-muted">Codex 接入项固定使用 Responses 协议；账号服务统一管理请求连接、账号凭证、账号代理与账号选择，模型接入项的自定义请求头会随请求发送。</div>}
               </div>
             </div>
           )}
@@ -1736,7 +1708,7 @@ function bindingToRow(binding: LlmProviderModelBinding): BindingRow {
   }
 }
 
-function normalizeBindings(rows: BindingRow[], managedCodex = false) {
+function normalizeBindings(rows: BindingRow[]) {
   const seenIds = new Set<string>()
   return rows.map((row) => {
     const id = row.id.trim()
@@ -1745,22 +1717,21 @@ function normalizeBindings(rows: BindingRow[], managedCodex = false) {
     seenIds.add(id)
     if (!row.model_id.trim()) throw new Error(`模型接入「${id}」必须选择模型型号`)
     if (!row.model_alias.trim()) throw new Error(`模型接入「${id}」必须填写 API 请求时模型名`)
-    if (!managedCodex && !row.api_format.trim()) throw new Error(`模型接入「${id}」必须选择 API 协议`)
-    if (!managedCodex && row.api_format.trim() === CODEX_API_FORMAT) throw new Error(`${CODEX_API_FORMAT} 仅可用于 ${CODEX_PROVIDER_ID}`)
+    if (!row.api_format.trim()) throw new Error(`模型接入「${id}」必须选择 API 协议`)
     if (!row.tool_choice?.trim()) throw new Error(`模型接入「${id}」Tool Choice JSON 不能为空`)
     if (!row.thinking?.trim()) throw new Error(`模型接入「${id}」Thinking JSON 不能为空`)
     return {
       id,
       model_id: row.model_id.trim(),
       model_alias: row.model_alias.trim(),
-      api_format: managedCodex ? CODEX_API_FORMAT : row.api_format.trim(),
+      api_format: row.api_format.trim(),
       tool_choice: normalizeJsonText(row.tool_choice, `模型接入「${id}」Tool Choice`),
       thinking: normalizeJsonText(row.thinking, `模型接入「${id}」Thinking`),
       custom_request_params: normalizeJsonText(row.custom_request_params, `模型接入「${id}」请求参数`),
-      api_base_url: managedCodex ? null : row.api_base_url?.trim() || null,
+      api_base_url: row.api_base_url?.trim() || null,
       custom_headers: rowsToObject(row.custom_headers),
-      api_keys: managedCodex ? [] : normalizeApiKeys(row.api_keys),
-      support_openai_responses_compact: !managedCodex && row.api_format.trim() === "openai_responses" ? Boolean(row.support_openai_responses_compact) : false,
+      api_keys: normalizeApiKeys(row.api_keys),
+      support_openai_responses_compact: row.api_format.trim() === "openai_responses" ? Boolean(row.support_openai_responses_compact) : false,
       price_multiplier: normalizeOptionalPriceMultiplier(row.priceMultiplierText, `模型接入「${id}」价格系数`),
     }
   })
