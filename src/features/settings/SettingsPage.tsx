@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   AlertCircle,
@@ -739,24 +739,55 @@ function ObjectStorageSettingsCard({
   saveError: unknown
   onSave: (body: ObjectStorageSettingsBody) => void
 }) {
+  const [region, setRegion] = useState("")
+  const [endpoint, setEndpoint] = useState("")
+  const [bucketName, setBucketName] = useState("")
+  const [publicBaseUrl, setPublicBaseUrl] = useState("")
+  const [objectKeyPrefix, setObjectKeyPrefix] = useState("")
+  const [connectTimeoutSeconds, setConnectTimeoutSeconds] = useState("120")
   const [accessKeyId, setAccessKeyId] = useState("")
   const [accessKeySecret, setAccessKeySecret] = useState("")
   const [replaceBase64WithUrl, setReplaceBase64WithUrl] = useState(true)
 
   useEffect(() => {
     if (!settings) return
+    setRegion(settings.object_storage_region ?? "")
+    setEndpoint(settings.object_storage_endpoint ?? "")
+    setBucketName(settings.object_storage_bucket_name ?? "")
+    setPublicBaseUrl(settings.object_storage_public_base_url ?? "")
+    setObjectKeyPrefix(settings.object_storage_object_key_prefix ?? "agent-runtime/file-resource")
+    setConnectTimeoutSeconds(String(settings.connect_timeout_seconds ?? 120))
     setAccessKeyId(settings.object_storage_access_key_id ?? "")
     setAccessKeySecret(settings.object_storage_access_key_secret ?? "")
     setReplaceBase64WithUrl(settings.replace_base64_with_url ?? true)
   }, [settings])
 
+  const parsedTimeout = Number.parseInt(connectTimeoutSeconds, 10)
+  const validationError = useMemo(() => {
+    if (!settings) return null
+    if (!Number.isFinite(parsedTimeout) || parsedTimeout <= 0) {
+      return "连接超时秒数必须是大于 0 的整数（建议不少于 120 秒）。"
+    }
+    return null
+  }, [parsedTimeout, settings])
+
   const dirty = settings
-    ? accessKeyId !== (settings.object_storage_access_key_id ?? "") ||
+    ? region !== (settings.object_storage_region ?? "") ||
+      endpoint !== (settings.object_storage_endpoint ?? "") ||
+      bucketName !== (settings.object_storage_bucket_name ?? "") ||
+      publicBaseUrl !== (settings.object_storage_public_base_url ?? "") ||
+      objectKeyPrefix !== (settings.object_storage_object_key_prefix ?? "") ||
+      connectTimeoutSeconds !== String(settings.connect_timeout_seconds ?? 120) ||
+      accessKeyId !== (settings.object_storage_access_key_id ?? "") ||
       accessKeySecret !== (settings.object_storage_access_key_secret ?? "") ||
       replaceBase64WithUrl !== (settings.replace_base64_with_url ?? true)
     : false
   const configured = Boolean(
-    settings?.object_storage_access_key_id_configured &&
+    settings?.object_storage_region.trim() &&
+    settings.object_storage_endpoint.trim() &&
+    settings.object_storage_bucket_name.trim() &&
+    settings.object_storage_public_base_url.trim() &&
+    settings.object_storage_access_key_id_configured &&
     settings.object_storage_access_key_secret_configured,
   )
 
@@ -768,24 +799,38 @@ function ObjectStorageSettingsCard({
       <div className="flex items-start justify-between gap-4 border-b border-app-border/80 px-5 py-4">
         <div>
           <h2 className="text-lg font-semibold text-app-primary">对象存储用户设置</h2>
-          <p className="mt-1 text-sm leading-6 text-app-secondary">OSS 服务商、Endpoint、Region、Bucket 和对象路径使用产品内置默认值；用户只需要配置访问密钥与传输策略。</p>
+          <p className="mt-1 text-sm leading-6 text-app-secondary">
+            按你自己的阿里云 OSS Bucket 配置 Region、Endpoint、Bucket、公共访问 URL 与访问密钥。若调用中国大陆以外的 LLM 服务商，请选择境外可访问地域（推荐 <code className="rounded bg-app-surface-muted px-1 py-0.5 font-mono text-xs">cn-hongkong</code>）。
+          </p>
         </div>
         <StatusPill ok={configured} okLabel="已配置" failLabel="未完整配置" />
       </div>
       <div className="grid gap-4 p-5 md:grid-cols-2">
         {!configured ? (
           <div className="rounded-xl border border-app-border/80 bg-app-surface-muted/60 px-4 py-2.5 text-xs leading-5 text-app-secondary md:col-span-2">
-            未配置 OSS 时仍可正常进行图片/PDF 对话，系统将自动使用本地 Base64 发送；可随时在此补充 OSS 访问密钥以启用公网 URL 传输优化。
+            未配置 OSS 时仍可正常进行图片/PDF 对话，系统将自动使用本地 Base64 发送；可随时在此填写你自己的阿里云 OSS Bucket 与密钥以启用公网 URL 传输优化。
           </div>
         ) : null}
-        <ReadonlySettingsValue label="服务商" value={settings.gateway_provider} />
-        <ReadonlySettingsValue label="Region" value={settings.object_storage_region} />
-        <ReadonlySettingsValue label="Endpoint" value={settings.object_storage_endpoint} />
-        <ReadonlySettingsValue label="Bucket" value={settings.object_storage_bucket_name} />
-        <ReadonlySettingsValue label="对象 Key 前缀" value={settings.object_storage_object_key_prefix} />
-        <ReadonlySettingsValue label="连接超时秒数" value={String(settings.connect_timeout_seconds)} />
+        <ReadonlySettingsValue label="服务商" value={settings.gateway_provider} note="当前仅支持阿里云 OSS" />
+        <SettingsField label="Region" hint="使用境外 LLM 服务商时推荐 cn-hongkong。">
+          <input value={region} onChange={(event) => setRegion(event.target.value)} placeholder="例如 cn-hongkong" className={inputClassName} />
+        </SettingsField>
+        <SettingsField label="Endpoint" hint="需与 Bucket 所在地域匹配。">
+          <input value={endpoint} onChange={(event) => setEndpoint(event.target.value)} placeholder="例如 https://oss-cn-hongkong.aliyuncs.com" className={inputClassName} />
+        </SettingsField>
+        <SettingsField label="Bucket" hint="你的阿里云 OSS Bucket 名称。">
+          <input value={bucketName} onChange={(event) => setBucketName(event.target.value)} placeholder="例如 my-spread-ai-bucket" className={inputClassName} />
+        </SettingsField>
+        <SettingsField label="对象 Key 前缀" hint="可留默认值 agent-runtime/file-resource。">
+          <input value={objectKeyPrefix} onChange={(event) => setObjectKeyPrefix(event.target.value)} placeholder="agent-runtime/file-resource" className={inputClassName} />
+        </SettingsField>
+        <SettingsField label="连接超时秒数" hint="建议不低于 120 秒（后端下限 120）。">
+          <input value={connectTimeoutSeconds} onChange={(event) => setConnectTimeoutSeconds(event.target.value)} placeholder="120" className={inputClassName} />
+        </SettingsField>
         <div className="md:col-span-2">
-          <ReadonlySettingsValue label="公共访问 URL 前缀" value={settings.object_storage_public_base_url} />
+          <SettingsField label="公共访问 URL 前缀" hint="用于向 LLM 传递媒体公网 URL（通常为 https://<bucket>.<endpoint-host>/<prefix>）。">
+            <input value={publicBaseUrl} onChange={(event) => setPublicBaseUrl(event.target.value)} placeholder="例如 https://my-bucket.oss-cn-hongkong.aliyuncs.com/agent-runtime/file-resource" className={inputClassName} />
+          </SettingsField>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-app-border/70 bg-app-surface/60 px-4 py-3 md:col-span-2">
           <div className="min-w-0 flex-1">
@@ -827,18 +872,18 @@ function ObjectStorageSettingsCard({
         dbPath={settings.db_path}
         dirty={dirty}
         saving={saving}
-        validationError={null}
+        validationError={validationError}
         saveError={saveError}
         onSave={() => onSave({
           gateway_provider: settings.gateway_provider,
-          object_storage_endpoint: settings.object_storage_endpoint,
-          object_storage_region: settings.object_storage_region,
-          object_storage_bucket_name: settings.object_storage_bucket_name,
-          object_storage_public_base_url: settings.object_storage_public_base_url,
-          object_storage_object_key_prefix: settings.object_storage_object_key_prefix,
+          object_storage_endpoint: endpoint.trim(),
+          object_storage_region: region.trim(),
+          object_storage_bucket_name: bucketName.trim(),
+          object_storage_public_base_url: publicBaseUrl.trim(),
+          object_storage_object_key_prefix: objectKeyPrefix.trim(),
           object_storage_access_key_id: accessKeyId.trim() ? accessKeyId : undefined,
           object_storage_access_key_secret: accessKeySecret.trim() ? accessKeySecret : undefined,
-          connect_timeout_seconds: settings.connect_timeout_seconds,
+          connect_timeout_seconds: Math.max(parsedTimeout || 120, 1),
           replace_base64_with_url: replaceBase64WithUrl,
         })}
       />
@@ -860,12 +905,12 @@ function SettingsField({ label, hint, children }: { label: string; hint: string;
   )
 }
 
-function ReadonlySettingsValue({ label, value }: { label: string; value: string }) {
+function ReadonlySettingsValue({ label, value, note = "只读配置" }: { label: string; value: string; note?: string }) {
   return (
     <div className="block">
       <div className="mb-1.5 flex flex-wrap items-baseline gap-2">
         <span className="text-sm font-medium text-app-primary">{label}</span>
-        <span className="text-xs text-app-muted">产品内置值</span>
+        <span className="text-xs text-app-muted">{note}</span>
       </div>
       <div className="min-h-10 rounded-lg border border-app-border/80 bg-app-surface/70 px-3 py-2 font-mono text-sm text-app-secondary">
         {value || "未设置"}

@@ -44,6 +44,12 @@ type CloudDatabaseBootstrapForm = {
 }
 
 type ObjectStorageBootstrapForm = {
+  region: string
+  endpoint: string
+  bucketName: string
+  publicBaseUrl: string
+  objectKeyPrefix: string
+  connectTimeoutSeconds: string
   accessKeyId: string
   accessKeySecret: string
 }
@@ -59,6 +65,12 @@ const DEFAULT_CLOUD_DATABASE_FORM: CloudDatabaseBootstrapForm = {
 }
 
 const DEFAULT_OBJECT_STORAGE_FORM: ObjectStorageBootstrapForm = {
+  region: "",
+  endpoint: "",
+  bucketName: "",
+  publicBaseUrl: "",
+  objectKeyPrefix: "agent-runtime/file-resource",
+  connectTimeoutSeconds: "120",
   accessKeyId: "",
   accessKeySecret: "",
 }
@@ -348,10 +360,20 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
       return
     }
 
+    const region = objectStorageForm.region.trim()
+    const endpoint = objectStorageForm.endpoint.trim()
+    const bucketName = objectStorageForm.bucketName.trim()
+    const publicBaseUrl = objectStorageForm.publicBaseUrl.trim()
+    const objectKeyPrefix = objectStorageForm.objectKeyPrefix.trim() || "agent-runtime/file-resource"
+    const connectTimeoutSeconds = Number.parseInt(objectStorageForm.connectTimeoutSeconds, 10)
     const accessKeyId = objectStorageForm.accessKeyId.trim()
     const accessKeySecret = objectStorageForm.accessKeySecret.trim()
-    if (!accessKeyId || !accessKeySecret) {
-      setErrorMessage("如需现在配置 OSS，请填写 AccessKey ID 和 AccessKey Secret；也可以跳过 OSS，进入工作区后再配置。")
+    if (!region || !endpoint || !bucketName || !publicBaseUrl || !accessKeyId || !accessKeySecret) {
+      setErrorMessage("如需现在配置阿里云 OSS，请完整填写 Region、Endpoint、Bucket、Public Base URL、AccessKey ID 和 AccessKey Secret；也可以先跳过 OSS，进入工作区后再配置。")
+      return
+    }
+    if (!Number.isFinite(connectTimeoutSeconds) || connectTimeoutSeconds <= 0) {
+      setErrorMessage("OSS 连接超时时间必须是大于 0 的数字（建议不低于 120 秒）。")
       return
     }
     setSubmitPending(true)
@@ -361,14 +383,14 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
         cloud_user_config_database: null,
         object_storage_settings: {
           gateway_provider: "aliyun_oss",
-          object_storage_endpoint: "https://oss-cn-hongkong.aliyuncs.com",
-          object_storage_region: "cn-hongkong",
-          object_storage_bucket_name: "agent-runtime-resources",
-          object_storage_public_base_url: "https://agent-runtime-resources.oss-cn-hongkong.aliyuncs.com/agent-runtime/file-resource",
-          object_storage_object_key_prefix: "agent-runtime/file-resource",
+          object_storage_endpoint: endpoint,
+          object_storage_region: region,
+          object_storage_bucket_name: bucketName,
+          object_storage_public_base_url: publicBaseUrl,
+          object_storage_object_key_prefix: objectKeyPrefix,
           object_storage_access_key_id: accessKeyId,
           object_storage_access_key_secret: accessKeySecret,
-          connect_timeout_seconds: 120,
+          connect_timeout_seconds: connectTimeoutSeconds,
           replace_base64_with_url: true,
         },
         object_storage_skipped: false,
@@ -654,11 +676,43 @@ function RuntimeBootstrapPanel(props: {
 
         {!isPostgresStep ? (
           <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-            <h2 className="text-sm font-semibold text-slate-800">可选：OSS 对象存储密钥</h2>
+            <h2 className="text-sm font-semibold text-slate-800">可选：阿里云 OSS 对象存储配置</h2>
             <p className="mt-1 text-xs leading-5 text-slate-500">
-              OSS 用于以公网 URL 形式传输图片/PDF（减小请求体并支持跨设备 Agent 传图）；如果不配置 OSS，仍可直接使用本地 Base64 完成多模态对话。可先跳过，后续在设置页随时补充。
+              OSS 用于以公网 URL 形式向模型传输图片/PDF（减小请求体并支持跨设备 Agent 传图）；如果不配置 OSS，仍可直接使用本地 Base64 完成多模态对话。若需使用中国大陆以外的 LLM 服务商，请选择境外可访问地域（推荐 <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono">cn-hongkong</code>）。可先跳过，后续在 Settings 页或使用向导中随时补充。
             </p>
             <div className="mt-4 grid gap-4 md:grid-cols-2">
+              <TextField
+                label="Region"
+                value={objectStorageForm.region}
+                placeholder="例如 cn-hongkong（海外 LLM 推荐香港）"
+                onChange={(value) => setObjectStorageForm((current) => ({ ...current, region: value }))}
+              />
+              <TextField
+                label="Endpoint"
+                value={objectStorageForm.endpoint}
+                placeholder="例如 https://oss-cn-hongkong.aliyuncs.com"
+                onChange={(value) => setObjectStorageForm((current) => ({ ...current, endpoint: value }))}
+              />
+              <TextField
+                label="Bucket"
+                value={objectStorageForm.bucketName}
+                placeholder="你的阿里云 OSS Bucket 名称"
+                onChange={(value) => setObjectStorageForm((current) => ({ ...current, bucketName: value }))}
+              />
+              <TextField
+                label="Object Key 前缀"
+                value={objectStorageForm.objectKeyPrefix}
+                placeholder="默认 agent-runtime/file-resource"
+                onChange={(value) => setObjectStorageForm((current) => ({ ...current, objectKeyPrefix: value }))}
+              />
+              <div className="md:col-span-2">
+                <TextField
+                  label="公共访问 URL 前缀"
+                  value={objectStorageForm.publicBaseUrl}
+                  placeholder="例如 https://<bucket>.oss-cn-hongkong.aliyuncs.com/agent-runtime/file-resource"
+                  onChange={(value) => setObjectStorageForm((current) => ({ ...current, publicBaseUrl: value }))}
+                />
+              </div>
               <TextField
                 label="AccessKey ID"
                 value={objectStorageForm.accessKeyId}
