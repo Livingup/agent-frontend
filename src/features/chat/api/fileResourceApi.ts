@@ -2,11 +2,15 @@ import { requestJson } from "@/shared/api/httpClient"
 import { SseClient } from "@/shared/api/sseClient"
 import { appendRuntimeAccessToken } from "@/shared/api/runtimeAccess"
 
+export type ObjectStorageUploadStatus = "succeeded" | "skipped" | "failed"
+
 export type UserMessageAttachment = {
   kind: "image" | "pdf"
   resourceId: string
   objectStorageUrl?: string | null
   localStoragePath?: string | null
+  objectStorageStatus?: ObjectStorageUploadStatus
+  degradedReason?: string | null
   name?: string | null
   mimeType?: string | null
   sizeInBytes?: number | null
@@ -22,6 +26,8 @@ export type FileResourceDto = {
   size_in_bytes: number
   object_storage_url: string
   local_storage_path: string
+  object_storage_status?: ObjectStorageUploadStatus
+  degraded_reason?: string | null
   width?: number | null
   height?: number | null
   page_count?: number | null
@@ -143,6 +149,8 @@ export function fileResourceToAttachment(resource: FileResourceDto, fallbackName
     resourceId: resource.resource_id,
     objectStorageUrl: resource.object_storage_url,
     localStoragePath: resource.local_storage_path,
+    objectStorageStatus: resource.object_storage_status,
+    degradedReason: resource.degraded_reason ?? null,
     name: resource.name ?? fallbackName ?? null,
     mimeType: resource.mime_type,
     sizeInBytes: resource.size_in_bytes,

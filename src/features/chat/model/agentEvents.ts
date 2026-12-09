@@ -164,6 +164,14 @@ export type LlmRequestCost = {
   cache_read: number
 }
 
+export type MediaDegradationNotice = {
+  resource_id: string
+  kind: string
+  target_protocol: string
+  reason_code: string
+  inline_bytes: number
+}
+
 export type LlmResponseCompletedPayload = {
   llm_call_id?: string
   llm_request_id?: string
@@ -187,6 +195,7 @@ export type LlmResponseCompletedPayload = {
   context_window_max?: number
   purpose?: string
   label?: string
+  media_degradation_notices?: MediaDegradationNotice[]
 }
 
 export type LlmRequestFailedPayload = {

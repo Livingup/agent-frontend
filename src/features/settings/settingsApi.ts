@@ -123,6 +123,7 @@ export type ObjectStorageSettings = {
   object_storage_access_key_id_configured: boolean
   object_storage_access_key_secret_configured: boolean
   connect_timeout_seconds: number
+  replace_base64_with_url: boolean
   db_path: string
   updated_at: string | null
 }
@@ -137,6 +138,7 @@ export type ObjectStorageSettingsBody = {
   object_storage_access_key_id?: string | null
   object_storage_access_key_secret?: string | null
   connect_timeout_seconds: number
+  replace_base64_with_url: boolean
 }
 
 export type CloudUserConfigDatabaseSettings = {

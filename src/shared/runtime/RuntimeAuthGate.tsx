@@ -369,6 +369,7 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
           object_storage_access_key_id: accessKeyId,
           object_storage_access_key_secret: accessKeySecret,
           connect_timeout_seconds: 120,
+          replace_base64_with_url: true,
         },
         object_storage_skipped: false,
       })
@@ -576,7 +577,7 @@ function RuntimeBootstrapPanel(props: {
         <div className="text-xs font-semibold uppercase tracking-[0.18em] text-app-subtle">Runtime Onboarding</div>
         <h1 className="mt-2 text-2xl font-semibold text-app-primary">{isPostgresStep ? "初始化 PostgreSQL 共享配置库" : "配置 OSS 对象存储（可跳过）"}</h1>
         <p className="mt-2 text-sm leading-6 text-app-secondary">
-          初始化按顺序完成：本地账号 → PostgreSQL → OSS。PostgreSQL 是进入工作区前的必填共享配置库；OSS 用于多模态文件对话，可先跳过，进入工作区后再补充。
+          初始化按顺序完成：本地账号 → PostgreSQL → OSS。PostgreSQL 是进入工作区前的必填共享配置库；OSS 用于以公网 URL 形式向模型传输图片/PDF（可减小请求体积并支持跨设备 Agent 传图），未配置时仍可直接使用本地 Base64 完成多模态对话。
         </p>
         <div className="mt-4 grid gap-2 text-xs text-slate-600 md:grid-cols-3">
           <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-700">1. 本地账号已完成</div>
@@ -655,7 +656,7 @@ function RuntimeBootstrapPanel(props: {
           <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-50 p-4">
             <h2 className="text-sm font-semibold text-slate-800">可选：OSS 对象存储密钥</h2>
             <p className="mt-1 text-xs leading-5 text-slate-500">
-              OSS 不是进入工作区的强制项，但这里仍按顺序引导你配置。暂时不需要多模态文件对话时，可以跳过。
+              OSS 用于以公网 URL 形式传输图片/PDF（减小请求体并支持跨设备 Agent 传图）；如果不配置 OSS，仍可直接使用本地 Base64 完成多模态对话。可先跳过，后续在设置页随时补充。
             </p>
             <div className="mt-4 grid gap-4 md:grid-cols-2">
               <TextField

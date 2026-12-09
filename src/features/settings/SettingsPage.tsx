@@ -45,6 +45,7 @@ import {
 } from "@/shared/api/runtimeAccess"
 import { LanAccessCard } from "@/features/settings/components/LanAccessCard"
 import { useAppConfirm } from "@/shared/interaction/AppInteractionProvider"
+import { cn } from "@/shared/theme/classes"
 
 type ConfigRecord = Record<string, unknown>
 type FieldKind = "text" | "number" | "path" | "url" | "provider" | "secret"
@@ -740,16 +741,19 @@ function ObjectStorageSettingsCard({
 }) {
   const [accessKeyId, setAccessKeyId] = useState("")
   const [accessKeySecret, setAccessKeySecret] = useState("")
+  const [replaceBase64WithUrl, setReplaceBase64WithUrl] = useState(true)
 
   useEffect(() => {
     if (!settings) return
     setAccessKeyId(settings.object_storage_access_key_id ?? "")
     setAccessKeySecret(settings.object_storage_access_key_secret ?? "")
+    setReplaceBase64WithUrl(settings.replace_base64_with_url ?? true)
   }, [settings])
 
   const dirty = settings
     ? accessKeyId !== (settings.object_storage_access_key_id ?? "") ||
-      accessKeySecret !== (settings.object_storage_access_key_secret ?? "")
+      accessKeySecret !== (settings.object_storage_access_key_secret ?? "") ||
+      replaceBase64WithUrl !== (settings.replace_base64_with_url ?? true)
     : false
   const configured = Boolean(
     settings?.object_storage_access_key_id_configured &&
@@ -764,11 +768,16 @@ function ObjectStorageSettingsCard({
       <div className="flex items-start justify-between gap-4 border-b border-app-border/80 px-5 py-4">
         <div>
           <h2 className="text-lg font-semibold text-app-primary">对象存储用户设置</h2>
-          <p className="mt-1 text-sm leading-6 text-app-secondary">OSS 服务商、Endpoint、Region、Bucket 和对象路径使用产品内置默认值；用户只需要配置访问密钥。</p>
+          <p className="mt-1 text-sm leading-6 text-app-secondary">OSS 服务商、Endpoint、Region、Bucket 和对象路径使用产品内置默认值；用户只需要配置访问密钥与传输策略。</p>
         </div>
         <StatusPill ok={configured} okLabel="已配置" failLabel="未完整配置" />
       </div>
       <div className="grid gap-4 p-5 md:grid-cols-2">
+        {!configured ? (
+          <div className="rounded-xl border border-app-border/80 bg-app-surface-muted/60 px-4 py-2.5 text-xs leading-5 text-app-secondary md:col-span-2">
+            未配置 OSS 时仍可正常进行图片/PDF 对话，系统将自动使用本地 Base64 发送；可随时在此补充 OSS 访问密钥以启用公网 URL 传输优化。
+          </div>
+        ) : null}
         <ReadonlySettingsValue label="服务商" value={settings.gateway_provider} />
         <ReadonlySettingsValue label="Region" value={settings.object_storage_region} />
         <ReadonlySettingsValue label="Endpoint" value={settings.object_storage_endpoint} />
@@ -777,6 +786,35 @@ function ObjectStorageSettingsCard({
         <ReadonlySettingsValue label="连接超时秒数" value={String(settings.connect_timeout_seconds)} />
         <div className="md:col-span-2">
           <ReadonlySettingsValue label="公共访问 URL 前缀" value={settings.object_storage_public_base_url} />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-app-border/70 bg-app-surface/60 px-4 py-3 md:col-span-2">
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-medium text-app-primary">请求 LLM 时使用 OSS URL 替换 Base64</div>
+            <p className="mt-0.5 text-xs leading-5 text-app-secondary">
+              无论本开关是否开启，已配置 OSS 时附件仍会默认上传到 OSS 以便跨 Agent 传递；关闭后仅在请求 LLM 原生媒体块时改用 Base64 内联，请求体更大、首 token 延迟更高。
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={replaceBase64WithUrl}
+            aria-label="请求 LLM 时使用 OSS URL 替换 Base64"
+            disabled={saving}
+            onClick={() => setReplaceBase64WithUrl((current) => !current)}
+            className={cn(
+              "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-app-accent-muted/30",
+              replaceBase64WithUrl ? "border-app-accent bg-app-accent" : "border-app-border bg-app-surface-muted",
+              saving ? "cursor-not-allowed opacity-60" : "cursor-pointer",
+            )}
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                "inline-block size-4 rounded-full bg-white shadow-sm transition-transform",
+                replaceBase64WithUrl ? "translate-x-6" : "translate-x-1",
+              )}
+            />
+          </button>
         </div>
         <SettingsField label="AccessKey ID" hint={settings.object_storage_access_key_id_configured ? "已配置；留空表示不覆盖。" : "尚未配置。"}>
           <input value={accessKeyId} onChange={(event) => setAccessKeyId(event.target.value)} placeholder={settings.object_storage_access_key_id_configured ? "已配置，输入新值可覆盖" : ""} className={inputClassName} />
@@ -801,6 +839,7 @@ function ObjectStorageSettingsCard({
           object_storage_access_key_id: accessKeyId.trim() ? accessKeyId : undefined,
           object_storage_access_key_secret: accessKeySecret.trim() ? accessKeySecret : undefined,
           connect_timeout_seconds: settings.connect_timeout_seconds,
+          replace_base64_with_url: replaceBase64WithUrl,
         })}
       />
     </section>

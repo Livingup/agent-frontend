@@ -1,5 +1,6 @@
 import { CircleStop, FileText, ImageIcon, Loader2, Paperclip, Send, X, XCircle } from "lucide-react"
 import { memo, useCallback, useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent, type MutableRefObject } from "react"
+import { Link } from "react-router-dom"
 
 import { getAgentInstanceFileInputState, type FileInputLimits, type FileInputStats } from "@/features/chat/api/agentRuntimeApi"
 import {
@@ -17,6 +18,7 @@ import {
 import { CopyablePreviewImage } from "@/features/chat/components/CopyablePreviewImage"
 import { ResourceLocatorPanel, useResourceLocatorDetails } from "@/features/chat/components/ResourceLocatorPanel"
 import { useComposerDraft } from "@/features/chat/hooks/useComposerDraft"
+import { attachmentTransportBadge } from "@/features/chat/model/attachments"
 import { insertTextBlockAtRange } from "@/features/chat/model/composerText"
 import { createClientId } from "@/shared/utils/clientId"
 
@@ -392,6 +394,9 @@ export const Composer = memo(function Composer({
   const applyUploadTaskEvent = (drafts: ComposerAttachment[], event: FileResourceUploadTaskEvent) => {
     if (event.status === "completed") {
       for (const draft of drafts) cleanupUploadSubscription(draft.localId)
+      if (event.resources?.some((resource) => resource.object_storage_status === "failed")) {
+        showNotice("部分附件 OSS 上传失败，已保留本地缓存并将以 Base64 发送。")
+      }
     }
     if (event.status === "failed" || event.status === "cancelled") {
       for (const draft of drafts) cleanupUploadSubscription(draft.localId)
@@ -818,6 +823,7 @@ function AttachmentPreviewCard({
   const failed = attachment.status === "failed"
   const cancelled = attachment.status === "cancelled"
   const active = attachment.status === "uploading" || attachment.status === "cancelling"
+  const transportBadge = !active && !failed && !cancelled ? attachmentTransportBadge(attachment) : null
   const progress = Math.max(0, Math.min(100, attachment.uploadProgressPercent ?? 0))
   const canOpen = !failed && !cancelled && (attachment.kind === "image" ? Boolean(attachment.previewUrl || attachment.resourceId) : attachment.status === "ready" && Boolean(attachment.resourceId))
   return (
@@ -830,7 +836,8 @@ function AttachmentPreviewCard({
         event.preventDefault()
         onOpen()
       }}
-      className={`relative flex max-w-[220px] items-center gap-2 rounded-xl border px-2.5 py-2 text-xs ${
+      title={transportBadge?.detail}
+      className={`relative flex max-w-[260px] items-center gap-2 rounded-xl border px-2.5 py-2 text-xs ${
       failed || cancelled ? "border-red-200 bg-red-50 text-red-900" : "border-slate-200 bg-slate-50 text-slate-800"
     } ${canOpen ? "cursor-pointer transition hover:border-slate-300 hover:bg-slate-100" : ""}`}
     >
@@ -852,6 +859,20 @@ function AttachmentPreviewCard({
                 ? "已取消上传"
                 : formatAttachmentMeta(attachment)}
         </div>
+        {transportBadge ? (
+          <div className="mt-0.5 flex items-center gap-1.5 text-[11px]">
+            <span className={transportBadge.tone === "warning" ? "truncate text-app-warning" : "truncate text-app-muted"}>
+              {transportBadge.label}
+            </span>
+            <Link
+              to="/settings"
+              onClick={(event) => event.stopPropagation()}
+              className="shrink-0 text-app-accent underline-offset-2 hover:underline"
+            >
+              去设置
+            </Link>
+          </div>
+        ) : null}
         {active ? (
           <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-200">
             <div className="h-full rounded-full bg-[#4f6f96] transition-all" style={{ width: `${progress}%` }} />

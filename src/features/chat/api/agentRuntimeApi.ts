@@ -122,6 +122,7 @@ export type RuntimeBootstrapConfigureRequest = {
     object_storage_access_key_id?: string | null
     object_storage_access_key_secret?: string | null
     connect_timeout_seconds: number
+    replace_base64_with_url?: boolean
   } | null
   object_storage_skipped?: boolean
 }
