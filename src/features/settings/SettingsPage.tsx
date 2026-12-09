@@ -1285,28 +1285,40 @@ function LlmClientRuntimeSettingsCard({
   onSave: (body: LlmClientSettingsBody) => void
 }) {
   const [timeoutMinutes, setTimeoutMinutes] = useState("20")
+  const [streamIdleMinutes, setStreamIdleMinutes] = useState("20")
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
 
   useEffect(() => {
     if (!settings) return
     setTimeoutMinutes(String(settings.response_header_timeout_minutes || 20))
+    setStreamIdleMinutes(String(settings.stream_idle_timeout_minutes || 20))
     setSuccessMessage(null)
   }, [settings])
 
   const parsedTimeout = Number(timeoutMinutes.trim())
-  const isValid = Number.isInteger(parsedTimeout) && parsedTimeout > 0 && parsedTimeout <= 1440
-  const validationError = !isValid ? "超时时间必须是 1 到 1440 之间的正整数（分钟）。" : null
+  const isTimeoutValid = Number.isInteger(parsedTimeout) && parsedTimeout > 0 && parsedTimeout <= 1440
+  const parsedStreamIdle = Number(streamIdleMinutes.trim())
+  const isStreamIdleValid = Number.isInteger(parsedStreamIdle) && parsedStreamIdle > 0 && parsedStreamIdle <= 60
+  const validationError = !isTimeoutValid
+    ? "首包响应等待超时必须是 1 到 1440 之间的正整数（分钟）。"
+    : !isStreamIdleValid
+      ? "流式块间空闲超时必须是 1 到 60 之间的正整数（分钟）。"
+      : null
 
   const dirty = settings
     ? Number(timeoutMinutes.trim()) !== settings.response_header_timeout_minutes
+      || Number(streamIdleMinutes.trim()) !== settings.stream_idle_timeout_minutes
     : false
 
   if (isLoading) return <LoadingCard label="正在加载 LLM 运行偏好设置" />
   if (error || !settings) return <ErrorCard title="LLM 运行偏好设置加载失败" error={error} />
 
   const handleSave = () => {
-    if (!isValid) return
-    onSave({ response_header_timeout_minutes: parsedTimeout })
+    if (validationError) return
+    onSave({
+      response_header_timeout_minutes: parsedTimeout,
+      stream_idle_timeout_minutes: parsedStreamIdle,
+    })
     setSuccessMessage("设置已成功保存并同步至云端。")
   }
 
@@ -1341,9 +1353,27 @@ function LlmClientRuntimeSettingsCard({
           />
         </SettingsField>
 
+        <SettingsField
+          label="流式块间空闲超时（分钟）"
+          hint="长文件流式生成时，两个数据块之间允许的最大静默时长（每收到一个 chunk 重置，不是总时长）。默认 20 分钟，上限 60 分钟。"
+        >
+          <input
+            type="number"
+            min={1}
+            max={60}
+            value={streamIdleMinutes}
+            onChange={(e) => {
+              setStreamIdleMinutes(e.target.value)
+              setSuccessMessage(null)
+            }}
+            placeholder="20"
+            className={inputClassName}
+          />
+        </SettingsField>
+
         <ReadonlySettingsValue
           label="配置权威状态"
-          value={settings.updated_at ? `上次更新于 ${settings.updated_at}` : "默认值生效中 (20 分钟)"}
+          value={settings.updated_at ? `上次更新于 ${settings.updated_at}` : "默认值生效中（首包 20 分钟 / 块间空闲 20 分钟）"}
         />
       </div>
 

@@ -399,11 +399,13 @@ export function updateWebToolsSettings(body: WebToolsSettingsBody) {
 
 export type LlmClientSettings = {
   response_header_timeout_minutes: number
+  stream_idle_timeout_minutes: number
   updated_at?: string | null
 }
 
 export type LlmClientSettingsBody = {
   response_header_timeout_minutes: number
+  stream_idle_timeout_minutes: number
 }
 
 export function getLlmClientSettings() {
