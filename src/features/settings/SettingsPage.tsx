@@ -544,12 +544,16 @@ function CloudUserConfigDatabaseSettingsCard({
     return null
   })()
 
+  const savedSslmode = (settings.sslmode || "require").trim() || "require"
+  const effectiveSslmode = sslmode.trim() || "disable"
+  const sslEnabled = effectiveSslmode.toLowerCase() !== "disable"
+
   const dirty =
     host.trim() !== (settings.host ?? "") ||
     (portNumber ?? -1) !== (settings.port || 5432) ||
     database.trim() !== (settings.database ?? "") ||
     username.trim() !== (settings.username ?? "") ||
-    sslmode.trim() !== (settings.sslmode || "require") ||
+    effectiveSslmode !== savedSslmode ||
     (timeoutNumber ?? -1) !== (settings.connect_timeout_seconds || 10) ||
     password.trim().length > 0
 
@@ -581,7 +585,7 @@ function CloudUserConfigDatabaseSettingsCard({
         database: database.trim(),
         username: username.trim(),
         password: password.trim() ? password : null,
-        sslmode: sslmode.trim() || "require",
+        sslmode: effectiveSslmode,
         connect_timeout_seconds: timeoutNumber,
       })
       setPassword("")
@@ -653,12 +657,48 @@ function CloudUserConfigDatabaseSettingsCard({
             autoComplete="new-password"
           />
         </SettingsField>
-        <SettingsField label="SSL Mode" hint="本机无 TLS 时用 disable；云端通常 require">
-          <input value={sslmode} onChange={(event) => updateField(() => setSslmode(event.target.value))} className={inputClassName} placeholder="require" />
-        </SettingsField>
         <SettingsField label="Connect Timeout Seconds" hint="连接超时秒数">
           <input value={connectTimeoutSeconds} onChange={(event) => updateField(() => setConnectTimeoutSeconds(event.target.value))} className={inputClassName} placeholder="10" />
         </SettingsField>
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-app-border/70 bg-app-surface/60 px-4 py-3 md:col-span-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-medium text-app-primary">启用 SSL 加密连接</span>
+              <span className="rounded-md border border-app-border/70 bg-app-surface px-1.5 py-0.5 font-mono text-[11px] text-app-secondary">
+                {effectiveSslmode}
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs leading-5 text-app-secondary">
+              连接云端或要求 TLS 加密的 PostgreSQL 时开启；本机无 TLS 时请关闭。
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={sslEnabled}
+            aria-label="启用 SSL 加密连接"
+            disabled={saving}
+            onClick={() => {
+              const nextMode = sslEnabled
+                ? "disable"
+                : (savedSslmode.toLowerCase() !== "disable" ? savedSslmode : "require")
+              updateField(() => setSslmode(nextMode))
+            }}
+            className={cn(
+              "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-app-accent-muted/30",
+              sslEnabled ? "border-app-accent bg-app-accent" : "border-app-border bg-app-surface-muted",
+              saving ? "cursor-not-allowed opacity-60" : "cursor-pointer",
+            )}
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                "inline-block size-4 rounded-full bg-white shadow-sm transition-transform",
+                sslEnabled ? "translate-x-6" : "translate-x-1",
+              )}
+            />
+          </button>
+        </div>
         <ReadonlySettingsValue
           label="快照 revision"
           value={settings.snapshot_revision == null ? "未知" : String(settings.snapshot_revision)}

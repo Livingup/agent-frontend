@@ -39,7 +39,7 @@ type CloudDatabaseBootstrapForm = {
   database: string
   username: string
   password: string
-  sslmode: string
+  sslEnabled: boolean
   connectTimeoutSeconds: string
 }
 
@@ -60,7 +60,7 @@ const DEFAULT_CLOUD_DATABASE_FORM: CloudDatabaseBootstrapForm = {
   database: "",
   username: "",
   password: "",
-  sslmode: "",
+  sslEnabled: false,
   connectTimeoutSeconds: "10",
 }
 
@@ -343,7 +343,7 @@ export function RuntimeAuthGate({ children }: { children: ReactNode }) {
             database: cloudDatabaseForm.database.trim(),
             username: cloudDatabaseForm.username.trim(),
             password: cloudDatabaseForm.password.trim(),
-            sslmode: cloudDatabaseForm.sslmode.trim() || "require",
+            sslmode: cloudDatabaseForm.sslEnabled ? "require" : "disable",
             connect_timeout_seconds: connectTimeoutSeconds,
           },
           object_storage_settings: null,
@@ -661,16 +661,44 @@ function RuntimeBootstrapPanel(props: {
               onChange={(value) => setCloudDatabaseForm((current) => ({ ...current, password: value }))}
             />
             <TextField
-              label="SSL Mode"
-              value={cloudDatabaseForm.sslmode}
-              placeholder="默认 require"
-              onChange={(value) => setCloudDatabaseForm((current) => ({ ...current, sslmode: value }))}
-            />
-            <TextField
               label="Connect Timeout Seconds"
               value={cloudDatabaseForm.connectTimeoutSeconds}
               onChange={(value) => setCloudDatabaseForm((current) => ({ ...current, connectTimeoutSeconds: value }))}
             />
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-app-border/70 bg-app-surface/60 px-4 py-3 md:col-span-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-medium text-app-primary">启用 SSL 加密连接</span>
+                  <span className="rounded-md border border-app-border/70 bg-app-surface px-1.5 py-0.5 font-mono text-[11px] text-app-secondary">
+                    {cloudDatabaseForm.sslEnabled ? "require" : "disable"}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs leading-5 text-app-secondary">
+                  连接云端或要求 TLS 的 PostgreSQL 时开启；本机默认安装通常无需开启。
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={cloudDatabaseForm.sslEnabled}
+                aria-label="启用 SSL 加密连接"
+                disabled={submitPending}
+                onClick={() => setCloudDatabaseForm((current) => ({ ...current, sslEnabled: !current.sslEnabled }))}
+                className={[
+                  "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-app-accent-muted/30",
+                  cloudDatabaseForm.sslEnabled ? "border-app-accent bg-app-accent" : "border-app-border bg-app-surface-muted",
+                  submitPending ? "cursor-not-allowed opacity-60" : "cursor-pointer",
+                ].join(" ")}
+              >
+                <span
+                  aria-hidden="true"
+                  className={[
+                    "inline-block size-4 rounded-full bg-white shadow-sm transition-transform",
+                    cloudDatabaseForm.sslEnabled ? "translate-x-6" : "translate-x-1",
+                  ].join(" ")}
+                />
+              </button>
+            </div>
           </div>
         ) : null}
 
