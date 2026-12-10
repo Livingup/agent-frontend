@@ -9,13 +9,16 @@ import {
   listImageGenerationLlmExecutionPolicies,
   listImageGenerationLlmProviders,
   listLlmProviders,
+  testWebToolsSettings,
   updateImageGenerationSettings,
   updateWebToolsSettings,
   type ImageGenerationSettings,
   type LlmExecutionPolicy,
   type LlmProviderDefinition,
+  type WebOfficialProtocol,
   type WebToolPolicyCandidate,
   type WebToolsSettings,
+  type WebToolsTestResult,
 } from "@/features/settings/settingsApi"
 import { Badge } from "@/shared/components/Badge"
 import {
@@ -48,20 +51,52 @@ const IMAGE_API_FORMAT = "openai_images_generations"
 const GPT_IMAGE_AGENT_API_FORMAT = "openai_responses"
 const WEB_TOOLS_SETTINGS_QUERY_KEY = ["tools", "web-tools-settings"] as const
 const WEB_TOOLS_LLM_PROVIDERS_QUERY_KEY = ["llm", "providers"] as const
-const DEFAULT_WEB_API_FORMATS = ["openai_responses", "anthropic_messages", "gemini_generate_content", "zhipu_chat_completions"]
+const DEFAULT_WEB_OFFICIAL_PROTOCOLS: WebOfficialProtocol[] = [
+  {
+    id: "openai_responses",
+    name: "OpenAI 官方内置联网搜索",
+    mode: "llm_native_tool",
+    allowed_api_formats: ["openai_responses"],
+    description: "通过 OpenAI Responses 原生 web_search 工具执行实时搜索与网页读取。",
+  },
+  {
+    id: "deepseek_web_tools",
+    name: "DeepSeek 官方独立搜索接口",
+    mode: "deepseek_direct_api",
+    allowed_api_formats: ["openai_chat_completions", "openai_responses", "anthropic_messages"],
+    description: "直接调用 DeepSeek 官方 /v1/tools/search 与 /v1/tools/fetch 接口（复用服务商 Base URL 与 API Key）。",
+  },
+  {
+    id: "zhipu_chat_completions",
+    name: "智谱官方内置联网搜索",
+    mode: "llm_native_tool",
+    allowed_api_formats: ["zhipu_chat_completions"],
+    description: "通过智谱官方 Chat 原生 web_search 工具执行实时搜索。",
+  },
+  {
+    id: "gemini_generate_content",
+    name: "Gemini 官方内置联网搜索",
+    mode: "llm_native_tool",
+    allowed_api_formats: ["gemini_generate_content"],
+    description: "通过 Gemini 官方原生 googleSearch 与 urlContext 工具搜索与读取网页。",
+  },
+  {
+    id: "anthropic_messages",
+    name: "Anthropic 官方内置联网搜索",
+    mode: "llm_native_tool",
+    allowed_api_formats: ["anthropic_messages"],
+    description: "通过 Claude 官方 Messages 原生 web_search 工具执行实时搜索。",
+  },
+]
 
 type ImageBindingInfo = {
   provider: LlmProviderDefinition
   binding: LlmProviderDefinition["models"][number]
 }
 
-type WebBindingInfo = {
-  provider: LlmProviderDefinition
-  binding: LlmProviderDefinition["models"][number]
-}
-
 type WebCandidateRow = WebToolPolicyCandidate & {
   uiId: string
+  protocol_id: string
 }
 
 export function ToolsPage() {
@@ -361,43 +396,92 @@ function WebToolsSettingsPanel() {
   const settingsQuery = useQuery({ queryKey: WEB_TOOLS_SETTINGS_QUERY_KEY, queryFn: getWebToolsSettings })
   const providersQuery = useQuery({ queryKey: WEB_TOOLS_LLM_PROVIDERS_QUERY_KEY, queryFn: listLlmProviders })
   const [candidates, setCandidates] = useState<WebCandidateRow[]>([])
+  const [activeBindProtocolId, setActiveBindProtocolId] = useState<string | null>(null)
+  const [bindProviderId, setBindProviderId] = useState("")
+  const [bindBindingId, setBindBindingId] = useState("")
+  const [isDirty, setIsDirty] = useState(false)
   const [localError, setLocalError] = useState<string | null>(null)
   const [savedAt, setSavedAt] = useState<string | null>(null)
-  const supportedApiFormats = settingsQuery.data?.supported_api_formats?.length ? settingsQuery.data.supported_api_formats : DEFAULT_WEB_API_FORMATS
-  const webBindings = useMemo(() => collectWebBindings(providersQuery.data ?? [], supportedApiFormats), [providersQuery.data, supportedApiFormats])
+  const [testResult, setTestResult] = useState<WebToolsTestResult | null>(null)
+  const [testError, setTestError] = useState<string | null>(null)
+
+  const providers = providersQuery.data ?? []
+  const supportedProtocols = settingsQuery.data?.supported_protocols?.length
+    ? settingsQuery.data.supported_protocols
+    : DEFAULT_WEB_OFFICIAL_PROTOCOLS
+
   const mutation = useMutation({
-    mutationFn: async () => updateWebToolsSettings({ candidates: normalizeWebCandidates(candidates, webBindings) }),
+    mutationFn: async () => updateWebToolsSettings({ candidates: normalizeWebCandidates(candidates, providers, supportedProtocols) }),
     onSuccess: (next) => {
       queryClient.setQueryData(WEB_TOOLS_SETTINGS_QUERY_KEY, next)
+      setIsDirty(false)
       setSavedAt(new Date().toLocaleTimeString())
+    },
+  })
+
+  const testMutation = useMutation({
+    mutationFn: async () => {
+      if (isDirty) {
+        const next = await updateWebToolsSettings({ candidates: normalizeWebCandidates(candidates, providers, supportedProtocols) })
+        queryClient.setQueryData(WEB_TOOLS_SETTINGS_QUERY_KEY, next)
+        setIsDirty(false)
+        setSavedAt(new Date().toLocaleTimeString())
+      }
+      return testWebToolsSettings()
+    },
+    onSuccess: (result) => {
+      setTestError(null)
+      setTestResult(result)
+    },
+    onError: (error) => {
+      setTestResult(null)
+      setTestError(errorToText(error))
     },
   })
 
   useEffect(() => {
     if (!settingsQuery.data) return
-    setCandidates(settingsQuery.data.candidates.map(webCandidateToRow))
+    setCandidates(settingsQuery.data.candidates.map((item) => webCandidateToRow(item, providers, supportedProtocols)))
+    setIsDirty(false)
     setLocalError(null)
-  }, [settingsQuery.data])
+  }, [settingsQuery.data, providersQuery.data])
 
   const hasQueryError = Boolean(settingsQuery.error || providersQuery.error)
   const isLoading = settingsQuery.isLoading || providersQuery.isLoading
-  const canSave = !isLoading && !hasQueryError && !mutation.isPending
+  const canSave = !isLoading && !hasQueryError && !mutation.isPending && !testMutation.isPending
 
-  const handleAddCandidate = () => {
-    const firstBinding = webBindings[0]
-    const providerId = firstBinding?.provider.provider_id ?? ""
-    const bindingId = firstBinding?.binding.id ?? ""
+  const handleToggleBindProtocol = (protocol: WebOfficialProtocol) => {
+    if (activeBindProtocolId === protocol.id) {
+      setActiveBindProtocolId(null)
+      return
+    }
+    const eligibleProviders = getEligibleProvidersForProtocol(providers, protocol)
+    const firstProvider = eligibleProviders[0]
+    const firstBindings = firstProvider ? getEligibleBindingsForProvider(firstProvider, protocol) : []
+    setActiveBindProtocolId(protocol.id)
+    setBindProviderId(firstProvider?.provider_id ?? "")
+    setBindBindingId(firstBindings[0]?.id ?? "")
+    setLocalError(null)
+  }
+
+  const handleConfirmBind = (protocol: WebOfficialProtocol) => {
+    if (!bindProviderId || !bindBindingId) return
     setCandidates((current) => [
       ...current,
       {
         uiId: crypto.randomUUID(),
-        id: createUniqueWebCandidateId(providerId || "provider", bindingId || "model", current),
-        provider_id: providerId,
-        model_binding_id: bindingId,
+        id: createUniqueWebCandidateId(bindProviderId, bindBindingId, current),
+        provider_id: bindProviderId,
+        model_binding_id: bindBindingId,
         enabled: true,
+        protocol_id: protocol.id,
       },
     ])
+    setActiveBindProtocolId(null)
+    setIsDirty(true)
     setSavedAt(null)
+    setTestResult(null)
+    setTestError(null)
   }
 
   const handleSave = () => {
@@ -407,6 +491,13 @@ function WebToolsSettingsPanel() {
     })
   }
 
+  const handleTest = () => {
+    setLocalError(null)
+    setTestError(null)
+    setTestResult(null)
+    testMutation.mutate()
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-app-bg text-app-primary">
       <div className="border-b border-app-border/80 px-6 py-4">
@@ -414,12 +505,12 @@ function WebToolsSettingsPanel() {
           <div className="min-w-0">
             <h2 className="text-2xl font-semibold tracking-tight">网络工具配置</h2>
             <p className="mt-1 max-w-4xl text-sm leading-6 text-app-secondary">
-              网络搜索和 URL 上下文读取工具复用主 LLM 服务商配置；每次工具调用都是独立底层对话，完整调用失败后按候选顺序切换下一个服务商模型。
+              网络搜索与 URL 读取工具按下列官方协议对接；系统不再自动扫描或猜测服务商是否支持联网，请点击官方协议并手动绑定您确认支持的 LLM 服务商与模型。
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {supportedApiFormats.map((format) => (
-              <span key={format} className="rounded-lg border border-app-border/80 bg-app-surface-muted/90 px-2 py-1 font-mono text-[11px] text-app-secondary">{format}</span>
+            {supportedProtocols.map((protocol) => (
+              <span key={protocol.id} className="rounded-lg border border-app-border/80 bg-app-surface-muted/90 px-2 py-1 font-mono text-[11px] text-app-secondary">{protocol.id}</span>
             ))}
           </div>
         </div>
@@ -434,30 +525,42 @@ function WebToolsSettingsPanel() {
               void providersQuery.refetch()
             }}
           />
-          <WebToolsStatusCard data={settingsQuery.data ?? null} loading={isLoading} webBindingCount={webBindings.length} />
-          <div className="grid gap-5 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+          <WebToolsStatusCard data={settingsQuery.data ?? null} loading={isLoading} protocolCount={supportedProtocols.length} />
+          <div className="grid gap-5 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
             <section className="rounded-2xl border border-app-border/80 bg-app-surface/80 p-5">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="text-xs font-medium text-blue-300">支持联网的 LLM 接入</div>
-                  <h3 className="mt-1 text-lg font-semibold">可选服务商模型</h3>
+                  <div className="text-xs font-medium text-blue-500">官方支持清单</div>
+                  <h3 className="mt-1 text-lg font-semibold">官方内置联网搜索协议</h3>
                 </div>
-                <span className="rounded-full border border-app-border/80 bg-app-surface-muted px-2 py-1 text-xs text-app-secondary">{webBindings.length} 个接入</span>
+                <span className="rounded-full border border-app-border/80 bg-app-surface-muted px-2 py-1 text-xs text-app-secondary">{supportedProtocols.length} 项官方协议</span>
               </div>
               <p className="mt-2 text-sm leading-6 text-app-muted">
-                这里只展示主 LLM Registry 中 api_format 属于网络工具支持范围的模型接入项。服务商、API Key、重试策略仍在 LLM 菜单维护。
+                点击下方任意官方协议的“绑定服务商”，待选服务商与模型列表会自动按该协议允许的 `api_format` 过滤；服务端是否真实具备联网能力由您确认并可随时测试验证。
               </p>
-              <WebBindingList bindings={webBindings} />
+              <OfficialWebProtocolList
+                protocols={supportedProtocols}
+                providers={providers}
+                candidates={candidates}
+                activeProtocolId={activeBindProtocolId}
+                bindProviderId={bindProviderId}
+                bindBindingId={bindBindingId}
+                onToggleBind={handleToggleBindProtocol}
+                onSelectProvider={(providerId, bindingId) => {
+                  setBindProviderId(providerId)
+                  setBindBindingId(bindingId)
+                }}
+                onSelectBinding={(bindingId) => setBindBindingId(bindingId)}
+                onConfirmBind={handleConfirmBind}
+              />
             </section>
             <section className="rounded-2xl border border-app-border/80 bg-app-surface/80 p-5">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="text-xs font-medium text-blue-300">网络工具服务商策略</div>
+                  <div className="text-xs font-medium text-blue-500">网络工具服务商策略</div>
                   <h3 className="mt-1 text-lg font-semibold">有序候选列表</h3>
                 </div>
-                <button type="button" onClick={handleAddCandidate} disabled={!webBindings.length} className="rounded-lg px-3 py-1.5 text-xs font-medium text-blue-300 hover:bg-blue-500/10 disabled:cursor-not-allowed disabled:text-slate-600">
-                  新增候选
-                </button>
+                <span className="rounded-full border border-app-border/80 bg-app-surface-muted px-2 py-1 text-xs text-app-secondary">{candidates.length} 个候选</span>
               </div>
               <p className="mt-2 text-sm leading-6 text-app-muted">
                 调用 web_search 或 read_url_context 时，从第一个启用候选开始执行；一次完整工具调用失败后才切换到下一个候选。
@@ -469,31 +572,59 @@ function WebToolsSettingsPanel() {
                     candidate={candidate}
                     index={index}
                     rows={candidates}
-                    webBindings={webBindings}
+                    providers={providers}
+                    protocols={supportedProtocols}
                     onChange={(rows) => {
                       setCandidates(rows)
+                      setIsDirty(true)
                       setSavedAt(null)
+                      setTestResult(null)
+                      setTestError(null)
                     }}
                   />
                 ))}
-                {!candidates.length ? <div className="rounded-xl border border-dashed border-app-border/80 bg-app-surface-muted/90 p-4 text-sm text-app-muted">还没有网络工具服务商候选。</div> : null}
+                {!candidates.length ? (
+                  <div className="rounded-xl border border-dashed border-app-border/80 bg-app-surface-muted/90 p-4 text-sm text-app-muted">
+                    还没有网络工具候选。请从左侧选择一个官方联网协议并点击“绑定服务商”。
+                  </div>
+                ) : null}
               </div>
             </section>
           </div>
+          {testResult ? <WebToolsTestResultBanner result={testResult} /> : null}
+          {testError ? (
+            <div className="rounded-xl border border-red-300/60 bg-red-50 px-4 py-3 text-sm text-red-700">
+              测试执行失败：{testError}
+            </div>
+          ) : null}
           <section className="sticky bottom-0 rounded-2xl border border-app-border/80 bg-app-rail/95 p-4 shadow-2xl shadow-slate-900/12 backdrop-blur">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="text-sm text-app-secondary">
-                {savedAt ? <span className="text-emerald-300">已保存网络工具策略，时间 {savedAt}</span> : "保存后，后续 web_search / read_url_context 调用会使用该候选顺序。"}
-                {localError || mutation.error ? <span className="ml-0 block text-red-300 sm:ml-3 sm:inline">{localError || errorToText(mutation.error)}</span> : null}
+                {savedAt
+                  ? <span className="text-emerald-600">已保存网络工具策略，时间 {savedAt}</span>
+                  : isDirty
+                    ? <span className="text-amber-600">存在未保存的修改；点击“测试连通性”会自动先保存再测试。</span>
+                    : "保存后，后续 web_search / read_url_context 调用会使用该候选顺序。"}
+                {localError || mutation.error ? <span className="ml-0 block text-red-500 sm:ml-3 sm:inline">{localError || errorToText(mutation.error)}</span> : null}
               </div>
-              <button
-                type="button"
-                onClick={handleSave}
-                disabled={!canSave}
-                className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {mutation.isPending ? "保存中..." : "保存网络工具策略"}
-              </button>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleTest}
+                  disabled={!canSave || candidates.filter((item) => item.enabled).length === 0}
+                  className="rounded-xl border border-app-border bg-app-surface px-4 py-2.5 text-sm font-medium text-app-primary transition hover:bg-app-surface-muted disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {testMutation.isPending ? "测试中..." : "测试连通性"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  disabled={!canSave}
+                  className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {mutation.isPending ? "保存中..." : "保存网络工具策略"}
+                </button>
+              </div>
             </div>
           </section>
         </div>
@@ -622,7 +753,7 @@ function WebToolsErrorPanel({
   )
 }
 
-function WebToolsStatusCard({ data, loading, webBindingCount }: { data: WebToolsSettings | null; loading: boolean; webBindingCount: number }) {
+function WebToolsStatusCard({ data, loading, protocolCount }: { data: WebToolsSettings | null; loading: boolean; protocolCount: number }) {
   if (loading) {
     return (
       <section className="rounded-2xl border border-app-border/80 bg-app-surface/80 p-4">
@@ -656,10 +787,36 @@ function WebToolsStatusCard({ data, loading, webBindingCount }: { data: WebTools
       </div>
       {data.status_message ? <div className="mt-2 text-sm leading-6 text-app-secondary">{data.status_message}</div> : null}
       <div className="mt-3 grid gap-2 text-xs text-app-muted sm:grid-cols-3">
-        <div>可选联网接入：{webBindingCount}</div>
+        <div>支持官方协议：{protocolCount} 种</div>
         <div>失败切换：完整工具调用失败后切换</div>
         <div>更新时间：{data.updated_at ? new Date(data.updated_at).toLocaleString() : "从未保存"}</div>
       </div>
+    </section>
+  )
+}
+
+function WebToolsTestResultBanner({ result }: { result: WebToolsTestResult }) {
+  const toneClass = result.success
+    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+    : "border-red-200 bg-red-50 text-red-700"
+  return (
+    <section className={["rounded-2xl border p-4", toneClass].join(" ")}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-sm font-semibold">
+          {result.success ? "联网测试通过" : "联网测试失败"}
+        </div>
+        <div className="font-mono text-xs">
+          {result.latency_ms} ms
+          {result.protocol_id ? ` · ${result.protocol_id}` : ""}
+          {result.provider_id && result.binding_id ? ` · ${result.provider_id}/${result.binding_id}` : ""}
+        </div>
+      </div>
+      {result.success && result.result_preview ? (
+        <p className="mt-2 text-sm leading-6">{result.result_preview}</p>
+      ) : null}
+      {!result.success && result.error_message ? (
+        <p className="mt-2 break-all text-sm leading-6">{result.error_message}</p>
+      ) : null}
     </section>
   )
 }
@@ -676,13 +833,20 @@ function isImageGenerationBinding(binding: LlmProviderDefinition["models"][numbe
   return binding.api_format === IMAGE_API_FORMAT || binding.api_format === GPT_IMAGE_AGENT_API_FORMAT
 }
 
-function collectWebBindings(providers: LlmProviderDefinition[], supportedApiFormats: string[]): WebBindingInfo[] {
-  const supported = new Set(supportedApiFormats)
-  return providers.flatMap((provider) =>
-    provider.models
-      .filter((binding) => supported.has(binding.api_format))
-      .map((binding) => ({ provider, binding })),
-  )
+function getEligibleProvidersForProtocol(
+  providers: LlmProviderDefinition[],
+  protocol: WebOfficialProtocol,
+): LlmProviderDefinition[] {
+  const allowed = new Set(protocol.allowed_api_formats)
+  return providers.filter((provider) => provider.models.some((binding) => allowed.has(binding.api_format)))
+}
+
+function getEligibleBindingsForProvider(
+  provider: LlmProviderDefinition,
+  protocol: WebOfficialProtocol,
+): LlmProviderDefinition["models"] {
+  const allowed = new Set(protocol.allowed_api_formats)
+  return provider.models.filter((binding) => allowed.has(binding.api_format))
 }
 
 function ImageBindingList({ bindings }: { bindings: ImageBindingInfo[] }) {
@@ -711,27 +875,139 @@ function ImageBindingList({ bindings }: { bindings: ImageBindingInfo[] }) {
   )
 }
 
-function WebBindingList({ bindings }: { bindings: WebBindingInfo[] }) {
-  if (!bindings.length) {
-    return <div className="mt-4 rounded-xl border border-dashed border-app-border/80 bg-app-surface-muted/90 p-4 text-sm text-app-muted">暂无支持网络工具的模型接入项。请在 LLM 菜单中添加 OpenAI Responses、Claude Messages、Gemini Generate Content 或 Zhipu Chat Completions 接入项。</div>
-  }
+function OfficialWebProtocolList({
+  protocols,
+  providers,
+  candidates,
+  activeProtocolId,
+  bindProviderId,
+  bindBindingId,
+  onToggleBind,
+  onSelectProvider,
+  onSelectBinding,
+  onConfirmBind,
+}: {
+  protocols: WebOfficialProtocol[]
+  providers: LlmProviderDefinition[]
+  candidates: WebCandidateRow[]
+  activeProtocolId: string | null
+  bindProviderId: string
+  bindBindingId: string
+  onToggleBind: (protocol: WebOfficialProtocol) => void
+  onSelectProvider: (providerId: string, firstBindingId: string) => void
+  onSelectBinding: (bindingId: string) => void
+  onConfirmBind: (protocol: WebOfficialProtocol) => void
+}) {
   return (
-    <div className="mt-4 space-y-2">
-      {bindings.slice(0, 10).map(({ provider, binding }) => (
-        <div key={`${provider.provider_id}:${binding.id}`} className="rounded-lg border border-app-border/80 bg-app-surface-muted/90 px-3 py-2">
-          <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-app-primary">
-            <span>{provider.provider_id}</span>
-            <span className="text-slate-600">/</span>
-            <span>{binding.id}</span>
+    <div className="mt-4 space-y-3">
+      {protocols.map((protocol) => {
+        const isExpanded = activeProtocolId === protocol.id
+        const boundCount = candidates.filter((item) => item.protocol_id === protocol.id).length
+        const eligibleProviders = getEligibleProvidersForProtocol(providers, protocol)
+        const selectedProvider = eligibleProviders.find((item) => item.provider_id === bindProviderId) ?? eligibleProviders[0] ?? null
+        const eligibleBindings = selectedProvider ? getEligibleBindingsForProvider(selectedProvider, protocol) : []
+        const selectedBindingId = eligibleBindings.some((item) => item.id === bindBindingId)
+          ? bindBindingId
+          : (eligibleBindings[0]?.id ?? "")
+
+        return (
+          <div key={protocol.id} className="rounded-xl border border-app-border/80 bg-app-surface-muted/90 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold text-app-primary">{protocol.name}</span>
+                  <span className="rounded-full border border-app-border/80 bg-app-surface px-2 py-0.5 text-[11px] text-app-secondary">
+                    {protocol.mode === "deepseek_direct_api" ? "官方独立接口" : "官方内置工具"}
+                  </span>
+                  {boundCount > 0 ? (
+                    <span className="rounded-full bg-blue-500/15 px-2 py-0.5 text-[11px] font-medium text-blue-600">
+                      已绑定 {boundCount} 个
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-1.5 text-xs leading-5 text-app-muted">{protocol.description}</p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {protocol.allowed_api_formats.map((fmt) => (
+                    <span key={fmt} className="rounded-md border border-app-border/70 bg-app-surface px-1.5 py-0.5 font-mono text-[11px] text-app-secondary">
+                      {fmt}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onToggleBind(protocol)}
+                className="shrink-0 rounded-lg border border-blue-400/50 bg-blue-500/10 px-3 py-1.5 text-xs font-medium text-blue-600 transition hover:bg-blue-500/20"
+              >
+                {isExpanded ? "收起" : "+ 绑定服务商"}
+              </button>
+            </div>
+
+            {isExpanded ? (
+              <div className="mt-3 space-y-3 border-t border-app-border/70 pt-3">
+                {eligibleProviders.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-app-border/80 bg-app-surface px-3 py-2.5 text-xs leading-5 text-app-muted">
+                    当前主 LLM 配置中暂无匹配该协议（{protocol.allowed_api_formats.join(" / ")}）的服务商，请先到 LLM 菜单添加。
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-medium text-app-muted">1. 选择服务商（按协议过滤）</span>
+                        <select
+                          value={selectedProvider?.provider_id ?? ""}
+                          onChange={(event) => {
+                            const nextProvider = eligibleProviders.find((item) => item.provider_id === event.target.value)
+                            const nextBindings = nextProvider ? getEligibleBindingsForProvider(nextProvider, protocol) : []
+                            onSelectProvider(event.target.value, nextBindings[0]?.id ?? "")
+                          }}
+                          className="h-9 w-full rounded-lg border border-app-border/80 bg-app-surface px-3 font-mono text-xs text-app-primary outline-none transition focus:border-blue-400/60"
+                        >
+                          {eligibleProviders.map((provider) => {
+                            const count = getEligibleBindingsForProvider(provider, protocol).length
+                            return (
+                              <option key={provider.provider_id} value={provider.provider_id}>
+                                {provider.provider_id}（{count} 个可选模型）
+                              </option>
+                            )
+                          })}
+                        </select>
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-medium text-app-muted">2. 选择模型接入（按协议过滤）</span>
+                        <select
+                          value={selectedBindingId}
+                          onChange={(event) => onSelectBinding(event.target.value)}
+                          className="h-9 w-full rounded-lg border border-app-border/80 bg-app-surface px-3 font-mono text-xs text-app-primary outline-none transition focus:border-blue-400/60"
+                        >
+                          {eligibleBindings.map((binding) => (
+                            <option key={binding.id} value={binding.id}>
+                              {binding.id} · {binding.model_alias} · {binding.api_format}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-app-muted">
+                        请确认所选服务商端点支持该官方联网能力；系统仅按协议过滤待选项，不自动扫描判断。
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onConfirmBind(protocol)}
+                        disabled={!selectedProvider || !selectedBindingId}
+                        className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        添加到候选列表
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : null}
           </div>
-          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-app-muted">
-            <span>{binding.api_format}</span>
-            <span>model_id {binding.model_id}</span>
-            <span>alias {binding.model_alias}</span>
-          </div>
-        </div>
-      ))}
-      {bindings.length > 10 ? <div className="text-xs text-app-muted">还有 {bindings.length - 10} 个网络工具接入项未显示。</div> : null}
+        )
+      })}
     </div>
   )
 }
@@ -740,18 +1016,32 @@ function WebCandidateEditorCard({
   candidate,
   index,
   rows,
-  webBindings,
+  providers,
+  protocols,
   onChange,
 }: {
   candidate: WebCandidateRow
   index: number
   rows: WebCandidateRow[]
-  webBindings: WebBindingInfo[]
+  providers: LlmProviderDefinition[]
+  protocols: WebOfficialProtocol[]
   onChange: (rows: WebCandidateRow[]) => void
 }) {
-  const selectedValue = `${candidate.provider_id}:${candidate.model_binding_id}`
-  const selectedBinding = webBindings.find((item) => `${item.provider.provider_id}:${item.binding.id}` === selectedValue)
-  const updateRow = (patch: Partial<WebCandidateRow>) => onChange(rows.map((row) => (row.uiId === candidate.uiId ? { ...row, ...patch } : row)))
+  const protocol = protocols.find((item) => item.id === candidate.protocol_id)
+    ?? inferProtocolForCandidate(candidate, providers, protocols)
+  const eligibleProviders = protocol ? getEligibleProvidersForProtocol(providers, protocol) : []
+  const selectedProvider = providers.find((item) => item.provider_id === candidate.provider_id) ?? null
+  const isProviderEligible = Boolean(
+    selectedProvider && protocol && eligibleProviders.some((item) => item.provider_id === selectedProvider.provider_id),
+  )
+  const eligibleBindings = selectedProvider && protocol
+    ? getEligibleBindingsForProvider(selectedProvider, protocol)
+    : []
+  const selectedBinding = eligibleBindings.find((item) => item.id === candidate.model_binding_id) ?? null
+
+  const updateRow = (patch: Partial<WebCandidateRow>) =>
+    onChange(rows.map((row) => (row.uiId === candidate.uiId ? { ...row, ...patch } : row)))
+
   const move = (direction: -1 | 1) => {
     const next = [...rows]
     const targetIndex = index + direction
@@ -761,70 +1051,153 @@ function WebCandidateEditorCard({
     next[targetIndex] = current
     onChange(next)
   }
+
   return (
     <div className="rounded-xl border border-app-border/80 bg-app-surface-muted/90 p-4">
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <span className="rounded-full bg-app-selected px-2 py-0.5 font-mono text-xs text-app-secondary">#{index + 1}</span>
+        {protocol ? (
+          <span className="rounded-md border border-blue-400/40 bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-600">
+            {protocol.name}
+          </span>
+        ) : (
+          <span className="rounded-md border border-red-400/40 bg-red-500/10 px-2 py-0.5 text-[11px] text-red-600">
+            未识别协议 ({candidate.protocol_id || "unknown"})
+          </span>
+        )}
         <input
           value={candidate.id}
           onChange={(event) => updateRow({ id: event.target.value })}
-          className="h-8 min-w-[12rem] flex-1 rounded-lg border border-app-border/80 bg-app-surface-muted px-3 font-mono text-xs text-app-primary outline-none focus:border-blue-400/60"
+          className="h-8 min-w-[10rem] flex-1 rounded-lg border border-app-border/80 bg-app-surface px-3 font-mono text-xs text-app-primary outline-none focus:border-blue-400/60"
         />
         <label className="inline-flex items-center gap-2 text-xs text-app-secondary">
           <input type="checkbox" checked={candidate.enabled} onChange={(event) => updateRow({ enabled: event.target.checked })} />
           启用
         </label>
       </div>
-      <select
-        value={selectedValue}
-        onChange={(event) => {
-          const [providerId, bindingId] = event.target.value.split(":")
-          updateRow({
-            provider_id: providerId,
-            model_binding_id: bindingId,
-            id: createUniqueWebCandidateId(providerId, bindingId, rows.filter((row) => row.uiId !== candidate.uiId)),
-          })
-        }}
-        className="h-9 w-full rounded-lg border border-app-border/80 bg-app-surface-muted px-3 font-mono text-sm text-app-primary outline-none transition focus:border-blue-400/60"
-      >
-        {webBindings.map(({ provider, binding }) => (
-          <option key={`${provider.provider_id}:${binding.id}`} value={`${provider.provider_id}:${binding.id}`}>
-            {provider.provider_id} / {binding.id} · {binding.api_format}
-          </option>
-        ))}
-      </select>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <select
+          value={candidate.provider_id}
+          onChange={(event) => {
+            const nextProviderId = event.target.value
+            const nextProvider = eligibleProviders.find((item) => item.provider_id === nextProviderId)
+            const nextBindings = nextProvider && protocol ? getEligibleBindingsForProvider(nextProvider, protocol) : []
+            const nextBindingId = nextBindings[0]?.id ?? ""
+            updateRow({
+              provider_id: nextProviderId,
+              model_binding_id: nextBindingId,
+              id: createUniqueWebCandidateId(nextProviderId, nextBindingId || "model", rows.filter((row) => row.uiId !== candidate.uiId)),
+            })
+          }}
+          className="h-9 w-full rounded-lg border border-app-border/80 bg-app-surface px-3 font-mono text-xs text-app-primary outline-none transition focus:border-blue-400/60"
+        >
+          {!isProviderEligible ? (
+            <option value={candidate.provider_id}>
+              {candidate.provider_id}（当前不匹配该协议）
+            </option>
+          ) : null}
+          {eligibleProviders.map((provider) => (
+            <option key={provider.provider_id} value={provider.provider_id}>
+              {provider.provider_id}
+            </option>
+          ))}
+        </select>
+        <select
+          value={candidate.model_binding_id}
+          onChange={(event) => {
+            const nextBindingId = event.target.value
+            updateRow({
+              model_binding_id: nextBindingId,
+              id: createUniqueWebCandidateId(candidate.provider_id, nextBindingId, rows.filter((row) => row.uiId !== candidate.uiId)),
+            })
+          }}
+          className="h-9 w-full rounded-lg border border-app-border/80 bg-app-surface px-3 font-mono text-xs text-app-primary outline-none transition focus:border-blue-400/60"
+        >
+          {!selectedBinding ? (
+            <option value={candidate.model_binding_id}>
+              {candidate.model_binding_id}（模型不存在或协议不匹配）
+            </option>
+          ) : null}
+          {eligibleBindings.map((binding) => (
+            <option key={binding.id} value={binding.id}>
+              {binding.id} · {binding.model_alias} · {binding.api_format}
+            </option>
+          ))}
+        </select>
+      </div>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-app-muted">
         <div className="font-mono">
-          {selectedBinding ? `${selectedBinding.binding.model_alias} · ${selectedBinding.binding.api_format}` : "当前候选未匹配到可用模型接入项"}
+          {selectedBinding
+            ? `${selectedProvider?.api_base_url ?? ""} · ${selectedBinding.model_alias} · ${selectedBinding.api_format}`
+            : "当前候选未匹配到该协议下的可用服务商或模型接入项"}
         </div>
         <div className="flex gap-1">
-          <button type="button" onClick={() => move(-1)} disabled={index === 0} className="rounded-md px-2 py-1 text-app-secondary hover:bg-app-selected disabled:cursor-not-allowed disabled:text-slate-700">上移</button>
-          <button type="button" onClick={() => move(1)} disabled={index >= rows.length - 1} className="rounded-md px-2 py-1 text-app-secondary hover:bg-app-selected disabled:cursor-not-allowed disabled:text-slate-700">下移</button>
-          <button type="button" onClick={() => onChange(rows.filter((row) => row.uiId !== candidate.uiId))} className="rounded-md px-2 py-1 text-red-300 hover:bg-red-500/10">删除</button>
+          <button type="button" onClick={() => move(-1)} disabled={index === 0} className="rounded-md px-2 py-1 text-app-secondary hover:bg-app-selected disabled:cursor-not-allowed disabled:text-slate-400">上移</button>
+          <button type="button" onClick={() => move(1)} disabled={index >= rows.length - 1} className="rounded-md px-2 py-1 text-app-secondary hover:bg-app-selected disabled:cursor-not-allowed disabled:text-slate-400">下移</button>
+          <button type="button" onClick={() => onChange(rows.filter((row) => row.uiId !== candidate.uiId))} className="rounded-md px-2 py-1 text-red-500 hover:bg-red-500/10">删除</button>
         </div>
       </div>
     </div>
   )
 }
 
-function webCandidateToRow(candidate: WebToolPolicyCandidate): WebCandidateRow {
-  return { ...candidate, uiId: crypto.randomUUID() }
+function inferProtocolForCandidate(
+  candidate: WebToolPolicyCandidate,
+  providers: LlmProviderDefinition[],
+  protocols: WebOfficialProtocol[],
+): WebOfficialProtocol | undefined {
+  if (candidate.protocol_id) {
+    const byId = protocols.find((item) => item.id === candidate.protocol_id)
+    if (byId) return byId
+  }
+  const provider = providers.find((item) => item.provider_id === candidate.provider_id)
+  const binding = provider?.models.find((item) => item.id === candidate.model_binding_id)
+  if (!binding) return undefined
+  return protocols.find((item) => item.id === binding.api_format)
 }
 
-function normalizeWebCandidates(rows: WebCandidateRow[], webBindings: WebBindingInfo[]): WebToolPolicyCandidate[] {
-  const available = new Set(webBindings.map(({ provider, binding }) => `${provider.provider_id}:${binding.id}`))
+function webCandidateToRow(
+  candidate: WebToolPolicyCandidate,
+  providers: LlmProviderDefinition[],
+  protocols: WebOfficialProtocol[],
+): WebCandidateRow {
+  const inferred = inferProtocolForCandidate(candidate, providers, protocols)
+  return {
+    ...candidate,
+    protocol_id: candidate.protocol_id || inferred?.id || "",
+    uiId: crypto.randomUUID(),
+  }
+}
+
+function normalizeWebCandidates(
+  rows: WebCandidateRow[],
+  providers: LlmProviderDefinition[],
+  protocols: WebOfficialProtocol[],
+): WebToolPolicyCandidate[] {
   return rows.map((row) => {
     const id = row.id.trim()
     const providerId = row.provider_id.trim()
     const bindingId = row.model_binding_id.trim()
+    const protocolId = (row.protocol_id || "").trim()
     if (!id) throw new Error("候选 ID 不能为空")
+    if (!protocolId) throw new Error(`候选 ${id} 缺少官方联网协议`)
+    const protocol = protocols.find((item) => item.id === protocolId)
+    if (!protocol) throw new Error(`候选 ${id} 引用了不支持的官方联网协议: ${protocolId}`)
     if (!providerId || !bindingId) throw new Error("候选服务商和模型接入项不能为空")
-    if (!available.has(`${providerId}:${bindingId}`)) throw new Error(`候选 ${id} 指向的服务商模型不存在或不支持网络工具`)
+    const provider = providers.find((item) => item.provider_id === providerId)
+    const binding = provider?.models.find((item) => item.id === bindingId)
+    if (!provider || !binding) {
+      throw new Error(`候选 ${id} 指向的服务商或模型接入项不存在`)
+    }
+    if (!protocol.allowed_api_formats.includes(binding.api_format)) {
+      throw new Error(`候选 ${id} 的模型协议 (${binding.api_format}) 与官方联网协议 ${protocol.name} 不兼容`)
+    }
     return {
       id,
       provider_id: providerId,
       model_binding_id: bindingId,
       enabled: row.enabled,
+      protocol_id: protocol.id,
     }
   })
 }

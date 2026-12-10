@@ -197,6 +197,15 @@ export type WebToolPolicyCandidate = {
   provider_id: string
   model_binding_id: string
   enabled: boolean
+  protocol_id?: string | null
+}
+
+export type WebOfficialProtocol = {
+  id: string
+  name: string
+  mode: string
+  allowed_api_formats: string[]
+  description: string
 }
 
 export type WebToolsSettings = {
@@ -204,7 +213,23 @@ export type WebToolsSettings = {
   status: string
   status_message: string | null
   supported_api_formats: string[]
+  supported_protocols?: WebOfficialProtocol[]
   updated_at: string | null
+}
+
+export type WebToolsTestResult = {
+  success: boolean
+  candidate_count: number
+  protocol_id?: string | null
+  provider_id?: string | null
+  binding_id?: string | null
+  model_id?: string | null
+  model_alias?: string | null
+  api_format?: string | null
+  latency_ms: number
+  result_preview?: string | null
+  error_type?: string | null
+  error_message?: string | null
 }
 
 export type WebToolsSettingsBody = {
@@ -395,6 +420,12 @@ export function updateWebToolsSettings(body: WebToolsSettingsBody) {
   return requestJson<WebToolsSettings>("/api/web-tools/settings", {
     method: "PUT",
     body,
+  })
+}
+
+export function testWebToolsSettings() {
+  return requestJson<WebToolsTestResult>("/api/web-tools/test", {
+    method: "POST",
   })
 }
 
