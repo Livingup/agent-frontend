@@ -26,6 +26,7 @@ interface SpreadDesktopBridge {
   openExternalUrl?: (targetUrl: string) => Promise<unknown>
   openSystemPath?: (targetPath: string) => Promise<SpreadDesktopPathOperationResult>
   revealSystemPath?: (targetPath: string) => Promise<SpreadDesktopPathOperationResult>
+  getFilePath?: (file: File) => string | null | Promise<string | null>
   getFileUri?: (file: File) => string | null | Promise<string | null>
   appendPerformanceLog?: (records: unknown) => Promise<{ ok?: boolean; error?: string; queued?: number }>
   getRuntimeApiBaseUrl?: () => string | null

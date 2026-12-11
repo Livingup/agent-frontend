@@ -948,3 +948,110 @@ export function resolveNextTimelineFirstItemIndex(
   }
   return previousFirstItemIndex
 }
+
+export type IncomingComposerFileMeta = {
+  name: string
+  type: string
+  size: number
+}
+
+export type ClassifiedIncomingComposerFiles = {
+  uploadableIndices: number[]
+  pathFallbackIndices: number[]
+  fallbackReason: "unsupported_or_oversized" | null
+}
+
+const SUPPORTED_IMAGE_MIME_RE = /^image\/(?:png|jpeg|jpg|gif|webp)$/i
+const SUPPORTED_IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp)$/i
+
+function isSupportedHubAttachmentFile(file: IncomingComposerFileMeta): boolean {
+  const mime = (file.type || "").split(";")[0].trim().toLowerCase()
+  const lowerName = (file.name || "").trim().toLowerCase()
+  if (mime === "application/pdf" || (!mime && lowerName.endsWith(".pdf"))) {
+    return true
+  }
+  if (SUPPORTED_IMAGE_MIME_RE.test(mime) || (!mime && SUPPORTED_IMAGE_EXT_RE.test(lowerName))) {
+    return true
+  }
+  // 浏览器或桌面剪贴板截图可能带通用 image/*，若为常见可渲染位图扩展或无扩展截图一律允许上传（后端仍做魔数校验）
+  if (mime.startsWith("image/") && !mime.includes("svg")) {
+    return true
+  }
+  return false
+}
+
+/**
+ * 将粘贴/拖拽/选择进输入框的文件拆分为两路：
+ * - 图片与 <= 剩余配额的 PDF 走附件上传（最多 maxAttachments、总计 <= maxAttachmentTotalBytes）；
+ * - 不支持的文件类型、超大 PDF 或超出附件配额的文件，平滑退化为路径文本插入，不再报错阻断。
+ */
+export function classifyComposerIncomingFiles(
+  files: readonly IncomingComposerFileMeta[],
+  options: {
+    currentAttachmentCount: number
+    currentAttachmentBytes: number
+    maxAttachments: number
+    maxAttachmentTotalBytes: number
+  },
+): ClassifiedIncomingComposerFiles {
+  const uploadableIndices: number[] = []
+  const pathFallbackIndices: number[] = []
+  let count = Math.max(0, options.currentAttachmentCount)
+  let totalBytes = Math.max(0, options.currentAttachmentBytes)
+
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i]
+    const canUpload =
+      isSupportedHubAttachmentFile(file)
+      && file.size > 0
+      && count < options.maxAttachments
+      && totalBytes + file.size <= options.maxAttachmentTotalBytes
+    if (canUpload) {
+      uploadableIndices.push(i)
+      count += 1
+      totalBytes += file.size
+    } else {
+      pathFallbackIndices.push(i)
+    }
+  }
+
+  return {
+    uploadableIndices,
+    pathFallbackIndices,
+    fallbackReason: pathFallbackIndices.length > 0 ? "unsupported_or_oversized" : null,
+  }
+}
+
+export function insertComposerTextAtRange(
+  currentText: string,
+  insertedText: string,
+  selectionStart: number,
+  selectionEnd: number,
+): { text: string; cursorPosition: number } {
+  const safeStart = Math.max(0, Math.min(selectionStart, currentText.length))
+  const safeEnd = Math.max(safeStart, Math.min(selectionEnd, currentText.length))
+  const before = currentText.slice(0, safeStart)
+  const after = currentText.slice(safeEnd)
+  const needsLeadingBreak = before.length > 0 && !/[\s\n]$/.test(before)
+  const needsTrailingBreak = after.length > 0 && !/^[\s\n]/.test(after)
+  const block = `${needsLeadingBreak ? "\n" : ""}${insertedText}${needsTrailingBreak ? "\n" : ""}`
+  const text = `${before}${block}${after}`
+  return {
+    text,
+    cursorPosition: before.length + block.length,
+  }
+}
+
+const HUB_PDF_ATTACHMENT_URL_RE = /^\/api\/lasp-hub\/attachments\/[A-Za-z0-9_-]+\/content$/
+
+export function buildHubPdfViewerPath(
+  attachmentUrl: string | null | undefined,
+  name?: string | null,
+): string | null {
+  const cleanUrl = (attachmentUrl ?? "").trim()
+  if (!HUB_PDF_ATTACHMENT_URL_RE.test(cleanUrl)) {
+    return null
+  }
+  const title = (name ?? "").trim() || "PDF 附件"
+  return `/pdf-viewer?src=${encodeURIComponent(cleanUrl)}&name=${encodeURIComponent(title)}`
+}

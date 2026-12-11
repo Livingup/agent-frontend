@@ -5,6 +5,7 @@ import { appendRuntimeAccessToken } from "@/shared/api/runtimeAccess"
 import { createMarkdownRenderCacheKey } from "@/shared/components/markdownRenderCache"
 import { RichMessageContent } from "@/shared/components/RichMessageContent"
 import {
+  buildHubPdfViewerPath,
   clientProductDisplayName,
   instanceShortTag,
   normalizeHubTextFormat,
@@ -86,6 +87,15 @@ export const MessageBubbleCard = memo(function MessageBubbleCard({
         second: "2-digit",
       })
     : ""
+
+  const openHubPdf = (viewerPath: string) => {
+    const bridge = window.spreadDesktop
+    if (bridge?.openPdfWindow) {
+      void bridge.openPdfWindow(viewerPath)
+      return
+    }
+    window.open(viewerPath, "_blank", "noopener,noreferrer")
+  }
 
   if (message.kind === "interaction_request" && message.interaction_id && effectiveInstanceId) {
     return (
@@ -175,6 +185,20 @@ export const MessageBubbleCard = memo(function MessageBubbleCard({
                     </a>
                   )
                 }
+                const pdfViewerPath = att.kind === "pdf" ? buildHubPdfViewerPath(att.url, att.name || "PDF 附件") : null
+                if (pdfViewerPath) {
+                  return (
+                    <button
+                      key={`${att.attachment_id ?? att.url}-${idx}`}
+                      type="button"
+                      onClick={() => openHubPdf(pdfViewerPath)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-2.5 py-1.5 text-xs text-white transition hover:bg-white/20"
+                    >
+                      <FileText size={13} />
+                      <span className="max-w-44 truncate">{att.name || "PDF 附件"}</span>
+                    </button>
+                  )
+                }
                 return (
                   <a
                     key={`${att.attachment_id ?? att.url}-${idx}`}
@@ -261,6 +285,20 @@ export const MessageBubbleCard = memo(function MessageBubbleCard({
                       className="max-h-40 max-w-xs object-contain"
                     />
                   </a>
+                )
+              }
+              const pdfViewerPath = att.kind === "pdf" ? buildHubPdfViewerPath(att.url, att.name || "PDF 附件") : null
+              if (pdfViewerPath) {
+                return (
+                  <button
+                    key={`${att.attachment_id ?? att.url}-${idx}`}
+                    type="button"
+                    onClick={() => openHubPdf(pdfViewerPath)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-app-border/80 bg-app-surface-muted px-2.5 py-1.5 text-xs text-app-secondary transition hover:border-app-border-strong"
+                  >
+                    <FileText size={13} />
+                    <span className="max-w-44 truncate">{att.name || "PDF 附件"}</span>
+                  </button>
                 )
               }
               return (

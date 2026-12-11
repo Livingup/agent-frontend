@@ -6,12 +6,16 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url"
 
 import { fileResourceContentUrl } from "@/features/chat/api/fileResourceApi"
 import { ResourceLocatorPanel, useResourceLocatorDetails } from "@/features/chat/components/ResourceLocatorPanel"
+import { appendRuntimeAccessToken } from "@/shared/api/runtimeAccess"
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl
+
+const ALLOWED_HUB_PDF_SRC_RE = /^\/api\/lasp-hub\/attachments\/[A-Za-z0-9_-]+\/content$/
 
 export function PdfViewerPage() {
   const [searchParams] = useSearchParams()
   const resourceId = searchParams.get("resourceId") ?? ""
+  const src = searchParams.get("src") ?? ""
   const name = searchParams.get("name") ?? "PDF 文件"
   const [document, setDocument] = useState<PDFDocumentProxy | null>(null)
   const [pageCount, setPageCount] = useState(0)
@@ -23,10 +27,16 @@ export function PdfViewerPage() {
   const pages = useMemo(() => Array.from({ length: pageCount }, (_, index) => index + 1), [pageCount])
   const isDesktopShell = typeof window !== "undefined" && "spreadDesktop" in window
 
+  const pdfContentUrl = useMemo(() => {
+    if (resourceId) return fileResourceContentUrl(resourceId)
+    if (ALLOWED_HUB_PDF_SRC_RE.test(src)) return appendRuntimeAccessToken(src)
+    return null
+  }, [resourceId, src])
+
   useEffect(() => {
-    if (!resourceId) {
+    if (!pdfContentUrl) {
       setStatus("failed")
-      setErrorMessage("缺少 PDF resourceId。")
+      setErrorMessage(src ? "不支持或非法的 PDF 预览地址。" : "缺少 PDF resourceId 或预览地址。")
       return
     }
     let cancelled = false
@@ -35,7 +45,7 @@ export function PdfViewerPage() {
     setErrorMessage(null)
     setDocument(null)
     setPageCount(0)
-    const task = getDocument({ url: fileResourceContentUrl(resourceId) })
+    const task = getDocument({ url: pdfContentUrl })
     void task.promise.then((pdf) => {
       if (cancelled) {
         void pdf.destroy()
@@ -55,7 +65,7 @@ export function PdfViewerPage() {
       task.destroy()
       if (activeDocument) void activeDocument.destroy()
     }
-  }, [resourceId])
+  }, [pdfContentUrl])
 
   const scrollToPage = (pageNumber: number) => {
     pageRefs.current.get(pageNumber)?.scrollIntoView({ block: "start", behavior: "smooth" })
@@ -68,7 +78,7 @@ export function PdfViewerPage() {
           <FileText size={18} className="shrink-0 text-red-300" />
           <div className="min-w-0">
             <div className="truncate text-sm font-semibold">{name}</div>
-            <div className="text-[11px] text-stone-400">{resourceId}</div>
+            <div className="text-[11px] text-stone-400">{resourceId || "临时附件预览"}</div>
           </div>
         </div>
         <div className="electron-no-drag flex shrink-0 items-center gap-2">

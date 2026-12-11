@@ -1148,3 +1148,55 @@ test("laspHubStore resetInstanceEpoch and upsertInstance purge all stale epochs 
 
   store.getState().resetAll()
 })
+
+test("Composer incoming file classification, cursor path insertion, Hub PDF viewer URL & Zero-Shared-Disk UI guardrails", () => {
+  const plan = rulesMod.classifyComposerIncomingFiles(
+    [
+      { name: "shot.png", type: "image/png", size: 512 * 1024 },
+      { name: "spec.pdf", type: "application/pdf", size: 1024 * 1024 },
+      { name: "notes.docx", type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", size: 2048 },
+      { name: "huge.pdf", type: "application/pdf", size: 3 * 1024 * 1024 },
+      { name: "second.webp", type: "image/webp", size: 100 * 1024 },
+      { name: "third.jpg", type: "image/jpeg", size: 100 * 1024 },
+      { name: "fourth.gif", type: "image/gif", size: 100 * 1024 },
+    ],
+    {
+      currentAttachmentCount: 0,
+      currentAttachmentBytes: 0,
+      maxAttachments: 4,
+      maxAttachmentTotalBytes: 2 * 1024 * 1024,
+    },
+  )
+  assert.deepEqual(plan.uploadableIndices, [0, 1, 4, 5])
+  assert.deepEqual(plan.pathFallbackIndices, [2, 3, 6])
+  assert.equal(plan.fallbackReason, "unsupported_or_oversized")
+
+  const insStart = rulesMod.insertComposerTextAtRange("查看文件", "G:\\a\\b.py", 0, 0)
+  assert.equal(insStart.text, "G:\\a\\b.py\n查看文件")
+  const insMid = rulesMod.insertComposerTextAtRange("请检查再回复", "G:\\a\\b.py", 3, 3)
+  assert.equal(insMid.text, "请检查\nG:\\a\\b.py\n再回复")
+  const insEnd = rulesMod.insertComposerTextAtRange("请看：\n", "G:\\a\\b.py", 4, 4)
+  assert.equal(insEnd.text, "请看：\nG:\\a\\b.py")
+
+  assert.equal(
+    rulesMod.buildHubPdfViewerPath("/api/lasp-hub/attachments/att-123/content", "设计稿.pdf"),
+    "/pdf-viewer?src=%2Fapi%2Flasp-hub%2Fattachments%2Fatt-123%2Fcontent&name=%E8%AE%BE%E8%AE%A1%E7%A8%BF.pdf",
+  )
+  assert.equal(rulesMod.buildHubPdfViewerPath("https://example.com/a.pdf", "a.pdf"), null)
+  assert.equal(rulesMod.buildHubPdfViewerPath("file:///C:/secret.pdf", "secret.pdf"), null)
+  assert.equal(rulesMod.buildHubPdfViewerPath("/api/lasp-hub/attachments/../secret/content", "x.pdf"), null)
+  assert.equal(rulesMod.buildHubPdfViewerPath("/api/file-resources/res-1/content", "x.pdf"), null)
+
+  const composerSrc = readFileSync(path.join(projectRoot, "src/features/lasp-hub/components/ComposerBar.tsx"), "utf8")
+  assert.match(composerSrc, /onPaste=\{handlePaste\}/)
+  assert.match(composerSrc, /onDrop=\{handleDrop\}/)
+  assert.match(composerSrc, /getFilePath/)
+
+  const bubbleSrc = readFileSync(path.join(projectRoot, "src/features/lasp-hub/components/MessageBubbleCard.tsx"), "utf8")
+  assert.match(bubbleSrc, /buildHubPdfViewerPath/)
+  assert.match(bubbleSrc, /openPdfWindow/)
+  assert.doesNotMatch(bubbleSrc, /resolveLocalImageUrl/)
+
+  const pdfViewerSrc = readFileSync(path.join(projectRoot, "src/features/chat/components/PdfViewerPage.tsx"), "utf8")
+  assert.match(pdfViewerSrc, /ALLOWED_HUB_PDF_SRC_RE/)
+})

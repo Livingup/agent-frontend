@@ -13,8 +13,13 @@ function pathToFileUri(filePath) {
   return null
 }
 
-function getFileUri(file) {
+function getFilePath(file) {
   const filePath = webUtils?.getPathForFile?.(file) || file?.path || null
+  return typeof filePath === "string" && filePath.trim().length > 0 ? filePath.trim() : null
+}
+
+function getFileUri(file) {
+  const filePath = getFilePath(file)
   return pathToFileUri(filePath)
 }
 
@@ -38,6 +43,7 @@ contextBridge.exposeInMainWorld("spreadDesktop", {
   openExternalUrl: (targetUrl) => ipcRenderer.invoke("spread:open-external-url", targetUrl),
   openSystemPath: (targetPath) => ipcRenderer.invoke("spread:open-system-path", targetPath),
   revealSystemPath: (targetPath) => ipcRenderer.invoke("spread:reveal-system-path", targetPath),
+  getFilePath,
   getFileUri,
   appendPerformanceLog: (records) => ipcRenderer.invoke("spread:append-performance-log", records),
   restartRuntime: () => ipcRenderer.invoke("spread:restart-runtime"),

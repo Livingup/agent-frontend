@@ -14,16 +14,19 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
   type KeyboardEvent,
 } from "react"
 
 import { cn, themeClassNames } from "@/shared/theme/classes"
 import {
+  classifyComposerIncomingFiles,
   clientProductDisplayName,
   extractLeadingAtQuery,
   filterAtMentionCandidates,
-  formatBytes,
   formatInstanceStateLabel,
+  insertComposerTextAtRange,
   instanceDisplayName,
   resolveLeadingAtCommand,
   shortWorkspaceName,
@@ -71,6 +74,53 @@ function fileToBase64(file: File): Promise<string> {
   })
 }
 
+function decodeFileUriToPath(uri: string): string | null {
+  const trimmed = uri.trim()
+  if (!/^file:\/\//i.test(trimmed)) return null
+  try {
+    const parsed = new URL(trimmed)
+    let p = decodeURIComponent(parsed.pathname || "")
+    if (/^\/[A-Za-z]:[/\\]/.test(p)) {
+      p = p.slice(1).replace(/\//g, "\\")
+    }
+    return p || null
+  } catch {
+    return null
+  }
+}
+
+async function resolveDroppedOrPastedFilePath(file: File): Promise<{ text: string; isAbsolutePath: boolean }> {
+  const bridge = window.spreadDesktop
+  try {
+    const directPath = await bridge?.getFilePath?.(file)
+    if (typeof directPath === "string" && directPath.trim()) {
+      return { text: directPath.trim(), isAbsolutePath: true }
+    }
+    const uri = await bridge?.getFileUri?.(file)
+    if (typeof uri === "string" && uri.trim()) {
+      const decoded = decodeFileUriToPath(uri)
+      if (decoded) return { text: decoded, isAbsolutePath: true }
+    }
+  } catch {
+    // 降级为文件名文本
+  }
+  return { text: file.name || "未命名文件", isAbsolutePath: false }
+}
+
+function extractClipboardFiles(clipboardData: DataTransfer | null): File[] {
+  if (!clipboardData) return []
+  const direct = Array.from(clipboardData.files ?? [])
+  if (direct.length > 0) return direct
+  const items = Array.from(clipboardData.items ?? [])
+  const fallback: File[] = []
+  for (const item of items) {
+    if (item.kind !== "file") continue
+    const file = item.getAsFile()
+    if (file) fallback.push(file)
+  }
+  return fallback
+}
+
 export function ComposerBar({
   instances,
   pinnedTargetInstanceId,
@@ -93,9 +143,35 @@ export function ComposerBar({
   const [attachments, setAttachments] = useState<HubAttachmentRef[]>([])
   const [uploading, setUploading] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null)
+  const [isDragOver, setIsDragOver] = useState(false)
   const [activePickerIdx, setActivePickerIdx] = useState(0)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const textRef = useRef(text)
+  textRef.current = text
+  const attachmentsRef = useRef(attachments)
+  attachmentsRef.current = attachments
+  const noticeTimerRef = useRef<number | null>(null)
+
+  const showNotice = (message: string) => {
+    setNoticeMsg(message)
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current)
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setNoticeMsg(null)
+      noticeTimerRef.current = null
+    }, 3200)
+  }
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current)
+      }
+    }
+  }, [])
 
   const pinnedInstance = useMemo(
     () =>
@@ -174,35 +250,61 @@ export function ComposerBar({
     textareaRef.current?.focus()
   }
 
-  async function handleFilesChange(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files ?? [])
-    event.target.value = ""
+  async function processIncomingFiles(files: File[]) {
     if (files.length === 0) return
     setErrorMsg(null)
-    if (attachments.length + files.length > maxAttachments) {
-      setErrorMsg(`单条消息最多附带 ${maxAttachments} 个附件。`)
-      return
+    const currentAtts = attachmentsRef.current
+    const existingBytes = currentAtts.reduce((sum, a) => sum + (a.size_bytes ?? 0), 0)
+    const plan = classifyComposerIncomingFiles(files, {
+      currentAttachmentCount: currentAtts.length,
+      currentAttachmentBytes: existingBytes,
+      maxAttachments,
+      maxAttachmentTotalBytes,
+    })
+
+    if (plan.pathFallbackIndices.length > 0) {
+      const initialDraft = textRef.current
+      const selStart = textareaRef.current?.selectionStart ?? initialDraft.length
+      const selEnd = textareaRef.current?.selectionEnd ?? initialDraft.length
+      const fallbackFiles = plan.pathFallbackIndices.map((idx) => files[idx])
+      const resolvedRefs = await Promise.all(fallbackFiles.map(resolveDroppedOrPastedFilePath))
+      const insertedBlock = resolvedRefs.map((ref) => ref.text).join("\n")
+      const latestDraft = textRef.current
+      const useSel = latestDraft === initialDraft
+      const next = insertComposerTextAtRange(
+        latestDraft,
+        insertedBlock,
+        useSel ? selStart : latestDraft.length,
+        useSel ? selEnd : latestDraft.length,
+      )
+      setText(next.text)
+      textRef.current = next.text
+      const hasFallbackNameOnly = resolvedRefs.some((ref) => !ref.isAbsolutePath)
+      showNotice(
+        hasFallbackNameOnly
+          ? "部分文件不支持直传（或超出大小/数量上限），浏览器环境无法读取绝对路径，已插入文件名。"
+          : "非图片/PDF 或超出大小/数量上限的文件已转为本地路径插入输入框。",
+      )
+      window.requestAnimationFrame(() => {
+        textareaRef.current?.focus()
+        textareaRef.current?.setSelectionRange(next.cursorPosition, next.cursorPosition)
+      })
     }
-    const existingBytes = attachments.reduce((sum, a) => sum + (a.size_bytes ?? 0), 0)
-    const incomingBytes = files.reduce((sum, f) => sum + f.size, 0)
-    if (existingBytes + incomingBytes > maxAttachmentTotalBytes) {
-      setErrorMsg(`附件总大小不能超过 ${formatBytes(maxAttachmentTotalBytes)}。`)
-      return
-    }
+
+    if (plan.uploadableIndices.length === 0) return
+
     setUploading(true)
     try {
       const uploaded: HubAttachmentRef[] = []
-      for (const file of files) {
+      for (const idx of plan.uploadableIndices) {
+        const file = files[idx]
         const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")
-        const isImage = file.type.startsWith("image/")
-        if (!isPdf && !isImage) {
-          throw new Error(`仅支持图片或 PDF 附件：${file.name}`)
-        }
+        const fallbackName = file.name?.trim() || (isPdf ? "attachment.pdf" : "pasted-image.png")
         const b64 = await fileToBase64(file)
         const ref = await onUploadAttachment({
           kind: isPdf ? "pdf" : "image",
-          name: file.name,
-          mime_type: file.type || (isPdf ? "application/pdf" : null),
+          name: fallbackName,
+          mime_type: file.type || (isPdf ? "application/pdf" : "image/png"),
           base64_content: b64,
         })
         uploaded.push(ref)
@@ -215,8 +317,43 @@ export function ComposerBar({
     }
   }
 
+  async function handleFilesChange(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? [])
+    event.target.value = ""
+    await processIncomingFiles(files)
+  }
+
+  function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const files = extractClipboardFiles(event.clipboardData)
+    if (files.length === 0) return
+    event.preventDefault()
+    void processIncomingFiles(files)
+  }
+
+  function handleDragOver(event: DragEvent<HTMLDivElement>) {
+    if (event.dataTransfer?.types?.includes("Files")) {
+      event.preventDefault()
+      if (!isDragOver) setIsDragOver(true)
+    }
+  }
+
+  function handleDragLeave(event: DragEvent<HTMLDivElement>) {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setIsDragOver(false)
+    }
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    setIsDragOver(false)
+    const files = Array.from(event.dataTransfer?.files ?? [])
+    if (files.length === 0) return
+    event.preventDefault()
+    void processIncomingFiles(files)
+  }
+
   async function triggerSend() {
     setErrorMsg(null)
+    setNoticeMsg(null)
     const dispatch = resolveLeadingAtCommand(text, instances, pinnedTargetInstanceId)
     if (dispatch.mode === "invalid_at") {
       setErrorMsg(dispatch.error)
@@ -356,8 +493,12 @@ export function ComposerBar({
 
         {/* 悬浮白底统一输入容器（上方紧贴等待队列时顶部扁平无缝衔接） */}
         <div
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
           className={cn(
             "overflow-hidden border border-app-border bg-app-surface shadow-card transition focus-within:border-app-border-strong",
+            isDragOver && "border-app-accent ring-2 ring-app-accent/15",
             flushTop ? "rounded-b-2xl rounded-t-none border-t-app-border/75" : "rounded-2xl",
           )}
         >
@@ -413,6 +554,7 @@ export function ComposerBar({
 
           <div className="px-3.5 pb-2.5 pt-2.5">
           {errorMsg && <div className={cn(themeClassNames.state.dangerAlert, "mb-2")}>{errorMsg}</div>}
+          {noticeMsg && <div className={cn(themeClassNames.state.warningAlert, "mb-2")}>{noticeMsg}</div>}
 
           {attachments.length > 0 && (
             <div className="mb-2.5 flex flex-wrap gap-1.5">
@@ -460,10 +602,11 @@ export function ComposerBar({
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
               placeholder={
                 pinnedInstance
                   ? `继续输入发往「${instanceDisplayName(pinnedInstance)}」的内容…`
-                  : "输入发往目标 Agent 的消息正文（或最开头输入 @ / 选择已有会话直发）..."
+                  : "输入或粘贴图片/PDF/文件（或最开头输入 @ / 选择已有会话直发）..."
               }
               className="w-full resize-none bg-transparent text-sm leading-relaxed text-app-primary outline-none placeholder:text-app-subtle"
             />
@@ -476,16 +619,15 @@ export function ComposerBar({
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept="image/*,.pdf,application/pdf"
                 className="hidden"
                 onChange={handleFilesChange}
               />
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                disabled={uploading || sending || attachments.length >= maxAttachments}
-                title="添加图片或 PDF 附件（最多 4 个，合计不超过 2 MiB）"
-                aria-label="添加图片或 PDF 附件"
+                disabled={uploading || sending}
+                title="添加图片或 PDF 附件（最多 4 个，合计不超过 2 MiB；其他或超大文件将插入路径）"
+                aria-label="添加图片、PDF 或文件路径"
                 className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {uploading ? <Loader2 size={15} className="animate-spin" /> : <Plus size={16} />}
