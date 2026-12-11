@@ -6,7 +6,8 @@ import { marked, type Tokens } from "marked"
  * Raw HTML is discarded and dangerous link/image protocols are removed before HTML injection.
  * Safe link attributes are stamped here directly so Markdown bubbles avoid main-thread DOMParser passes.
  */
-const safeProtocol = /^(https?|ircs?|mailto|xmpp)$/i
+const safeLinkProtocol = /^(https?|ircs?|mailto|xmpp|file)$/i
+const safeImageProtocol = /^(https?|ircs?|mailto|xmpp)$/i
 const BROWSER_LINK_PROTOCOL_RE = /^(https?|mailto):/i
 
 function escapeHtmlAttr(value: string): string {
@@ -68,7 +69,7 @@ marked.use({
   },
   walkTokens(token) {
     if (token.type === "link" || token.type === "image") {
-      token.href = safeMarkdownUrl(token.href)
+      token.href = safeMarkdownUrl(token.href, token.type)
     }
   },
 })
@@ -77,8 +78,8 @@ export function renderStaticMarkdownHtml(text: string): string {
   return marked.parse(text, { async: false })
 }
 
-/** Matches react-markdown's default URL policy without importing its React dependency graph. */
-function safeMarkdownUrl(value: string): string {
+/** Matches react-markdown's URL policy for images, while allowing `file:` and Windows drive paths on links for host interception. */
+function safeMarkdownUrl(value: string, tokenType: "link" | "image"): string {
   const policyValue = value.replace(/&colon;|&#0*58;|&#x0*3a;/gi, ":")
   const colon = policyValue.indexOf(":")
   const questionMark = policyValue.indexOf("?")
@@ -89,9 +90,15 @@ function safeMarkdownUrl(value: string): string {
     || (slash !== -1 && colon > slash)
     || (questionMark !== -1 && colon > questionMark)
     || (numberSign !== -1 && colon > numberSign)
-    || safeProtocol.test(policyValue.slice(0, colon))
   ) {
     return value
   }
-  return ""
+  const scheme = policyValue.slice(0, colon)
+  if (tokenType === "link") {
+    if (safeLinkProtocol.test(scheme) || /^[a-z]$/i.test(scheme)) {
+      return value
+    }
+    return ""
+  }
+  return safeImageProtocol.test(scheme) ? value : ""
 }

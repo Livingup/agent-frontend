@@ -300,6 +300,11 @@ function handleHtmlDocumentLinkClick(event: MouseEvent<HTMLDivElement>) {
   if (!(anchor instanceof HTMLAnchorElement) || !event.currentTarget.contains(anchor)) return
 
   const rawHref = anchor.getAttribute("href")
+  if (!rawHref || !rawHref.trim()) {
+    event.preventDefault()
+    event.stopPropagation()
+    return
+  }
   const browserUrl = resolveBrowserUrl(rawHref)
   if (browserUrl) {
     event.preventDefault()
@@ -313,6 +318,11 @@ function handleHtmlDocumentLinkClick(event: MouseEvent<HTMLDivElement>) {
     event.preventDefault()
     event.stopPropagation()
     openLocalPath(localFilePath)
+    return
+  }
+
+  if (!rawHref.trim().startsWith("#")) {
+    event.preventDefault()
   }
 }
 

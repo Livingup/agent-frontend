@@ -54,6 +54,12 @@ test("Worker-safe static Markdown renderer preserves GFM and blocks raw HTML wit
     "",
     "[local](/project/example.ts)",
     "",
+    "[file link](file:///G:/project/engelish-talk/src/modules/voice-coach/store/coach.store.test.ts#L149-L170)",
+    "",
+    "[drive link](G:/project/agent/README.md)",
+    "",
+    "![unsafe file image](file:///C:/secret.png)",
+    "",
     "```html",
     "<a href=\"https://example.com\">code sample</a>",
     "```",
@@ -68,7 +74,11 @@ test("Worker-safe static Markdown renderer preserves GFM and blocks raw HTML wit
   assert.match(html, /<table>/)
   assert.match(html, /type="checkbox"/)
   assert.match(html, /href="https:\/\/example.com"/)
-  assert.match(html, /href="\/project\/example.ts"/)
+  assert.match(html, /href="\/project\/example\.ts"/)
+  assert.match(html, /href="file:\/\/\/G:\/project\/engelish-talk\/src\/modules\/voice-coach\/store\/coach\.store\.test\.ts#L149-L170"/)
+  assert.match(html, /title="本地路径: G:\\project\\engelish-talk\\src\\modules\\voice-coach\\store\\coach\.store\.test\.ts"/)
+  assert.match(html, /href="G:\/project\/agent\/README\.md"/)
+  assert.doesNotMatch(html, /src="file:\/\/\//)
   assert.match(html, /&lt;a href=&quot;https:\/\/example.com&quot;&gt;/)
   assert.doesNotMatch(html, /javascript(?::|&colon;|&#58;|&#x3a;)|<script|<span/i)
 })
