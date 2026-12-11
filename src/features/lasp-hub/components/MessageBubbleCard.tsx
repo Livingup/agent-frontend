@@ -1,5 +1,6 @@
-import { Box, FileText, Paperclip } from "lucide-react"
-import { memo, useMemo, type MouseEvent } from "react"
+import { Box, FileText, Paperclip, X } from "lucide-react"
+import { memo, useEffect, useMemo, useState, type MouseEvent } from "react"
+import { createPortal } from "react-dom"
 
 import { appendRuntimeAccessToken } from "@/shared/api/runtimeAccess"
 import { createMarkdownRenderCacheKey } from "@/shared/components/markdownRenderCache"
@@ -12,6 +13,7 @@ import {
   shortWorkspaceName,
 } from "../model/laspHubRules"
 import type {
+  HubAttachmentRef,
   HubGroupMessage,
   HubInteractionAnswerPayload,
   InteractionSubmissionState,
@@ -19,6 +21,161 @@ import type {
   RegisteredLaspClient,
 } from "../model/laspHubTypes"
 import { InteractionQuestionCard } from "./InteractionQuestionCard"
+
+type PreviewImageState = {
+  src: string
+  title: string
+  meta: string
+}
+
+function formatAttachmentBytes(bytes?: number | null): string {
+  if (!bytes || bytes <= 0) return "图片附件"
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+function formatAttachmentMeta(att: HubAttachmentRef): string {
+  const parts: string[] = []
+  if (att.mime_type) parts.push(att.mime_type)
+  parts.push(formatAttachmentBytes(att.size_bytes))
+  return parts.join(" · ")
+}
+
+function HubImagePreviewDialog({
+  image,
+  onClose,
+}: {
+  image: PreviewImageState
+  onClose: () => void
+}) {
+  useEffect(() => {
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") onClose()
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [onClose])
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/75 p-3 sm:items-center sm:p-6"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`预览图片 ${image.title}`}
+    >
+      <button
+        type="button"
+        aria-label="关闭图片预览"
+        className="absolute inset-0 cursor-default"
+        onClick={onClose}
+      />
+      <div className="relative z-10 flex max-h-[calc(100dvh-1.5rem)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-slate-950 text-slate-100 shadow-2xl sm:max-h-[calc(100vh-3rem)]">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
+          <div className="min-w-0">
+            <div className="truncate text-sm font-semibold">{image.title}</div>
+            <div className="text-xs text-slate-400">{image.meta}</div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-slate-300 transition hover:bg-white/10 hover:text-white"
+            aria-label="关闭图片预览"
+          >
+            <X size={16} />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto bg-black p-3 sm:p-4">
+          <img
+            src={image.src}
+            alt={image.title}
+            className="mx-auto max-h-[75dvh] max-w-full object-contain sm:max-h-[calc(100vh-11rem)]"
+          />
+        </div>
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
+function HubBubbleAttachments({
+  attachments,
+  inverted,
+  onPreviewImage,
+  onOpenPdf,
+}: {
+  attachments: HubAttachmentRef[]
+  inverted: boolean
+  onPreviewImage: (image: PreviewImageState) => void
+  onOpenPdf: (viewerPath: string) => void
+}) {
+  if (attachments.length === 0) return null
+
+  const imageBtnClass = inverted
+    ? "block cursor-zoom-in overflow-hidden rounded-lg border border-white/20 bg-white/10 transition hover:border-white/40"
+    : "block cursor-zoom-in overflow-hidden rounded-lg border border-app-border/80 bg-app-surface-muted transition hover:border-app-border-strong"
+  const capsuleClass = inverted
+    ? "inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-2.5 py-1.5 text-xs text-white transition hover:bg-white/20"
+    : "inline-flex items-center gap-1.5 rounded-lg border border-app-border/80 bg-app-surface-muted px-2.5 py-1.5 text-xs text-app-secondary transition hover:border-app-border-strong"
+
+  return (
+    <div className="mt-2.5 flex flex-wrap gap-2">
+      {attachments.map((att, idx) => {
+        const mediaUrl = appendRuntimeAccessToken(att.url)
+        if (att.kind === "image") {
+          const title = att.name || "附件图片"
+          return (
+            <button
+              key={`${att.attachment_id ?? att.url}-${idx}`}
+              type="button"
+              onClick={() =>
+                onPreviewImage({
+                  src: mediaUrl,
+                  title,
+                  meta: formatAttachmentMeta(att),
+                })
+              }
+              aria-label={`预览图片 ${title}`}
+              className={imageBtnClass}
+            >
+              <img
+                src={mediaUrl}
+                alt={title}
+                className="max-h-40 max-w-xs object-contain"
+              />
+            </button>
+          )
+        }
+        const pdfViewerPath = att.kind === "pdf" ? buildHubPdfViewerPath(att.url, att.name || "PDF 附件") : null
+        if (pdfViewerPath) {
+          return (
+            <button
+              key={`${att.attachment_id ?? att.url}-${idx}`}
+              type="button"
+              onClick={() => onOpenPdf(pdfViewerPath)}
+              className={capsuleClass}
+            >
+              <FileText size={13} />
+              <span className="max-w-44 truncate">{att.name || "PDF 附件"}</span>
+            </button>
+          )
+        }
+        return (
+          <a
+            key={`${att.attachment_id ?? att.url}-${idx}`}
+            href={mediaUrl}
+            target="_blank"
+            rel="noreferrer"
+            className={capsuleClass}
+          >
+            {att.kind === "pdf" ? <FileText size={13} /> : <Paperclip size={13} />}
+            <span className="max-w-44 truncate">{att.name || "PDF 附件"}</span>
+          </a>
+        )
+      })}
+    </div>
+  )
+}
 
 type MessageBubbleCardProps = {
   message: HubGroupMessage
@@ -46,6 +203,7 @@ export const MessageBubbleCard = memo(function MessageBubbleCard({
   onUpdateInteractionDraft,
   onRespondInteraction,
 }: MessageBubbleCardProps) {
+  const [previewImage, setPreviewImage] = useState<PreviewImageState | null>(null)
   const isUser = message.role === "user"
   const effectiveInstanceId = message.instance_id ?? message.target_instance_id ?? instance?.instance_id ?? null
   const hasInstanceMeta = Boolean(effectiveInstanceId)
@@ -164,57 +322,14 @@ export const MessageBubbleCard = memo(function MessageBubbleCard({
             />
           )}
 
-          {message.attachments.length > 0 && (
-            <div className="mt-2.5 flex flex-wrap gap-2">
-              {message.attachments.map((att, idx) => {
-                const mediaUrl = appendRuntimeAccessToken(att.url)
-                if (att.kind === "image") {
-                  return (
-                    <a
-                      key={`${att.attachment_id ?? att.url}-${idx}`}
-                      href={mediaUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="block overflow-hidden rounded-lg border border-white/20 bg-white/10"
-                    >
-                      <img
-                        src={mediaUrl}
-                        alt={att.name || "附件图片"}
-                        className="max-h-40 max-w-xs object-contain"
-                      />
-                    </a>
-                  )
-                }
-                const pdfViewerPath = att.kind === "pdf" ? buildHubPdfViewerPath(att.url, att.name || "PDF 附件") : null
-                if (pdfViewerPath) {
-                  return (
-                    <button
-                      key={`${att.attachment_id ?? att.url}-${idx}`}
-                      type="button"
-                      onClick={() => openHubPdf(pdfViewerPath)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-2.5 py-1.5 text-xs text-white transition hover:bg-white/20"
-                    >
-                      <FileText size={13} />
-                      <span className="max-w-44 truncate">{att.name || "PDF 附件"}</span>
-                    </button>
-                  )
-                }
-                return (
-                  <a
-                    key={`${att.attachment_id ?? att.url}-${idx}`}
-                    href={mediaUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/20"
-                  >
-                    {att.kind === "pdf" ? <FileText size={13} /> : <Paperclip size={13} />}
-                    <span className="max-w-44 truncate">{att.name || "PDF 附件"}</span>
-                  </a>
-                )
-              })}
-            </div>
-          )}
+          <HubBubbleAttachments
+            attachments={message.attachments}
+            inverted
+            onPreviewImage={setPreviewImage}
+            onOpenPdf={openHubPdf}
+          />
         </div>
+        {previewImage && <HubImagePreviewDialog image={previewImage} onClose={() => setPreviewImage(null)} />}
       </div>
     )
   }
@@ -266,58 +381,15 @@ export const MessageBubbleCard = memo(function MessageBubbleCard({
           />
         )}
 
-        {message.attachments.length > 0 && (
-          <div className="mt-2.5 flex flex-wrap gap-2">
-            {message.attachments.map((att, idx) => {
-              const mediaUrl = appendRuntimeAccessToken(att.url)
-              if (att.kind === "image") {
-                return (
-                  <a
-                    key={`${att.attachment_id ?? att.url}-${idx}`}
-                    href={mediaUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="block overflow-hidden rounded-lg border border-app-border/80 bg-app-surface-muted"
-                  >
-                    <img
-                      src={mediaUrl}
-                      alt={att.name || "附件图片"}
-                      className="max-h-40 max-w-xs object-contain"
-                    />
-                  </a>
-                )
-              }
-              const pdfViewerPath = att.kind === "pdf" ? buildHubPdfViewerPath(att.url, att.name || "PDF 附件") : null
-              if (pdfViewerPath) {
-                return (
-                  <button
-                    key={`${att.attachment_id ?? att.url}-${idx}`}
-                    type="button"
-                    onClick={() => openHubPdf(pdfViewerPath)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-app-border/80 bg-app-surface-muted px-2.5 py-1.5 text-xs text-app-secondary transition hover:border-app-border-strong"
-                  >
-                    <FileText size={13} />
-                    <span className="max-w-44 truncate">{att.name || "PDF 附件"}</span>
-                  </button>
-                )
-              }
-              return (
-                <a
-                  key={`${att.attachment_id ?? att.url}-${idx}`}
-                  href={mediaUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-app-border/80 bg-app-surface-muted px-2.5 py-1.5 text-xs text-app-secondary hover:border-app-border-strong"
-                >
-                  {att.kind === "pdf" ? <FileText size={13} /> : <Paperclip size={13} />}
-                  <span className="max-w-44 truncate">{att.name || "PDF 附件"}</span>
-                </a>
-              )
-            })}
-          </div>
-        )}
+        <HubBubbleAttachments
+          attachments={message.attachments}
+          inverted={false}
+          onPreviewImage={setPreviewImage}
+          onOpenPdf={openHubPdf}
+        />
 
       </div>
+      {previewImage && <HubImagePreviewDialog image={previewImage} onClose={() => setPreviewImage(null)} />}
     </div>
   )
 })

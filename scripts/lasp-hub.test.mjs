@@ -1195,7 +1195,10 @@ test("Composer incoming file classification, cursor path insertion, Hub PDF view
   const bubbleSrc = readFileSync(path.join(projectRoot, "src/features/lasp-hub/components/MessageBubbleCard.tsx"), "utf8")
   assert.match(bubbleSrc, /buildHubPdfViewerPath/)
   assert.match(bubbleSrc, /openPdfWindow/)
+  assert.match(bubbleSrc, /HubImagePreviewDialog/)
+  assert.match(bubbleSrc, /role="dialog"/)
   assert.doesNotMatch(bubbleSrc, /resolveLocalImageUrl/)
+  assert.doesNotMatch(bubbleSrc, /<a[\s\S]*?<img/)
 
   const pdfViewerSrc = readFileSync(path.join(projectRoot, "src/features/chat/components/PdfViewerPage.tsx"), "utf8")
   assert.match(pdfViewerSrc, /ALLOWED_HUB_PDF_SRC_RE/)
