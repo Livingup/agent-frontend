@@ -17,6 +17,7 @@ import { performanceMonitor } from "@/shared/performance/performanceMonitor"
 
 export type RichTextFormat = "plain_text" | "markdown" | "json" | "html" | "diff"
 export type LocalImageUrlResolver = (localPath: string) => string
+export type LocalFileLinkClickHandler = (filePath: string, rawHref: string) => void
 
 type RichMessageContentProps = {
   text: string
@@ -26,6 +27,7 @@ type RichMessageContentProps = {
   markdownCacheScopeId?: string | null
   plainTextVariant?: "block" | "inline"
   resolveLocalImageUrl?: LocalImageUrlResolver
+  onLocalFileLinkClick?: LocalFileLinkClickHandler
 }
 
 const BROWSER_URL_PROTOCOLS = new Set(["http:", "https:", "mailto:"])
@@ -52,6 +54,7 @@ export const RichMessageContent = memo(function RichMessageContent({
   markdownCacheScopeId = null,
   plainTextVariant = "block",
   resolveLocalImageUrl,
+  onLocalFileLinkClick,
 }: RichMessageContentProps) {
   if (format === "html") {
     const htmlClassName = inverted
@@ -62,6 +65,7 @@ export const RichMessageContent = memo(function RichMessageContent({
         html={text}
         className={htmlClassName}
         resolveLocalImageUrl={resolveLocalImageUrl}
+        onLocalFileLinkClick={onLocalFileLinkClick}
       />
     )
   }
@@ -94,6 +98,7 @@ export const RichMessageContent = memo(function RichMessageContent({
       markdownCacheScopeId={markdownCacheScopeId}
       className={markdownClassName}
       resolveLocalImageUrl={resolveLocalImageUrl}
+      onLocalFileLinkClick={onLocalFileLinkClick}
     />
   )
 })
@@ -102,10 +107,12 @@ const MarkdownHtmlContent = memo(function MarkdownHtmlContent({
   html,
   className,
   resolveLocalImageUrl,
+  onLocalFileLinkClick,
 }: {
   html: string
   className: string
   resolveLocalImageUrl?: LocalImageUrlResolver
+  onLocalFileLinkClick?: LocalFileLinkClickHandler
 }) {
   const transformedHtml = useMemo(
     () => transformHtmlDocumentImages(html, resolveLocalImageUrl),
@@ -114,7 +121,7 @@ const MarkdownHtmlContent = memo(function MarkdownHtmlContent({
   return (
     <div
       className={className}
-      onClick={handleHtmlDocumentLinkClick}
+      onClick={(event) => handleHtmlDocumentLinkClick(event, onLocalFileLinkClick)}
       dangerouslySetInnerHTML={{ __html: transformedHtml }}
     />
   )
@@ -127,6 +134,7 @@ function WorkerMarkdownContent({
   markdownCacheScopeId,
   className,
   resolveLocalImageUrl,
+  onLocalFileLinkClick,
 }: {
   text: string
   inverted: boolean
@@ -134,6 +142,7 @@ function WorkerMarkdownContent({
   markdownCacheScopeId?: string | null
   className: string
   resolveLocalImageUrl?: LocalImageUrlResolver
+  onLocalFileLinkClick?: LocalFileLinkClickHandler
 }) {
   const resolvedCacheKey = useMemo(
     () =>
@@ -224,6 +233,7 @@ function WorkerMarkdownContent({
         html={html}
         className={className}
         resolveLocalImageUrl={resolveLocalImageUrl}
+        onLocalFileLinkClick={onLocalFileLinkClick}
       />
     )
   }
@@ -238,10 +248,12 @@ export const HtmlDocumentContent = memo(function HtmlDocumentContent({
   html,
   className = "html-document",
   resolveLocalImageUrl,
+  onLocalFileLinkClick,
 }: {
   html: string
   className?: string
   resolveLocalImageUrl?: LocalImageUrlResolver
+  onLocalFileLinkClick?: LocalFileLinkClickHandler
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const transformedHtml = useMemo(
@@ -278,7 +290,7 @@ export const HtmlDocumentContent = memo(function HtmlDocumentContent({
       <div
         ref={containerRef}
         className={className}
-        onClick={handleHtmlDocumentLinkClick}
+        onClick={(event) => handleHtmlDocumentLinkClick(event, onLocalFileLinkClick)}
         dangerouslySetInnerHTML={{ __html: ssrFallbackHtml }}
       />
     )
@@ -288,12 +300,15 @@ export const HtmlDocumentContent = memo(function HtmlDocumentContent({
     <div
       ref={containerRef}
       className={className}
-      onClick={handleHtmlDocumentLinkClick}
+      onClick={(event) => handleHtmlDocumentLinkClick(event, onLocalFileLinkClick)}
     />
   )
 })
 
-function handleHtmlDocumentLinkClick(event: MouseEvent<HTMLDivElement>) {
+function handleHtmlDocumentLinkClick(
+  event: MouseEvent<HTMLDivElement>,
+  onLocalFileLinkClick?: LocalFileLinkClickHandler,
+) {
   const target = event.target
   if (!(target instanceof Element)) return
   const anchor = target.closest("a[href]")
@@ -317,6 +332,10 @@ function handleHtmlDocumentLinkClick(event: MouseEvent<HTMLDivElement>) {
   if (localFilePath) {
     event.preventDefault()
     event.stopPropagation()
+    if (onLocalFileLinkClick) {
+      onLocalFileLinkClick(localFilePath, rawHref)
+      return
+    }
     openLocalPath(localFilePath)
     return
   }
@@ -358,18 +377,19 @@ export function resolveLocalFilePath(href: string | null | undefined): string | 
       }
       return pathname.replace(/\//g, "\\")
     } catch {
-      let clean = trimmed.replace(/^file:\/{2,3}/i, "")
+      let clean = trimmed.replace(/^file:\/{2,3}/i, "").replace(/#.*$/, "")
       clean = decodeURIComponent(clean)
       return clean.replace(/\//g, "\\")
     }
   }
 
-  if (/^[a-zA-Z]:[/\\]/.test(trimmed)) {
-    return trimmed.replace(/\//g, "\\")
+  const withoutHash = trimmed.replace(/#.*$/, "")
+  if (/^[a-zA-Z]:[/\\]/.test(withoutHash)) {
+    return withoutHash.replace(/\//g, "\\")
   }
 
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
-    return trimmed
+  if (withoutHash.startsWith("/") && !withoutHash.startsWith("//")) {
+    return withoutHash
   }
 
   return null

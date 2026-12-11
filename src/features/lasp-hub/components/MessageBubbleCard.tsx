@@ -20,6 +20,7 @@ import type {
   ManagedLaspInstance,
   RegisteredLaspClient,
 } from "../model/laspHubTypes"
+import { HubLocalPathConfirmDialog, type PendingLocalFileLink } from "./HubLocalPathConfirmDialog"
 import { InteractionQuestionCard } from "./InteractionQuestionCard"
 
 type PreviewImageState = {
@@ -204,6 +205,7 @@ export const MessageBubbleCard = memo(function MessageBubbleCard({
   onRespondInteraction,
 }: MessageBubbleCardProps) {
   const [previewImage, setPreviewImage] = useState<PreviewImageState | null>(null)
+  const [pendingLocalFile, setPendingLocalFile] = useState<PendingLocalFileLink | null>(null)
   const isUser = message.role === "user"
   const effectiveInstanceId = message.instance_id ?? message.target_instance_id ?? instance?.instance_id ?? null
   const hasInstanceMeta = Boolean(effectiveInstanceId)
@@ -319,6 +321,7 @@ export const MessageBubbleCard = memo(function MessageBubbleCard({
               plainTextVariant="inline"
               markdownCacheKey={markdownCacheKey}
               markdownCacheScopeId="lasp-hub"
+              onLocalFileLinkClick={(filePath, rawHref) => setPendingLocalFile({ filePath, rawHref })}
             />
           )}
 
@@ -330,6 +333,9 @@ export const MessageBubbleCard = memo(function MessageBubbleCard({
           />
         </div>
         {previewImage && <HubImagePreviewDialog image={previewImage} onClose={() => setPreviewImage(null)} />}
+        {pendingLocalFile && (
+          <HubLocalPathConfirmDialog target={pendingLocalFile} onClose={() => setPendingLocalFile(null)} />
+        )}
       </div>
     )
   }
@@ -378,6 +384,7 @@ export const MessageBubbleCard = memo(function MessageBubbleCard({
             plainTextVariant="inline"
             markdownCacheKey={markdownCacheKey}
             markdownCacheScopeId="lasp-hub"
+            onLocalFileLinkClick={(filePath, rawHref) => setPendingLocalFile({ filePath, rawHref })}
           />
         )}
 
@@ -390,6 +397,9 @@ export const MessageBubbleCard = memo(function MessageBubbleCard({
 
       </div>
       {previewImage && <HubImagePreviewDialog image={previewImage} onClose={() => setPreviewImage(null)} />}
+      {pendingLocalFile && (
+        <HubLocalPathConfirmDialog target={pendingLocalFile} onClose={() => setPendingLocalFile(null)} />
+      )}
     </div>
   )
 })

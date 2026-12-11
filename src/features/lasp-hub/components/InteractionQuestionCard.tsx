@@ -2,8 +2,9 @@ import { AlertCircle, AlertTriangle, Box, Check, CheckCircle2, Clock } from "luc
 import { useEffect, useMemo, useState, type MouseEvent } from "react"
 
 import { createMarkdownRenderCacheKey } from "@/shared/components/markdownRenderCache"
-import { RichMessageContent } from "@/shared/components/RichMessageContent"
+import { RichMessageContent, type LocalFileLinkClickHandler } from "@/shared/components/RichMessageContent"
 import { cn, themeClassNames } from "@/shared/theme/classes"
+import { HubLocalPathConfirmDialog, type PendingLocalFileLink } from "./HubLocalPathConfirmDialog"
 import {
   applyOptionSelectionChange,
   applyWriteInTextChange,
@@ -54,11 +55,13 @@ function QuestionMarkdownPrompt({
   format,
   slotKey,
   ownerId,
+  onLocalFileLinkClick,
 }: {
   text: string
   format: HubTextFormat
   slotKey: string
   ownerId: string
+  onLocalFileLinkClick: LocalFileLinkClickHandler
 }) {
   const markdownCacheKey = useMemo(
     () =>
@@ -80,6 +83,7 @@ function QuestionMarkdownPrompt({
       plainTextVariant="inline"
       markdownCacheKey={markdownCacheKey}
       markdownCacheScopeId="lasp-hub"
+      onLocalFileLinkClick={onLocalFileLinkClick}
     />
   )
 }
@@ -97,6 +101,10 @@ export function InteractionQuestionCard({
   onUpdateDraftAnswers,
   onRespondInteraction,
 }: InteractionQuestionCardProps) {
+  const [pendingLocalFile, setPendingLocalFile] = useState<PendingLocalFileLink | null>(null)
+  const handleLocalFileLinkClick: LocalFileLinkClickHandler = (filePath, rawHref) => {
+    setPendingLocalFile({ filePath, rawHref })
+  }
   const effectiveInstanceId = message.instance_id ?? instance?.instance_id ?? null
   const effectiveEpoch = message.epoch ?? instance?.active_epoch ?? 1
   const interactionId = (message.interaction_id ?? "").trim()
@@ -322,6 +330,7 @@ export function InteractionQuestionCard({
                           format={qFormat}
                           slotKey={`${message.entry_id}:settled:${q.question_id}`}
                           ownerId={effectiveInstanceId || "lasp-hub"}
+                          onLocalFileLinkClick={handleLocalFileLinkClick}
                         />
                       </div>
 
@@ -396,6 +405,7 @@ export function InteractionQuestionCard({
                   format={normalizeHubTextFormat(message.text_format, "interaction")}
                   slotKey={`${message.entry_id}:resolved`}
                   ownerId={effectiveInstanceId || "lasp-hub"}
+                  onLocalFileLinkClick={handleLocalFileLinkClick}
                 />
               </div>
             )}
@@ -458,6 +468,7 @@ export function InteractionQuestionCard({
                         format={qFormat}
                         slotKey={`${message.entry_id}:${q.question_id}`}
                         ownerId={effectiveInstanceId || "lasp-hub"}
+                        onLocalFileLinkClick={handleLocalFileLinkClick}
                       />
                     </div>
 
@@ -662,6 +673,9 @@ export function InteractionQuestionCard({
           </div>
         )}
       </div>
+      {pendingLocalFile && (
+        <HubLocalPathConfirmDialog target={pendingLocalFile} onClose={() => setPendingLocalFile(null)} />
+      )}
     </div>
   )
 }

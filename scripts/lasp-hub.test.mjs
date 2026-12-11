@@ -1196,9 +1196,21 @@ test("Composer incoming file classification, cursor path insertion, Hub PDF view
   assert.match(bubbleSrc, /buildHubPdfViewerPath/)
   assert.match(bubbleSrc, /openPdfWindow/)
   assert.match(bubbleSrc, /HubImagePreviewDialog/)
+  assert.match(bubbleSrc, /HubLocalPathConfirmDialog/)
+  assert.match(bubbleSrc, /onLocalFileLinkClick=/)
   assert.match(bubbleSrc, /role="dialog"/)
   assert.doesNotMatch(bubbleSrc, /resolveLocalImageUrl/)
   assert.doesNotMatch(bubbleSrc, /<a[\s\S]*?<img/)
+
+  const interactionSrc = readFileSync(path.join(projectRoot, "src/features/lasp-hub/components/InteractionQuestionCard.tsx"), "utf8")
+  assert.match(interactionSrc, /HubLocalPathConfirmDialog/)
+  assert.match(interactionSrc, /onLocalFileLinkClick=/)
+
+  const localPathDialogSrc = readFileSync(path.join(projectRoot, "src/features/lasp-hub/components/HubLocalPathConfirmDialog.tsx"), "utf8")
+  assert.equal(/#[0-9a-fA-F]{3,8}/.test(localPathDialogSrc), false, "No hardcoded hex colors in HubLocalPathConfirmDialog")
+  assert.match(localPathDialogSrc, /在本机打开/)
+  assert.match(localPathDialogSrc, /复制路径/)
+  assert.match(localPathDialogSrc, /openSystemPath/)
 
   const pdfViewerSrc = readFileSync(path.join(projectRoot, "src/features/chat/components/PdfViewerPage.tsx"), "utf8")
   assert.match(pdfViewerSrc, /ALLOWED_HUB_PDF_SRC_RE/)
