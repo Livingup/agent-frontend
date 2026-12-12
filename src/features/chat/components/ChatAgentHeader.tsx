@@ -5,10 +5,8 @@ import { LacpInstanceRegistrationToggle } from "@/features/chat/components/LacpI
 import { RuntimePolicySwitcher } from "@/features/chat/components/RuntimePolicySwitcher"
 import { TokenMeterContainer } from "@/features/chat/components/TokenMeterContainer"
 import type { ChatViewProps } from "@/features/chat/components/chatViewTypes"
-import { getAgentRuntimeState } from "@/features/chat/model/chatStore"
-import { effectiveAgentPanelStatus, isReleasedAgentStatus, isReleasedChildAgentPanel, parentAgentInstanceIdOf } from "@/features/chat/model/agentPanelRules"
+import { effectiveAgentPanelStatus, isReleasedChildAgentPanel, parentAgentInstanceIdOf } from "@/features/chat/model/agentPanelRules"
 import type { AgentDefinition } from "@/features/studio/studioApi"
-import { useAppConfirm } from "@/shared/interaction/AppInteractionProvider"
 
 export function ChatAgentHeader({
   controller,
@@ -17,12 +15,10 @@ export function ChatAgentHeader({
   sceneAgentInstances,
   rootAgentInstanceId,
   parentChildRelations,
-  sceneRunStatus,
   onSelectAgentInstance,
   onCloseAgentInstancePanel,
   isMobileLayout,
 }: ChatViewProps & { isMobileLayout: boolean }) {
-  const confirm = useAppConfirm()
   if (!activeSceneId || !agentInstance) return null
   const { availableAgents, availablePolicies, refetchChatConfigOptions, switchPolicyMutation } = controller
   return (
@@ -130,29 +126,7 @@ export function ChatAgentHeader({
                     isSwitching={switchPolicyMutation.isPending}
                     error={switchPolicyMutation.error instanceof Error ? switchPolicyMutation.error.message : null}
                     onBeforeOpen={refetchChatConfigOptions}
-                    onSwitch={async (policyGroupId) => {
-                      const currentPolicy = availablePolicies.find((policy) => policy.policy_group_id === candidate.llm_policy_group_id)
-                      const targetPolicy = availablePolicies.find((policy) => policy.policy_group_id === policyGroupId)
-                      if (currentPolicy?.enable_openai_responses_compact) {
-                        const isTargetCompact = Boolean(targetPolicy?.enable_openai_responses_compact)
-                        if (!isTargetCompact) {
-                          const isTaskTerminal = isReleasedAgentStatus(candidateStatus) || isReleasedAgentStatus(sceneRunStatus)
-                          if (!isTaskTerminal && (candidateStatus === "running" || candidateStatus === "paused") && candidate.conversation_id) {
-                            const runtimeState = getAgentRuntimeState(activeSceneId, candidate.instance_id)
-                            const hasMessages = (runtimeState?.messages?.length ?? 0) > 0
-                            if (hasMessages) {
-                              await confirm({
-                                title: "无法切换策略组",
-                                description: "当前会话已存在消息，且当前使用的是已开启 OpenAI Responses 云端上下文压缩的策略组。由于历史上下文中可能包含云端专有的压缩密文状态，不支持中途切换到未开启云端压缩的策略组。请清空当前会话消息后再切换，或切换到同样开启了云端压缩的策略组。",
-                                confirmLabel: "我知道了",
-                                cancelLabel: "关闭",
-                                tone: "warning",
-                              })
-                              return
-                            }
-                          }
-                        }
-                      }
+                    onSwitch={(policyGroupId) => {
                       switchPolicyMutation.mutate({
                         sceneId: activeSceneId,
                         instanceId: candidate.instance_id,

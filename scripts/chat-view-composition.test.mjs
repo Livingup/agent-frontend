@@ -65,6 +65,57 @@ test("ChatPage owns one shared controller and selects the two views at the compo
   assert.match(chatPage, /const viewProps: ChatViewProps/)
 })
 
+test("policy switch defers to runtime history and only applies successful changes", async () => {
+  assert.doesNotMatch(agentHeader, /getAgentRuntimeState|enable_openai_responses_compact/)
+  assert.match(agentHeader, /switchPolicyMutation\.mutate\(/)
+  const stubs = {
+    "/features/chat/model/chatStore.ts": `export const updates = []; export const useChatStore = select => select({ setAgentInstance: (...a) => updates.push(a) })`,
+    "/features/chat/runtime/chatEventCoordinator.ts": `export const messages = []; export const chatEventCoordinator = { dispatchAssistantMessage: (...a) => messages.push(a) }`,
+    "/shared/interaction/AppInteractionProvider.tsx": `export const warnings = []; export const useAppConfirm = () => option => warnings.push(option)`,
+    "/features/chat/api/agentRuntimeApi.ts": `export const switchAgentInstanceLlmPolicy = (id, body) => ({ instance_id: id, ...body })`,
+  }
+  const server = await createServer({
+    root: projectRoot, appType: "custom", logLevel: "silent", server: { middlewareMode: true },
+    plugins: [{
+      name: "policy-switch-test", enforce: "pre",
+      load(id) {
+        return Object.entries(stubs).find(([suffix]) => id.endsWith(suffix))?.[1]
+      },
+    }],
+  })
+  try {
+    const load = path => server.ssrLoadModule(`/src/${path}`)
+    const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query")
+    const { useSwitchAgentPolicy } = await load("features/chat/hooks/useSwitchAgentPolicy.ts")
+    const { HttpError } = await load("shared/api/httpClient.ts")
+    const { updates } = await load("features/chat/model/chatStore.ts")
+    const { messages } = await load("features/chat/runtime/chatEventCoordinator.ts")
+    const { warnings } = await load("shared/interaction/AppInteractionProvider.tsx")
+    const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+    let mutation
+    function Probe() {
+      mutation = useSwitchAgentPolicy("root")
+      return null
+    }
+    renderToStaticMarkup(React.createElement(QueryClientProvider, { client }, React.createElement(Probe)))
+    const args = { sceneId: "s", instanceId: "child", llmPolicyGroupId: "target" }
+    await mutation.mutateAsync(args)
+    assert.deepEqual(updates, [["s", { instance_id: "child", llm_policy_group_id: "target" }]])
+    const { options } = client.getMutationCache().getAll()[0]
+    options.onError(new HttpError("压缩消息不可回放", 400, { code: "openai_compaction_incompatible" }), args)
+    assert.equal(warnings.length, 1)
+    assert.equal(warnings[0].description, "压缩消息不可回放")
+    assert.equal(messages.length, 0)
+    options.onError(new HttpError("other", 400, {}), args)
+    assert.equal(messages.length, 1)
+    assert.equal(warnings.length, 1)
+    assert.equal(updates.length, 1)
+    client.clear()
+  } finally {
+    await server.close()
+  }
+})
+
 test("Composer outer container remains transparent without a rectangular backdrop or top border", () => {
   const { Composer } = composerModule
   for (const [presentation, expectedRadius] of [["desktop", "rounded-2xl"], ["mobile", "rounded-xl"]]) {
