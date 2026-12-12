@@ -2,18 +2,32 @@ import { KeyRound } from "lucide-react"
 import { useCallback, useEffect, useMemo } from "react"
 
 import { detectRuntimeClientKind } from "@/shared/api/runtimeAccess"
+import { useIsMobileRuntimeLayout } from "@/shared/hooks/useRuntimeLayoutMode"
 import { getAppShellNavigation } from "@/shared/layout/appShellNavigation"
 import { DesktopShellHeader } from "@/shared/layout/DesktopShellHeader"
+import { ShellAccountMenu } from "@/shared/layout/ShellAccountMenu"
 import { PerformanceProfiler } from "@/shared/performance/PerformanceProfiler"
+import { useRuntimeSession } from "@/shared/runtime/RuntimeAuthGate"
 import { cn, themeClassNames } from "@/shared/theme/classes"
 import { useLaspHubController } from "../hooks/useLaspHubController"
 import { GroupChatTimeline } from "./GroupChatTimeline"
 import { LaspHubSettingsModal } from "./LaspHubSettingsModal"
 import { ManagedTreeSidebar } from "./ManagedTreeSidebar"
 
+function MobileLaspHubHeader() {
+  const session = useRuntimeSession()
+  return (
+    <header className="flex shrink-0 items-center justify-between border-b border-app-border/80 bg-app-shell px-2 py-1 text-xs text-app-secondary">
+      <h1 className="px-1 text-sm font-semibold text-app-primary">消息总台</h1>
+      <ShellAccountMenu isMobileShell runtimeSession={session} />
+    </header>
+  )
+}
+
 export function LaspHubPage() {
   const isDesktopShell = detectRuntimeClientKind() === "electron-desktop"
-  const navigation = getAppShellNavigation(false)
+  const isMobileLayout = useIsMobileRuntimeLayout()
+  const navigation = getAppShellNavigation(isMobileLayout)
   const ctrl = useLaspHubController()
   const timelineProfilerContext = useMemo(
     () => ({ mode: ctrl.filterInstanceId ? "filtered" : "global" }),
@@ -21,7 +35,7 @@ export function LaspHubPage() {
   )
 
   useEffect(() => {
-    document.title = "消息路由中心 · Spread AI"
+    document.title = "消息总台 · Spread AI"
   }, [])
 
   const handleLoadOlderMessages = useCallback(() => {
@@ -76,29 +90,33 @@ export function LaspHubPage() {
 
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-app-bg text-app-primary">
-      <DesktopShellHeader
-        applyDragRegion={isDesktopShell}
-        hasOpenedProject={false}
-        hideLaspHubEntry
-        isChatRoute={false}
-        isDesktopShell={isDesktopShell}
-        isLogsRoute={false}
-        mainItems={navigation.mainItems}
-        onSelectNavRoute={handleSelectTopNavRoute}
-        showConfigurationNavigation
-        utilityItems={navigation.utilityItems}
-        extraActions={
-          <button
-            type="button"
-            onClick={() => ctrl.setSettingsOpen(true)}
-            title="查看 Hub 接入地址与 API Key"
-            className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[11px] font-medium text-app-secondary transition hover:bg-app-surface-hover hover:text-app-primary"
-          >
-            <KeyRound size={13.5} />
-            <span>接入凭据</span>
-          </button>
-        }
-      />
+      {isMobileLayout ? (
+        <MobileLaspHubHeader />
+      ) : (
+        <DesktopShellHeader
+          applyDragRegion={isDesktopShell}
+          hasOpenedProject={false}
+          hideLaspHubEntry
+          isChatRoute={false}
+          isDesktopShell={isDesktopShell}
+          isLogsRoute={false}
+          mainItems={navigation.mainItems}
+          onSelectNavRoute={handleSelectTopNavRoute}
+          showConfigurationNavigation
+          utilityItems={navigation.utilityItems}
+          extraActions={
+            <button
+              type="button"
+              onClick={() => ctrl.setSettingsOpen(true)}
+              title="查看 Hub 接入地址与 API Key"
+              className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[11px] font-medium text-app-secondary transition hover:bg-app-surface-hover hover:text-app-primary"
+            >
+              <KeyRound size={13.5} />
+              <span>接入凭据</span>
+            </button>
+          }
+        />
+      )}
 
       {(ctrl.sseState === "reconnecting" || ctrl.sseState === "error") && (
         <div className={cn(themeClassNames.state.warningAlert, "mx-6 mt-2 shrink-0 text-xs")}>

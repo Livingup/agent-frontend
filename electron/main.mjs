@@ -1877,7 +1877,7 @@ function showOrCreateLaspHubWindow() {
     return existing
   }
   const win = createMainWindow("/lasp-hub", { primary: false })
-  win.setTitle("消息路由中心 · Spread AI")
+  win.setTitle("消息总台 · Spread AI")
   laspHubWindow = win
   win.on("closed", () => {
     if (laspHubWindow === win) laspHubWindow = null

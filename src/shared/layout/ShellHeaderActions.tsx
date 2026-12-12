@@ -1,6 +1,7 @@
 import { AppWindow, MessagesSquare } from "lucide-react"
 import type { ReactNode } from "react"
 
+import { useAppNotification } from "@/shared/interaction/AppInteractionProvider"
 import { ShellAccountMenu } from "@/shared/layout/ShellAccountMenu"
 import { usePanelVisibilityStore } from "@/shared/layout/panelVisibilityStore"
 import { useRuntimeSession } from "@/shared/runtime/RuntimeAuthGate"
@@ -27,6 +28,7 @@ export function ShellHeaderActions({
   isMobileShell: boolean
 }) {
   const runtimeSession = useRuntimeSession()
+  const { notify } = useAppNotification()
   const workspacePanelVisible = usePanelVisibilityStore((state) => state.workspacePanelVisible)
   const terminalPanelVisible = usePanelVisibilityStore((state) => state.terminalPanelVisible)
   const toggleWorkspacePanel = usePanelVisibilityStore((state) => state.toggleWorkspacePanel)
@@ -58,8 +60,21 @@ export function ShellHeaderActions({
       return
     }
     if (typeof window === "undefined") return
-    const win = window.open("/lasp-hub", "spread-ai-lasp-hub")
-    win?.focus?.()
+    try {
+      const win = window.open("/lasp-hub", "spread-ai-lasp-hub")
+      if (win && !win.closed) {
+        win.focus?.()
+        return
+      }
+    } catch (error) {
+      console.warn("[shell] open lasp hub tab failed", error)
+    }
+    if (isMobileShell) {
+      notify({
+        tone: "warning",
+        message: "未能打开消息总台。请允许弹出窗口后重试，或长按消息气泡图标在新标签页打开。",
+      })
+    }
   }
 
   return (
@@ -102,17 +117,33 @@ export function ShellHeaderActions({
           <PanelRightIcon size={14} filled={terminalPanelVisible} />
         </button>
       )}
-      {runtimeSession.authenticated && !isMobileShell && !hideLaspHubEntry && (
-        <button
-          type="button"
-          onClick={handleOpenLaspHub}
-          title="消息路由中心（全局会话）"
-          aria-label="消息路由中心"
-          className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-app-secondary transition hover:bg-app-surface-hover hover:text-app-primary"
-        >
-          <MessagesSquare size={14} />
-          <span>消息路由中心</span>
-        </button>
+      {runtimeSession.authenticated && !hideLaspHubEntry && (
+        isMobileShell ? (
+          <a
+            href="/lasp-hub"
+            target="spread-ai-lasp-hub"
+            title="消息总台"
+            aria-label="消息总台"
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary active:bg-app-selected"
+            onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+              event.preventDefault()
+              handleOpenLaspHub()
+            }}
+          >
+            <MessagesSquare size={16} aria-hidden />
+          </a>
+        ) : (
+          <button
+            type="button"
+            onClick={handleOpenLaspHub}
+            title="消息总台"
+            aria-label="消息总台"
+            className="inline-flex size-7 items-center justify-center rounded-md text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary"
+          >
+            <MessagesSquare size={14} aria-hidden />
+          </button>
+        )
       )}
       {!isMobileShell ? extraDesktopActions : null}
       {hasOpenedProject && (

@@ -65,8 +65,8 @@ HTTP/Electron delivery
 - **端差异层必须可定位**：平台判断集中在 `runtimeAccess.ts`、AppShell、共享 layout primitives 或明确命名的 presentation adapter 中。禁止在业务服务、API client、持久化队列、scene reducer 中散落 `isMobile` 特判。
 - **页面可有端变体，但业务不可分叉**：当 PC 与移动的信息架构确实不同，页面组件可以拆成 `DesktopXxxView` / `MobileXxxView` 或等价 view adapter；它们必须复用同一个 feature hook、query、mutation、DTO、权限判断和错误处理。
 - **移动端是以 Chat 为核心的单列控制台，不是缩小桌面**：`mobile-web` 的默认产品形态优先当前场景、任务状态、消息、Composer 和关键停止/确认动作；桌面三栏并列的工作目录、终端和执行监控通过 Chat 内部触摸 tab、sheet、drawer 或分步 drill-down 展开。
-- **移动导航当前只开放对话**：Mobile Web 不展示 Agent、MCP、Skill、Memory、LLM、Compression、LACP、Tools、Settings、log 及其配置二级导航，只保留 Chat、Scene Tabs、新对话、账号信息和退出登录；只剩 Chat 一个一级入口时不渲染主菜单按钮。配置导航由 AppShell 导航模型统一按端提供，不得仅通过 CSS 留下不可见但可聚焦的链接。此规则只隐藏入口，不改变现有 route、guard 或权限语义。
-- **Shell 组合边界**：AppShell 只选择 `DesktopShellHeader` / `MobileShellHeader` 并保留路由、Git footer、Electron drag 与 Chat 常驻；两端通过 `ShellHeaderActions` / `ShellAccountMenu` 共享新窗口、分栏开关和账号退出。Mobile Header 不接收配置导航数据，桌面导航完整；账号和菜单状态属于对应展示组件，不回到 AppShell 集中。
+- **移动导航以对话为主**：Mobile Web 不展示 Agent、MCP、Skill、Memory、LLM、Compression、LACP、Tools、Settings、log 及其配置二级导航；Chat 是唯一一级入口，不渲染主菜单按钮。「消息总台」是登录后的全局动作，浏览器在独立标签页打开并保留原对话，由用户原生切换。配置导航由 AppShell 导航模型统一按端提供，不得仅通过 CSS 留下不可见但可聚焦的链接。此规则只隐藏入口，不改变现有 route、guard 或权限语义。
+- **Shell 组合边界**：AppShell 只选择 `DesktopShellHeader` / `MobileShellHeader` 并保留路由、Git footer、Electron drag 与 Chat 常驻；两端通过 `ShellHeaderActions` / `ShellAccountMenu` 共享消息总台、新窗口和账号退出，分栏开关仅限桌面。Mobile Header 不接收配置导航数据，桌面导航完整；账号和菜单状态属于对应展示组件，不回到 AppShell 集中。
 - **PC Web 与 Electron 壳内 Web 同属桌面工作站**：两者可共享桌面级多栏工作台、顶部一级导航和高信息密度，桌面使用顶部一级导航，不再包含应用级全局左 rail；桌面多栏、Chat 工作目录树、局部业务侧栏仍可保留。Electron 额外拥有窗口拖拽、多窗口、托盘和 preload 桥，但这些能力只能存在于 Shell/desktop adapter，不能成为普通 PC Web 的业务前提。其它多端共享业务约束不变。
 
 ### 三端共享层：必须保持一致
@@ -84,7 +84,7 @@ HTTP/Electron delivery
 | --- | --- | --- | --- | --- |
 | Shell 容器 | Electron 窗口、系统托盘、多窗口、preload 桥、桌面调试日志 | 浏览器标签页、HTTP served SPA、普通浏览器存储与网络限制 | 手机浏览器视口、触摸输入、安全区、软键盘、移动后台限制 | Shell 只能适配平台能力，不能改写业务路由、Runtime/session 语义或事件 reducer。 |
 | 布局骨架 | 可使用固定工作台框架、顶部一级导航（无全局左 rail）、顶部窗口/账号区、可拖拽分栏 | 可使用桌面浏览器工作台布局，但不得依赖 Electron preload | 单列/分步/抽屉/sheet 优先，禁止把桌面三栏工作台等比例缩小 | 布局分叉集中在 AppShell、共享 layout primitives 和 view adapter，不散落到业务服务层。 |
-| 导航 chrome | 可使用桌面窗口标题栏、安全拖拽区、新窗口/PDF 辅助窗口 | 使用浏览器常规导航语境，不显示桌面窗口控制 | 只展示 Chat/Scene Tabs、新对话和账号入口，不展示系统配置及诊断菜单 | 导航位置可变，但 route identity、deep link、返回语义和 active 状态必须保持可解释；隐藏入口不等于路由权限控制。 |
+| 导航 chrome | 可使用桌面窗口标题栏、安全拖拽区、新窗口/PDF 辅助窗口 | 使用浏览器常规导航语境，不显示桌面窗口控制 | 保留 Chat/Scene Tabs、新对话、消息总台、新标签页和账号入口，不展示系统配置及诊断菜单 | 导航位置可变，但 route identity、deep link、返回语义和 active 状态必须保持可解释；隐藏入口不等于路由权限控制。 |
 | 交互模型 | 鼠标、键盘、多窗口、拖拽分栏、高信息密度 | 鼠标、键盘、浏览器多标签页 | 触摸目标、软键盘、安全区、窄屏滚动、低信息密度 | 平台交互可变，但任务提交、中断、确认、详情查看、保存/取消和错误恢复语义必须共享。 |
 | 信息密度 | 全量桌面工作站，Chat/终端/目录/监控可并列 | 接近桌面工作站，宽度不足时渐进降级 | 单列任务控制台，次要面板按需进入 | Mobile 可以改变并列方式和入口顺序，不能减少核心任务控制和状态恢复能力。 |
 

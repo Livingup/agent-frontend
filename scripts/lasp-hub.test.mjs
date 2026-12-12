@@ -353,7 +353,15 @@ test("Shell header, Electron main singleton, redesigned UI boundaries, and route
     "utf8",
   )
 
-  assert.match(headerSource, /runtimeSession\.authenticated\s*&&\s*!isMobileShell/)
+  assert.match(headerSource, /runtimeSession\.authenticated\s*&&\s*!hideLaspHubEntry\s*&&\s*\(\s*isMobileShell\s*\?/)
+  assert.match(headerSource, /href="\/lasp-hub"\s+target="spread-ai-lasp-hub"/)
+  assert.match(headerSource, /aria-label="消息总台"/)
+  assert.match(headerSource, /长按消息气泡图标在新标签页打开/)
+  assert.doesNotMatch(headerSource, />\s*消息总台\s*</)
+  assert.match(pageSource, /isMobileLayout\s*\?\s*\(\s*<MobileLaspHubHeader/)
+  assert.doesNotMatch(pageSource, /返回对话|前往对话|window\.close\(|window\.opener/)
+  assert.match(pageSource, /document\.title = "消息总台 · Spread AI"/)
+  assert.match(mainSource, /win\.setTitle\("消息总台 · Spread AI"\)/)
   assert.match(headerSource, /window\.open\("\/lasp-hub",\s*"spread-ai-lasp-hub"\)/)
   assert.doesNotMatch(headerSource, /window\.open\("\/lasp-hub"[^)]*noreferrer/)
 

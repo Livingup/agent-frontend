@@ -74,7 +74,7 @@ export function ManagedTreeSidebar({
   }
 
   return (
-    <aside className="flex min-h-0 w-full shrink-0 flex-col border-t border-app-border/80 bg-app-shell px-2.5 py-3.5 lg:w-[300px] lg:border-l lg:border-t-0">
+    <aside className="flex min-h-0 w-full shrink-0 flex-col border-t border-app-border/80 bg-app-shell px-2.5 py-2 max-lg:max-h-[24dvh] lg:w-[300px] lg:border-l lg:border-t-0 lg:py-3.5">
       <div className="flex items-center justify-between px-2 pb-2.5">
         <h2 className="text-xs font-semibold text-app-secondary">客户端与会话</h2>
         {filterInstanceId && (

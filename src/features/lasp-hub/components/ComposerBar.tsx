@@ -636,7 +636,7 @@ export function ComposerBar({
               {/* 扁平无圆角背景框的管家策略选择器（全局唯一入口） */}
               <div
                 className={cn(
-                  "relative inline-flex h-7 shrink-0 items-center gap-1.5 px-1.5 text-xs transition",
+                  "relative inline-flex h-7 min-w-0 items-center gap-1.5 px-1.5 text-xs transition",
                   pinnedInstance ? "opacity-45" : "hover:opacity-85",
                   policies.length === 0 && "cursor-not-allowed opacity-50",
                 )}
@@ -656,7 +656,7 @@ export function ComposerBar({
                   onChange={(e) => onSelectRouterPolicy(e.target.value)}
                   disabled={policies.length === 0}
                   aria-label="切换路由管家 LLM 策略组"
-                  className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                  className="absolute inset-0 h-full w-full min-w-0 cursor-pointer opacity-0 disabled:cursor-not-allowed"
                 >
                   <option value="">选择管家策略</option>
                   {policies.map((policy) => (
