@@ -90,8 +90,13 @@ export function ChatAgentHeader({
               title={title}
               className={[
                 "inline-flex max-w-full shrink-0 items-center gap-2 text-xs",
-                isMobileLayout ? "h-10 min-w-[13rem] pr-2" : "h-9 min-w-[18rem] pr-2",
-              ].join(" ")}
+                isMobileLayout ? "h-10 pr-2" : "h-9 pr-2",
+                // 已释放子 Agent 的注册/用量/模型控件已被关闭按钮替代，宽度必须随内容收紧，
+                // 否则 min-width 会在关闭按钮右侧留下大片空白；未释放标签保留原最小宽度维持导航节奏。
+                isReleasedChildAgent ? null : isMobileLayout ? "min-w-[13rem]" : "min-w-[18rem]",
+              ]
+                .filter(Boolean)
+                .join(" ")}
             >
               <button
                 type="button"

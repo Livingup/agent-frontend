@@ -5,6 +5,7 @@ import { after, before, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
 import React from "react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { renderToStaticMarkup } from "react-dom/server"
 import { createServer } from "vite"
 
@@ -17,6 +18,7 @@ const chatPage = component("ChatPage.tsx")
 
 let viteServer
 let composerModule
+let chatAgentHeaderModule
 
 before(async () => {
   viteServer = await createServer({
@@ -26,6 +28,7 @@ before(async () => {
     server: { middlewareMode: true },
   })
   composerModule = await viteServer.ssrLoadModule("/src/features/chat/components/Composer.tsx")
+  chatAgentHeaderModule = await viteServer.ssrLoadModule("/src/features/chat/components/ChatAgentHeader.tsx")
 })
 
 after(async () => {
@@ -133,5 +136,90 @@ test("Composer outer container remains transparent without a rectangular backdro
     assert.match(outerClass, /\bshrink-0\b/)
     assert.doesNotMatch(outerClass, /\bbg-|\bborder-t\b/)
     assert.match(innerClass, new RegExp(`\\b${expectedRadius}\\b`))
+  }
+})
+
+const HEADER_ROOT_ID = "agent-instance-root-test"
+const HEADER_CHILD_ID = "agent-instance-child-test"
+
+function renderAgentHeader({ isMobileLayout, released }) {
+  const { ChatAgentHeader } = chatAgentHeaderModule
+  const instance = {
+    instance_id: HEADER_CHILD_ID,
+    agent_definition_id: "problem-worker",
+    status: released ? "released" : "running",
+  }
+  return renderToStaticMarkup(
+    React.createElement(
+      QueryClientProvider,
+      { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
+      React.createElement(ChatAgentHeader, {
+        controller: {
+          availableAgents: [
+            { agent_id: "task-orchestrator", name: "任务指挥中枢" },
+            { agent_id: "problem-worker", name: "通用问题求解器" },
+          ],
+          availablePolicies: [],
+          refetchChatConfigOptions: () => {},
+          switchPolicyMutation: { isPending: false, error: null, mutate: () => {} },
+        },
+        fallback: null,
+        activeSceneId: "scene-header-test",
+        agentInstance: instance,
+        sceneAgentInstances: [
+          { instance_id: HEADER_ROOT_ID, agent_definition_id: "task-orchestrator", status: "running" },
+          instance,
+        ],
+        rootAgentInstanceId: HEADER_ROOT_ID,
+        parentChildRelations: [
+          { parent_instance_id: HEADER_ROOT_ID, child_instance_id: HEADER_CHILD_ID, released },
+        ],
+        sceneRunStatus: "idle",
+        sceneTaskId: null,
+        activeCommunicationView: null,
+        currentWorkspacePath: "G:/project/agent",
+        isRootAgentPanel: false,
+        composerTextAreaRef: { current: null },
+        onSelectAgentInstance: () => {},
+        onCloseAgentInstancePanel: () => {},
+        onRetryActiveCommunication: () => {},
+        onSubmitUserMessage: () => {},
+        onRecallQueuedUserMessage: () => {},
+        onCopyWorkspacePathsToComposer: () => {},
+        chatDebug: () => {},
+        recordMobileChatDebugLog: () => {},
+        showMobileSendDiagnostic: () => {},
+        isMobileLayout,
+      }),
+    ),
+  )
+}
+
+function selectedAgentTabClass(html) {
+  const match = html.match(/<div role="tab" aria-selected="true"[^>]*class="([^"]*)"/)
+  assert.ok(match, "selected agent instance tab must be rendered")
+  return match[1]
+}
+
+test("selected released child agent tab sizes to its content instead of keeping a fixed min width", () => {
+  for (const [isMobileLayout, floorClass, heightClass] of [[false, "min-w-[18rem]", "h-9"], [true, "min-w-[13rem]", "h-10"]]) {
+    const html = renderAgentHeader({ isMobileLayout, released: true })
+    const selectedClass = selectedAgentTabClass(html)
+    assert.ok(!selectedClass.includes(floorClass), `released tab must not keep ${floorClass}: ${selectedClass}`)
+    assert.doesNotMatch(selectedClass, /min-w-\[/, `released tab must not carry any min width floor: ${selectedClass}`)
+    assert.match(selectedClass, new RegExp(`\\b${heightClass}\\b`))
+    assert.match(selectedClass, /\bpr-2\b/)
+    assert.match(html, /关闭已释放的子 Agent 面板/)
+    assert.match(html, /max-w-44|max-w-40/)
+  }
+})
+
+test("running agent tab keeps its fixed min width and full runtime controls", () => {
+  for (const [isMobileLayout, floorClass, heightClass] of [[false, "min-w-[18rem]", "h-9"], [true, "min-w-[13rem]", "h-10"]]) {
+    const html = renderAgentHeader({ isMobileLayout, released: false })
+    const selectedClass = selectedAgentTabClass(html)
+    assert.ok(selectedClass.includes(floorClass), `running tab must keep ${floorClass}: ${selectedClass}`)
+    assert.match(selectedClass, new RegExp(`\\b${heightClass}\\b`))
+    assert.doesNotMatch(html, /关闭已释放的子 Agent 面板/)
   }
 })
