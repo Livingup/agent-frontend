@@ -1,78 +1,56 @@
 import { useMutation } from "@tanstack/react-query"
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useState } from "react"
 
 import { switchAgentInstanceLlmPolicy } from "@/features/chat/api/agentRuntimeApi"
 import {
   beginPolicySwitch,
-  completePolicySwitchFailure,
-  completePolicySwitchSuccess,
   createAgentPolicySwitchState,
-  getPolicySwitchError,
+  finishPolicySwitch,
   isPolicySwitchPending,
 } from "@/features/chat/model/agentPolicySwitchState"
 import { useChatStore } from "@/features/chat/model/chatStore"
-import { chatEventCoordinator } from "@/features/chat/runtime/chatEventCoordinator"
 import { HttpError } from "@/shared/api/httpClient"
-import { useAppConfirm } from "@/shared/interaction/AppInteractionProvider"
+import { useAppNotification } from "@/shared/interaction/AppInteractionProvider"
 
-export function useSwitchAgentPolicy(rootAgentInstanceId: string | null) {
-  const confirm = useAppConfirm()
+export function useSwitchAgentPolicy() {
+  const { notify } = useAppNotification()
   const setAgentInstance = useChatStore((state) => state.setAgentInstance)
-  const requestSeqRef = useRef(0)
-  const [policySwitchState, setPolicySwitchState] = useState(createAgentPolicySwitchState)
+  const [pendingCounts, setPendingCounts] = useState(createAgentPolicySwitchState)
   const mutation = useMutation({
     mutationFn: (args: { sceneId: string; instanceId: string; llmPolicyGroupId: string }) =>
       switchAgentInstanceLlmPolicy(args.instanceId, { llm_policy_group_id: args.llmPolicyGroupId }),
     onMutate: (variables) => {
-      const requestSeq = requestSeqRef.current + 1
-      requestSeqRef.current = requestSeq
-      setPolicySwitchState((current) =>
-        beginPolicySwitch(current, variables.sceneId, variables.instanceId, requestSeq),
-      )
-      return { requestSeq }
+      setPendingCounts((current) => beginPolicySwitch(current, variables.sceneId, variables.instanceId))
     },
-    onSuccess: (instance, variables, context) => {
-      setPolicySwitchState((current) =>
-        completePolicySwitchSuccess(current, variables.sceneId, variables.instanceId, context?.requestSeq),
-      )
-      setAgentInstance(variables.sceneId, instance)
+    onSettled: (_data, _error, variables) => {
+      setPendingCounts((current) => finishPolicySwitch(current, variables.sceneId, variables.instanceId))
     },
-    onError: (error, variables, context) => {
-      const errorMessage = error instanceof Error ? error.message : "Switch execution policy failed."
-      setPolicySwitchState((current) =>
-        completePolicySwitchFailure(current, variables.sceneId, variables.instanceId, context?.requestSeq, errorMessage),
-      )
+    onSuccess: (instance, variables) => setAgentInstance(variables.sceneId, instance),
+    onError: (error) => {
+      const errorMessage = error instanceof Error ? error.message : "切换策略组失败。"
       // Only the runtime has the actual model history, including native compaction items.
       if (error instanceof HttpError && error.status === 400 &&
           (error.body as { code?: unknown } | null)?.code === "openai_compaction_incompatible") {
-        void confirm({
+        notify({
           title: "无法切换策略组",
-          description: error.message,
-          confirmLabel: "我知道了",
-          cancelLabel: "关闭",
+          message: errorMessage,
           tone: "warning",
         })
         return
       }
-      chatEventCoordinator.dispatchAssistantMessage(
-        variables.sceneId,
-        variables.instanceId,
-        errorMessage,
-        rootAgentInstanceId,
-      )
+      notify({
+        title: "切换策略组失败",
+        message: errorMessage,
+        tone: "error",
+      })
     },
   })
   const isSwitchingFor = useCallback(
-    (sceneId: string, instanceId: string) => isPolicySwitchPending(policySwitchState, sceneId, instanceId),
-    [policySwitchState],
-  )
-  const getErrorFor = useCallback(
-    (sceneId: string, instanceId: string) => getPolicySwitchError(policySwitchState, sceneId, instanceId),
-    [policySwitchState],
+    (sceneId: string, instanceId: string) => isPolicySwitchPending(pendingCounts, sceneId, instanceId),
+    [pendingCounts],
   )
   return {
     ...mutation,
     isSwitchingFor,
-    getErrorFor,
   }
 }

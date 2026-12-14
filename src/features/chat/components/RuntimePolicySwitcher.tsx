@@ -11,14 +11,13 @@ import { type AgentDefinition } from "@/features/studio/studioApi"
  * - 输入：当前 agent 的允许策略组列表 + agent_definition 的可用策略子集；
  *   过滤后只展示当前 agent 允许的策略。
  * - 列表为空或正在切换时整体置为 disabled。
- * - 选中变化时调用 onSwitch；切换中显示 loading；切换报错在右侧展示 truncate 文本。
+ * - 选中变化时调用 onSwitch；切换中显示 loading；切换失败由全局通知统一提示，不在顶栏常驻。
  */
 export function RuntimePolicySwitcher({
   agent,
   instance,
   policies,
   isSwitching,
-  error,
   onBeforeOpen,
   onSwitch,
 }: {
@@ -26,7 +25,6 @@ export function RuntimePolicySwitcher({
   instance: AgentRuntimeInstance
   policies: LlmExecutionPolicy[]
   isSwitching: boolean
-  error: string | null
   onBeforeOpen?: () => void
   onSwitch: (policyGroupId: string) => void
 }) {
@@ -78,7 +76,6 @@ export function RuntimePolicySwitcher({
           ))}
         </select>
       </div>
-      {error ? <div title={error} className="max-w-48 truncate text-[11px] text-red-700">{error}</div> : null}
     </div>
   )
 }

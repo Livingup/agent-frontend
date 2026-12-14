@@ -68,13 +68,12 @@ test("ChatPage owns one shared controller and selects the two views at the compo
   assert.match(chatPage, /const viewProps: ChatViewProps/)
 })
 
-test("policy switch defers to runtime history and only applies successful changes", async () => {
+test("policy switch defers to runtime history, applies successful changes, and surfaces failures via global notifications", async () => {
   assert.doesNotMatch(agentHeader, /getAgentRuntimeState|enable_openai_responses_compact/)
   assert.match(agentHeader, /switchPolicyMutation\.mutate\(/)
   const stubs = {
     "/features/chat/model/chatStore.ts": `export const updates = []; export const useChatStore = select => select({ setAgentInstance: (...a) => updates.push(a) })`,
-    "/features/chat/runtime/chatEventCoordinator.ts": `export const messages = []; export const chatEventCoordinator = { dispatchAssistantMessage: (...a) => messages.push(a) }`,
-    "/shared/interaction/AppInteractionProvider.tsx": `export const warnings = []; export const useAppConfirm = () => option => warnings.push(option)`,
+    "/shared/interaction/AppInteractionProvider.tsx": `export const notifications = []; export const useAppNotification = () => ({ notify: option => { notifications.push(option); return "n1" }, dismissNotification: () => {} })`,
     "/features/chat/api/agentRuntimeApi.ts": `export const switchAgentInstanceLlmPolicy = (id, body) => ({ instance_id: id, ...body })`,
   }
   const server = await createServer({
@@ -92,30 +91,33 @@ test("policy switch defers to runtime history and only applies successful change
     const { useSwitchAgentPolicy } = await load("features/chat/hooks/useSwitchAgentPolicy.ts")
     const { HttpError } = await load("shared/api/httpClient.ts")
     const { updates } = await load("features/chat/model/chatStore.ts")
-    const { messages } = await load("features/chat/runtime/chatEventCoordinator.ts")
-    const { warnings } = await load("shared/interaction/AppInteractionProvider.tsx")
+    const { notifications } = await load("shared/interaction/AppInteractionProvider.tsx")
     const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
     let mutation
     function Probe() {
-      mutation = useSwitchAgentPolicy("root")
+      mutation = useSwitchAgentPolicy()
       return null
     }
     renderToStaticMarkup(React.createElement(QueryClientProvider, { client }, React.createElement(Probe)))
     assert.equal(typeof mutation.isSwitchingFor, "function")
-    assert.equal(typeof mutation.getErrorFor, "function")
     assert.equal(mutation.isSwitchingFor("s", "child"), false)
-    assert.equal(mutation.getErrorFor("s", "child"), null)
     const args = { sceneId: "s", instanceId: "child", llmPolicyGroupId: "target" }
     await mutation.mutateAsync(args)
     assert.deepEqual(updates, [["s", { instance_id: "child", llm_policy_group_id: "target" }]])
     const { options } = client.getMutationCache().getAll()[0]
     options.onError(new HttpError("压缩消息不可回放", 400, { code: "openai_compaction_incompatible" }), args)
-    assert.equal(warnings.length, 1)
-    assert.equal(warnings[0].description, "压缩消息不可回放")
-    assert.equal(messages.length, 0)
+    assert.deepEqual(notifications[0], {
+      title: "无法切换策略组",
+      message: "压缩消息不可回放",
+      tone: "warning",
+    })
     options.onError(new HttpError("other", 400, {}), args)
-    assert.equal(messages.length, 1)
-    assert.equal(warnings.length, 1)
+    assert.deepEqual(notifications[1], {
+      title: "切换策略组失败",
+      message: "other",
+      tone: "error",
+    })
+    assert.equal(notifications.length, 2)
     assert.equal(updates.length, 1)
     client.clear()
   } finally {
@@ -178,7 +180,6 @@ function renderAgentHeader({
             isPending: false,
             error: null,
             isSwitchingFor: () => false,
-            getErrorFor: () => null,
             mutate: () => {},
           },
         },
@@ -240,19 +241,18 @@ test("running agent tab keeps its fixed min width and full runtime controls", ()
   }
 })
 
-test("ChatAgentHeader scopes policy switch errors and pending state to the failing scene and instance", () => {
+test("ChatAgentHeader never renders persistent inline policy errors and scopes switching state per scene and instance", () => {
   const blockedMessage = "当前会话已包含 OpenAI Responses 云端压缩消息"
   const switchPolicyMutation = {
     isPending: true,
     error: new Error(blockedMessage),
     isSwitchingFor: (sceneId, instanceId) => sceneId === "scene-a" && instanceId === HEADER_ROOT_ID,
-    getErrorFor: (sceneId, instanceId) => (sceneId === "scene-a" && instanceId === HEADER_ROOT_ID ? blockedMessage : null),
     mutate: () => {},
   }
   const availablePolicies = [{ policy_group_id: "p1", name: "Policy 1" }]
 
-  // Failing instance in failing scene renders error with title tooltip and switching spinner.
-  const failingHtml = renderAgentHeader({
+  // Switching instance disables only its own selector and never renders persistent inline error text.
+  const switchingHtml = renderAgentHeader({
     isMobileLayout: false,
     released: false,
     activeSceneId: "scene-a",
@@ -260,12 +260,11 @@ test("ChatAgentHeader scopes policy switch errors and pending state to the faili
     availablePolicies,
     switchPolicyMutation,
   })
-  assert.match(failingHtml, new RegExp(`title="${blockedMessage}"`))
-  assert.match(failingHtml, new RegExp(`>${blockedMessage}</div>`))
-  assert.match(failingHtml, /<select[^>]*disabled=""[^>]*aria-label="切换 LLM 策略"/)
-  assert.doesNotMatch(failingHtml, /lucide-chevron-down/)
+  assert.doesNotMatch(switchingHtml, /OpenAI Responses/)
+  assert.match(switchingHtml, /<select[^>]*disabled=""[^>]*aria-label="切换 LLM 策略"/)
+  assert.doesNotMatch(switchingHtml, /lucide-chevron-down/)
 
-  // Sibling child instance in the same scene must NOT inherit the root's error or disabled switching state.
+  // Sibling child instance in the same scene renders neither error nor disabled switching state.
   const siblingHtml = renderAgentHeader({
     isMobileLayout: false,
     released: false,
@@ -278,7 +277,7 @@ test("ChatAgentHeader scopes policy switch errors and pending state to the faili
   assert.doesNotMatch(siblingHtml, /<select[^>]*disabled=""[^>]*aria-label="切换 LLM 策略"/)
   assert.match(siblingHtml, /lucide-chevron-down/)
 
-  // Same instance ID in another scene (or different scene) must NOT inherit the error or switching state.
+  // Same instance ID in another scene renders neither error nor disabled switching state.
   const otherSceneHtml = renderAgentHeader({
     isMobileLayout: false,
     released: false,

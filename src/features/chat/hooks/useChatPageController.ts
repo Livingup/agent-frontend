@@ -52,7 +52,7 @@ export function useChatPageController(options: ChatPageControllerOptions) {
     showMobileSendDiagnostic: options.showMobileSendDiagnostic,
   })
   const recallQueuedMessageMutation = useRecallQueuedChatMessage(options.rootAgentInstanceId)
-  const switchPolicyMutation = useSwitchAgentPolicy(options.rootAgentInstanceId)
+  const switchPolicyMutation = useSwitchAgentPolicy()
   const interrupt = useInterruptAgent(options.rootAgentInstanceId, options.activeAgentInstanceId)
   return {
     ...config,

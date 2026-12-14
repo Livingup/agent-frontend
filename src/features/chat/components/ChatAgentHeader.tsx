@@ -129,7 +129,6 @@ export function ChatAgentHeader({
                     instance={candidate}
                     policies={availablePolicies}
                     isSwitching={switchPolicyMutation.isSwitchingFor(activeSceneId, candidate.instance_id)}
-                    error={switchPolicyMutation.getErrorFor(activeSceneId, candidate.instance_id)}
                     onBeforeOpen={refetchChatConfigOptions}
                     onSwitch={(policyGroupId) => {
                       switchPolicyMutation.mutate({
