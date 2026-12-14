@@ -5,6 +5,7 @@ import { appendRuntimeAccessToken } from "@/shared/api/runtimeAccess"
 import type { HubPendingDispatch } from "../model/laspHubTypes"
 
 type WaitingDispatchQueueProps = {
+  mobile: boolean
   dispatches: HubPendingDispatch[]
   busyDispatchIds: string[]
   onReedit: (dispatchId: string) => void
@@ -18,6 +19,7 @@ type WaitingDispatchQueueProps = {
  * - 每行展示图片缩略图/PDF 图标与 `✎ 重新编辑` / `🗑 取消` 按钮。
  */
 export function WaitingDispatchQueue({
+  mobile,
   dispatches,
   busyDispatchIds,
   onReedit,
@@ -52,7 +54,9 @@ export function WaitingDispatchQueue({
       </div>
 
       {!collapsed && (
-        <div className="max-h-[148px] divide-y divide-app-border/45 overflow-y-auto">
+        <div className={`divide-y divide-app-border/45 overflow-y-auto ${mobile
+          ? "max-h-[clamp(28px,calc((var(--hub-height)-280px)*0.22),110px)] overscroll-contain"
+          : "max-h-[148px]"}`}>
           {dispatches.map((item) => {
             const busy = busyDispatchIds.includes(item.dispatch_id)
             const firstAtt = item.attachments[0] ?? null

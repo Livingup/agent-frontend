@@ -236,6 +236,17 @@ export function buildClientProjectInstanceTree(
   return nodes
 }
 
+export type InstanceAction = "mention" | "interrupt" | "reset" | "delete"
+
+export function getInstanceActionAvailability(
+  client: RegisteredLaspClient | undefined,
+  instance: ManagedLaspInstance,
+) {
+  const online = !instance.deleted && client?.client_id === instance.client_id && client.online === true
+  const busy = instance.state === "executing" || instance.state === "waiting_interaction"
+  return { busy, mention: online, interrupt: online && busy, reset: online, delete: !instance.deleted }
+}
+
 export function formatInstanceStateLabel(state: LaspInstanceState): {
   label: string
   tone: "slate" | "blue" | "green" | "amber" | "red"

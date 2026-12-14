@@ -293,7 +293,7 @@ export const MessageBubbleCard = memo(function MessageBubbleCard({
               {hasInstanceMeta && (
                 <>
                   {userSourcePrefix && <span>·</span>}
-                  <span title={(message.client_id ?? instance?.client_id) || undefined}>{clientProduct}</span>
+                  <span>{clientProduct}</span>
                   {shortDir && (
                     <>
                       <span>·</span>
@@ -357,7 +357,7 @@ export const MessageBubbleCard = memo(function MessageBubbleCard({
         <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-app-muted">
           {hasInstanceMeta && (
             <>
-              <span title={(message.client_id ?? instance?.client_id) || undefined}>{clientProduct}</span>
+              <span>{clientProduct}</span>
               {shortDir && (
                 <>
                   <span>·</span>

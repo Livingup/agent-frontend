@@ -21,6 +21,7 @@ import {
   useRef,
   useState,
   type MouseEvent,
+  type RefObject,
 } from "react"
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso"
 
@@ -29,6 +30,8 @@ import {
   buildInteractionKey,
   filterMessagesByInstance,
   filterSystemErrorsByInstance,
+  getInstanceActionAvailability,
+  type InstanceAction,
   instanceDisplayName,
   mergeTimelineItemsOrdered,
   partitionDispatchesForUi,
@@ -56,6 +59,11 @@ const VIRTUOSO_BOTTOM_THRESHOLD_PX = 96
 const VIRTUOSO_INCREASE_VIEWPORT_BY = { top: 400, bottom: 600 }
 
 type GroupChatTimelineProps = {
+  mobile: boolean
+  sheetVisible: boolean
+  timelineRef: RefObject<HTMLDivElement>
+  textareaRef: RefObject<HTMLTextAreaElement>
+  busyInstanceIds: ReadonlySet<string>
   messages: HubGroupMessage[]
   isViewingHistory: boolean
   hasNewerUnloadedMessages: boolean
@@ -91,9 +99,7 @@ type GroupChatTimelineProps = {
     mime_type?: string | null
     base64_content: string
   }) => Promise<HubAttachmentRef>
-  onInterruptInstance: (instanceId: string) => void
-  onResetInstance: (instanceId: string) => void
-  onDeleteInstance: (instanceId: string) => void
+  onInstanceAction: (action: InstanceAction, id: string) => void
   onUpdateInteractionDraft: (key: string, answers: HubInteractionAnswerPayload[]) => void
   onRespondInteraction: (payload: {
     instanceId: string
@@ -243,6 +249,11 @@ function computeTimelineItemKey(_index: number, item: TimelineRenderItem): strin
 }
 
 export function GroupChatTimeline({
+  mobile,
+  sheetVisible,
+  timelineRef,
+  textareaRef,
+  busyInstanceIds,
   messages,
   isViewingHistory,
   hasNewerUnloadedMessages,
@@ -273,9 +284,7 @@ export function GroupChatTimeline({
   onLocateTreeInstance,
   onSelectRouterPolicy,
   onUploadAttachment,
-  onInterruptInstance,
-  onResetInstance,
-  onDeleteInstance,
+  onInstanceAction,
   onUpdateInteractionDraft,
   onRespondInteraction,
   onSendMessage,
@@ -406,6 +415,7 @@ export function GroupChatTimeline({
   const handleStartReached = useCallback(() => {
     if (
       filterInstanceId === null
+      && !sheetVisible
       && hasMoreMessages
       && !loadingOlderMessages
       && !olderMessagesError
@@ -414,6 +424,7 @@ export function GroupChatTimeline({
     }
   }, [
     filterInstanceId,
+    sheetVisible,
     hasMoreMessages,
     loadingOlderMessages,
     olderMessagesError,
@@ -579,15 +590,20 @@ export function GroupChatTimeline({
     hasNewerUnloadedMessages
     || (isViewingHistory && timelineItems.length > 0)
 
+  const menuTarget = contextMenu && instances.find((item) => item.instance_id === contextMenu.message.instance_id)
+  const menuActions = menuTarget && !busyInstanceIds.has(menuTarget.instance_id)
+    ? getInstanceActionAvailability(clients.find((client) => client.client_id === menuTarget.client_id), menuTarget)
+    : null
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-app-bg">
+    <div ref={timelineRef} tabIndex={-1} aria-label="群聊消息" role="region" className="flex min-h-0 min-w-0 flex-1 flex-col bg-app-bg outline-none">
       {/* 默认隐藏顶部条；仅「仅看某实例」筛选激活时展示紧凑恢复栏 */}
       {filterInstanceId && (
-        <div className="flex shrink-0 items-center justify-between border-b border-app-border/70 bg-app-shell/80 px-6 py-2 text-xs">
+        <div className={cn("flex shrink-0 items-center justify-between border-b border-app-border/70 bg-app-shell/80 text-xs", mobile ? "px-3" : "px-6 py-2")}>
           <div className="mx-auto flex w-full max-w-[820px] items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-app-secondary">
-              <Filter size={12} className="text-app-accent" />
-              <span>
+            <div className="flex min-w-0 items-center gap-1.5 text-app-secondary">
+              <Filter size={12} className="shrink-0 text-app-accent" />
+              <span className="truncate">
                 当前仅看：
                 <strong className="font-medium text-app-primary">
                   {filteredInstance ? instanceDisplayName(filteredInstance) : filterInstanceId}
@@ -597,7 +613,7 @@ export function GroupChatTimeline({
             <button
               type="button"
               onClick={() => onSelectFilter(null)}
-              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium text-app-accent transition hover:bg-app-selected/60"
+              className={cn("inline-flex shrink-0 items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium text-app-accent transition hover:bg-app-selected/60", mobile && "h-11")}
             >
               <X size={11} />
               <span>恢复全部群聊</span>
@@ -647,21 +663,25 @@ export function GroupChatTimeline({
       </div>
 
       {/* 底部三层堆叠：靠右未送达气泡区 + 与输入框 0px 等宽贴合的等待队列 + Composer */}
-      <div className="shrink-0 px-6 pb-5 pt-1">
+      <div className={cn("shrink-0 pt-1", mobile ? "px-3 pb-[calc(8px+env(safe-area-inset-bottom,0px))]" : "px-6 pb-5")}>
         <div className="mx-auto w-full max-w-[820px]">
           <OutboundDispatchList
+            mobile={mobile}
             dispatches={outboundDispatches}
             busyDispatchIds={busyDispatchIds}
             onRetry={onRetryDispatch}
             onCancel={onCancelDispatch}
           />
           <WaitingDispatchQueue
+            mobile={mobile}
             dispatches={waitingDispatches}
             busyDispatchIds={busyDispatchIds}
             onReedit={onReeditDispatch}
             onCancel={onCancelDispatch}
           />
           <ComposerBar
+            mobile={mobile}
+            textareaRef={textareaRef}
             instances={instances}
             pinnedTargetInstanceId={pinnedTargetInstanceId}
             policies={policies}
@@ -684,14 +704,15 @@ export function GroupChatTimeline({
       {/* 受管实例气泡右键菜单 */}
       {contextMenu && contextMenu.message.instance_id && (
         <div
-          className={cn(themeClassNames.form.popup, "fixed z-50 w-48 text-xs")}
+          className={cn(themeClassNames.form.popup, "fixed z-50 w-48 text-xs", mobile && "max-h-[calc(var(--hub-height)-16px)] overflow-y-auto")}
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onClick={(e) => e.stopPropagation()}
         >
           <button
             type="button"
+            disabled={!menuActions?.mention}
             onClick={() => {
-              onPinTarget(contextMenu.message.instance_id!)
+              onInstanceAction("mention", contextMenu.message.instance_id!)
               setContextMenu(null)
             }}
             className={cn(themeClassNames.form.option, "flex w-full items-center gap-2 py-1.5 text-xs")}
@@ -722,7 +743,7 @@ export function GroupChatTimeline({
             className={cn(themeClassNames.form.option, "flex w-full items-center gap-2 py-1.5 text-xs")}
           >
             <Crosshair size={12} />
-            <span>定位右侧条目</span>
+            <span>{mobile ? "在会话状态中定位" : "定位右侧条目"}</span>
           </button>
           <button
             type="button"
@@ -738,8 +759,9 @@ export function GroupChatTimeline({
           <div className="my-1 border-t border-app-border/70" />
           <button
             type="button"
+            disabled={!menuActions?.interrupt}
             onClick={() => {
-              onInterruptInstance(contextMenu.message.instance_id!)
+              onInstanceAction("interrupt", contextMenu.message.instance_id!)
               setContextMenu(null)
             }}
             className={cn(themeClassNames.form.option, "flex w-full items-center gap-2 py-1.5 text-xs")}
@@ -749,8 +771,9 @@ export function GroupChatTimeline({
           </button>
           <button
             type="button"
+            disabled={!menuActions?.reset}
             onClick={() => {
-              onResetInstance(contextMenu.message.instance_id!)
+              onInstanceAction("reset", contextMenu.message.instance_id!)
               setContextMenu(null)
             }}
             className={cn(themeClassNames.form.option, "flex w-full items-center gap-2 py-1.5 text-xs")}
@@ -760,8 +783,9 @@ export function GroupChatTimeline({
           </button>
           <button
             type="button"
+            disabled={!menuActions?.delete}
             onClick={() => {
-              onDeleteInstance(contextMenu.message.instance_id!)
+              onInstanceAction("delete", contextMenu.message.instance_id!)
               setContextMenu(null)
             }}
             className={cn(

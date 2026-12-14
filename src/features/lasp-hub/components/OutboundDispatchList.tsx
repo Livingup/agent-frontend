@@ -15,6 +15,7 @@ import { formatDispatchTargetSummary } from "../model/laspHubRules"
 import type { HubPendingDispatch } from "../model/laspHubTypes"
 
 type OutboundDispatchListProps = {
+  mobile: boolean
   dispatches: HubPendingDispatch[]
   busyDispatchIds: string[]
   onRetry: (dispatchId: string) => void
@@ -27,6 +28,7 @@ type OutboundDispatchListProps = {
  * - 严禁在本区任何状态气泡提供「重新编辑」按钮（已进入处理的消息绝对不允许重编）。
  */
 export function OutboundDispatchList({
+  mobile,
   dispatches,
   busyDispatchIds,
   onRetry,
@@ -39,7 +41,8 @@ export function OutboundDispatchList({
   return (
     <div
       className={cn(
-        "flex max-h-[255px] flex-col items-end overflow-y-auto pr-0.5",
+        "flex flex-col items-end overflow-y-auto pr-0.5",
+        mobile ? "max-h-[clamp(32px,calc((var(--hub-height)-280px)*0.32),180px)] overscroll-contain" : "max-h-[255px]",
         compact ? "gap-1.5 pb-2" : "gap-2 pb-2.5",
       )}
     >
@@ -64,7 +67,8 @@ export function OutboundDispatchList({
             data-dispatch-id={dispatch.dispatch_id}
             data-dispatch-state={dispatch.state}
             className={cn(
-              "w-fit min-w-[300px] max-w-[74%] rounded-[15px] shadow-card-soft transition",
+              "w-fit shrink-0 rounded-[15px] shadow-card-soft transition",
+              mobile ? "min-w-[min(300px,100%)] max-w-full" : "min-w-[300px] max-w-[74%]",
               compact ? "px-3 py-2" : "px-3.5 py-2.5",
               isRouting && "border-[1.5px] border-dashed border-app-border-strong bg-app-surface",
               isSending && "border border-app-accent-muted/65 bg-app-selected/45",

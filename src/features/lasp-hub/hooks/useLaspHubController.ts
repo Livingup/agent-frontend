@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query"
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 
 import { listLlmExecutionPolicies } from "@/features/settings/settingsApi"
 import { HttpError } from "@/shared/api/httpClient"
@@ -22,7 +22,13 @@ import {
   updateLaspHubSettings,
   uploadLaspHubAttachment,
 } from "../api/laspHubApi"
-import { buildInteractionKey, instanceDisplayName, isInteractionTimedOut } from "../model/laspHubRules"
+import {
+  buildInteractionKey,
+  getInstanceActionAvailability,
+  instanceDisplayName,
+  isInteractionTimedOut,
+  type InstanceAction,
+} from "../model/laspHubRules"
 import { LASP_HUB_MESSAGE_PAGE_SIZE, useLaspHubStore } from "../model/laspHubStore"
 import type {
   HubInteractionAnswerPayload,
@@ -58,6 +64,24 @@ function extractRpcErrorDetail(err: unknown): {
   }
 }
 
+type ActionHandoff = {
+  beforeConfirm?: () => Promise<boolean>
+  focusFallback: () => HTMLElement | null
+}
+
+function currentTarget(id: string) {
+  const state = useLaspHubStore.getState()
+  const instance = state.instances.find((item) => item.instance_id === id && !item.deleted)
+  if (!instance) return null
+  const client = state.clients.find((item) => item.client_id === instance.client_id)
+  return {
+    clientId: instance.client_id,
+    epoch: instance.active_epoch,
+    name: instanceDisplayName(instance),
+    allowed: getInstanceActionAvailability(client, instance),
+  }
+}
+
 export function useLaspHubController() {
   const confirm = useAppConfirm()
   const { notify } = useAppNotification()
@@ -87,7 +111,6 @@ export function useLaspHubController() {
   const pinnedTargetInstanceId = useLaspHubStore((s) => s.pinnedTargetInstanceId)
 
   const setFilterInstanceId = useLaspHubStore((s) => s.setFilterInstanceId)
-  const setHighlightedInstanceId = useLaspHubStore((s) => s.setHighlightedInstanceId)
   const setPinnedTargetInstanceId = useLaspHubStore((s) => s.setPinnedTargetInstanceId)
   const setViewingHistory = useLaspHubStore((s) => s.setViewingHistory)
   const updateStoreSettings = useLaspHubStore((s) => s.updateSettings)
@@ -158,19 +181,12 @@ export function useLaspHubController() {
     }
   }, [settingsOpen, updateStoreSettings])
 
-  function locateInstanceInTree(instanceId: string) {
-    setHighlightedInstanceId(instanceId)
-    setTimeout(() => {
-      const current = useLaspHubStore.getState().highlightedInstanceId
-      if (current === instanceId) {
-        useLaspHubStore.getState().setHighlightedInstanceId(null)
-      }
-    }, 2400)
-  }
-
-  function resolveInstanceById(instanceId: string): ManagedLaspInstance | null {
-    return instances.find((i) => i.instance_id === instanceId) ?? null
-  }
+  const commands = useRef(new Map<string, symbol>())
+  const [busyInstanceIds, setBusyInstanceIds] = useState<ReadonlySet<string>>(new Set())
+  useLayoutEffect(() => {
+    const active = commands.current
+    return () => active.clear()
+  }, [])
 
   async function handleSelectRouterPolicy(policyGroupId: string) {
     try {
@@ -354,75 +370,113 @@ export function useLaspHubController() {
     return uploadLaspHubAttachment(body)
   }
 
-  async function handleInterrupt(instanceOrId: ManagedLaspInstance | string) {
-    const targetId = typeof instanceOrId === "string" ? instanceOrId : instanceOrId.instance_id
-    try {
-      await interruptLaspManagedInstance(targetId)
-      notify({ title: "已发送中断信号", message: targetId, tone: "info" })
-    } catch (err) {
-      notify({
-        title: "中断失败",
-        message: err instanceof Error ? err.message : "操作失败",
-        tone: "error",
-      })
+  const handleInstanceAction = useCallback(async (
+    action: InstanceAction,
+    instanceOrId: ManagedLaspInstance | string,
+    handoff: ActionHandoff,
+  ) => {
+    const id = typeof instanceOrId === "string" ? instanceOrId : instanceOrId.instance_id
+    const active = commands.current
+    if (active.has(id)) return false
+    const changed = () => {
+      notify({ title: "会话状态已变化", message: "请核对当前会话后重新发起操作。", tone: "warning" })
+      return false
     }
-  }
+    const target = currentTarget(id)
+    if (!target?.allowed[action]) return changed()
+    if (action === "mention") {
+      setPinnedTargetInstanceId(id)
+      return true
+    }
 
-  async function handleReset(instanceOrId: ManagedLaspInstance | string) {
-    const inst =
-      typeof instanceOrId === "string" ? resolveInstanceById(instanceOrId) : instanceOrId
-    if (!inst) return
-    const isBusy = inst.state === "executing" || inst.state === "waiting_interaction"
-    const confirmed = await confirm({
-      title: "结束并重置受管会话",
-      description: isBusy
-        ? `「${instanceDisplayName(inst)}」当前处于执行或等待响应状态。确认强行中止当前执行，并清空历史消息、会话标题与任务内容摘要吗？`
-        : `确认结束「${instanceDisplayName(inst)}」当前会话，并清空历史消息、会话标题与任务内容摘要吗？`,
-      confirmLabel: isBusy ? "中止并重置" : "结束并重置",
-      cancelLabel: "取消",
-      tone: "warning",
-    })
-    if (!confirmed) return
-    try {
-      await resetLaspManagedInstance(inst.instance_id, isBusy)
-      notify({
-        title: "会话已结束并重置",
-        message: `${instanceDisplayName(inst)} 已清空历史、标题与摘要，进入新会话纪元。`,
-        tone: "success",
-      })
-    } catch (err) {
-      notify({
-        title: "重置失败",
-        message: err instanceof Error ? err.message : "操作失败",
-        tone: "error",
-      })
+    const { clientId, epoch, name, allowed: { busy } } = target
+    const token = Symbol()
+    active.set(id, token)
+    setBusyInstanceIds(new Set(active.keys()))
+    const live = () => active.get(id) === token
+    const recheck = () => {
+      if (!live()) return false
+      const latest = currentTarget(id)
+      if (latest?.clientId !== clientId || latest.epoch !== epoch || !latest.allowed[action]
+        || (action === "reset" && busy !== latest.allowed.busy)) return changed()
+      return true
     }
-  }
+    const verb = { interrupt: "中断", reset: "重置", delete: "删除" }[action]
+    const uncertain = () => {
+      notify({ title: `${verb}结果未确认`, message: "请等待实时更新或重连后核对会话状态。", tone: "warning" })
+      return false
+    }
+    try {
+      if (action !== "interrupt") {
+        if (handoff.beforeConfirm && !(await handoff.beforeConfirm())) return false
+        if (!recheck()) return false
+        const confirmed = await confirm({
+          ...(action === "reset" ? {
+            title: "结束并重置受管会话",
+            description: busy
+              ? `「${name}」当前处于执行或等待响应状态。确认强行中止当前执行，并清空历史消息、会话标题与任务内容摘要吗？`
+              : `确认结束「${name}」当前会话，并清空历史消息、会话标题与任务内容摘要吗？`,
+            confirmLabel: busy ? "中止并重置" : "结束并重置",
+            tone: "warning" as const,
+          } : {
+            title: "删除受管会话实例",
+            description: `确认删除并解绑「${name}」？此操作会关闭受管底层会话并移除相关临时记录，且不可恢复。`,
+            confirmLabel: "删除实例",
+            tone: "danger" as const,
+          }),
+          cancelLabel: "取消",
+          focusFallback: handoff.focusFallback,
+          preferFocusFallback: Boolean(handoff.beforeConfirm),
+        })
+        if (!live()) return false
+        if (document.activeElement === document.body) handoff.focusFallback()?.focus({ preventScroll: true })
+        if (!confirmed || !recheck()) return false
+      }
 
-  async function handleDelete(instanceOrId: ManagedLaspInstance | string) {
-    const inst =
-      typeof instanceOrId === "string" ? resolveInstanceById(instanceOrId) : instanceOrId
-    const targetId = typeof instanceOrId === "string" ? instanceOrId : instanceOrId.instance_id
-    const confirmed = await confirm({
-      title: "删除受管会话实例",
-      description: `确认删除并解绑「${inst ? instanceDisplayName(inst) : targetId}」？此操作会关闭受管底层会话并移除相关临时记录。`,
-      confirmLabel: "删除实例",
-      cancelLabel: "取消",
-      tone: "danger",
-    })
-    if (!confirmed) return
-    try {
-      await deleteLaspManagedInstance(targetId)
-      useLaspHubStore.getState().markInstanceDeleted(targetId)
-      notify({ title: "已删除受管实例", message: inst ? instanceDisplayName(inst) : targetId, tone: "info" })
-    } catch (err) {
-      notify({
-        title: "删除失败",
-        message: err instanceof Error ? err.message : "操作失败",
-        tone: "error",
-      })
+      if (action === "delete") {
+        const result = await deleteLaspManagedInstance(id)
+        if (!live()) return false
+        if (result?.instance_id !== id || typeof result.deleted !== "boolean") return uncertain()
+        const current = currentTarget(id)
+        if (current && (current.epoch !== epoch || current.clientId !== clientId)) return uncertain()
+        if (current) useLaspHubStore.getState().markInstanceDeleted(id)
+        notify({ title: result.deleted ? "已删除受管实例" : "会话已不存在", message: name, tone: "info" })
+        return result.deleted
+      }
+
+      const result = action === "reset"
+        ? await resetLaspManagedInstance(id, busy)
+        : await interruptLaspManagedInstance(id)
+      if (!live()) return false
+      const instance = result?.instance
+      if (instance?.instance_id !== id || instance.client_id !== clientId || instance.deleted
+        || !Number.isInteger(instance.active_epoch)) return uncertain()
+      if (action === "interrupt") {
+        if (instance.active_epoch !== epoch) return uncertain()
+        notify({ title: "已发送中断信号", message: name, tone: "info" })
+      } else {
+        if (instance.active_epoch <= epoch) return uncertain()
+        // An earlier SSE may already have advanced, updated or removed this session.
+        const current = currentTarget(id)
+        if (current?.epoch === epoch && current.clientId === clientId) {
+          useLaspHubStore.getState().resetInstanceEpoch(instance, epoch)
+        }
+        notify({ title: "会话已结束并重置", message: `${name} 已清空历史、标题与摘要，进入新会话纪元。`, tone: "success" })
+      }
+      return true
+    } catch (error) {
+      if (!live()) return false
+      const { status, errorCode, message } = extractRpcErrorDetail(error)
+      if (!status || status === 408 || status >= 500 || errorCode === "DELIVERY_UNCERTAIN") return uncertain()
+      notify({ title: `${verb}失败`, message, tone: "error" })
+      return false
+    } finally {
+      if (live()) {
+        active.delete(id)
+        setBusyInstanceIds(new Set(active.keys()))
+      }
     }
-  }
+  }, [confirm, notify, setPinnedTargetInstanceId])
 
   function handleUpdateInteractionDraft(key: string, answers: HubInteractionAnswerPayload[]) {
     const current = useLaspHubStore.getState().interactionSubmissions[key]
@@ -614,7 +668,8 @@ export function useLaspHubController() {
     setFilterInstanceId,
     setPinnedTargetInstanceId,
     setViewingHistory,
-    locateInstanceInTree,
+    busyInstanceIds,
+    handleInstanceAction,
     handleSelectRouterPolicy,
     handleLoadOlderMessages,
     handleJumpToLatest,
@@ -627,9 +682,6 @@ export function useLaspHubController() {
     handleCancelDispatch,
     handleReeditDispatch,
     consumeDraftRestore,
-    handleInterrupt,
-    handleReset,
-    handleDelete,
     handleUpdateInteractionDraft,
     handleRespondInteraction,
   }

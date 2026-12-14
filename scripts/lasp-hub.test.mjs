@@ -75,6 +75,46 @@ const sampleInstances = [
   },
 ]
 
+test("Hub presentation: one layout decision, gesture thresholds and idempotent sheet transitions", async () => {
+  const { isMobileHub, sheetGesture, nextSheetPhase, projectKey } =
+    await viteServer.ssrLoadModule("/src/features/lasp-hub/model/laspHubPresentation.ts")
+  for (const kind of ["electron-desktop", "desktop-web", "mobile-web"]) {
+    for (const [width, coarse, expected] of [
+      [360, false, true], [1023, false, true], [1024, false, false], [1024, true, true],
+      [1025, true, false], [1440, false, false],
+    ]) {
+      assert.equal(isMobileHub(kind, width <= 1023, coarse && width <= 1024), kind === "mobile-web" || expected)
+    }
+  }
+  assert.notEqual(projectKey("a::b", "c"), projectKey("a", "b::c"))
+  assert.equal(sheetGesture(0, -32, false), "expand")
+  assert.equal(sheetGesture(0, 32, false), "close")
+  assert.equal(sheetGesture(0, 31, false), null)
+  assert.equal(sheetGesture(80, -55, false), null)
+  assert.equal(sheetGesture(0, 100, true), null)
+  assert.equal(["open", "finish", "expand", "finish", "expand"].reduce(nextSheetPhase, "closed"), "full")
+  for (const phase of ["opening", "half", "expanding", "full", "closing"]) {
+    assert.equal(["close", "close", "finish"].reduce(nextSheetPhase, phase), "closed")
+    assert.equal(["discard", "finish", "open", "finish"].reduce(nextSheetPhase, phase), "half")
+  }
+})
+
+test("Instance actions re-evaluate client ownership, availability and execution state", () => {
+  const { getInstanceActionAvailability: allowed } = rulesMod
+  const client = sampleClients[0]
+  for (const state of ["executing", "waiting_interaction", "waiting_input", "idle_empty", "disconnected"]) {
+    const busy = state === "executing" || state === "waiting_interaction"
+    const instance = { ...sampleInstances[0], state }
+    assert.deepEqual(allowed(client, instance), { busy, mention: true, interrupt: busy, reset: true, delete: true })
+    for (const offline of [undefined, { ...client, online: false }, { ...client, client_id: "other" }]) {
+      assert.deepEqual(allowed(offline, instance), { busy, mention: false, interrupt: false, reset: false, delete: true })
+    }
+    assert.deepEqual(allowed(client, { ...instance, deleted: true }), {
+      busy, mention: false, interrupt: false, reset: false, delete: false,
+    })
+  }
+})
+
 test("clientProductDisplayName returns clean product title without client hash ID", () => {
   assert.equal(rulesMod.clientProductDisplayName("antigravity", "antigravity-791f93ed"), "Antigravity")
   assert.equal(rulesMod.clientProductDisplayName("spread-ai", "spread-ai-991713ef"), "Spread AI")
@@ -378,7 +418,19 @@ test("Shell header, Electron main singleton, redesigned UI boundaries, and route
   assert.match(pageSource, /hideLaspHubEntry/)
   assert.doesNotMatch(pageSource, /CreateInstanceModal|新建受管实例|实时通道已连接/)
   assert.doesNotMatch(sidebarSource, /CreateInstance|新建|border-dashed/)
-  assert.match(sidebarSource, /clientProductDisplayName/)
+  const readComponent = (name) => readFileSync(path.join(projectRoot, `src/features/lasp-hub/components/${name}.tsx`), "utf8")
+  const treeSource = readComponent("ManagedSessionTree")
+  const sheetSource = readComponent("MobileSessionSheet")
+  assert.match(treeSource, /clientProductDisplayName/)
+  assert.match(treeSource, /lasp_hub\.session_tree/)
+  assert.doesNotMatch(treeSource + sheetSource, /CreateInstance|新建|border-dashed|\.\.\/api\/laspHubApi/)
+  assert.doesNotMatch(treeSource + bubbleSource, /title=\{[^\n}]*client_id/)
+  assert.doesNotMatch(pageSource + sidebarSource, /lg:|useIsMobileRuntimeLayout|24dvh/)
+  assert.match(sidebarSource, /w-\[300px\]/)
+  assert.match(sidebarSource, /group-hover:flex/)
+  assert.match(sheetSource, /aria-modal="true"/)
+  assert.match(sheetSource, /role="menuitem"/)
+  assert.match(timelineSource, /在会话状态中定位/)
   assert.doesNotMatch(composerSource, /\.\.\/api\/laspHubApi|<AtSign/)
   assert.match(composerSource, /onSelectRouterPolicy/)
   assert.match(modalSource, /createPortal/)

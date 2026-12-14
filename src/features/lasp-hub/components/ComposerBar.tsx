@@ -17,6 +17,7 @@ import {
   type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
+  type RefObject,
 } from "react"
 
 import { cn, themeClassNames } from "@/shared/theme/classes"
@@ -38,6 +39,8 @@ import type {
 } from "../model/laspHubTypes"
 
 type ComposerBarProps = {
+  mobile: boolean
+  textareaRef: RefObject<HTMLTextAreaElement>
   instances: ManagedLaspInstance[]
   pinnedTargetInstanceId: string | null
   policies: Array<{ policy_group_id: string; name?: string | null }>
@@ -122,6 +125,8 @@ function extractClipboardFiles(clipboardData: DataTransfer | null): File[] {
 }
 
 export function ComposerBar({
+  mobile,
+  textareaRef,
   instances,
   pinnedTargetInstanceId,
   policies,
@@ -146,7 +151,6 @@ export function ComposerBar({
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null)
   const [isDragOver, setIsDragOver] = useState(false)
   const [activePickerIdx, setActivePickerIdx] = useState(0)
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const textRef = useRef(text)
   textRef.current = text
@@ -204,12 +208,6 @@ export function ComposerBar({
   }, [leadingCommandQuery])
 
   useEffect(() => {
-    if (pinnedTargetInstanceId) {
-      textareaRef.current?.focus()
-    }
-  }, [pinnedTargetInstanceId])
-
-  useEffect(() => {
     if (!draftRestore) return
     setErrorMsg(null)
     setText((prev) =>
@@ -241,7 +239,7 @@ export function ComposerBar({
     }
     onConsumeDraftRestore?.()
     textareaRef.current?.focus()
-  }, [draftRestore, maxAttachments, onConsumeDraftRestore])
+  }, [draftRestore, maxAttachments, onConsumeDraftRestore, textareaRef])
 
   function handleSelectCandidate(inst: ManagedLaspInstance) {
     onPinTarget(inst.instance_id)
@@ -431,7 +429,10 @@ export function ComposerBar({
     <div className="relative w-full">
         {/* 最开头 `@` / `/` 触发会话选择浮层（每行不添加 `@` 前缀） */}
         {leadingCommandQuery !== null && (
-          <div className="absolute bottom-full left-0 z-30 mb-2.5 w-full max-w-[520px] overflow-hidden rounded-2xl border border-app-border bg-app-surface p-1.5 shadow-xl shadow-app-overlay/15">
+          <div className={cn(
+            "absolute bottom-full left-0 z-30 mb-2.5 w-full max-w-[520px] rounded-2xl border border-app-border bg-app-surface p-1.5 shadow-xl shadow-app-overlay/15",
+            mobile ? "max-h-[clamp(44px,calc(var(--hub-height)-285px),300px)] overflow-y-auto overscroll-contain" : "overflow-hidden",
+          )}>
             <div className="mb-1 flex items-center justify-between border-b border-app-border/60 px-2.5 py-1.5 text-[11px] text-app-muted">
               <span>选择直发目标会话（直接注入该会话，不唤醒路由管家）</span>
               <span className="shrink-0">↑↓ 切换 · Enter 锁定</span>
@@ -531,7 +532,7 @@ export function ComposerBar({
                   ? "已锁定 @目标会话直发（不经路由管家，此处无需填写）"
                   : "可选：向路由管家说明如何路由、新建、或主动要求结束/删除会话（绝不发给目标 Agent）..."
               }
-              className="min-w-0 flex-1 bg-transparent text-xs text-app-primary outline-none placeholder:text-app-subtle disabled:cursor-not-allowed"
+              className={cn("min-w-0 flex-1 bg-transparent text-app-primary outline-none placeholder:text-app-subtle disabled:cursor-not-allowed", mobile ? "text-base" : "text-xs")}
             />
             {!pinnedInstance && routerInstruction.trim() && (
               <button
@@ -552,7 +553,8 @@ export function ComposerBar({
             )}
           </div>
 
-          <div className="px-3.5 pb-2.5 pt-2.5">
+          <div className={mobile ? "px-2 py-1.5" : "px-3.5 pb-2.5 pt-2.5"}>
+          <div className={mobile ? "max-h-[clamp(34px,calc((var(--hub-height)-180px)*0.42),150px)] overflow-y-auto overscroll-contain break-words" : undefined}>
           {errorMsg && <div className={cn(themeClassNames.state.dangerAlert, "mb-2")}>{errorMsg}</div>}
           {noticeMsg && <div className={cn(themeClassNames.state.warningAlert, "mb-2")}>{noticeMsg}</div>}
 
@@ -579,18 +581,18 @@ export function ComposerBar({
           )}
 
           {/* 输入正文 + 可退格撤销的行内 `@会话` 锁定标记 */}
-          <div className="min-h-[56px] px-0.5">
+          <div className={cn("px-0.5", !mobile && "min-h-[56px]")}>
             {pinnedInstance && (
-              <span className="mb-1.5 mr-2 inline-flex h-6 items-center gap-1 rounded-md bg-app-selected px-2 text-xs font-semibold text-app-accent">
-                <span>@{instanceDisplayName(pinnedInstance)}</span>
-                <span className="font-normal text-app-muted">
+              <span className={cn("mb-1.5 inline-flex max-w-full items-center gap-1 rounded-md bg-app-selected px-2 text-xs font-semibold text-app-accent", mobile ? "h-11" : "mr-2 h-6")}>
+                <span className="min-w-0 truncate">@{instanceDisplayName(pinnedInstance)}</span>
+                <span className="min-w-0 truncate font-normal text-app-muted">
                   · {shortWorkspaceName(pinnedInstance.workspace_path)}
                 </span>
                 <button
                   type="button"
                   onClick={onClearPinnedTarget}
                   aria-label="取消 @ 目标"
-                  className="ml-0.5 rounded p-0.5 text-app-muted transition hover:text-app-primary"
+                  className={cn("ml-0.5 shrink-0 rounded p-0.5 text-app-muted transition hover:text-app-primary", mobile && "inline-flex size-11 items-center justify-center")}
                 >
                   <X size={11} />
                 </button>
@@ -608,13 +610,14 @@ export function ComposerBar({
                   ? `继续输入发往「${instanceDisplayName(pinnedInstance)}」的内容…`
                   : "输入或粘贴图片/PDF/文件（或最开头输入 @ / 选择已有会话直发）..."
               }
-              className="w-full resize-none bg-transparent text-sm leading-relaxed text-app-primary outline-none placeholder:text-app-subtle"
+              className={cn("w-full resize-none bg-transparent text-app-primary outline-none placeholder:text-app-subtle", mobile ? "block text-base leading-6" : "text-sm leading-relaxed")}
             />
+          </div>
           </div>
 
           {/* 底部工具条：左下角 + 附件与无框平铺策略选择器，右下角发送 */}
-          <div className="mt-1.5 flex items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-1.5">
+          <div className={cn("flex items-center justify-between", mobile ? "mt-1 gap-1" : "mt-1.5 gap-3")}>
+            <div className={cn("flex min-w-0 items-center", mobile ? "gap-0.5" : "gap-1.5")}>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -628,7 +631,7 @@ export function ComposerBar({
                 disabled={uploading || sending}
                 title="添加图片或 PDF 附件（最多 4 个，合计不超过 2 MiB；其他或超大文件将插入路径）"
                 aria-label="添加图片、PDF 或文件路径"
-                className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary disabled:cursor-not-allowed disabled:opacity-45"
+                className={cn("inline-flex shrink-0 items-center justify-center rounded-md text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary disabled:cursor-not-allowed disabled:opacity-45", mobile ? "size-11" : "size-7")}
               >
                 {uploading ? <Loader2 size={15} className="animate-spin" /> : <Plus size={16} />}
               </button>
@@ -636,7 +639,8 @@ export function ComposerBar({
               {/* 扁平无圆角背景框的管家策略选择器（全局唯一入口） */}
               <div
                 className={cn(
-                  "relative inline-flex h-7 min-w-0 items-center gap-1.5 px-1.5 text-xs transition",
+                  "relative inline-flex min-w-0 items-center gap-1.5 overflow-hidden px-1.5 text-xs transition",
+                  mobile ? "h-11" : "h-7",
                   pinnedInstance ? "opacity-45" : "hover:opacity-85",
                   policies.length === 0 && "cursor-not-allowed opacity-50",
                 )}
@@ -678,7 +682,10 @@ export function ComposerBar({
               type="button"
               disabled={!canSubmit}
               onClick={() => void triggerSend()}
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-app-accent px-3.5 text-xs font-medium text-white shadow-sm transition hover:bg-app-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
+              className={cn(
+                "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-app-accent px-3.5 text-xs font-medium text-white shadow-sm transition hover:bg-app-accent-hover disabled:cursor-not-allowed disabled:opacity-45",
+                mobile ? "h-11 min-w-11" : "h-8",
+              )}
             >
               {sending ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
               <span>{sending ? "发送中" : "发送"}</span>

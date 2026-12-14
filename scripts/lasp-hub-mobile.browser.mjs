@@ -55,6 +55,10 @@ if (!process.versions.electron) {
   const { default: electron } = await import("electron")
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
   const appDir = await mkdtemp(path.join(tmpdir(), "hub-mobile-"))
+  const streams = new Set()
+  let seq = 1
+  let interrupts = 0
+  let resets = 0
   const server = await createServer({
     root, logLevel: "error", server: { host: "127.0.0.1", port: 49385, strictPort: false },
     plugins: [{
@@ -66,9 +70,30 @@ if (!process.versions.electron) {
           if (route.endsWith("/events")) {
             res.writeHead(200, { "Content-Type": "text/event-stream" })
             res.write(": connected\n\n")
+            if (route === snapshot.event_stream_url) {
+              streams.add(res)
+              res.once("close", () => streams.delete(res))
+            }
             return
           }
           res.setHeader("Content-Type", "application/json")
+          if (route === "/api/fixture/busy") {
+            const instance = { ...instances[0], state: "executing" }
+            const data = JSON.stringify({ seq: ++seq, type: "lasp.instance.updated", payload: { instance } })
+            for (const stream of streams) stream.write(`event: communication.message\ndata: ${data}\n\n`)
+            res.end("{}")
+            return
+          }
+          if (route === "/api/fixture/counts") {
+            res.end(JSON.stringify({ interrupts, resets }))
+            return
+          }
+          if (route === "/api/lasp-hub/instances/test-0/interrupt") {
+            interrupts++
+            setTimeout(() => res.end(JSON.stringify({ instance: { ...instances[0], state: "executing" } })), 800)
+            return
+          }
+          if (route === "/api/lasp-hub/instances/test-0/reset") resets++
           if (route === "/api/agent-runtime/scenes/s/chat-bubbles") {
             const params = new URL(req.url, "http://127.0.0.1").searchParams
             const before = params.has("before_sort_order") ? Number(params.get("before_sort_order")) : null
@@ -113,6 +138,90 @@ if (!process.versions.electron) {
     width, height, useContentSize: true, show: false, frame: false,
     webPreferences: { partition: 'hub-fixture', sandbox: true, nodeIntegration: false, contextIsolation: true, backgroundThrottling: false },
   })
+  async function checkSheet(win, width, height) {
+    const run = (code) => evalIn(win, code)
+    const trigger = `document.querySelector('header button[aria-haspopup=dialog]')`
+    const dialog = `document.querySelector('[role=dialog][aria-modal=true]')`
+    const close = `document.querySelector('button[aria-label=关闭会话状态]')`
+    const menu = `${dialog}.querySelector('[role=menu]')`
+    const list = `${dialog}.querySelector('section').parentElement`
+    const row = `${dialog}.querySelector('button[aria-pressed]')`
+    const more = `${dialog}.querySelector('button[aria-haspopup=menu]')`
+    const open = async () => {
+      await run(`${trigger}.click()` )
+      await wait(win, `!!${close} && getComputedStyle(${dialog}).transform === 'none'`)
+    }
+    const closed = async () => wait(win, `!${close} && !document.querySelector('[inert]')`)
+    const button = (name) => `[...document.querySelectorAll('button')].find(b=>b.innerText.trim()===${JSON.stringify(name)})`
+    const click = (name) => run(`${button(name)}.click()`)
+    await run(`window.originalList=document.querySelector('[data-virtuoso-scroller]'); void 0`)
+    await open()
+    assert.ok(await run(`${list}.scrollHeight > ${list}.clientHeight`))
+    assert.equal(await run(`document.activeElement === ${close}`), true)
+    assert.ok(await run(`Math.abs(${dialog}.getBoundingClientRect().height - innerHeight/2) < 1`))
+    assert.ok(await run(`[...${dialog}.querySelectorAll('button')].every(b=>b.offsetWidth>=44 && b.offsetHeight>=44)`))
+    await run(`${list}.scrollTop=450; ${close}.click()`)
+    await closed()
+    assert.equal(await run(`document.activeElement === ${trigger}`), true)
+    assert.equal(await run(`window.originalList === document.querySelector('[data-virtuoso-scroller]')`), true)
+    if (width !== 360) return
+    await open()
+    assert.equal(await run(`${list}.scrollTop`), 450)
+    await run(`${list}.scrollTop = 0; ${dialog}.querySelector('button[title="/demo"]').click()`)
+    await run(`${dialog}.querySelector('button[title="Spread AI"]').click(); ${close}.click()`)
+    await closed()
+    for (let repeat = 0; repeat < 2; repeat++) {
+      await run(`[...document.querySelectorAll('[data-virtuoso-scroller] *')].find(node=>node.innerText==='项目进度已更新' && !node.childElementCount).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))`)
+      await wait(win, `!!${button('在会话状态中定位')}`)
+      await click('在会话状态中定位')
+      await wait(win, `!!${close} && getComputedStyle(${dialog}).transform === 'none'`)
+      assert.ok(await run(`${row}.parentElement.classList.contains('ring-2') && ${row}.getBoundingClientRect().top >= ${list}.getBoundingClientRect().top && ${row}.getBoundingClientRect().bottom <= innerHeight`))
+      if (!repeat) {
+        await run(`${list}.scrollTop=600; ${close}.click()`)
+        await closed()
+      }
+    }
+    await run(`${more}.click()`)
+    assert.deepEqual(await run(`[...${menu}.querySelectorAll('button')].map(b=>[b.innerText,b.disabled])`),
+      [['@ 此会话',false],['中断',true],['结束并重置',false],['删除',false]])
+    await run(`${row}.click()`)
+    assert.ok(await run(`!${menu} && ${row}.ariaPressed === 'false'`))
+    await run(`${more}.click()`)
+    await click('结束并重置')
+    await wait(win, `!${close} && !!${button('取消')} && !!${button('结束并重置')}`)
+    await run(`fetch('/api/fixture/busy').then(r=>r.json())`)
+    await delay(150)
+    await click('结束并重置')
+    await wait(win, `document.body.innerText.includes('会话状态已变化')`)
+    await open()
+    await run(`${more}.click()`)
+    await click('中断')
+    await run(`${more}.click()`)
+    assert.ok(await run(`${button('中断')}.disabled`))
+    await run(`${button('中断')}.click()`)
+    await wait(win, `!${button('中断')}.disabled`)
+    assert.deepEqual(await run(`fetch('/api/fixture/counts').then(r=>r.json())`), { interrupts: 1, resets: 0 })
+    await click('@ 此会话')
+    await closed()
+    assert.ok(await run(`document.activeElement.tagName === 'TEXTAREA' && document.querySelector('input[aria-label*=路由指令]').disabled`))
+    await open()
+    await run(`${dialog}.querySelectorAll('button[aria-pressed]')[1].click()`)
+    await closed()
+    assert.ok(await run(`!!${button('恢复全部群聊')} && document.querySelector('input[aria-label*=路由指令]').disabled`))
+    await open()
+    await click('恢复全部')
+    await closed()
+    await open()
+    await run(`${more}.click()`)
+    win.setContentSize(1024, 768)
+    await wait(win, `!!document.querySelector('aside') && !${close} && !${trigger} && !document.querySelector('[inert]')`)
+    assert.ok(await run(`document.activeElement.getAttribute('aria-label') === '群聊消息'`))
+    win.setContentSize(width, height)
+    await wait(win, `!!${trigger} && !${dialog} && !document.querySelector('aside')`)
+    await run(`document.querySelector('button[aria-label*=取消]').click()`)
+    console.log('OK sheet state, repeated context locate, filter and pin, confirmation revalidation over SSE, command exclusion, mode switch')
+  }
+
   async function check() {
     const win = new BrowserWindow(options(320, 640))
     win.webContents.session.webRequest.onBeforeRequest((details, cb) => {
@@ -156,7 +265,7 @@ if (!process.versions.electron) {
     await wait(win, `[...document.querySelectorAll('textarea')].some(node => node.value === '未发送的对话草稿')`)
     assert.equal(await evalIn(win, draft), "未发送的对话草稿")
     await wait(win, 'document.body.innerText.includes("请检查项目进度。")')
-    for (const [width, height] of [[320, 640], [375, 812], [390, 844], [1360, 820]]) {
+    for (const [width, height] of [[320, 640], [360, 640], [375, 812], [390, 844], [393, 851], [1023, 768], [1024, 768], [1360, 820]]) {
       const mobile = width < 768
       win.setContentSize(width, height)
       win.webContents.setWindowOpenHandler(() => ({ action: "allow", overrideBrowserWindowOptions: options(width, height) }))
@@ -185,7 +294,10 @@ if (!process.versions.electron) {
         const timeline = document.querySelector('[data-virtuoso-scroller]')
         return { width: innerWidth, title: document.title, header: document.querySelector('header').innerText,
           scrollWidth: document.documentElement.scrollWidth, height: innerHeight, inputBottom: textarea.getBoundingClientRect().bottom,
-          messages: timeline?.clientHeight, treeScrolls: scroll.scrollHeight > scroll.clientHeight,
+          messages: timeline?.clientHeight, treeScrolls: scroll && scroll.scrollHeight > scroll.clientHeight,
+          aside: document.querySelector('aside')?.getBoundingClientRect().width,
+          trigger: !!document.querySelector('header button[aria-haspopup=dialog]'),
+          sheet: !!document.querySelector('[role=dialog]'),
           clash: select.getBoundingClientRect().right > send.getBoundingClientRect().left,
           returnLink: document.querySelector('header a[href="/chat"]')?.innerText }
       })()`)
@@ -194,13 +306,19 @@ if (!process.versions.electron) {
       assert.equal(measured.width, width)
       assert.equal(measured.scrollWidth, width)
       assert.ok(measured.messages > 0 && measured.inputBottom < height)
-      if (mobile) {
+      assert.equal(measured.sheet, false)
+      if (width <= 1023) {
         assert.ok(!/Settings|Tools|接入凭据/.test(measured.header))
         assert.equal(measured.returnLink, undefined)
         assert.doesNotMatch(measured.header, /返回对话|前往对话/)
-        assert.ok(measured.treeScrolls)
+        assert.equal(measured.aside, undefined)
+        assert.equal(measured.trigger, true)
+        await checkSheet(hub, width, height)
       } else {
         assert.match(measured.header, /接入凭据/)
+        assert.equal(measured.trigger, false)
+        assert.equal(measured.aside, 300)
+        assert.ok(measured.treeScrolls)
       }
       assert.doesNotMatch(await evalIn(win, 'document.body.innerText'), /历史记录检查失败|instance_id|发生错误|读取失败/)
       if ([375, 1360].includes(width) && process.env.HUB_SCREENSHOTS) {

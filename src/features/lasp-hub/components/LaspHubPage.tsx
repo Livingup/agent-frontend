@@ -1,8 +1,7 @@
-import { KeyRound } from "lucide-react"
+import { KeyRound, Network } from "lucide-react"
 import { useCallback, useEffect, useMemo } from "react"
 
 import { detectRuntimeClientKind } from "@/shared/api/runtimeAccess"
-import { useIsMobileRuntimeLayout } from "@/shared/hooks/useRuntimeLayoutMode"
 import { getAppShellNavigation } from "@/shared/layout/appShellNavigation"
 import { DesktopShellHeader } from "@/shared/layout/DesktopShellHeader"
 import { ShellAccountMenu } from "@/shared/layout/ShellAccountMenu"
@@ -10,25 +9,48 @@ import { PerformanceProfiler } from "@/shared/performance/PerformanceProfiler"
 import { useRuntimeSession } from "@/shared/runtime/RuntimeAuthGate"
 import { cn, themeClassNames } from "@/shared/theme/classes"
 import { useLaspHubController } from "../hooks/useLaspHubController"
+import { useLaspHubPresentationMode } from "../hooks/useLaspHubPresentationMode"
+import { useManagedTreeView, type ManagedTreeView } from "../hooks/useManagedTreeView"
 import { GroupChatTimeline } from "./GroupChatTimeline"
 import { LaspHubSettingsModal } from "./LaspHubSettingsModal"
 import { ManagedTreeSidebar } from "./ManagedTreeSidebar"
+import { MobileSessionSheet } from "./MobileSessionSheet"
 
-function MobileLaspHubHeader() {
+function MobileLaspHubHeader({ view, native }: { view: ManagedTreeView; native: boolean }) {
   const session = useRuntimeSession()
   return (
-    <header className="flex shrink-0 items-center justify-between border-b border-app-border/80 bg-app-shell px-2 py-1 text-xs text-app-secondary">
-      <h1 className="px-1 text-sm font-semibold text-app-primary">消息总台</h1>
-      <ShellAccountMenu isMobileShell runtimeSession={session} />
+    <header className={cn(
+      "flex shrink-0 items-center justify-between border-b border-app-border/80 bg-app-shell pl-3 text-sm text-app-secondary",
+      native ? "pr-[140px]" : "pr-1",
+      native && !view.visible && "electron-drag-region",
+    )}>
+      <h1 className="truncate text-base font-semibold text-app-primary">消息总台</h1>
+      <div className="electron-no-drag flex shrink-0 items-center gap-1">
+        <button
+          ref={view.trigger}
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={view.visible}
+          onClick={() => view.transition("open")}
+          className="inline-flex h-11 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-sm font-medium text-app-accent hover:bg-app-surface-hover"
+        >
+          <Network size={18} aria-hidden />
+          会话状态
+        </button>
+        <div className="[&>div>button]:size-11 [&>div>button>svg]:size-5 [&_[role=menu]]:top-full">
+          <ShellAccountMenu isMobileShell runtimeSession={session} />
+        </div>
+      </div>
     </header>
   )
 }
 
 export function LaspHubPage() {
   const isDesktopShell = detectRuntimeClientKind() === "electron-desktop"
-  const isMobileLayout = useIsMobileRuntimeLayout()
+  const { mobile: isMobileLayout, root } = useLaspHubPresentationMode()
   const navigation = getAppShellNavigation(isMobileLayout)
   const ctrl = useLaspHubController()
+  const view = useManagedTreeView(isMobileLayout, ctrl)
   const timelineProfilerContext = useMemo(
     () => ({ mode: ctrl.filterInstanceId ? "filtered" : "global" }),
     [ctrl.filterInstanceId],
@@ -44,15 +66,6 @@ export function LaspHubPage() {
   const handleSelectRouterPolicy = useCallback((id: string) => {
     void ctrl.handleSelectRouterPolicy(id)
   }, [ctrl.handleSelectRouterPolicy])
-  const handleInterruptInstance = useCallback((id: string) => {
-    void ctrl.handleInterrupt(id)
-  }, [ctrl.handleInterrupt])
-  const handleResetInstance = useCallback((id: string) => {
-    void ctrl.handleReset(id)
-  }, [ctrl.handleReset])
-  const handleDeleteInstance = useCallback((id: string) => {
-    void ctrl.handleDelete(id)
-  }, [ctrl.handleDelete])
   const handleRespondInteraction = useCallback(
     (payload: Parameters<typeof ctrl.handleRespondInteraction>[0]) => {
       void ctrl.handleRespondInteraction(payload)
@@ -89,9 +102,16 @@ export function LaspHubPage() {
   }
 
   return (
-    <div className="fixed inset-0 flex flex-col overflow-hidden bg-app-bg text-app-primary">
+    <div ref={root} className={cn(
+      "fixed inset-x-0 top-0 overflow-hidden bg-app-bg text-app-primary",
+      isMobileLayout ? "[--hub-height:100vh] supports-[height:100dvh]:[--hub-height:100dvh] h-[var(--hub-height)]" : "bottom-0",
+    )}>
+      <div ref={view.background} className={cn(
+        "flex h-full min-h-0 flex-col overflow-hidden",
+        isMobileLayout && "pt-[env(safe-area-inset-top,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)]",
+      )}>
       {isMobileLayout ? (
-        <MobileLaspHubHeader />
+        <MobileLaspHubHeader native={isDesktopShell} view={view} />
       ) : (
         <DesktopShellHeader
           applyDragRegion={isDesktopShell}
@@ -132,9 +152,15 @@ export function LaspHubPage() {
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+      <div className={cn("flex min-h-0 min-w-0 flex-1", isMobileLayout && "flex-col")}>
         <PerformanceProfiler id="lasp_hub.timeline" context={timelineProfilerContext}>
           <GroupChatTimeline
+            mobile={isMobileLayout}
+            timelineRef={view.timeline}
+            textareaRef={view.composer}
+            sheetVisible={view.visible}
+            onInstanceAction={view.tree.act}
+            busyInstanceIds={ctrl.busyInstanceIds}
             messages={ctrl.messages}
             isViewingHistory={ctrl.isViewingHistory}
             hasNewerUnloadedMessages={ctrl.hasNewerUnloadedMessages}
@@ -162,12 +188,9 @@ export function LaspHubPage() {
             onJumpToLatest={ctrl.handleJumpToLatest}
             onLoadOlderMessages={handleLoadOlderMessages}
             onPinTarget={ctrl.setPinnedTargetInstanceId}
-            onLocateTreeInstance={ctrl.locateInstanceInTree}
+            onLocateTreeInstance={view.locate}
             onSelectRouterPolicy={handleSelectRouterPolicy}
             onUploadAttachment={ctrl.handleUploadAttachment}
-            onInterruptInstance={handleInterruptInstance}
-            onResetInstance={handleResetInstance}
-            onDeleteInstance={handleDeleteInstance}
             onUpdateInteractionDraft={ctrl.handleUpdateInteractionDraft}
             onRespondInteraction={handleRespondInteraction}
             onSendMessage={ctrl.handleSendComposerMessage}
@@ -179,21 +202,11 @@ export function LaspHubPage() {
           />
         </PerformanceProfiler>
 
-        <ManagedTreeSidebar
-          clients={ctrl.clients}
-          instances={ctrl.instances}
-          filterInstanceId={ctrl.filterInstanceId}
-          highlightedInstanceId={ctrl.highlightedInstanceId}
-          onSelectFilter={ctrl.setFilterInstanceId}
-          onMentionInstance={(inst) => ctrl.setPinnedTargetInstanceId(inst.instance_id)}
-          onInterruptInstance={(inst) => void ctrl.handleInterrupt(inst)}
-          onResetInstance={(inst) => void ctrl.handleReset(inst)}
-          onDeleteInstance={(inst) => void ctrl.handleDelete(inst)}
-        />
+        {!isMobileLayout && <ManagedTreeSidebar tree={view.tree} />}
       </div>
 
       <LaspHubSettingsModal
-        open={ctrl.settingsOpen}
+        open={!isMobileLayout && ctrl.settingsOpen}
         discoveryUrl={ctrl.discoveryUrl}
         apiKey={ctrl.hubApiKey}
         apiKeyPreview={ctrl.settings.api_key_preview}
@@ -204,6 +217,8 @@ export function LaspHubPage() {
         onCopy={(val, label) => void ctrl.handleCopyCredential(val, label)}
         onRotateKey={() => void ctrl.handleRotateHubApiKey()}
       />
+      </div>
+      {view.visible && <MobileSessionSheet view={view} />}
     </div>
   )
 }
