@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Plus, Trash2 } from "lucide-react"
 
 import {
@@ -33,6 +33,8 @@ import {
 import { useAppConfirm, useAppNotification } from "@/shared/interaction/AppInteractionProvider"
 
 type ViewMode = { kind: "list" } | { kind: "detail"; serviceId: string } | { kind: "add" } | { kind: "edit"; serviceId: string }
+
+const DEFAULT_IDLE_SECONDS = 30 * 60
 
 export function McpPage() {
   const confirm = useAppConfirm()
@@ -88,6 +90,7 @@ export function McpPage() {
             service.group,
             service.transport_type,
             service.enabled ? "启用 enabled" : "禁用 disabled",
+            service.lifecycle_mode === "on_demand" ? "懒加载 按需 on_demand" : "常驻 persistent",
             service.connected
               ? "连接 connected"
               : service.enabled && service.connection_status === "idle"
@@ -100,9 +103,6 @@ export function McpPage() {
     [activeFacet, activeGroup, search, services],
   )
 
-  const enableMut = useMutation({ mutationFn: enableMcpService, onSuccess: () => qc.invalidateQueries({ queryKey: ["mcp"] }) })
-  const disableMut = useMutation({ mutationFn: disableMcpService, onSuccess: () => qc.invalidateQueries({ queryKey: ["mcp"] }) })
-  const connectMut = useMutation({ mutationFn: connectMcpService, onSuccess: () => qc.invalidateQueries({ queryKey: ["mcp"] }) })
   const deleteMut = useMutation({
     mutationFn: deleteMcpService,
     onSuccess: () => {
@@ -228,8 +228,6 @@ export function McpPage() {
             key={service.service_id}
             service={service}
             onSelect={() => setView({ kind: "detail", serviceId: service.service_id })}
-            onToggle={() => (service.enabled ? disableMut.mutate(service.service_id) : enableMut.mutate(service.service_id))}
-            onConnect={() => connectMut.mutate(service.service_id)}
           />
         ))}
       </ResourceGrid>
@@ -237,21 +235,58 @@ export function McpPage() {
   )
 }
 
-function McpServiceCard({ service, onSelect, onToggle, onConnect }: { service: McpServiceSummary; onSelect: () => void; onToggle: () => void; onConnect: () => void }) {
+type McpCardAction = "enable" | "disable" | "connect" | "on_demand" | "persistent"
+
+function useMcpCardActions(serviceId: string) {
+  const qc = useQueryClient()
+  const { notify } = useAppNotification()
+  const mutationKey = ["mcp-card", serviceId] as const
+  const busy = useIsMutating({ mutationKey }) > 0
+  const mutation = useMutation({
+    mutationKey,
+    mutationFn: async (action: McpCardAction) => {
+      switch (action) {
+        case "enable": await enableMcpService(serviceId); break
+        case "disable": await disableMcpService(serviceId); break
+        case "connect": await connectMcpService(serviceId); break
+        default: await updateMcpService(serviceId, { lifecycle_mode: action })
+      }
+    },
+    onError: () => notify({
+      title: "未能确认 MCP 操作结果",
+      message: `请核对 ${serviceId} 的最新状态后再试。`,
+      tone: "warning",
+    }),
+    onSettled: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["mcp"] }),
+        qc.invalidateQueries({ queryKey: ["mcp-detail", serviceId] }),
+      ])
+    },
+  })
+  function run(action: McpCardAction) {
+    if (!qc.isMutating({ mutationKey })) mutation.mutate(action)
+  }
+  return { busy, run }
+}
+
+function McpServiceCard({ service, onSelect }: { service: McpServiceSummary; onSelect: () => void }) {
+  const { busy, run } = useMcpCardActions(service.service_id)
+  const lazy = service.lifecycle_mode === "on_demand"
+  const idleSeconds = service.idle_timeout_seconds ?? DEFAULT_IDLE_SECONDS
+  const idleLabel = idleSeconds % 60 === 0 ? `${idleSeconds / 60} 分钟` : `${idleSeconds} 秒`
   const isIdle = service.enabled && !service.connected && service.connection_status === "idle"
   return (
     <ResourceCard
       title={service.name}
       identifier={service.service_id}
       description={service.description}
-      onClick={onSelect}
+      onClick={() => { if (!busy) onSelect() }}
       actions={
         <button
           type="button"
-          onClick={(event) => {
-            event.stopPropagation()
-            onToggle()
-          }}
+          disabled={busy}
+          onClick={() => run(service.enabled ? "disable" : "enable")}
           className={[
             "rounded px-2 py-0.5 text-xs font-medium transition",
             service.enabled ? "bg-green-500/20 text-green-400 hover:bg-green-500/30" : "bg-slate-500/20 text-app-secondary hover:bg-slate-500/30",
@@ -264,22 +299,36 @@ function McpServiceCard({ service, onSelect, onToggle, onConnect }: { service: M
         <>
           <span>{service.group || "default"}</span>
           <span className="font-mono">{service.transport_type}</span>
-          {service.lifecycle_mode === "on_demand" && <span>按需</span>}
           <span className={service.connected ? "text-emerald-400" : isIdle ? "text-sky-400" : "text-app-muted"}>
             {service.connected ? "已连接" : isIdle ? "休眠中（按需）" : "未连接"}
           </span>
           {!service.connected && service.enabled && (
             <button
               type="button"
-              onClick={(event) => {
-                event.stopPropagation()
-                onConnect()
-              }}
+              disabled={busy}
+              onClick={() => run("connect")}
               className="text-blue-400 hover:text-blue-300"
             >
               连接
             </button>
           )}
+          <button
+            type="button"
+            role="switch"
+            aria-label={`${service.name}（${service.service_id}）懒加载`}
+            aria-checked={lazy}
+            aria-busy={busy}
+            disabled={busy}
+            title={`常驻：随程序启动。懒加载：使用时启动，空闲 ${idleLabel} 后回收。切换不改变启用状态。`}
+            onClick={() => run(lazy ? "persistent" : "on_demand")}
+            className="ml-auto inline-flex min-h-7 shrink-0 items-center gap-1.5 rounded-md px-1 text-xs hover:bg-app-bg focus-visible:outline focus-visible:outline-2 focus-visible:outline-app-accent disabled:cursor-wait disabled:opacity-60"
+          >
+            <span className={lazy ? "text-app-secondary" : "font-semibold text-app-primary"}>常驻</span>
+            <span aria-hidden="true" className={`flex h-4 w-8 items-center rounded-full p-0.5 ${lazy ? "justify-end bg-app-accent" : "justify-start bg-app-muted"}`}>
+              <span className="h-3 w-3 rounded-full bg-white shadow-sm" />
+            </span>
+            <span className={lazy ? "font-semibold text-app-primary" : "text-app-secondary"}>懒加载</span>
+          </button>
         </>
       }
     />
@@ -325,7 +374,7 @@ function McpDetailContent({ data, serverInfo, tools }: { data: McpServiceDetail;
         <Field label="分组">{data.group}</Field>
         <Field label="运行模式">
           {data.lifecycle_mode === "on_demand"
-            ? `按需唤醒（空闲 ${data.idle_timeout_seconds ?? 300}s 回收）`
+            ? `懒加载（按需唤醒，空闲 ${data.idle_timeout_seconds ?? DEFAULT_IDLE_SECONDS} 秒回收）`
             : "常驻连接"}
         </Field>
         <Field label="并发护栏">
@@ -483,7 +532,7 @@ function McpServiceForm({ mode, serviceId, onClose, onSaved }: { mode: "add" | "
   const [formDesc, setFormDesc] = useState("")
   const [formGroup, setFormGroup] = useState("default")
   const [formLifecycleMode, setFormLifecycleMode] = useState<"persistent" | "on_demand">("persistent")
-  const [formIdleTimeout, setFormIdleTimeout] = useState("300")
+  const [formIdleTimeout, setFormIdleTimeout] = useState(String(DEFAULT_IDLE_SECONDS))
   const [formMaxConcurrent, setFormMaxConcurrent] = useState("")
   const [formQueueTimeout, setFormQueueTimeout] = useState("")
   const [formTransport, setFormTransport] = useState(STDIO_TEMPLATE)
@@ -497,7 +546,7 @@ function McpServiceForm({ mode, serviceId, onClose, onSaved }: { mode: "add" | "
     setFormDesc(existing.description ?? "")
     setFormGroup(existing.group)
     setFormLifecycleMode(existing.lifecycle_mode === "on_demand" ? "on_demand" : "persistent")
-    setFormIdleTimeout(String(existing.idle_timeout_seconds ?? 300))
+    setFormIdleTimeout(String(existing.idle_timeout_seconds ?? DEFAULT_IDLE_SECONDS))
     setFormMaxConcurrent(existing.max_concurrent_calls != null ? String(existing.max_concurrent_calls) : "")
     setFormQueueTimeout(existing.call_queue_timeout_seconds != null ? String(existing.call_queue_timeout_seconds) : "")
     setFormTransport(JSON.stringify(existing.transport, null, 2))
@@ -532,7 +581,7 @@ function McpServiceForm({ mode, serviceId, onClose, onSaved }: { mode: "add" | "
       setErrMsg("Transport JSON 格式错误")
       return
     }
-    const parsedIdle = Number(formIdleTimeout.trim() || "300")
+    const parsedIdle = Number(formIdleTimeout.trim() || DEFAULT_IDLE_SECONDS)
     if (formLifecycleMode === "on_demand" && (!Number.isInteger(parsedIdle) || parsedIdle < 30 || parsedIdle > 86400)) {
       setErrMsg("空闲回收超时必须为 30~86400 之间的整数（秒）")
       return
@@ -566,7 +615,7 @@ function McpServiceForm({ mode, serviceId, onClose, onSaved }: { mode: "add" | "
         group: formGroup.trim() || "default",
         usage_guide: formGuide.trim() || undefined,
         lifecycle_mode: formLifecycleMode,
-        idle_timeout_seconds: formLifecycleMode === "on_demand" ? parsedIdle : 300,
+        ...(formLifecycleMode === "on_demand" ? { idle_timeout_seconds: parsedIdle } : {}),
         ...(parsedMaxConcurrent !== undefined ? { max_concurrent_calls: parsedMaxConcurrent } : {}),
         ...(parsedQueueTimeout !== undefined ? { call_queue_timeout_seconds: parsedQueueTimeout } : {}),
       })
@@ -575,7 +624,7 @@ function McpServiceForm({ mode, serviceId, onClose, onSaved }: { mode: "add" | "
     const body: Parameters<typeof updateMcpService>[1] = {
       transport,
       lifecycle_mode: formLifecycleMode,
-      idle_timeout_seconds: formLifecycleMode === "on_demand" ? parsedIdle : existing?.idle_timeout_seconds ?? 300,
+      ...(formLifecycleMode === "on_demand" ? { idle_timeout_seconds: parsedIdle } : {}),
     }
     if (formName.trim() !== existing?.name) body.name = formName.trim()
     if ((formDesc.trim() || null) !== existing?.description) body.description = formDesc.trim() || null
@@ -610,7 +659,7 @@ function McpServiceForm({ mode, serviceId, onClose, onSaved }: { mode: "add" | "
               className="w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none focus:border-blue-500"
             >
               <option value="persistent">常驻连接（persistent）</option>
-              <option value="on_demand">按需唤醒 + 空闲回收（on_demand）</option>
+              <option value="on_demand">懒加载：按需唤醒 + 空闲回收（on_demand）</option>
             </select>
           </FormField>
           {formLifecycleMode === "on_demand" && (
@@ -621,7 +670,7 @@ function McpServiceForm({ mode, serviceId, onClose, onSaved }: { mode: "add" | "
                 max={86400}
                 value={formIdleTimeout}
                 onChange={(event) => setFormIdleTimeout(event.target.value)}
-                placeholder="300"
+                placeholder={`${DEFAULT_IDLE_SECONDS}（30 分钟）`}
                 className="w-full rounded border border-app-border/80 bg-app-surface/70 px-3 py-1.5 text-sm text-app-primary outline-none focus:border-blue-500"
               />
             </FormField>
