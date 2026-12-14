@@ -1,16 +1,14 @@
-import { requestJson } from "@/shared/api/httpClient"
+import { HttpError, requestJson, requestJsonWithMeta, type JsonRequestOptions } from "@/shared/api/httpClient"
+import type { ActiveInteraction, InstanceRow, InteractionKey, Inventory, Resolution } from "@/features/chat/model/instanceStatus.rules"
 import { SseClient, type SseActivity } from "@/shared/api/sseClient"
 import {
   appendRuntimeAccessToken,
   detectRuntimeClientKind,
   getOrCreateRuntimeDeviceId,
   getRuntimeAccessToken,
-  resolveRuntimeApiUrl,
-  runtimeAuthHeaders,
 } from "@/shared/api/runtimeAccess"
 import {
   notifyRuntimeAuthInvalid,
-  runtimeAuthInvalidCodeFromBody,
   type RuntimeAuthInvalidCode,
 } from "@/shared/api/runtimeAuthInvalidation"
 import { COMMUNICATION_SSE_EVENT_TYPE, type AgentEvent } from "@/features/chat/model/agentEvents"
@@ -188,23 +186,19 @@ export type AgentFileInputState = {
   next_request_file_stats: FileInputStats
 }
 
-export type AgentRuntimeInstance = {
-  instance_id: string
-  task_id: string
-  thread_id: string
-  current_working_directory: string
-  agent_definition_id: string
-  llm_policy_group_id: string | null
-  llm_provider_id: string
-  llm_model_binding_id: string
-  conversation_id: string | null
-  trace_id: string
-  status: string
-  pending_user_message_count: number
-  pending_user_messages: PendingAgentUserMessage[]
+export type AgentRuntimeInstance = InstanceRow & {
+  thread_id?: string
+  current_working_directory?: string
+  llm_policy_group_id?: string | null
+  llm_provider_id?: string
+  llm_model_binding_id?: string
+  conversation_id?: string | null
+  trace_id?: string
+  pending_user_message_count?: number
+  pending_user_messages?: PendingAgentUserMessage[]
   context_usage?: AgentContextUsage | null
-  created_at: string
-  updated_at: string
+  created_at?: string
+  updated_at?: string
 }
 
 export type ChatBubbleInteractionOptionDto = {
@@ -282,6 +276,7 @@ export type CreateRootAgentInstanceResponse = {
 }
 
 export type SendAgentInstanceMessageRequest = {
+  interaction_reply?: { interaction_id: string; status_version: string; selected_option_id: string | null }
   user_message: string
   attachments?: UserMessageAttachmentRequest[]
   client_message_id?: string | null
@@ -292,6 +287,8 @@ export type SendAgentInstanceMessageRequest = {
 }
 
 export type AgentMessageSubmissionResponse = {
+  agent_instance: AgentRuntimeInstance
+  interaction_resolution: Resolution | null
   status: string
   task_id: string
   agent_instance_id: string
@@ -410,7 +407,29 @@ export type AgentParentChildRelationResponse = {
   released: boolean
 }
 
+export type SceneInventory = Inventory<AgentRuntimeInstance, AgentParentChildRelationResponse>
+
+type WireRelation = Omit<AgentParentChildRelationResponse, "parent_instance_id" | "child_instance_id"> & {
+  parent_agent_instance_id: string
+  child_agent_instance_id: string
+}
+
+function normalizeRelations(relations: (WireRelation | AgentParentChildRelationResponse)[]) {
+  if (!Array.isArray(relations)) throw new Error("场景实例关系清单不完整。")
+  return relations.map((relation): AgentParentChildRelationResponse => {
+    if ("child_instance_id" in relation) return relation
+    const { parent_agent_instance_id, child_agent_instance_id, ...rest } = relation
+    return { ...rest, parent_instance_id: parent_agent_instance_id, child_instance_id: child_agent_instance_id }
+  })
+}
+
 export type AttachSceneResponse = {
+  scene_id: string
+  task_id: string | null
+  root_agent_instance_id: string | null
+  inventory_version: string
+  active_interactions: ActiveInteraction[]
+  interaction_resolutions: (InteractionKey & Resolution)[]
   // resumed | created；recreated 仅为旧后端兼容值
   mode: string
   task: AgentRuntimeTask
@@ -483,12 +502,45 @@ export function createRootAgentInstance(body: CreateRootAgentInstanceRequest) {
  *
  * body 中的 LLM 字段仅在 mode=created 时实际生效。
  */
-export function attachScene(sceneId: string, body: AttachSceneRequest) {
-  return requestJson<AttachSceneResponse>(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/attach`, {
-    method: "POST",
-    body,
-    timeoutMs: SCENE_ATTACH_TIMEOUT_MS,
-  })
+async function withBoot<T extends object>(path: string, options: JsonRequestOptions) {
+  const { data, headers } = await requestJsonWithMeta<T>(path, options)
+  return { ...data, runtimeBootId: headers.get("X-Runtime-Boot-Id") }
+}
+
+export async function getSceneInventory(sceneId: string, workspacePath: string, signal: AbortSignal) {
+  const params = new URLSearchParams({ workspace_path: workspacePath })
+  const data = await withBoot<Omit<SceneInventory, "parent_child_relations"> & { parent_child_relations: WireRelation[] }>(
+    `/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/instance-statuses?${params}`,
+    { signal, timeoutMs: SCENE_ATTACH_TIMEOUT_MS })
+  return { ...data, parent_child_relations: normalizeRelations(data.parent_child_relations) }
+}
+
+export async function getInteractionBubble(sceneId: string, owner: string, bubbleId: string, signal: AbortSignal) {
+  const params = new URLSearchParams({ agent_instance_id: requireAgentInstanceId(owner) })
+  try {
+    const { data, headers } = await requestJsonWithMeta<ChatBubbleMessageDto>(
+      `/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/chat-bubbles/${encodeURIComponent(bubbleId)}?${params}`,
+      { signal, timeoutMs: SCENE_ATTACH_TIMEOUT_MS },
+    )
+    if (!data?.bubble_id) throw new Error("Invalid interaction bubble")
+    return { bubble: data, runtimeBootId: headers.get("X-Runtime-Boot-Id") }
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404 && error.runtimeBootId
+      && (error.body as { detail?: unknown } | null)?.detail === "chat_bubble_not_found") {
+      return { bubble: null, runtimeBootId: error.runtimeBootId }
+    }
+    throw error
+  }
+}
+
+export async function attachScene(sceneId: string, body: AttachSceneRequest) {
+  const data = await withBoot<Omit<AttachSceneResponse, "parent_child_relations"> & { parent_child_relations: WireRelation[] }>(
+    `/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/attach`,
+    { method: "POST", body, timeoutMs: SCENE_ATTACH_TIMEOUT_MS },
+  )
+  if (data.scene_id !== sceneId || data.root_agent_instance_id !== (data.root_agent_instance?.instance_id ?? null)
+    || data.task_id !== (data.task?.task_id ?? null)) throw new Error("场景实例清单归属不匹配。")
+  return { ...data, parent_child_relations: normalizeRelations(data.parent_child_relations) }
 }
 
 export function healthCheck() {
@@ -560,44 +612,18 @@ export type HeartbeatResult = "ok" | "expired" | "error"
  * - "expired"：session 不存在（404），前端应重新 attach；
  * - "error"：网络异常或其他 HTTP 错误，不触发 re-attach。
  */
-export async function sceneHeartbeat(sceneId: string, clientSessionId?: string | null): Promise<HeartbeatResult> {
-  const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), SCENE_HEARTBEAT_REQUEST_TIMEOUT_MS)
+export async function sceneHeartbeat(sceneId: string, clientSessionId?: string | null): Promise<{
+  result: HeartbeatResult; inventoryVersion?: string | null; bootId?: string | null
+}> {
+  const query = clientSessionId ? `?${new URLSearchParams({ client_session_id: clientSessionId })}` : ""
   try {
-    const sentToken = getRuntimeAccessToken()
-    const search = new URLSearchParams()
-    if (clientSessionId) search.set("client_session_id", clientSessionId)
-    const queryString = search.toString()
-    const path = `/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/heartbeat${queryString ? `?${queryString}` : ""}`
-    const response = await fetch(resolveRuntimeApiUrl(path), {
-      method: "POST",
-      headers: runtimeAuthHeaders(),
-      signal: controller.signal,
-    })
-    if (response.ok) return "ok"
-    if (response.status === 404) return "expired"
-    if (response.status === 401) {
-      try {
-        const text = await response.text()
-        const body = text ? JSON.parse(text) : null
-        const code = runtimeAuthInvalidCodeFromBody(response.status, body)
-        if (code) {
-          const detail =
-            typeof body === "object" && body && "detail" in body && typeof (body as Record<string, unknown>).detail === "string"
-              ? ((body as Record<string, unknown>).detail as string)
-              : null
-          notifyRuntimeAuthInvalid({ code, detail, source: "heartbeat" }, sentToken)
-        }
-      } catch (err) {
-        console.warn("[sceneHeartbeat] failed to parse 401 response body:", err)
-      }
-      return "error"
-    }
-    return "error"
-  } catch {
-    return "error"
-  } finally {
-    clearTimeout(timeoutId)
+    const { headers } = await requestJsonWithMeta<null>(
+      `/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/heartbeat${query}`,
+      { method: "POST", timeoutMs: SCENE_HEARTBEAT_REQUEST_TIMEOUT_MS },
+    )
+    return { result: "ok", inventoryVersion: headers.get("X-Instance-Inventory-Version"), bootId: headers.get("X-Runtime-Boot-Id") }
+  } catch (error) {
+    return { result: error instanceof HttpError && error.status === 404 ? "expired" : "error" }
   }
 }
 
@@ -691,7 +717,7 @@ export function updateLacpSettings(body: LacpSettingsUpdateRequest) {
 }
 
 export function sendAgentInstanceMessage(instanceId: string, body: SendAgentInstanceMessageRequest) {
-  return requestJson<AgentMessageSubmissionResponse>(`/api/agent-runtime/instances/${encodeURIComponent(instanceId)}/messages`, {
+  return withBoot<AgentMessageSubmissionResponse>(`/api/agent-runtime/instances/${encodeURIComponent(instanceId)}/messages`, {
     method: "POST",
     body,
   })
@@ -702,13 +728,13 @@ export function getAgentInstanceFileInputState(instanceId: string) {
 }
 
 export function removeAgentInstancePendingUserMessage(instanceId: string, pendingMessageId: string) {
-  return requestJson<RemovePendingUserMessageResponse>(`/api/agent-runtime/instances/${encodeURIComponent(instanceId)}/pending-user-messages/${encodeURIComponent(pendingMessageId)}`, {
+  return withBoot<RemovePendingUserMessageResponse>(`/api/agent-runtime/instances/${encodeURIComponent(instanceId)}/pending-user-messages/${encodeURIComponent(pendingMessageId)}`, {
     method: "DELETE",
   })
 }
 
 export function switchAgentInstanceLlmPolicy(instanceId: string, body: SwitchAgentInstanceLlmPolicyRequest) {
-  return requestJson<AgentRuntimeInstance>(`/api/agent-runtime/instances/${encodeURIComponent(instanceId)}/llm-policy`, {
+  return withBoot<AgentRuntimeInstance>(`/api/agent-runtime/instances/${encodeURIComponent(instanceId)}/llm-policy`, {
     method: "PATCH",
     body,
   })
@@ -848,7 +874,7 @@ export function createSceneChatBubble(
   body: CreateChatBubbleMessageRequest,
   options: { signal?: AbortSignal } = {},
 ) {
-  return requestJson<ChatBubbleMessageDto>(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/chat-bubbles`, {
+  return withBoot<ChatBubbleMessageDto>(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/chat-bubbles`, {
     method: "POST",
     body,
     signal: options.signal,
@@ -861,7 +887,7 @@ export function patchSceneChatBubble(
   body: PatchChatBubbleMessageRequest,
   options: { signal?: AbortSignal } = {},
 ) {
-  return requestJson<ChatBubbleMessageDto>(
+  return withBoot<ChatBubbleMessageDto>(
     `/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/chat-bubbles/${encodeURIComponent(bubbleId)}`,
     {
       method: "PATCH",

@@ -2078,7 +2078,8 @@ function ChatBubble({
   const mediaDegradationSummary = !isUser ? summarizeMediaDegradationNotices(message.content.metadata) : null
   const options = !isUser ? message.interactionOptions ?? [] : []
   const selectedOptionId = interactionSelectedOptionId ?? message.selectedOptionId
-  const resolvedInteraction = interactionResolution ?? (selectedOptionId ? "selected" : "active")
+  const resolvedInteraction = interactionResolution ?? (selectedOptionId ? "selected"
+    : message.interactionState === "answered" ? "custom_reply" : "superseded")
   const isInteractionActive = resolvedInteraction === "active"
   const buttonsDisabled = !isInteractionActive || submitDisabled
   const processedLabel = resolvedInteraction === "selected"

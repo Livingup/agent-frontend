@@ -1,8 +1,6 @@
-/** 最小结构类型：规则层不依赖 API DTO、React 或请求客户端。 */
-export type AgentPanelInstance = {
-  instance_id: string
-  status: string
-}
+import { validStatus, type InstanceRow, type InstanceStatus, type Unavailable } from "./instanceStatus.rules"
+
+export type AgentPanelInstance = InstanceRow
 
 export type AgentPanelRelation = {
   parent_instance_id: string
@@ -20,25 +18,9 @@ export function parentAgentInstanceIdOf(
   return relation?.parent_instance_id ?? null
 }
 
-export function isReleasedAgentStatus(status: string): boolean {
-  return status === "released" || status === "completed" || status === "failed" || status === "cancelled"
-}
-
-export function effectiveAgentPanelStatus(
-  instance: AgentPanelInstance | null,
-  rootAgentInstanceId: string | null,
-  relations: readonly AgentPanelRelation[] = [],
-  isExecuting = false,
-): string {
-  const status = instance?.status ?? "created"
-  if (isExecuting && !isReleasedAgentStatus(status)) {
-    return "running"
-  }
-  if (!instance || instance.instance_id === rootAgentInstanceId) return status
-  if (isReleasedChildRelation(relations, instance.instance_id)) {
-    return isReleasedAgentStatus(status) ? status : "released"
-  }
-  return status
+export function effectiveAgentPanelStatus(instance: AgentPanelInstance | null, fallback: Unavailable = "missing"): InstanceStatus | Unavailable {
+  if (!instance) return fallback
+  return validStatus(instance) ?? instance.unavailable ?? "unknown"
 }
 
 export function isReleasedChildAgentPanel(
@@ -47,8 +29,7 @@ export function isReleasedChildAgentPanel(
   relations: readonly AgentPanelRelation[] = [],
 ): boolean {
   if (!instance || instance.instance_id === rootAgentInstanceId) return false
-  return isReleasedChildRelation(relations, instance.instance_id)
-    || isReleasedAgentStatus(effectiveAgentPanelStatus(instance, rootAgentInstanceId, relations))
+  return instance.unavailable === "missing" || isReleasedChildRelation(relations, instance.instance_id)
 }
 
 function isReleasedChildRelation(

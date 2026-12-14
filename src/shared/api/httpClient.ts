@@ -18,7 +18,7 @@ export class HttpError extends Error {
   readonly status: number
   readonly body: unknown
 
-  constructor(message: string, status: number, body: unknown) {
+  constructor(message: string, status: number, body: unknown, readonly runtimeBootId: string | null = null) {
     super(message)
     this.name = "HttpError"
     this.status = status
@@ -116,7 +116,7 @@ export async function requestJsonWithMeta<TResponse>(
       if (code) {
         notifyRuntimeAuthInvalid({ code, detail: message, source: "rest" }, sentToken)
       }
-      throw new HttpError(message, response.status, body)
+      throw new HttpError(message, response.status, body, response.headers.get("X-Runtime-Boot-Id"))
     }
 
     recordRendererNetworkEvent({

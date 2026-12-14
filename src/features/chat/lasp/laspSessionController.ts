@@ -55,7 +55,7 @@ export type LaspSessionControllerDeps = {
   getPendingInteraction: (sceneId: string, agentInstanceId: string) => PendingInteraction | null
   hasSceneCommunicationReady: (sceneId: string) => boolean
   claimScene: (workspacePath: string, sceneId: string) => void
-  openSceneInStore: (sceneId: string, sceneName: string, options?: { activate?: boolean }) => void
+  openSceneInStore: (sceneId: string, sceneName: string, options?: { activate?: boolean; boundAgentDefinitionId?: string }) => void
   activateScene: (sceneId: string | null) => void
   navigateToChat: () => void
   closeSceneTab: (sceneId: string) => void
@@ -248,6 +248,7 @@ export function createLaspSessionController(deps: LaspSessionControllerDeps) {
     deps.claimScene(args.workspacePath, args.sceneId)
     deps.openSceneInStore(args.sceneId, sceneRecord.name || args.sceneNameHint || args.sceneId, {
       activate: args.activateTab,
+      boundAgentDefinitionId: sceneRecord.bound_agent_definition_id,
     })
 
     const fallbackLlm: SceneFallbackLlm | null = args.llmPolicyGroupId
@@ -381,20 +382,27 @@ export function createLaspSessionController(deps: LaspSessionControllerDeps) {
         llmPolicyGroupId,
         activateTab: false,
       })
-      const agentInstance = slice.agentInstance
-      if (!agentInstance) {
-        throw new LaspSessionError("FRONTEND_COMMAND_FAILED", `Scene ${sceneId} 未绑定 root agent 实例。`)
+      const expectedId = typeof payload.expected_runtime_instance_id === "string"
+        ? payload.expected_runtime_instance_id.trim() : ""
+      const rootId = slice.rootAgentInstanceId ?? slice.agentInstance?.instance_id
+      const agentInstance = rootId ? slice.agentInstances?.[rootId] ?? slice.agentInstance : null
+      if (!agentInstance || agentInstance.instance_id !== rootId || (expectedId && expectedId !== rootId)) {
+        throw new LaspSessionError("INSTANCE_NOT_FOUND", "目标场景的受管实例已变化。")
       }
-      const pendingInteraction = isInteractionResponse
-        ? deps.getPendingInteraction(sceneId, agentInstance.instance_id)
-        : null
-      const interactionSelection: InteractionSelection | undefined =
-        isInteractionResponse && pendingInteraction
-          ? {
-              interactionMessageId: pendingInteraction.eventId,
-              ...(selectedOptionId ? { optionId: selectedOptionId } : {}),
-            }
-          : undefined
+      const pending = deps.getPendingInteraction(sceneId, agentInstance.instance_id)
+      let interactionSelection: InteractionSelection | undefined
+      if (isInteractionResponse) {
+        if (!pending?.status_version || pending.interaction_id !== payload.interaction_id
+          || pending.status_version !== agentInstance.status_version) {
+          throw new LaspSessionError("INTERACTION_NOT_FOUND", "当前询问不存在或已失效。")
+        }
+        interactionSelection = {
+          interactionMessageId: pending.eventId, interactionId: pending.interaction_id,
+          statusVersion: pending.status_version, optionId: selectedOptionId,
+        }
+      } else if (pending || agentInstance.waiting_reason === "user_input") {
+        throw new LaspSessionError("INTERACTION_PENDING", "请先答复当前询问。")
+      }
 
       let response: AgentMessageSubmissionResponse
       try {

@@ -44,6 +44,7 @@ export function useSceneCommunication(callbacks: SceneCommunicationCallbacks): S
       detectStaleScene: (state, nowMs) => callbacksRef.current.detectStaleScene(state, nowMs),
       chatDebug: (label, payload) => callbacksRef.current.chatDebug(label, payload),
       onGenerationReset: (sceneId, gen) => callbacksRef.current.onGenerationReset?.(sceneId, gen),
+      onInventoryProbe: (sceneId, trigger, version) => callbacksRef.current.onInventoryProbe?.(sceneId, trigger, version),
       onLacpUpdated: (payload) => callbacksRef.current.onLacpUpdated?.(payload),
       onWorkspaceGitStatusUpdated: (payload) => callbacksRef.current.onWorkspaceGitStatusUpdated?.(payload),
     }),

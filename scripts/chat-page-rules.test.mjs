@@ -9,6 +9,9 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 
 let viteServer
 let agentRules
+let statusRules
+let badge
+let tabs
 let workspaceRules
 let pendingRules
 let policySwitchRules
@@ -22,6 +25,9 @@ before(async () => {
     server: { middlewareMode: true },
   })
   agentRules = await viteServer.ssrLoadModule("/src/features/chat/model/agentPanelRules.ts")
+  statusRules = await viteServer.ssrLoadModule("/src/features/chat/model/instanceStatus.rules.ts")
+  badge = await viteServer.ssrLoadModule("/src/features/chat/components/AgentStatusBadge.tsx")
+  tabs = await viteServer.ssrLoadModule("/src/features/chat/components/SceneTabsBar.tsx")
   workspaceRules = await viteServer.ssrLoadModule("/src/features/chat/model/workspaceTree.ts")
   pendingRules = await viteServer.ssrLoadModule("/src/features/chat/model/pendingOperationCounts.ts")
   policySwitchRules = await viteServer.ssrLoadModule("/src/features/chat/model/agentPolicySwitchState.ts")
@@ -46,38 +52,95 @@ test("pending operation counts isolate agents and delete a key after the last de
   assert.deepEqual(pendingRules.decrementPendingOperationCount({}, "missing"), {})
 })
 
-test("agent panel keeps null and root agent semantics", () => {
-  assert.equal(agentRules.effectiveAgentPanelStatus(null, null), "created")
+function row(instance_id, status_version, status = "idle", waiting_reason = null) {
+  return { instance_id, status_version, status, waiting_reason, task_id: "t", agent_definition_id: "def" }
+}
+
+function snapshot(inventory_version, ...agent_instances) {
+  return { scene_id: "s", task_id: "t", root_agent_instance_id: "root", inventory_version, agent_instances,
+    parent_child_relations: [], active_interactions: [], interaction_resolutions: [] }
+}
+
+function base() {
+  const scene = { sceneId: "s", inventory: statusRules.initialInventory(), agentInstances: {}, agentInstanceOrder: [],
+    parentChildRelations: [], rootAgentInstanceId: null, selectedAgentInstanceId: null }
+  return { ...scene, ...statusRules.mergeInventory(scene, snapshot("9", row("root", "9"))) }
+}
+
+test("agent panel keeps relationships distinct from runtime status", () => {
+  const root = row("root", "1", "running")
+  const child = row("child", "2", "completed")
+  const relations = [{ parent_instance_id: "root", child_instance_id: "child", released: true }]
+  assert.equal(agentRules.effectiveAgentPanelStatus(null), "missing")
   assert.equal(agentRules.isReleasedChildAgentPanel(null, null), false)
-  const root = { instance_id: "root", status: "running" }
-  const relations = [{ parent_instance_id: "other", child_instance_id: "root", released: true }]
-  assert.equal(agentRules.effectiveAgentPanelStatus(root, "root", relations), "running")
+  assert.deepEqual(agentRules.effectiveAgentPanelStatus(root), { status: "running", waiting_reason: null })
+  assert.equal(agentRules.effectiveAgentPanelStatus(child), "unknown")
   assert.equal(agentRules.isReleasedChildAgentPanel(root, "root", relations), false)
   assert.equal(agentRules.parentAgentInstanceIdOf(relations, "root", "root"), null)
+  assert.equal(agentRules.parentAgentInstanceIdOf(relations, "child", "root"), "root")
+  assert.equal(agentRules.isReleasedChildAgentPanel(child, "root"), false)
+  assert.equal(agentRules.isReleasedChildAgentPanel(child, "root", relations), true)
+  assert.equal(agentRules.isReleasedChildAgentPanel({ ...child, unavailable: "missing" }, "root"), true)
 })
 
-test("agent panel derives released state from relation without losing terminal status", () => {
-  const relation = { parent_instance_id: "root", child_instance_id: "child", released: true }
-  assert.equal(agentRules.effectiveAgentPanelStatus({ instance_id: "child", status: "running" }, "root", [relation]), "released")
-  for (const status of ["released", "completed", "failed", "cancelled"]) {
-    assert.equal(agentRules.effectiveAgentPanelStatus({ instance_id: "child", status }, "root", [relation]), status)
-  }
-  assert.equal(agentRules.parentAgentInstanceIdOf([relation], "child", "root"), "root")
+test("agent status compares exact decimals and preserves newer siblings and removals", () => {
+  const s = base()
+  const a = row("a", "9007199254740993", "waiting", "user_input")
+  const b = row("b", "9007199254740992", "waiting", "external_event")
+  for (const item of [a, b]) Object.assign(s, statusRules.mergeStatus(s, item, "change"))
+  Object.assign(s, statusRules.mergeInventory(s, snapshot("10", row("root", "9"))))
+  Object.assign(s, statusRules.mergeStatus(s, row("a", b.status_version), "receipt"))
+  assert.equal(s.agentInstances.a.status_version, a.status_version)
+  assert.equal(s.agentInstances.b.waiting_reason, "external_event")
+  assert.equal(statusRules.hasUserWait(s.agentInstances), true)
+  Object.assign(s, statusRules.mergeStatus(s, row("a", "9007199254740994"), "remove"))
+  Object.assign(s, statusRules.mergeInventory(s, snapshot(a.status_version, row("root", "9"), a, b)))
+  Object.assign(s, statusRules.mergeStatus(s, a, "change"))
+  assert.equal(s.agentInstances.a.unavailable, "missing")
+  assert.equal(statusRules.hasUserWait(s.agentInstances), false)
+  assert.equal(s.agentInstances.b.waiting_reason, "external_event")
 })
 
-test("agent panel ignores unrelated relations and preserves active child state", () => {
-  const child = { instance_id: "child", status: "running" }
-  const unrelated = { parent_instance_id: "root", child_instance_id: "other", released: true }
-  assert.equal(agentRules.effectiveAgentPanelStatus(child, "root", [unrelated]), "running")
-  assert.equal(agentRules.isReleasedChildAgentPanel(child, "root", [unrelated]), false)
-  assert.equal(agentRules.parentAgentInstanceIdOf([unrelated], "child", "root"), null)
+test("agent status recovery rejects stale snapshots and conflicting same-version updates", () => {
+  const s = base()
+  Object.assign(s, statusRules.mergeStatus(s, row("root", "10", "waiting"), "change"))
+  assert.equal(agentRules.effectiveAgentPanelStatus(s.agentInstance), "unknown")
+  Object.assign(s, statusRules.mergeInventory(s, snapshot("10", row("root", "10"))))
+  assert.equal(s.agentInstance.status, "idle")
+  Object.assign(s, statusRules.mergeStatus(s, row("root", "10", "running"), "change"))
+  assert.equal(s.inventory.refresh, true)
+  assert.equal(s.agentInstance.status, "idle")
+  s.inventory.removed = new Map(Array.from({ length: 1024 }, (_, i) => [`gone${i}`, "11"]))
+  Object.assign(s, statusRules.mergeStatus(s, row("x", "12"), "remove"))
+  Object.assign(s, statusRules.mergeInventory(s, snapshot("11", row("root", "10"), row("x", "11"))))
+  Object.assign(s, statusRules.mergeStatus(s, row("x", "11"), "change"))
+  assert.equal(s.inventory.recoveryFloor, "12")
+  assert.equal(s.agentInstances.x, undefined)
+  Object.assign(s, statusRules.mergeInventory(s, snapshot("12", row("root", "10"))))
+  assert.equal(s.inventory.floor, "12")
+  const rebound = snapshot("13", { ...row("root", "13"), task_id: "next" })
+  Object.assign(s, statusRules.mergeInventory(s, { ...rebound, task_id: "next" }))
+  Object.assign(s, statusRules.mergeStatus(s, row("root", "14", "running"), "receipt"))
+  assert.equal(s.agentInstance.task_id, "next")
+  assert.equal(s.agentInstance.status, "idle")
 })
 
-test("terminal child status disables the panel even without a released relation", () => {
-  for (const status of ["released", "completed", "failed", "cancelled"]) {
-    assert.equal(agentRules.isReleasedChildAgentPanel({ instance_id: "child", status }, "root"), true)
-  }
-  assert.equal(agentRules.isReleasedAgentStatus("running"), false)
+test("agent status maps valid and unavailable states; only background user waits add a scene description", async () => {
+  const { createElement } = await import("react")
+  const { renderToStaticMarkup } = await import("react-dom/server")
+  for (const [value, label, tone] of [
+    [row("a", "1"), "空闲", "neutral"], [row("a", "2", "running"), "执行中", "ok"],
+    [row("a", "3", "waiting", "user_input"), "等待用户", "warning"],
+    [row("a", "4", "waiting", "external_event"), "等待中（外部事件）", "pending"],
+    [row("a", "5", "running", "user_input"), "状态未知", "neutral"],
+    [row("a", "0"), "状态未知", "neutral"], [null, "无实例", "neutral"],
+  ]) assert.deepEqual(badge.getAgentInstanceStatusView(agentRules.effectiveAgentPanelStatus(value)), { label, tone })
+  const openedScenes = ["a", "b", "c"].map((sceneId) => ({ sceneId, sceneName: sceneId, hasUserWait: sceneId !== "c" }))
+  const markup = renderToStaticMarkup(createElement(tabs.SceneTabsBar, { openedScenes, activeSceneId: "a" }))
+  assert.equal(markup.match(/aria-describedby=/g)?.length, 1)
+  assert.equal(markup.match(/ring-app-warning-surface/g)?.length, 1)
+  assert.match(markup, /ID b\n有 Agent 等待用户答复/ )
+  assert.doesNotMatch(markup, /ID [ac]\n有 Agent 等待用户答复/)
 })
 
 test("workspace merge replaces root children without mutating the input", () => {

@@ -1,13 +1,15 @@
 import { Plus, X } from "lucide-react"
+import { useId } from "react"
 
 import { statusToneClasses } from "@/features/chat/components/statusTone"
 
 export type SceneTabViewModel = {
   sceneId: string
   sceneName: string
-  runStatus: string
-  hasPendingInteraction: boolean
+  hasUserWait: boolean
 }
+
+const USER_WAIT_HINT = "有 Agent 等待用户答复"
 
 const ACTIVE_SCENE_TAB_CLASS = "relative z-10 h-8 rounded-t-lg bg-[#f8fafc] font-semibold text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_-1px_0_rgba(148,163,184,0.16)] before:pointer-events-none before:absolute before:-left-[10px] before:bottom-0 before:size-[10px] before:bg-[radial-gradient(circle_at_top_left,transparent_9.5px,#f8fafc_10.5px)] before:content-[''] after:pointer-events-none after:absolute after:-right-[10px] after:bottom-0 after:size-[10px] after:bg-[radial-gradient(circle_at_top_right,transparent_9.5px,#f8fafc_10.5px)] after:content-['']"
 const INACTIVE_SCENE_TAB_CLASS = "h-7 rounded-md text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
@@ -46,6 +48,7 @@ export function SceneTabsBar({
   onCloseTab: (sceneId: string) => void
   onNewScene: () => void
 }) {
+  const id = useId()
   return (
     <div className="scene-tabs-scroll-frame relative h-full w-full min-w-0 max-w-full">
       <div className="scene-tabs-scroll-container flex h-full w-full min-w-0 max-w-full items-center justify-start gap-2 overflow-x-auto whitespace-nowrap px-1 text-[11px] sm:gap-3 sm:px-3">
@@ -58,10 +61,10 @@ export function SceneTabsBar({
           <Plus size={12} />
           新对话
         </button>
-        {openedScenes.map((slice) => {
+        {openedScenes.map((slice, index) => {
           const isActive = slice.sceneId === activeSceneId
-          const isBackgroundPendingInteraction = !isActive && slice.hasPendingInteraction
-          const pendingInteractionLabel = isBackgroundPendingInteraction ? "\n等待用户输入" : ""
+          const showWait = !isActive && slice.hasUserWait
+          const descriptionId = showWait ? `${id}-wait-${index}` : undefined
           return (
             <div
               key={slice.sceneId}
@@ -73,10 +76,11 @@ export function SceneTabsBar({
             <button
               type="button"
               onClick={() => onSelectTab(slice.sceneId)}
-              className="electron-no-drag flex min-w-0 max-w-48 items-center gap-1.5"
-              title={`${slice.sceneName}\nID ${slice.sceneId}\n${slice.runStatus}${pendingInteractionLabel}`}
+              className="electron-no-drag peer flex min-w-0 max-w-48 items-center gap-1.5"
+              title={`${slice.sceneName}\nID ${slice.sceneId}${showWait ? `\n${USER_WAIT_HINT}` : ""}`}
+              aria-describedby={descriptionId}
             >
-              {isBackgroundPendingInteraction ? (
+              {showWait ? (
                 <span
                   className={BACKGROUND_PENDING_INTERACTION_DOT_CLASS}
                   aria-hidden="true"
@@ -84,6 +88,14 @@ export function SceneTabsBar({
               ) : null}
               <span className="truncate">{slice.sceneName}</span>
             </button>
+            {showWait ? (
+              <span
+                id={descriptionId}
+                className="pointer-events-none sr-only peer-focus-visible:not-sr-only peer-focus-visible:fixed peer-focus-visible:bottom-2 peer-focus-visible:left-2 peer-focus-visible:z-50 peer-focus-visible:rounded peer-focus-visible:bg-app-surface peer-focus-visible:px-2 peer-focus-visible:py-1 peer-focus-visible:text-xs peer-focus-visible:text-app-primary peer-focus-visible:shadow"
+              >
+                {USER_WAIT_HINT}
+              </span>
+            ) : null}
             <button
               type="button"
               onClick={(event) => {

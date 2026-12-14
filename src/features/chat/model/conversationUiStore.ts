@@ -12,7 +12,6 @@ import {
   durableBubbleSortOrder,
   mergeHydratedMessages,
   reconcileQueuedUserMessages,
-  restorePendingInteractionFromMessages,
 } from "@/features/chat/model/chatStore"
 import {
   buildConversationRenderableMessages,
@@ -23,6 +22,7 @@ import {
 } from "@/features/chat/model/conversationProjection"
 import {
   buildInteractionProjection,
+  visibleConversationWindow,
   type InteractionResolution,
 } from "@/features/chat/model/agentUiProjection"
 import {
@@ -66,32 +66,13 @@ function messageQuotaForTier(tier: SceneCacheTier): number {
  * 裁剪消息并强制常驻未决交互（Pending Interaction Pinning）。
  * 仅保留左侧会话可渲染消息与未决交互消息，避免非会话气泡占用左侧保留配额。
  */
-function trimRetainedMessages(messages: ChatMessage[], quota: number): ChatMessage[] {
-  const candidateMessages = messages.filter(
-    (m) => isConversationRenderableMessage(m) || m.interactionState === "pending",
-  )
-  if (quota <= 0) {
-    // Cold 模式：如果存在未决交互相关的消息，仍需将其 Pin 住
-    return candidateMessages.filter((m) => m.interactionState === "pending")
-  }
-  if (candidateMessages.length <= quota) return candidateMessages
-
-  // 识别需要 pin 住的交互消息
-  const pinnedIds = new Set<string>()
-  for (const m of candidateMessages) {
-    if (m.interactionState === "pending") {
-      pinnedIds.add(m.id)
-    }
-  }
-
-  // 优先保留尾部消息 + 所有 pinned 消息
-  const tailMessages = candidateMessages.slice(-quota)
-  const tailIds = new Set(tailMessages.map((m) => m.id))
-
-  const pinnedOutsideTail = candidateMessages.filter((m) => pinnedIds.has(m.id) && !tailIds.has(m.id))
-  if (pinnedOutsideTail.length === 0) return tailMessages
-
-  return [...pinnedOutsideTail, ...tailMessages].sort(compareDurableBubbleBaselineOrder)
+function trimRetainedMessages(messages: ChatMessage[], quota: number, pending: PendingInteraction | null): ChatMessage[] {
+  const candidates = messages.filter(isConversationRenderableMessage)
+  if (candidates.length <= quota) return candidates
+  const tail = quota > 0 ? candidates.slice(-quota) : []
+  if (!pending || tail.some((message) => message.id === pending.eventId)) return tail
+  const card = candidates.find((message) => message.id === pending.eventId)
+  return card ? [card, ...tail] : tail
 }
 
 function detectEvictedDurableMessages(
@@ -136,19 +117,13 @@ function computeScopeDerivations(
   const quota = tier === "hot"
     ? Math.max(baseQuota, baseQuota + effectiveLoadedHistoryCount)
     : baseQuota
-  const retainedMessages = trimRetainedMessages(rawMessages, quota)
+  const retainedMessages = trimRetainedMessages(rawMessages, quota, pendingInteraction)
   const allVisibleMessages = buildConversationRenderableMessages(retainedMessages)
   const effectiveVisibleLimit = MAX_CONVERSATION_VISIBLE_MESSAGES + effectiveLoadedHistoryCount
-  const hiddenConversationMessageCount = Math.max(
-    0,
-    allVisibleMessages.length - effectiveVisibleLimit,
-  )
-  const visibleMessages = hiddenConversationMessageCount > 0
-    ? allVisibleMessages.slice(-effectiveVisibleLimit)
-    : allVisibleMessages
-
+  const visibleMessages = visibleConversationWindow(allVisibleMessages, effectiveVisibleLimit, pendingInteraction)
+  const hiddenConversationMessageCount = allVisibleMessages.length - visibleMessages.length
   const interactionProjection = buildInteractionProjection(
-    buildInteractionSuccessorMessages(retainedMessages),
+    buildInteractionSuccessorMessages(retainedMessages), pendingInteraction,
   )
 
   let effectiveHistoryOrigin = historyOrigin
@@ -484,7 +459,7 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
         agentInstanceId,
         combinedMessages,
         existing.queuedUserMessages,
-        restorePendingInteractionFromMessages(combinedMessages),
+        existing.pendingInteraction,
         tier,
         existing.historyOrigin,
         nextLoadedCount,
@@ -501,7 +476,7 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
     return succeeded
   },
 
-  hydrateScope: (scopeId, sceneId, agentInstanceId, messages, queuedUserMessages, _pendingInteraction, tier = "hot") =>
+  hydrateScope: (scopeId, sceneId, agentInstanceId, messages, queuedUserMessages, pendingInteraction, tier = "hot") =>
     set((state) => {
       const existing = state.scopes[scopeId]
       const currentOrigin = existing?.historyOrigin ?? createDefaultConversationHistoryOrigin()
@@ -512,7 +487,7 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
         agentInstanceId,
         merged,
         queuedUserMessages,
-        restorePendingInteractionFromMessages(merged),
+        pendingInteraction,
         tier,
         currentOrigin,
         existing?.loadedHistoryCount ?? 0,
@@ -559,7 +534,7 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
         agentInstanceId,
         combinedMessages,
         existing?.queuedUserMessages ?? [],
-        restorePendingInteractionFromMessages(combinedMessages),
+        existing?.pendingInteraction ?? null,
         tier,
         currentOrigin,
         nextLoadedHistoryCount,
@@ -577,12 +552,20 @@ export const useConversationUiStore = create<ConversationUiStore>((set) => ({
     set((state) => {
       const existing = state.scopes[scopeId]
       if (!existing || existing.pendingInteraction === pendingInteraction) return state
+      const projection = buildInteractionProjection(buildInteractionSuccessorMessages(existing.messages), pendingInteraction)
+      const visibleMessages = visibleConversationWindow(existing.allVisibleMessages,
+        MAX_CONVERSATION_VISIBLE_MESSAGES + existing.loadedHistoryCount, pendingInteraction)
       return {
         scopes: {
           ...state.scopes,
           [scopeId]: {
             ...existing,
             pendingInteraction,
+            visibleMessages,
+            hiddenConversationMessageCount: existing.allVisibleMessages.length - visibleMessages.length,
+            visibleIdentityKey: conversationVisibleIdentityKey(visibleMessages),
+            interactionResolutionByIdentity: projection.resolutions,
+            interactionSelectedOptionIdByIdentity: projection.selectedOptionIds,
           },
         },
       }

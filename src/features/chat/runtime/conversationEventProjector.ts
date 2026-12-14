@@ -139,19 +139,31 @@ export function buildLifecycleConversationMessage(event: AgentEvent): ChatMessag
 
 export function buildInteractionConversationMessage(event: AgentEvent): { message: ChatMessage; pendingInteraction: PendingInteraction | null } | null {
   const payload = event.payload as AskUserRequestedPayload
-  if (!payload?.question || typeof payload.question.text !== "string") return null
+  if (!payload?.bubble_id || !payload.interaction_id || !payload.question || typeof payload.question.text !== "string") return null
   const interactionState = payload.interaction_state ?? "pending"
   const message = messageBase(event, {
     text: payload.question.text, text_format: textFormat(payload.question.text_format), channel: "web",
-    metadata: { interaction_id: payload.interaction_id, allow_free_text: payload.allow_free_text,
+    metadata: { interaction_id: payload.interaction_id, status_version: payload.status_version, allow_free_text: payload.allow_free_text,
       requires_user_response: payload.requires_user_response ?? true, interaction_state: interactionState },
   })
   if (!message) return null
   return {
-    message: { ...message, interactionOptions: payload.options ?? [], interactionState },
+    message: { ...message, id: payload.bubble_id, interactionOptions: payload.options ?? [], interactionState },
     pendingInteraction: interactionState === "pending"
-      ? { ...payload, requires_user_response: payload.requires_user_response ?? true, interaction_state: interactionState, eventId: message.id }
+      ? { ...payload, requires_user_response: payload.requires_user_response ?? true, interaction_state: interactionState, eventId: payload.bubble_id }
       : null,
+  }
+}
+
+export function activeInteractionMessage(active: import("@/features/chat/model/instanceStatus.rules").ActiveInteraction): ChatMessage {
+  return {
+    id: active.bubble_id, agentInstanceId: active.agent_instance_id, role: "agent", createdAt: active.created_at,
+    status: "completed", interactionState: "pending",
+    interactionOptions: active.options.map((item) => ({ ...item, description: item.description ?? undefined })),
+    content: { text: active.question.text, text_format: textFormat(active.question.text_format), channel: "web",
+      metadata: { task_id: active.task_id, conversation_id: active.conversation_id, agent_instance_id: active.agent_instance_id,
+        interaction_id: active.interaction_id, status_version: active.status_version, allow_free_text: active.allow_free_text,
+        requires_user_response: true, interaction_state: "pending" } },
   }
 }
 

@@ -30,8 +30,10 @@ import {
   mergeHydratedMessages,
 } from "@/features/chat/model/chatStore"
 import type {
+  AgentRuntimeInstance,
   ChatBubbleMessageDto,
   CreateChatBubbleMessageRequest,
+  SceneInventory,
 } from "@/features/chat/api/agentRuntimeApi"
 import type { UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 import type {
@@ -39,8 +41,10 @@ import type {
   InteractionSelection,
 } from "@/features/chat/model/chatTypes"
 import { chatEventRouter } from "@/features/chat/runtime/chatEventRouter"
+import { validStatus } from "@/features/chat/model/instanceStatus.rules"
 import { isConversationRenderableMessage } from "@/features/chat/model/conversationProjection"
 import {
+  activeInteractionMessage,
   buildAcceptedConversationMessage,
   buildAssistantConversationMessage,
   conversationMessageToCreateRequest,
@@ -221,12 +225,138 @@ class ChatEventCoordinator {
     return this.sceneAppliedCursors.get(sceneId) ?? 0
   }
 
+  private inventorySink: {
+    refresh: (sceneId: string, fresh?: boolean) => void
+    cancel: (sceneId?: string) => void
+    lookup: (sceneId: string, owner: string, bubbleId: string) => Promise<ChatBubbleMessageDto | null>
+    answered: (sceneId: string, owner: string, selection: InteractionSelection, source?: ChatMessage) => void
+  } | null = null
+
+  public setInventorySink(sink: typeof this.inventorySink): void {
+    this.inventorySink?.cancel()
+    this.inventorySink = sink
+  }
+
+  public refreshInventory(sceneId: string, fresh = false): void {
+    this.inventorySink?.refresh(sceneId, fresh)
+  }
+
+  /** The transport object acts as a working-set nonce, including close/reopen of the same ID. */
+  public captureInstanceRequest(sceneId: string, owner: string) {
+    const generation = this.getSceneTransportGeneration(sceneId)
+    const scene = useChatStore.getState().scenes[sceneId]
+    const root = scene?.rootAgentInstanceId
+    const task = scene?.agentInstances[owner]?.task_id
+    return (boot?: string | null) => {
+      const now = useChatStore.getState().scenes[sceneId]
+      if (!generation || generation !== this.getSceneTransportGeneration(sceneId) || !now || !root || !task
+        || now.rootAgentInstanceId !== root || now.agentInstances[owner]?.task_id !== task
+        || now.agentInstances[owner].unavailable === "missing" || now.streamId !== generation.streamId) return false
+      if (boot && generation.bootId && boot !== generation.bootId) {
+        this.refreshInventory(sceneId, true)
+        return false
+      }
+      return true
+    }
+  }
+
+  public dispatchInstanceReceipt(sceneId: string, owner: string, row?: AgentRuntimeInstance | null): void {
+    if (!row || row.instance_id !== owner) return this.refreshInventory(sceneId)
+    useChatStore.getState().setAgentInstance(sceneId, row, { syncRunStatus: false })
+    const scene = useChatStore.getState().scenes[sceneId]
+    if (scene?.inventory.refresh) this.refreshInventory(sceneId)
+    if (scene) this.syncConversationControls(sceneId, owner, scene.rootAgentInstanceId)
+  }
+
+  public dispatchInventory(sceneId: string, snapshot: SceneInventory, afterHistory = true): void {
+    if (snapshot.scene_id !== sceneId) return
+    useChatStore.getState().setSceneAgentInventory(sceneId, snapshot)
+    const scene = useChatStore.getState().scenes[sceneId]
+    if (!scene) return
+    if (scene.inventory.refresh) console.warn("[chat] inventory requires reconciliation")
+    if (afterHistory) this.alignInteractionCards(sceneId)
+  }
+
+  public alignInteractionCards(sceneId: string, onlyOwner?: string): void {
+    const scene = useChatStore.getState().scenes[sceneId]
+    if (!scene || !this.inventorySink) return
+    for (const owner of onlyOwner ? [onlyOwner] : scene.agentInstanceOrder) {
+      const instance = scene.agentInstances[owner]
+      const scope = chatAgentRuntimeScopeId(sceneId, owner, scene.rootAgentInstanceId)
+      if (!instance || this.isScopeHydrating(scope)) continue
+      const ledger = scene.agentRuntimeStates[scope]
+      if (ledger?.pendingInteraction || useConversationUiStore.getState().scopes[scope]?.pendingInteraction) {
+        this.syncConversationControls(sceneId, owner, scene.rootAgentInstanceId)
+      }
+      for (const card of [instance.activeInteraction, instance.resolution]) {
+        if (!card) continue
+        const local = ledger?.messages.find((item) => item.id === card.bubble_id)
+        if (local && (!("kind" in card)
+          || (card.kind === "answered" && local.interactionState === "answered"
+            && (local.selectedOptionId ?? null) === card.selected_option_id)
+          || (card.kind === "superseded" && local.content.metadata?.interaction_resolution === "superseded"))) continue
+        const current = this.captureInstanceRequest(sceneId, owner)
+        const sink = this.inventorySink
+        const align = async () => {
+          const bubble = local ? conversationMessageToBubble(sceneId, local)
+            : await sink.lookup(sceneId, owner, card.bubble_id)
+          if (!current() || this.inventorySink !== sink || this.isScopeHydrating(scope)) return
+          const row = useChatStore.getState().scenes[sceneId]?.agentInstances[owner]
+          const latest = "kind" in card ? row?.resolution : row?.activeInteraction
+          if (latest?.bubble_id !== card.bubble_id || latest.interaction_id !== card.interaction_id
+            || latest.status_version !== card.status_version || latest.task_id !== card.task_id) return
+          const existing = useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scope]?.messages
+            .find((item) => item.id === card.bubble_id)
+          if (!local && existing) return
+          if (bubble && (bubble.scene_id !== sceneId || bubble.agent_instance_id !== owner || bubble.bubble_id !== card.bubble_id
+            || (bubble.task_id && bubble.task_id !== card.task_id) || !Array.isArray(bubble.interaction_options)
+            || (bubble.role !== "agent" && bubble.role !== "assistant")
+            || (bubble.metadata?.interaction_id && bubble.metadata.interaction_id !== card.interaction_id))) return
+          if ("kind" in card) {
+            if (!bubble || row?.resolution?.kind !== card.kind) return
+            if (card.kind === "superseded") {
+              if (bubble.interaction_state === "answered" || bubble.selected_option_id) return
+              this.dispatchIncrementalBubbles(sceneId, [{ agentInstanceId: owner, bubbles: [{ ...bubble,
+                interaction_state: "none", metadata: { ...bubble.metadata, interaction_resolution: "superseded" },
+              }] }], scene.rootAgentInstanceId)
+              return
+            }
+            if ((bubble.selected_option_id && bubble.selected_option_id !== card.selected_option_id)
+              || (card.selected_option_id && !bubble.interaction_options.some((option) => option.id === card.selected_option_id))) return
+            if (bubble.interaction_state !== "answered" || (bubble.selected_option_id ?? null) !== card.selected_option_id) {
+              sink.answered(sceneId, owner, { interactionMessageId: card.bubble_id,
+                interactionId: card.interaction_id, optionId: card.selected_option_id ?? undefined, confirmed: true },
+                chatBubbleToMessage(bubble))
+            }
+            this.dispatchIncrementalBubbles(sceneId, [{ agentInstanceId: owner, bubbles: [{ ...bubble,
+              interaction_state: "answered", selected_option_id: card.selected_option_id }] }], scene.rootAgentInstanceId)
+          } else if (bubble) {
+            this.dispatchIncrementalBubbles(sceneId, [{ agentInstanceId: owner, bubbles: [bubble] }], scene.rootAgentInstanceId)
+          } else {
+            // Only an exact, typed not-found permits creation. Save to Outbox before enabling reply.
+            const message = activeInteractionMessage(card)
+            if (!this.bubblePersistenceSink) return
+            this.bubblePersistenceSink(sceneId, conversationMessageToCreateRequest(sceneId, message),
+              message.createdAt, "interaction bubble", message.id)
+            this.dispatchIncrementalBubbles(sceneId, [{ agentInstanceId: owner,
+              bubbles: [conversationMessageToBubble(sceneId, message)] }], scene.rootAgentInstanceId)
+          }
+        }
+        void align().catch(() => {
+          if (current()) console.warn("[chat] interaction lookup unavailable")
+        })
+      }
+    }
+  }
+
   public setSceneTransportGeneration(sceneId: string, generation: { streamId?: string; bootId?: string }): void {
+    this.inventorySink?.cancel(sceneId)
     const previous = this.sceneTransportGenerations.get(sceneId)
     this.sceneTransportGenerations.set(sceneId, { ...previous, ...generation })
   }
 
   public resetSceneTransportGeneration(sceneId: string, generation: { streamId?: string; bootId?: string } = {}): void {
+    this.inventorySink?.cancel(sceneId)
     this.heldUsage.delete(sceneId)
     this.sceneTransportReceivedCursors.delete(sceneId)
     this.sceneAppliedCursors.delete(sceneId)
@@ -302,6 +432,7 @@ class ChatEventCoordinator {
   }
 
   public clearScene(sceneId: string): void {
+    this.inventorySink?.cancel(sceneId)
     this.heldUsage.delete(sceneId)
     this.sceneTransportReceivedCursors.delete(sceneId)
     this.sceneAppliedCursors.delete(sceneId)
@@ -324,6 +455,7 @@ class ChatEventCoordinator {
   }
 
   public clearAll(options: { keepBindings?: boolean } = {}): void {
+    this.inventorySink?.cancel()
     this.sceneTransportReceivedCursors.clear()
     this.sceneAppliedCursors.clear()
     this.sceneTransportGenerations.clear()
@@ -375,6 +507,8 @@ class ChatEventCoordinator {
     if (!scene) return true
     if (incremental) this.dispatchIncrementalBubbles(scene.sceneId, [incremental], scene.rootAgentInstanceId)
     this.applyLiveEvents(scene.sceneId, events, scene.rootAgentInstanceId)
+    const owner = scene.agentRuntimeStates[scopeId]?.agentInstanceId
+    if (owner) this.alignInteractionCards(scene.sceneId, owner)
     return true
   }
 
@@ -455,6 +589,9 @@ class ChatEventCoordinator {
           agentInstanceId, bubbles: merged.map((message) => conversationMessageToBubble(sceneId, message)),
         }], { mode: "baseline" })
         const tier = ownerTier(sceneId, agentInstanceId, tierOverride)
+        if (useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scopeId]?.pendingInteraction) {
+          this.syncConversationControls(sceneId, agentInstanceId, rootAgentInstanceId, tier)
+        }
         chatEventRouter.routeHydratedBatches(sceneId, [this.canonicalBatch(sceneId, batch, true)], "baseline", rootAgentInstanceId, tier)
         chatEventRouter.routeConversationHistoryOrigin(scopeId, {
           generation: currentGen,
@@ -476,6 +613,7 @@ class ChatEventCoordinator {
         this.scopeHydrationBarriers.set(scopeId, false)
         if (incremental) this.dispatchIncrementalBubbles(sceneId, [incremental], rootAgentInstanceId, tier)
         this.applyLiveEvents(sceneId, bufferedEvents, rootAgentInstanceId, tierOverride)
+        this.alignInteractionCards(sceneId, agentInstanceId)
         chatTimelineDebug("coordinator.baseline_complete", { sceneId, scopeId, agentInstanceId, requestGeneration, bufferedEventCount: bufferedEvents.length, hadIncrementalBuffer: Boolean(incremental), maxSeq: streamSeq, maxSortOrder })
       } catch (error) {
         console.error("[chatEventCoordinator] baseline hydration failed", { sceneId, scopeId, error })
@@ -575,6 +713,10 @@ class ChatEventCoordinator {
         lastSortOrder: Math.max(watermark.lastSortOrder, maxDurableSortOrder),
       })
       const canonical = this.canonicalBatch(sceneId, batch, false)
+      const pending = useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scopeId]?.pendingInteraction
+      if (pending && canonical.bubbles.some((bubble) => bubble.bubble_id === pending.eventId)) {
+        this.syncConversationControls(sceneId, batch.agentInstanceId, rootAgentInstanceId, tier)
+      }
       chatEventRouter.routeHydratedBatches(sceneId, [canonical], "incremental", rootAgentInstanceId, tier)
       if (canonical.bubbles.some((bubble) => bubble.metadata?.bubble_kind !== "execution_process")) {
         this.syncConversationControls(sceneId, batch.agentInstanceId, rootAgentInstanceId, tier)
@@ -597,6 +739,7 @@ class ChatEventCoordinator {
     // 0. Transport Generation 校验：过滤 streamId 不匹配的陈旧流事件
     const generation = this.getSceneTransportGeneration(sceneId)
     const matchingEvents = events.filter((e) => {
+      if (e.type.startsWith("agent.instance.") && (!generation?.streamId || e.stream_id !== generation.streamId || e.seq <= 0)) return false
       if (generation?.streamId && e.stream_id && e.stream_id !== generation.streamId) {
         console.warn("[chatEventCoordinator] drop live event: stream_id mismatch with current transport generation", {
           sceneId,
@@ -655,6 +798,10 @@ class ChatEventCoordinator {
     if (readyEvents.length > 0) {
       this.applyLiveEvents(sceneId, readyEvents, rootAgentInstanceId, tier)
     }
+    const applied = this.getSceneAppliedCursor(sceneId)
+    if (freshEvents.some((event) => event.seq > applied && event.type.startsWith("agent.instance."))) {
+      this.refreshInventory(sceneId)
+    }
   }
 
   /**
@@ -707,12 +854,28 @@ class ChatEventCoordinator {
     // so retrying a deferred suffix remains idempotent even after a projection failure.
     const canonicalEvents = readyEvents.filter((event) => event.seq > this.getSceneAppliedCursor(sceneId))
     if (canonicalEvents.length > 0) {
+      const before = useChatStore.getState().scenes[sceneId]
       useChatStore.getState().appendEvents(sceneId, canonicalEvents)
+      const after = useChatStore.getState().scenes[sceneId]
+      if (after && (after.inventory !== before?.inventory || after.agentInstances !== before?.agentInstances)) {
+        const owners = after.inventory.recoveryFloor ? new Set(after.agentInstanceOrder)
+          : new Set(canonicalEvents.filter((event) => event.type.startsWith("agent.instance.")).map(conversationEventOwner))
+        for (const owner of owners) {
+          if (!owner) continue
+          const scope = chatAgentRuntimeScopeId(sceneId, owner, after.rootAgentInstanceId)
+          if (before?.agentRuntimeStates[scope]?.pendingInteraction !== after.agentRuntimeStates[scope]?.pendingInteraction) {
+            this.syncConversationControls(sceneId, owner, after.rootAgentInstanceId)
+          }
+          const resolution = after.agentInstances[owner]?.resolution
+          if (resolution && resolution !== before?.agentInstances[owner]?.resolution) this.alignInteractionCards(sceneId, owner)
+        }
+        if (after.inventory !== before?.inventory && after.inventory.refresh) this.refreshInventory(sceneId, !after.inventory.floor)
+      }
     }
 
     for (let index = 0; index < readyEvents.length; index += 1) {
       const event = readyEvents[index]
-      if (event.type.startsWith("terminal.")) {
+      if (event.type.startsWith("terminal.") || event.type === "agent.instance.status_changed" || event.type === "agent.instance.removed") {
         this.sceneAppliedCursors.set(sceneId, Math.max(this.getSceneAppliedCursor(sceneId), event.seq))
         continue
       }
@@ -902,6 +1065,7 @@ class ChatEventCoordinator {
         })),
       }]
       chatEventRouter.routeHydratedBatches(sceneId, batches, "baseline", rootAgentInstanceId, tier)
+      this.syncConversationControls(sceneId, agentInstanceId, rootAgentInstanceId, tier)
       chatEventRouter.invalidateConversationHistoryOrigin(scopeId, this.getHydrationGeneration(scopeId))
     }
   }
@@ -919,8 +1083,6 @@ class ChatEventCoordinator {
     const message = scene.agentRuntimeStates[scopeId]?.messages.find((item) => item.id === interactionMessageId)
     if (!message || message.interactionState !== "answered") return
     chatEventRouter.routeConversationMessage(sceneId, agentInstanceId, scene.rootAgentInstanceId, message, tier)
-    this.bubblePersistenceSink?.(sceneId, conversationMessageToCreateRequest(sceneId, message),
-      message.createdAt, "answered interaction bubble", message.id)
   }
 
   private persistConversationMessage(
@@ -1244,11 +1406,22 @@ class ChatEventCoordinator {
       } else if (event.type === "agent.interaction.requested") {
         const projected = buildInteractionConversationMessage(event)
         if (!projected) return true
+        const scene = useChatStore.getState().scenes[sceneId]
+        const instance = scene?.agentInstances[agentInstanceId]
+        const request = projected.pendingInteraction
+        if (!scene || !instance || !request || event.metadata.agent_instance_id !== agentInstanceId
+          || event.metadata.task_id !== instance.task_id || request.status_version !== instance.status_version
+          || validStatus(instance)?.waiting_reason !== "user_input" || instance.interaction_id !== request.interaction_id) return true
+        if (scene.agentRuntimeStates[scopeId]?.messages.some((item) => item.id === projected.message.id)) return true
+        if (instance.activeInteraction) {
+          this.alignInteractionCards(sceneId, agentInstanceId)
+          return true
+        }
+        this.persistConversationMessage(sceneId, projected.message, event, "interaction bubble")
         useChatStore.getState().appendProjectedMessage(sceneId, agentInstanceId, projected.message)
         const ledger = useChatStore.getState().scenes[sceneId]?.agentRuntimeStates[scopeId]
         const message = ledger?.messages.find((item) => item.id === projected.message.id) ?? projected.message
         chatEventRouter.routeInteractionRequested(sceneId, agentInstanceId, rootAgentInstanceId, message, ledger?.pendingInteraction ?? null, tier)
-        this.persistConversationMessage(sceneId, message, event, "interaction bubble")
       } else if (event.type === "agent.execution.interrupted") {
         this.activeExecutionMetadataByScope.delete(scopeId)
         const message = buildInterruptedConversationMessage(event)

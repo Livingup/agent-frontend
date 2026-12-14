@@ -108,13 +108,14 @@ export type SceneCommunicationCallbacks = {
   fetchCommunicationGap: (
     streamId: string,
     options: { after_seq: number; limit: number },
-  ) => Promise<AgentEvent[]>
+  ) => Promise<{ messages: AgentEvent[]; runtimeBootId: string | null }>
   /** stale watchdog 判定函数（由 communicationHealth.shouldRecoverStaleHeartbeat 注入）。 */
   detectStaleScene: (state: CommunicationHealthState, nowMs: number) => boolean
   /** 调试日志钩子。 */
   chatDebug: (label: string, payload?: unknown) => void
   /** 后端通讯代数重置（boot_id 变更等）时的回调，用于通知 Coordinator 同步 transport 代数。 */
   onGenerationReset?: (sceneId: string, generation: { bootId?: string | null }) => void
+  onInventoryProbe?: (sceneId: string, trigger: "open" | "gap" | "heartbeat" | "offline", version?: string | null) => void
   /** 后端通过 stream-scene 瞬态控制帧推送 LACP 全局状态或实例注册状态变更。 */
   onLacpUpdated?: (payload: LacpRealtimeUpdatePayload) => void
   /** 后端通过 stream-scene 瞬态控制帧推送工作区 Git 分支/脏状态变更。 */
@@ -140,6 +141,7 @@ export type SceneCommunicationCallbacks = {
 export type SceneCommunicationManager = {
   // === SSE Lifecycle ===
   connectEventStream: (sceneId: string, eventStreamUrl: string) => void
+  acceptRuntimeBoot: (sceneId: string, bootId?: string | null) => boolean
   closeEventClient: (sceneId: string) => void
   closeAllEventClients: () => void
   hasEventClient: (sceneId: string) => boolean
@@ -382,6 +384,18 @@ export function createSceneCommunicationManager(
     return typeof bootId === "string" && bootId.trim() ? bootId.trim() : null
   }
 
+  function acceptRuntimeBoot(sceneId: string, bootId?: string | null): boolean {
+    if (!callbacks.isSceneAlive(sceneId) || generationResetInFlight.has(sceneId)) return false
+    if (!bootId) return true
+    const previous = communicationBootId.get(sceneId)
+    if (previous && previous !== bootId) {
+      void handleBackendGenerationReset(sceneId, "boot_id_mismatch", { bootId })
+      return false
+    }
+    communicationBootId.set(sceneId, bootId)
+    return true
+  }
+
   async function handleBackendGenerationReset(
     sceneId: string,
     reason: "boot_id_mismatch" | "cursor_ahead_of_ring" | "communication_gap_unrecoverable",
@@ -394,6 +408,12 @@ export function createSceneCommunicationManager(
       const streamId = callbacks.getSceneStreamId(sceneId)
       let lastSeq = options.lastSeq
       let bootId = options.bootId ?? communicationBootId.get(sceneId) ?? null
+      closeEventClient(sceneId)
+      flushPendingEvents(sceneId)
+      forgetReplayDebt(sceneId)
+      bufferedCommunicationEvents.delete(sceneId)
+      replayingScenes.delete(sceneId)
+      callbacks.onGenerationReset?.(sceneId, { bootId })
       if (streamId && (lastSeq === undefined || !bootId)) {
         try {
           const latest = await listCommunicationMessagesWithMeta(streamId, { latest: true, limit: 1 })
@@ -404,15 +424,10 @@ export function createSceneCommunicationManager(
           lastSeq = lastSeq ?? 0
         }
       }
-      if (generationResetInFlight.get(sceneId) !== reset) return
-      flushPendingEvents(sceneId)
+      if (generationResetInFlight.get(sceneId) !== reset || !callbacks.isSceneAlive(sceneId)) return
       const nextSeq = typeof lastSeq === "number" && Number.isFinite(lastSeq) ? Math.max(0, lastSeq) : 0
       communicationSeqCursor.set(sceneId, nextSeq)
       if (bootId) communicationBootId.set(sceneId, bootId)
-      forgetReplayDebt(sceneId)
-      callbacks.onGenerationReset?.(sceneId, { bootId: bootId ?? null })
-      bufferedCommunicationEvents.delete(sceneId)
-      replayingScenes.delete(sceneId)
       callbacks.markSceneDirty(sceneId, true)
       updateHealth(sceneId, (current) => ({
         ...current,
@@ -428,6 +443,7 @@ export function createSceneCommunicationManager(
       }))
       callbacks.chatDebug("communication generation reset", { sceneId, reason, nextSeq, bootId })
       // 禁止对旧 cursor 做 gap replay：直接走 reattach / ChatBubble hydrate 路径。
+      generationResetInFlight.delete(sceneId)
       callbacks.requestReattach(sceneId, "sse_gap")
     } finally {
       if (generationResetInFlight.get(sceneId) === reset) generationResetInFlight.delete(sceneId)
@@ -540,6 +556,7 @@ export function createSceneCommunicationManager(
           }))
           // 连接成功后校验 runtime_boot_id / cursor，避免后端重启后旧 cursor 假 gap 死等。
           const attempt = ++openAttempt
+          callbacks.onInventoryProbe?.(sceneId, "open")
           void validateCommunicationCursorOnOpen(sceneId, () => eventClients.get(sceneId) === client && attempt === openAttempt)
           // SSE 重连成功后立即发一次 force heartbeat 验证后端 session 是否有效。
           // 场景：SSE 重接连成功不等于 session 仍在（后端可能重启、连接是新进程上的，session 在新进程
@@ -552,6 +569,7 @@ export function createSceneCommunicationManager(
           if (eventClients.get(sceneId) !== client) return
           openAttempt++
           eventClientStates.set(sceneId, "failed")
+          callbacks.onInventoryProbe?.(sceneId, "offline")
           chatTimelineDebug("sse.error", { sceneId, afterSeq: communicationSeqCursor.get(sceneId) ?? 0 })
           updateHealth(sceneId, (current) => ({
             ...current,
@@ -825,6 +843,7 @@ export function createSceneCommunicationManager(
     }
     const replay = Symbol()
     replayingScenes.set(sceneId, replay)
+    callbacks.onInventoryProbe?.(sceneId, "gap")
     const replayStartedAt = performance.now()
     performanceMonitor.record("stream", "chat.sse.gap_replay.started", { context: { scene_id: sceneId, after_seq: afterSeq } })
     updateHealth(sceneId, (current) => ({
@@ -839,10 +858,11 @@ export function createSceneCommunicationManager(
       let replayCount = 0
       do {
         const debt = replayDebt.get(sceneId)
-        const page = await callbacks.fetchCommunicationGap(streamId, {
+        const { messages: page, runtimeBootId } = await callbacks.fetchCommunicationGap(streamId, {
           after_seq: pageAfter, limit: debt ? Math.min(128, debt.through - pageAfter || 1) : COMMUNICATION_GAP_REPLAY_LIMIT,
         })
-        if (replayingScenes.get(sceneId) !== replay) return
+        if (replayingScenes.get(sceneId) !== replay || callbacks.getSceneStreamId(sceneId) !== streamId
+          || !acceptRuntimeBoot(sceneId, runtimeBootId)) return
         for (const event of page.sort((a, b) => a.seq - b.seq)) {
           const cursor = getCursor(sceneId)
           if (event.seq <= cursor) continue
@@ -926,9 +946,12 @@ export function createSceneCommunicationManager(
     heartbeatInFlight.add(sceneId)
     lastHeartbeatAttemptAt.set(sceneId, now)
     try {
-      const result: HeartbeatResult = await sceneHeartbeat(sceneId, sceneClientSessions.get(sceneId) ?? null)
+      const { result, inventoryVersion, bootId } = await sceneHeartbeat(sceneId, sceneClientSessions.get(sceneId) ?? null)
       if ((heartbeatGenerations.get(sceneId) ?? 0) !== generation) return
       recordHeartbeatResult(sceneId, result)
+      if (result === "ok" && acceptRuntimeBoot(sceneId, bootId)) {
+        callbacks.onInventoryProbe?.(sceneId, "heartbeat", inventoryVersion)
+      }
       if (result === "expired") {
         callbacks.requestReattach(sceneId, "heartbeat_expired")
       }
@@ -1133,7 +1156,7 @@ export function createSceneCommunicationManager(
   // -------------------------------------------------------------------
 
   function markReattaching(sceneId: string): boolean {
-    if (isReattachingScenes.has(sceneId)) return false
+    if (isReattachingScenes.has(sceneId) || generationResetInFlight.has(sceneId)) return false
     isReattachingScenes.add(sceneId)
     return true
   }
@@ -1249,6 +1272,7 @@ export function createSceneCommunicationManager(
   }
 
   return {
+    acceptRuntimeBoot,
     connectEventStream,
     closeEventClient,
     closeAllEventClients,

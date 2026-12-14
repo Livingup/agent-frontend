@@ -1,6 +1,8 @@
 import { X } from "lucide-react"
 
-import { AgentStatusBadge } from "@/features/chat/components/AgentStatusBadge"
+import { useId } from "react"
+import { AgentStatusBadge, getAgentInstanceStatusView } from "@/features/chat/components/AgentStatusBadge"
+import { useChatStore } from "@/features/chat/model/chatStore"
 import { LacpInstanceRegistrationToggle } from "@/features/chat/components/LacpInstanceRegistrationToggle"
 import { RuntimePolicySwitcher } from "@/features/chat/components/RuntimePolicySwitcher"
 import { TokenMeterContainer } from "@/features/chat/components/TokenMeterContainer"
@@ -19,23 +21,36 @@ export function ChatAgentHeader({
   onCloseAgentInstancePanel,
   isMobileLayout,
 }: ChatViewProps & { isMobileLayout: boolean }) {
-  if (!activeSceneId || !agentInstance) return null
+  const id = useId()
+  const fallback = useChatStore((state) => activeSceneId ? state.scenes[activeSceneId]?.inventory.fallback : undefined)
+  const boundId = useChatStore((state) => activeSceneId ? state.scenes[activeSceneId]?.boundAgentDefinitionId : undefined)
+  if (!activeSceneId) return null
+  const placeholder = getAgentInstanceStatusView(effectiveAgentPanelStatus(null, fallback ?? "loading"))
+  const candidates = sceneAgentInstances.length ? sceneAgentInstances : agentInstance ? [agentInstance] : []
   const { availableAgents, availablePolicies, refetchChatConfigOptions, switchPolicyMutation } = controller
   return (
     <header className={[
       "flex shrink-0 items-stretch border-b border-app-border/80 bg-app-surface/45 backdrop-blur",
       isMobileLayout ? "mobile-horizontal-scrollbar-hidden min-h-12 gap-1 overflow-x-auto px-2 py-1" : "min-h-11 px-4 py-1",
     ].join(" ")}>
-      <div
+      {!candidates.length ? (
+        <div className="flex min-w-0 items-center gap-2 text-sm text-app-muted" title={`Agent 实例状态：${placeholder.label}`}>
+          <span className="truncate">{availableAgents.find((agent) => agent.agent_id === boundId)?.name?.trim() || "Agent"}</span>
+          <AgentStatusBadge view={placeholder} />
+          <span className="sr-only">Agent 实例状态：{placeholder.label}</span>
+        </div>
+      ) : <div
         role="tablist"
         aria-label="当前场景 Agent 实例"
         className={isMobileLayout ? "mobile-horizontal-scrollbar-hidden flex min-w-0 flex-1 items-stretch gap-3 overflow-x-auto" : "flex min-w-0 flex-1 items-stretch gap-6 overflow-x-auto"}
       >
-        {(sceneAgentInstances.length > 0 ? sceneAgentInstances : [agentInstance]).map((candidate) => {
-          const isSelected = candidate.instance_id === agentInstance.instance_id
+        {candidates.map((candidate, index) => {
+          const isSelected = candidate.instance_id === agentInstance?.instance_id
           const displayName = agentDefinitionDisplayName(availableAgents, candidate.agent_definition_id)
           const isRootAgent = candidate.instance_id === rootAgentInstanceId
-          const candidateStatus = effectiveAgentPanelStatus(candidate, rootAgentInstanceId, parentChildRelations)
+          const view = getAgentInstanceStatusView(effectiveAgentPanelStatus(candidate))
+          const descriptionId = `${id}-agent-${index}`
+          const description = `Agent 实例状态：${view.label}`
           const isReleasedChildAgent = isReleasedChildAgentPanel(candidate, rootAgentInstanceId, parentChildRelations)
           const parentInstanceId = parentAgentInstanceIdOf(parentChildRelations, candidate.instance_id, rootAgentInstanceId)
           const title = [
@@ -43,14 +58,12 @@ export function ChatAgentHeader({
             `定义 ${candidate.agent_definition_id}`,
             `实例 ${shortInstanceId(candidate.instance_id)} (${candidate.instance_id})`,
             isRootAgent ? "根 Agent" : parentInstanceId ? `父 Agent ${shortInstanceId(parentInstanceId)} (${parentInstanceId})` : "子 Agent",
-            `状态 ${candidateStatus}`,
+            description,
           ].join("\n")
           if (!isSelected) {
             return (
               <div
                 key={candidate.instance_id}
-                role="tab"
-                aria-selected="false"
                 title={title}
                 className={isMobileLayout
                   ? "inline-flex h-10 max-w-40 shrink-0 items-center gap-1 px-1.5 text-sm font-medium text-app-muted transition hover:text-app-primary"
@@ -59,12 +72,17 @@ export function ChatAgentHeader({
               >
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected="false"
+                  aria-describedby={descriptionId}
+                  title={title}
                   onClick={() => onSelectAgentInstance(activeSceneId, candidate.instance_id)}
-                  className="min-w-0 truncate rounded-sm px-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-app-accent/30"
+                  className="peer min-w-0 truncate rounded-sm px-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-app-accent/30"
                 >
                   {displayName}
                 </button>
-                <AgentStatusBadge status={candidateStatus} hasInstance />
+                <AgentStatusBadge view={view} />
+                <span id={descriptionId} className={FOCUS_HINT}>{description}</span>
                 {isReleasedChildAgent ? (
                   <button
                     type="button"
@@ -85,8 +103,6 @@ export function ChatAgentHeader({
           return (
             <div
               key={candidate.instance_id}
-              role="tab"
-              aria-selected="true"
               title={title}
               className={[
                 "inline-flex max-w-full shrink-0 items-center gap-2 text-xs",
@@ -101,7 +117,11 @@ export function ChatAgentHeader({
               <button
                 type="button"
                 onClick={() => onSelectAgentInstance(activeSceneId, candidate.instance_id)}
-                className="relative ml-1.5 flex min-w-0 items-center gap-1.5 rounded-sm text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-app-accent/30"
+                role="tab"
+                aria-selected="true"
+                aria-describedby={descriptionId}
+                title={title}
+                className="peer relative ml-1.5 flex min-w-0 items-center gap-1.5 rounded-sm text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-app-accent/30"
               >
                 <svg aria-hidden="true" viewBox="0 0 8 8" className="absolute -left-1.5 -top-1.5 size-2 overflow-visible text-app-accent">
                   <path d="M7 1 A6 6 0 0 0 1 7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
@@ -109,7 +129,8 @@ export function ChatAgentHeader({
                 <span className="min-w-0 truncate text-sm font-semibold text-app-primary">{displayName}</span>
                 <span className="shrink-0 text-[11px] font-medium text-app-accent">{isRootAgent ? "root" : "child"}</span>
               </button>
-              <AgentStatusBadge status={candidateStatus} hasInstance />
+              <AgentStatusBadge view={view} />
+              <span id={descriptionId} className={FOCUS_HINT}>{description}</span>
               {isReleasedChildAgent ? (
                 <button
                   type="button"
@@ -143,10 +164,12 @@ export function ChatAgentHeader({
             </div>
           )
         })}
-      </div>
+      </div>}
     </header>
   )
 }
+
+const FOCUS_HINT = "pointer-events-none sr-only peer-focus-visible:not-sr-only peer-focus-visible:fixed peer-focus-visible:bottom-2 peer-focus-visible:left-2 peer-focus-visible:z-50 peer-focus-visible:rounded peer-focus-visible:bg-app-surface peer-focus-visible:px-2 peer-focus-visible:py-1 peer-focus-visible:text-xs peer-focus-visible:text-app-primary peer-focus-visible:shadow"
 
 function agentDefinitionDisplayName(definitions: AgentDefinition[], agentDefinitionId: string): string {
   const definition = definitions.find((agent) => agent.agent_id === agentDefinitionId)

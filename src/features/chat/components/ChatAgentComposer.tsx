@@ -2,7 +2,8 @@ import { useCallback } from "react"
 import { Composer } from "@/features/chat/components/Composer"
 import type { ChatViewProps } from "@/features/chat/components/chatViewTypes"
 import { useIsAgentTimelineRunning } from "@/features/chat/hooks/useAgentUiProjection"
-import { effectiveAgentPanelStatus, isReleasedChildAgentPanel } from "@/features/chat/model/agentPanelRules"
+import { isReleasedChildAgentPanel } from "@/features/chat/model/agentPanelRules"
+import { validStatus } from "@/features/chat/model/instanceStatus.rules"
 
 export function ChatAgentComposer({
   controller,
@@ -30,14 +31,14 @@ export function ChatAgentComposer({
   }, [activeSceneId, instanceId, interruptMutation])
   if (!activeSceneId || !agentInstance) return null
   const isReleasedChildAgent = isReleasedChildAgentPanel(agentInstance, rootAgentInstanceId, parentChildRelations)
-  const status = effectiveAgentPanelStatus(agentInstance, rootAgentInstanceId, parentChildRelations, isTimelineRunning)
+  const isRunning = validStatus(agentInstance)?.status === "running" || isTimelineRunning
   return (
     <Composer
       sceneId={activeSceneId}
       agentInstanceId={agentInstance.instance_id}
       disabled={controller.isActiveAgentSendPending || isReleasedChildAgent}
       placeholder={isReleasedChildAgent ? "该子 Agent 已结束，不能继续输入。" : `Send to ${agentInstance.agent_definition_id}, instance ${agentInstance.instance_id}`}
-      isRunning={status === "running" && !isReleasedChildAgent}
+      isRunning={isRunning && !isReleasedChildAgent}
       isInterrupting={controller.isActiveAgentInterruptPending}
       isCompletingTask={controller.isTaskCompletionPending}
       textAreaElementRef={composerTextAreaRef}

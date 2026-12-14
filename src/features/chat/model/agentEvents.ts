@@ -1,6 +1,6 @@
 export type TextFormat = "plain_text" | "markdown" | "json" | "html" | "diff"
 
-export type AgentRuntimeStatus = "created" | "ready" | "running" | "paused" | "completed" | "failed" | "cancelled"
+export type AgentRuntimeStatus = import("./instanceStatus.rules").InstanceStatus["status"]
 
 export type LoopDecision = "continue" | "pause" | "complete" | "terminate" | "fail"
 
@@ -15,6 +15,8 @@ export const KNOWN_AGENT_EVENT_TYPES = [
   "agent.task.completed",
   "agent.task.failed",
   "agent.task.cancelled",
+  "agent.instance.status_changed",
+  "agent.instance.removed",
   "agent.subagent.created",
   "agent.subagent.completed",
   "agent.subagent.failed",
@@ -461,6 +463,8 @@ export type LifecycleFrontendMessagePayload = {
 }
 
 export type AskUserRequestedPayload = {
+  bubble_id?: string
+  status_version?: string
   interaction_id: string
   tool_call_id?: string
   question: {

@@ -54,15 +54,13 @@ export function buildAgentConversationProjection(
   // from the right execution timeline projection that consumes the same underlying bubbles.
   const scopedMessages = runtimeState?.messages ?? []
   const allVisibleMessages = buildConversationRenderableMessages(scopedMessages)
-  const hiddenConversationMessageCount = Math.max(0, allVisibleMessages.length - MAX_CONVERSATION_VISIBLE_MESSAGES)
-  const visibleMessages = hiddenConversationMessageCount > 0
-    ? allVisibleMessages.slice(-MAX_CONVERSATION_VISIBLE_MESSAGES)
-    : allVisibleMessages
   const queuedUserMessages = runtimeState?.queuedUserMessages ?? []
   const pendingInteraction = runtimeState?.pendingInteraction ?? null
+  const visibleMessages = visibleConversationWindow(allVisibleMessages, MAX_CONVERSATION_VISIBLE_MESSAGES, pendingInteraction)
+  const hiddenConversationMessageCount = allVisibleMessages.length - visibleMessages.length
   // Task boundaries remain visible in the left list, but timeline facts must not
   // resolve an interaction until an actual conversation successor arrives.
-  const interactionProjection = buildInteractionProjection(buildInteractionSuccessorMessages(scopedMessages))
+  const interactionProjection = buildInteractionProjection(buildInteractionSuccessorMessages(scopedMessages), pendingInteraction)
 
   return {
     scopeId,
@@ -127,31 +125,39 @@ export function buildAgentTerminalProjection(
 
 export { conversationProjectionMessageIdentity } from "@/features/chat/model/conversationProjection"
 
+export function visibleConversationWindow(messages: ChatMessage[], limit: number, pending: PendingInteraction | null) {
+  if (messages.length <= limit) return messages
+  const tail = messages.slice(-limit)
+  if (!pending || tail.some((message) => message.id === pending.eventId)) return tail
+  const card = messages.find((message) => message.id === pending.eventId)
+  return card ? [card, ...tail] : tail
+}
+
 export function buildInteractionProjection(
   allVisibleMessages: ChatMessage[],
+  pending: PendingInteraction | null = null,
 ): { resolutions: Record<string, InteractionResolution>; selectedOptionIds: Record<string, string> } {
-  const resolutions: Record<string, InteractionResolution> = {}
-  const selectedOptionIds: Record<string, string> = {}
+  const resolutions: Record<string, InteractionResolution> = Object.create(null)
+  const selectedOptionIds: Record<string, string> = Object.create(null)
   allVisibleMessages.forEach((message, index) => {
     if ((message.interactionOptions?.length ?? 0) === 0) return
     const identity = conversationProjectionMessageIdentity(message)
+    if (message.id === pending?.eventId && message.interactionState !== "answered" && !message.selectedOptionId) {
+      resolutions[identity] = "active"
+      return
+    }
     const successor = allVisibleMessages[index + 1]
-    const successorMetadata = successor?.content.metadata
-    const successorInteractionMessageId = typeof successorMetadata?.interaction_message_id === "string"
-      ? successorMetadata.interaction_message_id
-      : null
-    const successorOptionId = successorInteractionMessageId === message.id && typeof successorMetadata?.interaction_option_id === "string"
-      ? successorMetadata.interaction_option_id
-      : null
-    const selectedOptionId = message.selectedOptionId ?? successorOptionId
+    const isUserReply = successor?.role === "user" && (successor.status === "accepted" || successor.status === "completed")
+    const metadata = isUserReply ? successor.content.metadata : undefined
+    const legacy = !message.content.metadata?.status_version
+    const selectedOptionId = message.selectedOptionId ?? (legacy && metadata?.interaction_message_id === message.id
+      && typeof metadata.interaction_option_id === "string" ? metadata.interaction_option_id : null)
     if (selectedOptionId) {
       resolutions[identity] = "selected"
       selectedOptionIds[identity] = selectedOptionId
-      return
-    }
-    if (!successor) {
-      resolutions[identity] = "active"
-    } else if (successor.role === "user") {
+    } else if (message.content.metadata?.interaction_resolution === "superseded") {
+      resolutions[identity] = "superseded"
+    } else if (message.interactionState === "answered" || (legacy && isUserReply)) {
       resolutions[identity] = "custom_reply"
     } else {
       resolutions[identity] = "superseded"

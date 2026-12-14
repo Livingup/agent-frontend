@@ -10,6 +10,9 @@ export type InteractionOption = {
 export type InteractionSelection = {
   interactionMessageId: string
   optionId?: string
+  interactionId?: string
+  statusVersion?: string
+  confirmed?: boolean
 }
 
 export type ChatMessageRole = "user" | "agent" | "local_agent" | "remote_agent" | "system" | "assistant"

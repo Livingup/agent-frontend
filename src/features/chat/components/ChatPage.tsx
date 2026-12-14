@@ -11,6 +11,8 @@ import {
   detachScene,
   detachSceneBeacon,
   healthCheck,
+  getSceneInventory,
+  getInteractionBubble,
   listSceneChatBubbles,
   listSceneTerminals,
   patchSceneChatBubble,
@@ -22,9 +24,11 @@ import {
   type SceneTerminal,
 } from "@/features/chat/api/agentRuntimeApi"
 import { type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
-import { listCommunicationMessages } from "@/features/chat/api/communicationApi"
+import { listCommunicationMessagesWithMeta } from "@/features/chat/api/communicationApi"
+import { conversationMessageToCreateRequest } from "@/features/chat/runtime/conversationEventProjector"
 import type { AgentEvent } from "@/features/chat/model/agentEvents"
-import type { InteractionSelection, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
+import { hasUserWait, validStatus } from "@/features/chat/model/instanceStatus.rules"
+import type { ChatMessage, InteractionSelection, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
 import { type Scene } from "@/features/chat/api/sceneApi"
 import {
   ProjectLoadingPlaceholder,
@@ -64,6 +68,7 @@ import { useChatBubblePersistence } from "@/features/chat/hooks/useChatBubblePer
 import { useChatPageController } from "@/features/chat/hooks/useChatPageController"
 import {
   acknowledgeChatBubblePersistenceSnapshot,
+  listChatBubblePersistenceSnapshots,
   replayChatBubblePersistenceSnapshots,
   saveChatBubblePersistenceSnapshot,
   type ChatBubblePersistenceOutboxEntry,
@@ -291,6 +296,7 @@ export function ChatPage() {
   const claimedSceneKeysRef = useRef<Set<string>>(new Set())
   const attachSceneInFlightRef = useRef<Map<string, symbol>>(new Map())
   const chatBubblePersistence = useChatBubblePersistence()
+  const replyAttempts = useRef(new WeakMap<object, { signature: string; clientMessageId: string }>())
   const lifecycleState = usePageLifecycleState()
   const isMobileLayout = useIsMobileRuntimeLayout()
   const [mobileSendDiagnostic, setMobileSendDiagnostic] = useState<string | null>(null)
@@ -335,7 +341,6 @@ export function ChatPage() {
   const applySceneCachePolicy = useChatStore((state) => state.applySceneCachePolicy)
   const markSceneDirty = useChatStore((state) => state.markSceneDirty)
   const markSceneRestoring = useChatStore((state) => state.markSceneRestoring)
-  const setSceneAgentInventory = useChatStore((state) => state.setSceneAgentInventory)
   const selectAgentInstance = useChatStore((state) => state.selectAgentInstance)
   const closeAgentInstancePanel = useChatStore((state) => state.closeAgentInstancePanel)
   const setStreamId = useChatStore((state) => state.setStreamId)
@@ -369,10 +374,7 @@ export function ChatPage() {
     Object.values(state.scenes).map((slice) => JSON.stringify([
       slice.sceneId,
       slice.sceneName,
-      slice.runStatus,
-      Object.values(slice.agentRuntimeStates ?? {}).some((state) => Boolean(state.pendingInteraction)),
-      slice.selectedAgentInstanceId,
-      slice.agentInstanceOrder.join(","),
+      hasUserWait(slice.agentInstances),
     ])),
   ))
   const sceneCacheStateKeys = useChatStore(useShallow((state) =>
@@ -385,15 +387,8 @@ export function ChatPage() {
   ))
   const openedSceneTabs = useMemo<SceneTabViewModel[]>(
     () => openedSceneTabKeys.map((key) => {
-      const [sceneId, sceneName, runStatus, hasPendingInteraction] = JSON.parse(key) as [
-        string,
-        string,
-        string,
-        boolean,
-        string | null,
-        string,
-      ]
-      return { sceneId, sceneName, runStatus, hasPendingInteraction }
+      const [sceneId, sceneName, hasUserWait] = JSON.parse(key) as [string, string, boolean]
+      return { sceneId, sceneName, hasUserWait }
     }),
     [openedSceneTabKeys],
   )
@@ -488,10 +483,18 @@ export function ChatPage() {
     getSceneStreamId: (sceneId) => useChatStore.getState().scenes[sceneId]?.streamId ?? null,
     isSceneAlive: (sceneId) => Boolean(useChatStore.getState().scenes[sceneId]),
     isLifecycleBackground: () => lifecycleStateRef.current.isBackground,
-    fetchCommunicationGap: (streamId, options) => listCommunicationMessages(streamId, options),
+    fetchCommunicationGap: (streamId, options) => listCommunicationMessagesWithMeta(streamId, options),
     detectStaleScene: (state, nowMs) => shouldRecoverStaleHeartbeat(state, nowMs),
     chatDebug: (label, payload) => chatDebug(label, payload),
+    onInventoryProbe: (sceneId, trigger, version) => {
+      const clock = useChatStore.getState().scenes[sceneId]?.inventory
+      if (trigger === "heartbeat" && version && clock?.floor === version && !clock.refresh) return
+      chatEventCoordinator.refreshInventory(sceneId, trigger === "open")
+    },
     onGenerationReset: (sceneId, generation) => {
+      attachSceneInFlightRef.current.delete(sceneId)
+      sceneCommunication.unmarkReattaching(sceneId)
+      chatBubblePersistence.clearScene(sceneId)
       chatEventCoordinator.resetSceneTransportGeneration(sceneId, {
         bootId: generation.bootId ?? undefined,
       })
@@ -608,20 +611,32 @@ export function ChatPage() {
       // 这种"必须重启程序才好"的状态机不收敛问题。
       // requestJson 已自带默认 60s 兜底超时，挂起的调用会被自动 reject。
       if (attachSceneInFlightRef.current.get(args.sceneId) !== args.attachClaim) throw new Error("Attach superseded")
-      const attachedAgentInstances = response.agent_instances?.length
-        ? response.agent_instances
-        : [response.root_agent_instance]
-      const rootAgentInstanceId = response.root_agent_instance.instance_id
-      const attachedAgentInstanceIds = Array.from(new Set([
-        rootAgentInstanceId,
-        ...attachedAgentInstances.map((instance) => instance.instance_id),
-      ].map((value) => value.trim()).filter(Boolean)))
-      setSceneAgentInventory(
-        args.sceneId,
-        attachedAgentInstances,
-        response.parent_child_relations ?? [],
-        rootAgentInstanceId,
-      )
+      if (!sceneCommunication.acceptRuntimeBoot(args.sceneId, response.runtimeBootId)) throw new Error("Attach superseded")
+      const attachedAgentInstances = response.agent_instances
+      const rootAgentInstanceId = response.root_agent_instance?.instance_id ?? null
+      if (!Array.isArray(attachedAgentInstances) || !Array.isArray(response.parent_child_relations)
+        || !response.communication_stream_id || !response.event_stream_url
+        || (rootAgentInstanceId && response.task?.root_agent_instance_id !== rootAgentInstanceId)) {
+        throw new Error("场景实例清单不完整。")
+      }
+      sceneCommunication.setSceneWorkspace(args.sceneId, args.workspacePath)
+      setStreamId(args.sceneId, response.communication_stream_id)
+      chatEventCoordinator.setSceneTransportGeneration(args.sceneId, { streamId: response.communication_stream_id,
+        bootId: response.runtimeBootId ?? undefined })
+      chatEventCoordinator.dispatchInventory(args.sceneId, {
+        scene_id: args.sceneId, root_agent_instance_id: rootAgentInstanceId, task_id: response.task?.task_id ?? null,
+        inventory_version: response.inventory_version, agent_instances: attachedAgentInstances,
+        parent_child_relations: response.parent_child_relations, active_interactions: response.active_interactions,
+        interaction_resolutions: response.interaction_resolutions,
+      }, false)
+      if (!rootAgentInstanceId) throw new Error("当前场景无实例")
+      const accepted = useChatStore.getState().scenes[args.sceneId]
+      if (!accepted || accepted.rootAgentInstanceId !== rootAgentInstanceId
+        || accepted.agentInstances[rootAgentInstanceId]?.task_id !== response.task.task_id) {
+        chatEventCoordinator.refreshInventory(args.sceneId, true)
+        throw new Error("场景实例绑定已变更，正在重新同步。")
+      }
+      const attachedAgentInstanceIds = [...new Set(attachedAgentInstances.map((item) => item.instance_id))]
       markAgentScopesHydrating(args.sceneId, attachedAgentInstanceIds)
       const hydrationGenerations: Record<string, number> = {}
       for (const agentInstanceId of attachedAgentInstanceIds) {
@@ -631,7 +646,7 @@ export function ChatPage() {
       chatTimelineDebug("attach.response", { sceneId: args.sceneId, streamId: response.communication_stream_id, agentCount: attachedAgentInstanceIds.length })
       const [bubbleBatchesResult, latestEventsResult, terminalSessionsResult] = await Promise.allSettled([
         loadAgentScopedChatBubbleBatches(args.sceneId, attachedAgentInstances, rootAgentInstanceId, SCENE_ATTACH_HYDRATE_REQUEST_TIMEOUT_MS),
-        listCommunicationMessages(response.communication_stream_id, {
+        listCommunicationMessagesWithMeta(response.communication_stream_id, {
           limit: LATEST_COMMUNICATION_CURSOR_EVENT_LIMIT,
           latest: true,
         }, { timeoutMs: SCENE_ATTACH_HYDRATE_REQUEST_TIMEOUT_MS }),
@@ -656,7 +671,11 @@ export function ChatPage() {
 
       let latestSeq = 0
       if (latestEventsResult.status === "fulfilled") {
-        const latestEvents = latestEventsResult.value
+        if (attachSceneInFlightRef.current.get(args.sceneId) !== args.attachClaim
+          || !sceneCommunication.acceptRuntimeBoot(args.sceneId, latestEventsResult.value.runtimeBootId)) {
+          throw new Error("Attach superseded")
+        }
+        const latestEvents = latestEventsResult.value.messages
         latestSeq = latestEvents[latestEvents.length - 1]?.seq ?? 0
         chatDebug("attach latest communication cursor", {
           sceneId: args.sceneId,
@@ -677,6 +696,7 @@ export function ChatPage() {
       return { sceneId: args.sceneId, response, attachedAgentInstances, chatBubbleLoads, hydrationGenerations, latestSeq, terminalSessions }
     },
     onMutate: (args) => {
+      useChatStore.getState().setInventoryAvailability(args.sceneId, "loading")
       const isReattach = sceneCommunication.isReattaching(args.sceneId)
       const isRestoring = isReattach || Boolean(args.restoreReason)
       if (args.restoreReason || isReattach) {
@@ -721,14 +741,6 @@ export function ChatPage() {
         consecutiveHeartbeatErrors: 0,
         errorMessage: undefined,
       }))
-      setSceneAgentInventory(
-        sceneId,
-        attachedAgentInstances,
-        response.parent_child_relations ?? [],
-        response.root_agent_instance.instance_id,
-      )
-      setStreamId(sceneId, response.communication_stream_id)
-      chatEventCoordinator.setSceneTransportGeneration(sceneId, { streamId: response.communication_stream_id })
       const attachSeq = sceneCommunication.attachCheckpoint(sceneId, latestSeq)
       const fulfilledChatBubbleBatches = chatBubbleLoads.flatMap((result) => (
         result.status === "fulfilled"
@@ -766,6 +778,7 @@ export function ChatPage() {
         }
       }
       restoreChatBubblePersistenceOutbox(sceneId)
+      chatEventCoordinator.alignInteractionCards(sceneId)
       chatEventCoordinator.seedAttachedCursor(sceneId, attachSeq)
       sceneCommunication.mergeCursor(sceneId, attachSeq)
       const hydratedSeq = sceneCommunication.getCursor(sceneId)
@@ -787,7 +800,7 @@ export function ChatPage() {
           restoredInstance.pending_user_messages ?? [],
           restoredInstance.instance_id,
         )
-        chatEventCoordinator.syncConversationControls(sceneId, restoredInstance.instance_id, rootAgentInstanceId)
+        chatEventCoordinator.syncConversationControls(sceneId, restoredInstance.instance_id, response.root_agent_instance.instance_id)
       }
       chatTimelineDebug("attach.connect_sse", { sceneId, streamId: response.communication_stream_id, afterSeq: sceneCommunication.getCursor(sceneId) })
       sceneCommunication.connectEventStream(sceneId, response.event_stream_url)
@@ -797,6 +810,7 @@ export function ChatPage() {
     onError: (error, variables) => {
       if (attachSceneInFlightRef.current.get(variables.sceneId) !== variables.attachClaim) return
       chatEventCoordinator.cancelSceneHydrations(variables.sceneId)
+      useChatStore.getState().setInventoryAvailability(variables.sceneId, "error")
       const errorMessage = error instanceof Error ? error.message : "前后端通信连接失败"
       const backendUnhealthy = errorMessage.startsWith("后端控制面无响应")
       const restoreAttempt = Boolean(variables.restoreReason)
@@ -804,7 +818,7 @@ export function ChatPage() {
       markSceneRestoring(variables.sceneId, false)
       // scene 存活期间，恢复 attach 的健康检查超时、临时后端无响应、普通网络/代理错误都视为瞬时故障，
       // 继续交给 supervisor 后台退避恢复；只有缺 scene/stream、权限、协议不兼容等致命错误才进入 failed。
-      const shouldAutoRetry = restoreAttempt && !fatalRestoreError
+      const shouldAutoRetry = !fatalRestoreError && (restoreAttempt || !useChatStore.getState().scenes[variables.sceneId]?.inventory.floor)
       updateCommunicationHealthState(variables.sceneId, (current) => ({
         ...current,
         backendStatus: backendUnhealthy ? "unhealthy" : current.backendStatus,
@@ -864,22 +878,103 @@ export function ChatPage() {
     sceneId: string,
     agentInstanceId: string,
     interactionSelection: InteractionSelection,
+    source?: ChatMessage,
   ) {
+    if (!interactionSelection.confirmed || !interactionSelection.interactionId) return
+    const current = chatEventCoordinator.captureInstanceRequest(sceneId, agentInstanceId)
+    const bubbleId = interactionSelection.interactionMessageId
+    const selected = interactionSelection.optionId ?? null
+    const question = source ?? getAgentRuntimeState(sceneId, agentInstanceId)?.messages.find((m) => m.id === bubbleId)
+    const saved = listChatBubblePersistenceSnapshots(sceneId).find((item) =>
+      item.bubbleId === bubbleId && chatBubbleRequestAgentInstanceId(item.body) === agentInstanceId)
+    if (!saved && question?.interactionState === "answered" && (question.selectedOptionId ?? null) === selected) return
+    const original = saved?.body ?? (question ? conversationMessageToCreateRequest(sceneId, question) : null)
+    const identity = original?.metadata?.interaction_id
+    if (!current() || (identity && identity !== interactionSelection.interactionId)) return
+    if (saved?.body.interaction_state === "answered" && (saved.body.selected_option_id ?? null) !== selected) return
+    const snapshot = saved?.body.interaction_state === "answered" ? saved : original
+      ? saveChatBubblePersistenceSnapshot(sceneId, "interaction selection", { ...original,
+        interaction_state: "answered", selected_option_id: selected,
+      }, saved?.createdAt ?? question!.createdAt) : null
     chatBubblePersistence.enqueue({
-      id: `patch-selection:${agentInstanceId}:${interactionSelection.interactionMessageId}:${interactionSelection.optionId ?? "free-text"}`,
+      id: `patch-selection:${agentInstanceId}:${bubbleId}`,
       sceneId,
       label: "interaction selection",
-      run: (signal) => patchSceneChatBubble(
-        sceneId,
-        interactionSelection.interactionMessageId,
-        {
-          interaction_state: "answered",
-          ...(interactionSelection.optionId ? { selected_option_id: interactionSelection.optionId } : {}),
-        },
-        { signal },
-      ).then((bubble) => hydratePersistedBubbleAck(sceneId, bubble, agentInstanceId)),
+      run: async (signal) => {
+        if (signal.aborted || !current()) return
+        const bubble = await patchSceneChatBubble(sceneId, bubbleId, {
+          interaction_state: "answered", selected_option_id: selected,
+        }, { signal })
+        if (signal.aborted || !current(bubble.runtimeBootId)) return
+        if (bubble.scene_id !== sceneId || bubble.agent_instance_id !== agentInstanceId || bubble.bubble_id !== bubbleId
+          || (bubble.metadata?.interaction_id && bubble.metadata.interaction_id !== interactionSelection.interactionId)
+          || bubble.interaction_state !== "answered" || (bubble.selected_option_id ?? null) !== selected) {
+          throw new Error("Interaction ACK mismatch")
+        }
+        hydratePersistedBubbleAck(sceneId, bubble, agentInstanceId)
+        if (snapshot) acknowledgeChatBubblePersistenceSnapshot(snapshot.snapshotId)
+      },
     })
   }
+
+  useEffect(() => {
+    const prefix = (sceneId?: string) => sceneId ? ["chat", "instance-inventory", sceneId] : ["chat", "instance-inventory"]
+    const requests = new Map<string, { token: number; again: boolean }>()
+    let serial = 0
+    const generations = new WeakMap<object, number>()
+    function cancel(sceneId?: string) {
+      if (sceneId) requests.delete(sceneId)
+      else requests.clear()
+      queryClient.removeQueries({ queryKey: prefix(sceneId) })
+    }
+    function scope(sceneId: string) {
+      const workspace = sceneCommunication.getSceneWorkspace(sceneId)
+      const generation = chatEventCoordinator.getSceneTransportGeneration(sceneId)
+      if (!workspace || !generation?.streamId || !useChatStore.getState().scenes[sceneId]) return null
+      if (!generations.has(generation)) generations.set(generation, ++serial)
+      return { workspace, key: [...prefix(sceneId), workspace, generation.streamId, generation.bootId ?? null, generations.get(generation)],
+        current: () => chatEventCoordinator.getSceneTransportGeneration(sceneId) === generation
+          && sceneCommunication.getSceneWorkspace(sceneId) === workspace
+          && useChatStore.getState().scenes[sceneId]?.streamId === generation.streamId }
+    }
+    function refresh(sceneId: string, fresh = false) {
+      const context = scope(sceneId)
+      if (!context) return
+      const previous = requests.get(sceneId)
+      if (previous && !fresh) { previous.again = true; return }
+      if (previous) cancel(sceneId)
+      const request = { token: ++serial, again: false }
+      requests.set(sceneId, request)
+      const current = () => requests.get(sceneId) === request && context.current()
+      void queryClient.fetchQuery({
+        queryKey: [...context.key, "snapshot", request.token], retry: false, gcTime: 0, staleTime: 0,
+        queryFn: ({ signal }) => getSceneInventory(sceneId, context.workspace, signal),
+      }).then((snapshot) => {
+        if (!current() || !sceneCommunication.acceptRuntimeBoot(sceneId, snapshot.runtimeBootId)) return
+        chatEventCoordinator.dispatchInventory(sceneId, snapshot)
+      }).catch(() => {
+        if (current()) useChatStore.getState().setInventoryAvailability(sceneId, "error")
+      }).finally(() => {
+        if (requests.get(sceneId) !== request) return
+        requests.delete(sceneId)
+        if (request.again && context.current() && useChatStore.getState().scenes[sceneId]?.inventory.refresh) refresh(sceneId)
+      })
+    }
+    chatEventCoordinator.setInventorySink({
+      cancel, refresh, answered: enqueueInteractionAnsweredPatch,
+      lookup: async (sceneId, owner, bubbleId) => {
+        const context = scope(sceneId)
+        if (!context) throw new Error("Scene unavailable")
+        const result = await queryClient.fetchQuery({
+          queryKey: [...context.key, "card", owner, bubbleId], retry: false, staleTime: 0, gcTime: 0,
+          queryFn: ({ signal }) => getInteractionBubble(sceneId, owner, bubbleId, signal),
+        })
+        if (!context.current() || !sceneCommunication.acceptRuntimeBoot(sceneId, result.runtimeBootId)) throw new Error("Stale card")
+        return result.bubble
+      },
+    })
+    return () => chatEventCoordinator.setInventorySink(null)
+  }, [queryClient, sceneCommunication])
 
   const controller = useChatPageController({
     activeAgentInstanceId,
@@ -933,7 +1028,7 @@ export function ChatPage() {
   const restoreSceneCommunication = (sceneId: string, reason: Exclude<SceneRestoreReason, null>) => {
     if (!sceneCommunication.markReattaching(sceneId)) return
     const scene = useChatStore.getState().scenes[sceneId]
-    if (!scene?.agentInstance) {
+    if (!scene || attachSceneInFlightRef.current.has(sceneId)) {
       sceneCommunication.unmarkReattaching(sceneId)
       return
     }
@@ -1013,7 +1108,7 @@ export function ChatPage() {
     const scene = useChatStore.getState().scenes[sceneId]
     const shouldResync = Boolean(scene?.isDirty)
     const shouldRestore = Boolean(
-      scene?.agentInstance &&
+      scene &&
       (
         !sceneCommunication.hasEventClient(sceneId) ||
         !sceneCommunication.hasHeartbeat(sceneId)
@@ -1050,7 +1145,7 @@ export function ChatPage() {
     }
     claimScene(claimKey)
     claimedSceneKeysRef.current.add(claimKey)
-    openSceneInChatStore(scene.scene_id, scene.name)
+    openSceneInChatStore(scene.scene_id, scene.name, { boundAgentDefinitionId: scene.bound_agent_definition_id })
     mutateAttachScene({
       sceneId: scene.scene_id,
       workspacePath: currentWorkspacePath,
@@ -1146,13 +1241,27 @@ export function ChatPage() {
       showMobileSendDiagnostic(reason)
       return
     }
-    if (!interactionSelection) {
-      const pendingInteraction = getAgentRuntimeState(activeSceneId, agentInstance.instance_id)?.pendingInteraction
-      if (pendingInteraction) {
-        interactionSelection = { interactionMessageId: pendingInteraction.eventId }
+    const current = useChatStore.getState().scenes[activeSceneId]?.agentInstances[agentInstance.instance_id]
+    if (!current || current.unavailable === "missing") return
+    const pending = getAgentRuntimeState(activeSceneId, current.instance_id)?.pendingInteraction
+    if (interactionSelection || validStatus(current)?.waiting_reason === "user_input") {
+      if (!pending || !pending.status_version || pending.status_version !== current.status_version
+        || (interactionSelection && interactionSelection.interactionMessageId !== pending.eventId)) {
+        chatEventCoordinator.refreshInventory(activeSceneId)
+        showMobileSendDiagnostic("问题状态已变化，正在同步。")
+        return
       }
+      interactionSelection = { ...interactionSelection, interactionMessageId: pending.eventId,
+        statusVersion: pending.status_version, interactionId: pending.interaction_id }
     }
-    const clientMessageId = createClientId("client-msg")
+    let clientMessageId = createClientId("client-msg")
+    if (pending && interactionSelection) {
+      const signature = JSON.stringify([activeSceneId, current.instance_id, pending.eventId, pending.status_version,
+        interactionSelection.optionId ?? null, trimmed, attachments.map((item) => item.resourceId)])
+      const previous = replyAttempts.current.get(pending)
+      if (previous?.signature === signature) clientMessageId = previous.clientMessageId
+      else replyAttempts.current.set(pending, { signature, clientMessageId })
+    }
     recordMobileChatDebugLog("send.submitUserMessage.mutate", {
       sceneId: activeSceneId,
       instanceId: agentInstance.instance_id,
@@ -1189,6 +1298,7 @@ export function ChatPage() {
     bubble: ChatBubbleMessageDto,
     expectedAgentInstanceId: string | null,
   ) {
+    if (bubble.scene_id !== sceneId) return
     const agentInstanceId = textValue(bubble.agent_instance_id)
     if (!agentInstanceId) {
       console.warn("[chat] drop persisted bubble ACK: missing agent owner", sceneId, bubble.bubble_id)
@@ -1207,7 +1317,7 @@ export function ChatPage() {
     chatEventCoordinator.dispatchIncrementalBubbles(sceneId, [{
       agentInstanceId,
       bubbles: [bubble],
-    }], rootAgentInstanceId)
+    }], useChatStore.getState().scenes[sceneId]?.rootAgentInstanceId ?? null)
   }
 
   function hydrateLocalChatBubbleSnapshot(
@@ -1227,16 +1337,25 @@ export function ChatPage() {
     chatEventCoordinator.dispatchIncrementalBubbles(sceneId, [{
       agentInstanceId,
       bubbles: [localBubble],
-    }], rootAgentInstanceId)
+    }], useChatStore.getState().scenes[sceneId]?.rootAgentInstanceId ?? null)
   }
 
   function persistChatBubblePersistenceSnapshot(
     entry: ChatBubblePersistenceOutboxEntry,
     signal: AbortSignal,
   ) {
+    const generation = chatEventCoordinator.getSceneTransportGeneration(entry.sceneId)
     return createSceneChatBubble(entry.sceneId, entry.body, { signal })
       .then((bubble) => {
-        hydratePersistedBubbleAck(entry.sceneId, bubble, chatBubbleRequestAgentInstanceId(entry.body))
+        if (signal.aborted || generation !== chatEventCoordinator.getSceneTransportGeneration(entry.sceneId)
+          || !sceneCommunication.acceptRuntimeBoot(entry.sceneId, bubble.runtimeBootId)) return
+        const owner = chatBubbleRequestAgentInstanceId(entry.body)
+        if (bubble.scene_id !== entry.sceneId || owner !== bubble.agent_instance_id || bubble.bubble_id !== entry.bubbleId
+          || (entry.body.interaction_state === "answered" && (bubble.interaction_state !== "answered"
+            || (entry.body.selected_option_id ?? null) !== (bubble.selected_option_id ?? null)))) {
+          throw new Error("Bubble ACK mismatch")
+        }
+        hydratePersistedBubbleAck(entry.sceneId, bubble, owner)
         acknowledgeChatBubblePersistenceSnapshot(entry.snapshotId)
       })
   }
@@ -1250,7 +1369,12 @@ export function ChatPage() {
       console.warn("[chat] drop persistence outbox entry: missing agent owner", entry.sceneId, entry.bubbleId)
       return
     }
-    const run = (signal: AbortSignal) => persistChatBubblePersistenceSnapshot(entry, signal)
+    const generation = chatEventCoordinator.getSceneTransportGeneration(entry.sceneId)
+    const run = (signal: AbortSignal) => {
+      if (signal.aborted || (entry.body.interaction_state === "pending"
+        && generation !== chatEventCoordinator.getSceneTransportGeneration(entry.sceneId))) return Promise.resolve()
+      return persistChatBubblePersistenceSnapshot(entry, signal)
+    }
     if (isExecutionProcessBubbleSnapshot(entry.body)) {
       chatBubblePersistence.enqueueLatest({
         id: `outbox:${entry.snapshotId}`,
@@ -1381,6 +1505,14 @@ export function ChatPage() {
         )
         return
       }
+      if (body.interaction_state === "pending") {
+        const existing = listChatBubblePersistenceSnapshots(sceneId).find((entry) =>
+          entry.bubbleId === body.bubble_id && chatBubbleRequestAgentInstanceId(entry.body) === body.agent_instance_id)
+        if (existing) {
+          enqueueChatBubblePersistenceSnapshot(existing, { force: true })
+          return
+        }
+      }
       const snapshot = saveChatBubblePersistenceSnapshot(
         sceneId,
         label,
@@ -1418,7 +1550,21 @@ export function ChatPage() {
     // 强制立即补发心跳：跳过 HEARTBEAT_MIN_INTERVAL_MS 节流。Tab 切回前台后浏览器才让
     // setInterval 节拍恢复正常，但 setInterval 不会立即触发；不强制就要等下一个节拍。
     sceneCommunication.forceAllHeartbeats({ force: true })
+    for (const scene of Object.values(useChatStore.getState().scenes)) {
+      if (attachSceneInFlightRef.current.has(scene.sceneId)) continue
+      chatEventCoordinator.refreshInventory(scene.sceneId)
+      if (scene.streamId && !sceneCommunication.hasEventClient(scene.sceneId) && !scene.isRestoring) {
+        restoreSceneCommunicationRef.current(scene.sceneId, "cold")
+      }
+    }
   }, [lifecycleState.foregroundVersion, lifecycleState.isVisible, sceneCommunication])
+
+  useEffect(() => {
+    for (const key of sceneCacheStateKeys) {
+      const [sceneId, tier] = JSON.parse(key) as [string, string]
+      if (tier === "cold" && !sceneCommunication.hasEventClient(sceneId)) chatEventCoordinator.refreshInventory(sceneId)
+    }
+  }, [sceneCacheStateKeys, sceneCommunication])
 
   // D: 网络从离线恢复的瞬间立即 force heartbeat。
   // 场景：用户笔记本休眠唤醒、Wi-Fi 切换、路由器重启之后，SSE 可能已被加进 retry 退避队列，
@@ -1448,6 +1594,7 @@ export function ChatPage() {
       detachScenePresence(sceneId, { transport: "beacon" })
     }
     attachSceneInFlightRef.current.clear()
+    chatEventCoordinator.releaseWorkingSet()
     chatBubblePersistence.clearAll()
     for (const claimKey of claimedSceneKeysRef.current) releaseScene(claimKey)
     claimedSceneKeysRef.current.clear()
