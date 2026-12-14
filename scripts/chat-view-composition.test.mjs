@@ -101,6 +101,10 @@ test("policy switch defers to runtime history and only applies successful change
       return null
     }
     renderToStaticMarkup(React.createElement(QueryClientProvider, { client }, React.createElement(Probe)))
+    assert.equal(typeof mutation.isSwitchingFor, "function")
+    assert.equal(typeof mutation.getErrorFor, "function")
+    assert.equal(mutation.isSwitchingFor("s", "child"), false)
+    assert.equal(mutation.getErrorFor("s", "child"), null)
     const args = { sceneId: "s", instanceId: "child", llmPolicyGroupId: "target" }
     await mutation.mutateAsync(args)
     assert.deepEqual(updates, [["s", { instance_id: "child", llm_policy_group_id: "target" }]])
@@ -142,13 +146,22 @@ test("Composer outer container remains transparent without a rectangular backdro
 const HEADER_ROOT_ID = "agent-instance-root-test"
 const HEADER_CHILD_ID = "agent-instance-child-test"
 
-function renderAgentHeader({ isMobileLayout, released }) {
+function renderAgentHeader({
+  isMobileLayout,
+  released,
+  activeSceneId = "scene-header-test",
+  selectedInstanceId = HEADER_CHILD_ID,
+  availablePolicies = [],
+  switchPolicyMutation,
+}) {
   const { ChatAgentHeader } = chatAgentHeaderModule
-  const instance = {
+  const rootInstance = { instance_id: HEADER_ROOT_ID, agent_definition_id: "task-orchestrator", status: "running" }
+  const childInstance = {
     instance_id: HEADER_CHILD_ID,
     agent_definition_id: "problem-worker",
     status: released ? "released" : "running",
   }
+  const instance = selectedInstanceId === HEADER_ROOT_ID ? rootInstance : childInstance
   return renderToStaticMarkup(
     React.createElement(
       QueryClientProvider,
@@ -159,17 +172,20 @@ function renderAgentHeader({ isMobileLayout, released }) {
             { agent_id: "task-orchestrator", name: "任务指挥中枢" },
             { agent_id: "problem-worker", name: "通用问题求解器" },
           ],
-          availablePolicies: [],
+          availablePolicies,
           refetchChatConfigOptions: () => {},
-          switchPolicyMutation: { isPending: false, error: null, mutate: () => {} },
+          switchPolicyMutation: switchPolicyMutation ?? {
+            isPending: false,
+            error: null,
+            isSwitchingFor: () => false,
+            getErrorFor: () => null,
+            mutate: () => {},
+          },
         },
         fallback: null,
-        activeSceneId: "scene-header-test",
+        activeSceneId,
         agentInstance: instance,
-        sceneAgentInstances: [
-          { instance_id: HEADER_ROOT_ID, agent_definition_id: "task-orchestrator", status: "running" },
-          instance,
-        ],
+        sceneAgentInstances: [rootInstance, childInstance],
         rootAgentInstanceId: HEADER_ROOT_ID,
         parentChildRelations: [
           { parent_instance_id: HEADER_ROOT_ID, child_instance_id: HEADER_CHILD_ID, released },
@@ -178,7 +194,7 @@ function renderAgentHeader({ isMobileLayout, released }) {
         sceneTaskId: null,
         activeCommunicationView: null,
         currentWorkspacePath: "G:/project/agent",
-        isRootAgentPanel: false,
+        isRootAgentPanel: selectedInstanceId === HEADER_ROOT_ID,
         composerTextAreaRef: { current: null },
         onSelectAgentInstance: () => {},
         onCloseAgentInstancePanel: () => {},
@@ -222,4 +238,56 @@ test("running agent tab keeps its fixed min width and full runtime controls", ()
     assert.match(selectedClass, new RegExp(`\\b${heightClass}\\b`))
     assert.doesNotMatch(html, /关闭已释放的子 Agent 面板/)
   }
+})
+
+test("ChatAgentHeader scopes policy switch errors and pending state to the failing scene and instance", () => {
+  const blockedMessage = "当前会话已包含 OpenAI Responses 云端压缩消息"
+  const switchPolicyMutation = {
+    isPending: true,
+    error: new Error(blockedMessage),
+    isSwitchingFor: (sceneId, instanceId) => sceneId === "scene-a" && instanceId === HEADER_ROOT_ID,
+    getErrorFor: (sceneId, instanceId) => (sceneId === "scene-a" && instanceId === HEADER_ROOT_ID ? blockedMessage : null),
+    mutate: () => {},
+  }
+  const availablePolicies = [{ policy_group_id: "p1", name: "Policy 1" }]
+
+  // Failing instance in failing scene renders error with title tooltip and switching spinner.
+  const failingHtml = renderAgentHeader({
+    isMobileLayout: false,
+    released: false,
+    activeSceneId: "scene-a",
+    selectedInstanceId: HEADER_ROOT_ID,
+    availablePolicies,
+    switchPolicyMutation,
+  })
+  assert.match(failingHtml, new RegExp(`title="${blockedMessage}"`))
+  assert.match(failingHtml, new RegExp(`>${blockedMessage}</div>`))
+  assert.match(failingHtml, /<select[^>]*disabled=""[^>]*aria-label="切换 LLM 策略"/)
+  assert.doesNotMatch(failingHtml, /lucide-chevron-down/)
+
+  // Sibling child instance in the same scene must NOT inherit the root's error or disabled switching state.
+  const siblingHtml = renderAgentHeader({
+    isMobileLayout: false,
+    released: false,
+    activeSceneId: "scene-a",
+    selectedInstanceId: HEADER_CHILD_ID,
+    availablePolicies,
+    switchPolicyMutation,
+  })
+  assert.doesNotMatch(siblingHtml, /OpenAI Responses/)
+  assert.doesNotMatch(siblingHtml, /<select[^>]*disabled=""[^>]*aria-label="切换 LLM 策略"/)
+  assert.match(siblingHtml, /lucide-chevron-down/)
+
+  // Same instance ID in another scene (or different scene) must NOT inherit the error or switching state.
+  const otherSceneHtml = renderAgentHeader({
+    isMobileLayout: false,
+    released: false,
+    activeSceneId: "scene-b",
+    selectedInstanceId: HEADER_ROOT_ID,
+    availablePolicies,
+    switchPolicyMutation,
+  })
+  assert.doesNotMatch(otherSceneHtml, /OpenAI Responses/)
+  assert.doesNotMatch(otherSceneHtml, /<select[^>]*disabled=""[^>]*aria-label="切换 LLM 策略"/)
+  assert.match(otherSceneHtml, /lucide-chevron-down/)
 })

@@ -11,6 +11,7 @@ let viteServer
 let agentRules
 let workspaceRules
 let pendingRules
+let policySwitchRules
 let terminalPresentation
 
 before(async () => {
@@ -23,6 +24,7 @@ before(async () => {
   agentRules = await viteServer.ssrLoadModule("/src/features/chat/model/agentPanelRules.ts")
   workspaceRules = await viteServer.ssrLoadModule("/src/features/chat/model/workspaceTree.ts")
   pendingRules = await viteServer.ssrLoadModule("/src/features/chat/model/pendingOperationCounts.ts")
+  policySwitchRules = await viteServer.ssrLoadModule("/src/features/chat/model/agentPolicySwitchState.ts")
   terminalPresentation = await viteServer.ssrLoadModule("/src/features/chat/components/terminalXtermPresentation.ts")
 })
 
@@ -133,4 +135,64 @@ test("normalizeTerminalResizeDimensions validates bounds and guards degenerate s
   assert.equal(terminalPresentation.shouldSyncTerminalResize({ rows: 43, cols: 85 }, { rows: 43, cols: 85 }), false)
   assert.equal(terminalPresentation.shouldSyncTerminalResize({ rows: 43, cols: 85 }, { rows: 44, cols: 85 }), true)
   assert.equal(terminalPresentation.shouldSyncTerminalResize({ rows: 43, cols: 85 }, { rows: 43, cols: 86 }), true)
+})
+
+test("agent policy switch state isolates errors and pending flags across instances and scenes", () => {
+  let state = policySwitchRules.createAgentPolicySwitchState()
+  assert.equal(policySwitchRules.isPolicySwitchPending(state, "scene-1", "agent-a"), false)
+  assert.equal(policySwitchRules.getPolicySwitchError(state, "scene-1", "agent-a"), null)
+
+  state = policySwitchRules.beginPolicySwitch(state, "scene-1", "agent-a", 1)
+  assert.equal(policySwitchRules.isPolicySwitchPending(state, "scene-1", "agent-a"), true)
+  assert.equal(policySwitchRules.isPolicySwitchPending(state, "scene-1", "agent-b"), false)
+  assert.equal(policySwitchRules.isPolicySwitchPending(state, "scene-2", "agent-a"), false)
+
+  const errMsg = "当前会话已包含 OpenAI Responses 云端压缩记录，无法切换。"
+  state = policySwitchRules.completePolicySwitchFailure(state, "scene-1", "agent-a", 1, errMsg)
+  assert.equal(policySwitchRules.isPolicySwitchPending(state, "scene-1", "agent-a"), false)
+  assert.equal(policySwitchRules.getPolicySwitchError(state, "scene-1", "agent-a"), errMsg)
+  assert.equal(policySwitchRules.getPolicySwitchError(state, "scene-1", "agent-b"), null)
+  assert.equal(policySwitchRules.getPolicySwitchError(state, "scene-2", "agent-a"), null)
+
+  // Starting a new switch on agent-b does not clear agent-a's error, and retrying agent-a clears only agent-a.
+  state = policySwitchRules.beginPolicySwitch(state, "scene-1", "agent-b", 2)
+  assert.equal(policySwitchRules.getPolicySwitchError(state, "scene-1", "agent-a"), errMsg)
+  state = policySwitchRules.beginPolicySwitch(state, "scene-1", "agent-a", 3)
+  assert.equal(policySwitchRules.getPolicySwitchError(state, "scene-1", "agent-a"), null)
+  state = policySwitchRules.completePolicySwitchSuccess(state, "scene-1", "agent-a", 3)
+  assert.equal(policySwitchRules.getPolicySwitchError(state, "scene-1", "agent-a"), null)
+  assert.equal(policySwitchRules.isPolicySwitchPending(state, "scene-1", "agent-b"), true)
+})
+
+test("agent policy switch state ignores stale out-of-order failures and caps stored errors", () => {
+  let state = policySwitchRules.createAgentPolicySwitchState()
+  state = policySwitchRules.beginPolicySwitch(state, "scene-1", "agent-a", 1)
+  state = policySwitchRules.beginPolicySwitch(state, "scene-1", "agent-a", 2)
+
+  // Older request #1 fails after #2 started: must not overwrite #2 or leave stale error.
+  state = policySwitchRules.completePolicySwitchFailure(state, "scene-1", "agent-a", 1, "stale error")
+  assert.equal(policySwitchRules.isPolicySwitchPending(state, "scene-1", "agent-a"), true)
+  assert.equal(policySwitchRules.getPolicySwitchError(state, "scene-1", "agent-a"), null)
+
+  // Newer request #2 succeeds: pending becomes 0 and latestSeqByKey is cleaned up.
+  state = policySwitchRules.completePolicySwitchSuccess(state, "scene-1", "agent-a", 2)
+  assert.equal(policySwitchRules.isPolicySwitchPending(state, "scene-1", "agent-a"), false)
+  assert.equal(Object.hasOwn(state.latestSeqByKey, policySwitchRules.policySwitchTargetKey("scene-1", "agent-a")), false)
+
+  // clearPolicySwitchError removes error for the targeted key only.
+  state = policySwitchRules.completePolicySwitchFailure(state, "scene-1", "agent-a", undefined, "err-a")
+  state = policySwitchRules.completePolicySwitchFailure(state, "scene-1", "agent-b", undefined, "err-b")
+  state = policySwitchRules.clearPolicySwitchError(state, "scene-1", "agent-a")
+  assert.equal(policySwitchRules.getPolicySwitchError(state, "scene-1", "agent-a"), null)
+  assert.equal(policySwitchRules.getPolicySwitchError(state, "scene-1", "agent-b"), "err-b")
+
+  // Enforce MAX_POLICY_SWITCH_ERROR_ENTRIES cap by evicting oldest entries.
+  const limit = policySwitchRules.MAX_POLICY_SWITCH_ERROR_ENTRIES
+  let capped = policySwitchRules.createAgentPolicySwitchState()
+  for (let i = 0; i < limit + 5; i += 1) {
+    capped = policySwitchRules.completePolicySwitchFailure(capped, "scene-cap", `agent-${i}`, undefined, `error-${i}`)
+  }
+  assert.equal(Object.keys(capped.errorsByKey).length, limit)
+  assert.equal(policySwitchRules.getPolicySwitchError(capped, "scene-cap", "agent-0"), null)
+  assert.equal(policySwitchRules.getPolicySwitchError(capped, "scene-cap", `agent-${limit + 4}`), `error-${limit + 4}`)
 })

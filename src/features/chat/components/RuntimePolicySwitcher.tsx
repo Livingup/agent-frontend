@@ -78,7 +78,7 @@ export function RuntimePolicySwitcher({
           ))}
         </select>
       </div>
-      {error ? <div className="max-w-48 truncate text-[11px] text-red-700">{error}</div> : null}
+      {error ? <div title={error} className="max-w-48 truncate text-[11px] text-red-700">{error}</div> : null}
     </div>
   )
 }
