@@ -31,6 +31,7 @@ import {
   matchesQuery,
 } from "@/shared/components/ResourceManagement"
 import { useAppConfirm, useAppNotification } from "@/shared/interaction/AppInteractionProvider"
+import { cn, themeClassNames } from "@/shared/theme/classes"
 
 type ViewMode = { kind: "list" } | { kind: "detail"; serviceId: string } | { kind: "add" } | { kind: "edit"; serviceId: string }
 
@@ -235,7 +236,12 @@ export function McpPage() {
   )
 }
 
-type McpCardAction = "enable" | "disable" | "connect" | "on_demand" | "persistent"
+const cardModes = [
+  { value: "persistent", label: "常驻" },
+  { value: "on_demand", label: "懒加载" },
+] as const
+
+type McpCardAction = "enable" | "disable" | "connect" | (typeof cardModes)[number]["value"]
 
 function useMcpCardActions(serviceId: string) {
   const qc = useQueryClient()
@@ -272,7 +278,7 @@ function useMcpCardActions(serviceId: string) {
 
 function McpServiceCard({ service, onSelect }: { service: McpServiceSummary; onSelect: () => void }) {
   const { busy, run } = useMcpCardActions(service.service_id)
-  const lazy = service.lifecycle_mode === "on_demand"
+  const currentMode = service.lifecycle_mode ?? "persistent"
   const idleSeconds = service.idle_timeout_seconds ?? DEFAULT_IDLE_SECONDS
   const idleLabel = idleSeconds % 60 === 0 ? `${idleSeconds / 60} 分钟` : `${idleSeconds} 秒`
   const isIdle = service.enabled && !service.connected && service.connection_status === "idle"
@@ -281,6 +287,7 @@ function McpServiceCard({ service, onSelect }: { service: McpServiceSummary; onS
       title={service.name}
       identifier={service.service_id}
       description={service.description}
+      alignBadgesBottom
       onClick={() => { if (!busy) onSelect() }}
       actions={
         <button
@@ -297,7 +304,7 @@ function McpServiceCard({ service, onSelect }: { service: McpServiceSummary; onS
       }
       badges={
         <>
-          <span>{service.group || "default"}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">{service.group || "default"}</span>
           <span className="font-mono">{service.transport_type}</span>
           <span className={service.connected ? "text-emerald-400" : isIdle ? "text-sky-400" : "text-app-muted"}>
             {service.connected ? "已连接" : isIdle ? "休眠中（按需）" : "未连接"}
@@ -312,23 +319,32 @@ function McpServiceCard({ service, onSelect }: { service: McpServiceSummary; onS
               连接
             </button>
           )}
-          <button
-            type="button"
-            role="switch"
-            aria-label={`${service.name}（${service.service_id}）懒加载`}
-            aria-checked={lazy}
+          <div
+            role="group"
+            aria-label={`${service.name}（${service.service_id}）运行模式`}
             aria-busy={busy}
-            disabled={busy}
             title={`常驻：随程序启动。懒加载：使用时启动，空闲 ${idleLabel} 后回收。切换不改变启用状态。`}
-            onClick={() => run(lazy ? "persistent" : "on_demand")}
-            className="ml-auto inline-flex min-h-7 shrink-0 items-center gap-1.5 rounded-md px-1 text-xs hover:bg-app-bg focus-visible:outline focus-visible:outline-2 focus-visible:outline-app-accent disabled:cursor-wait disabled:opacity-60"
+            className="ml-auto grid w-28 shrink-0 grid-cols-2 rounded-lg bg-app-rail p-0.5 aria-busy:opacity-60"
           >
-            <span className={lazy ? "text-app-secondary" : "font-semibold text-app-primary"}>常驻</span>
-            <span aria-hidden="true" className={`flex h-4 w-8 items-center rounded-full p-0.5 ${lazy ? "justify-end bg-app-accent" : "justify-start bg-app-muted"}`}>
-              <span className="h-3 w-3 rounded-full bg-white shadow-sm" />
-            </span>
-            <span className={lazy ? "font-semibold text-app-primary" : "text-app-secondary"}>懒加载</span>
-          </button>
+            {cardModes.map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={currentMode === value}
+                aria-disabled={busy}
+                onClick={() => { if (!busy && currentMode !== value) run(value) }}
+                className={cn(
+                  themeClassNames.button.icon,
+                  "min-h-6 whitespace-nowrap text-xs motion-reduce:transition-none [@media(pointer:coarse)]:min-h-10",
+                  "focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-app-accent aria-disabled:cursor-wait",
+                  "aria-pressed:bg-app-surface aria-pressed:font-semibold aria-pressed:text-app-accent aria-pressed:shadow-sm aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-app-border/60",
+                  "aria-[pressed=false]:text-app-secondary",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </>
       }
     />

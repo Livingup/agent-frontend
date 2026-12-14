@@ -297,6 +297,7 @@ export function ResourceCard({
   identifier,
   description,
   badges,
+  alignBadgesBottom = false,
   selected,
   onClick,
   actions,
@@ -305,10 +306,12 @@ export function ResourceCard({
   identifier?: ReactNode
   description?: ReactNode
   badges?: ReactNode
+  alignBadgesBottom?: boolean
   selected?: boolean
   onClick?: () => void
   actions?: ReactNode
 }) {
+  const layout = alignBadgesBottom ? "flex flex-col" : ""
   const content = (
     <>
       <div className="flex items-start justify-between gap-3">
@@ -329,7 +332,7 @@ export function ResourceCard({
       {description && <div className="mt-3 line-clamp-2 text-xs leading-relaxed text-app-secondary">{description}</div>}
       {badges && (
         <div
-          className="mt-3 flex flex-wrap items-center gap-2 text-xs text-app-muted"
+          className={`flex flex-wrap items-center gap-2 text-xs text-app-muted ${alignBadgesBottom ? "mt-auto pt-3" : "mt-3"}`}
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => event.stopPropagation()}
         >
@@ -350,6 +353,7 @@ export function ResourceCard({
         }}
         className={[
           "w-full cursor-pointer rounded-lg border p-4 text-left transition",
+          layout,
           selected
             ? "border-app-accent-muted bg-app-selected/80 shadow-sm"
             : "border-app-border/80 bg-app-surface/85 hover:border-app-border-strong hover:bg-app-surface",
@@ -360,7 +364,7 @@ export function ResourceCard({
     )
   }
 
-  return <div className="rounded-lg border border-app-border/80 bg-app-surface/85 p-4 shadow-card">{content}</div>
+  return <div className={`rounded-lg border border-app-border/80 bg-app-surface/85 p-4 shadow-card ${layout}`}>{content}</div>
 }
 
 export function StatusText({ isLoading, error, empty }: { isLoading: boolean; error: unknown; empty: boolean }) {
