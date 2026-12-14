@@ -982,14 +982,21 @@ function ProviderEditor({
   const [retry, setRetry] = useState<LlmRetryPolicy>(original?.retry ?? DEFAULT_RETRY)
   const [retryStatusCodesText, setRetryStatusCodesText] = useState(() => (original?.retry ?? DEFAULT_RETRY).retryable_status_codes.join(","))
   const [bindings, setBindings] = useState<BindingRow[]>(() => (original?.models?.length ? original.models.map(bindingToRow) : []))
-  const [localError, setLocalError] = useState("")
+  const { notify } = useAppNotification()
   const providerTitle = isCreate ? "新增服务商" : original?.provider_id
   const providerIdError = providerId.trim() ? "" : "服务商 ID 必填"
   const groupError = group.trim() ? "" : "分组必填"
   const apiBaseUrlError = apiBaseUrl.trim() ? "" : "默认 API Base URL 必填"
   const defaultApiKeysError = normalizeApiKeys(apiKeys).length > 0 ? "" : "默认 API Keys 必填"
+
+  function notifySaveError(error: unknown) {
+    const message = error instanceof Error ? error.message : mutationError(error)
+    notify({ title: "服务商保存失败", message: message || "请检查服务商配置后重试。", tone: "error" })
+  }
+
   const saveMut = useMutation({
     mutationFn: ({ id, body }: { id: string; body: LlmProviderDefinitionBody }) => registryApi.saveProvider(id, body),
+    onError: notifySaveError,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.providers })
       onClose()
@@ -997,7 +1004,6 @@ function ProviderEditor({
   })
 
   function handleSave() {
-    setLocalError("")
     try {
       if (!providerId.trim()) throw new Error("服务商 ID 不能为空")
       if (!group.trim()) throw new Error("分组不能为空")
@@ -1015,14 +1021,14 @@ function ProviderEditor({
       }
       saveMut.mutate({ id: providerId.trim(), body })
     } catch (error) {
-      setLocalError(error instanceof Error ? error.message : String(error))
+      notifySaveError(error)
     }
   }
 
   return (
     <DetailLayout
       title={providerTitle}
-      actions={<EditorActions saving={saveMut.isPending} error={localError || mutationError(saveMut.error)} onCancel={onClose} onSave={handleSave} />}
+      actions={<EditorActions saving={saveMut.isPending} error="" onCancel={onClose} onSave={handleSave} />}
     >
       <div className="space-y-5">
         <ProviderEditorBlock title="服务商级别配置">
