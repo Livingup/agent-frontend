@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import path from "node:path"
 import { after, before, beforeEach, test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -1619,6 +1620,91 @@ test("MessageContent: transforms file:/// image paths into local-image content e
   const resolvedNonImagePath = resolveLocalFilePath(nonImageUri)
   assert.equal(resolvedNonImagePath, "G:\\project\\DDD_demo\\README.md")
 })
+
+test("webDocument: normalizes legacy pre-wrap Markdown bubbles, preserves semantic sanitizer attributes, and extracts copyable Markdown", async () => {
+  const webDocumentMod = await viteServer.ssrLoadModule("/src/features/chat/model/webDocument.ts")
+  const sanitizerMod = await viteServer.ssrLoadModule("/src/shared/components/htmlSanitizer.ts")
+
+  // 1. Fast no-op on modern backend HTML without inline style
+  const modernHtml = [
+    "<article>",
+    "<header><h1>Web Search Result</h1><div class=\"web-doc-meta\">Completed 2/2 queries</div></header>",
+    "<section><h2>1. Query A</h2><div class=\"web-doc-markdown\"><h3>Title</h3><p>Body with <code>web_search</code> and <a href=\"https://arxiv.org/abs/2602.15902\" target=\"_blank\" rel=\"noopener noreferrer\">arXiv</a>.</p><hr /><pre><code class=\"language-python\">print(1)</code></pre></div></section>",
+    "<section><h2>2. Query B</h2><p class=\"web-doc-error\">Failed: HTTP 404</p></section>",
+    "<footer><h2>Sources</h2><ol><li><h3>1. <a href=\"https://arxiv.org/abs/2602.15902\" target=\"_blank\" rel=\"noopener noreferrer\">Doc-to-LoRA</a></h3><p>Abstract snippet.</p></li></ol></footer>",
+    "</article>",
+  ].join("\n")
+  assert.equal(webDocumentMod.normalizeWebDocumentHtml(modernHtml), modernHtml)
+
+  // 2. Legacy persisted HTML with <p style="white-space: pre-wrap;"> & inline gallery/meta/error styles
+  const legacyHtml = [
+    "<article>",
+    "<header>",
+    "<h1>Web Search Result</h1>",
+    "<div style=\"font-size:12px;color:#64748b;margin-top:4px;\">Completed 3/3 queries</div>",
+    "</header>",
+    "<section>",
+    "<h2>1. Primary source paper Doc-to-LoRA</h2>",
+    "<p style=\"white-space: pre-wrap;\"># Doc-to-LoRA: Learning to Instantly Internalize Contexts\nRujikorn Charakorn · Edoardo Cetin\n### Abstract\nLong input sequences &amp;lt;test&amp;gt; and &lt;script&gt;alert(1)&lt;/script&gt;.\n### Lay Summary\n- Fast **adaptation**\n###### Abstract\nDetails here.<sup aria-label=\"Sources\"><a href=\"https://arxiv.org/abs/2602.15902\" target=\"_blank\" rel=\"noreferrer\">[1]</a></sup></p>",
+    "<div style=\"display:flex;flex-wrap:wrap;gap:12px;margin-top:8px;\"><figure style=\"margin:8px 0;display:inline-block;max-width:100%;\"><a href=\"https://example.com/a.png\" target=\"_blank\" rel=\"noreferrer\"><img src=\"https://example.com/a.png\" alt=\"Diagram\" referrerpolicy=\"no-referrer\" style=\"max-width:100%;max-height:300px;border-radius:8px;object-fit:cover;\" loading=\"lazy\" /></a><figcaption style=\"font-size:12px;color:#64748b;margin-top:4px;\">Diagram</figcaption></figure></div>",
+    "</section>",
+    "<section>",
+    "<h2>2. Failed query</h2>",
+    "<p style=\"color:#ef4444;\">Failed: timeout</p>",
+    "</section>",
+    "</article>",
+  ].join("\n")
+
+  const upgraded = webDocumentMod.normalizeWebDocumentHtml(legacyHtml)
+  assert.doesNotMatch(upgraded, /style=/)
+  assert.match(upgraded, /<div class="web-doc-meta">Completed 3\/3 queries<\/div>/)
+  assert.match(upgraded, /<div class="web-doc-markdown">/)
+  assert.match(upgraded, /<h3>Doc-to-LoRA: Learning to Instantly Internalize Contexts<\/h3>/)
+  assert.match(upgraded, /<h5>Abstract<\/h5>/)
+  assert.match(upgraded, /<h5>Lay Summary<\/h5>/)
+  assert.match(upgraded, /<h6>Abstract<\/h6>/)
+  assert.match(upgraded, /<li>Fast <strong>adaptation<\/strong><\/li>/)
+  assert.match(upgraded, /<p class="web-doc-error">Failed: timeout<\/p>/)
+  assert.match(upgraded, /<div class="web-doc-gallery">/)
+  assert.match(upgraded, /class="web-doc-image"/)
+  assert.ok(upgraded.includes("&lt;test&gt;") && !upgraded.includes("<test>"), "must not double-unescape &amp;lt; into <")
+  assert.ok(!upgraded.includes("<script>alert(1)</script>"), "raw script tag must be stripped")
+
+  // 3. htmlSanitizer preserves semantic web-doc-* classes & referrerpolicy while stripping style & XSS
+  const sanitized = sanitizerMod.sanitizeHtmlFragmentString(
+    `${upgraded}<img src="https://example.com/b.png" referrerpolicy="NO-REFERRER" onerror="alert(1)"><img src="https://example.com/c.png" referrerpolicy="invalid-policy">`,
+  )
+  assert.match(sanitized, /class="web-doc-meta"/)
+  assert.match(sanitized, /class="web-doc-markdown"/)
+  assert.match(sanitized, /class="web-doc-error"/)
+  assert.match(sanitized, /referrerpolicy="no-referrer"/)
+  assert.doesNotMatch(sanitized, /invalid-policy|onerror=|style=|<script/i)
+
+  // 4. extractWebDocumentCopyText exports clean readable Markdown from both modern and legacy HTML
+  const legacyCopy = webDocumentMod.extractWebDocumentCopyText(legacyHtml)
+  assert.match(legacyCopy, /^# Web Search Result/m)
+  assert.match(legacyCopy, /^## 1\. Primary source paper Doc-to-LoRA/m)
+  assert.match(legacyCopy, /^### Doc-to-LoRA: Learning to Instantly Internalize Contexts/m)
+  assert.match(legacyCopy, /^##### Abstract/m)
+  assert.match(legacyCopy, /^- Fast \*\*adaptation\*\*/m)
+  assert.match(legacyCopy, /\[\[1\]\]\(https:\/\/arxiv\.org\/abs\/2602\.15902\)/)
+  assert.match(legacyCopy, /!\[Diagram\]\(https:\/\/example\.com\/a\.png\)/)
+  assert.match(legacyCopy, /Failed: timeout/)
+
+  const modernCopy = webDocumentMod.extractWebDocumentCopyText(modernHtml)
+  assert.match(modernCopy, /`web_search`/)
+  assert.match(modernCopy, /\[arXiv\]\(https:\/\/arxiv\.org\/abs\/2602\.15902\)/)
+  assert.match(modernCopy, /```python\nprint\(1\)\n```/)
+  assert.match(modernCopy, /^---$/m)
+  assert.match(modernCopy, /## Sources/)
+
+  // 5. MessageList source invariants: HtmlDocumentResult normalizes and UserVisibleToolResultBubble exposes copy button
+  const messageListSource = readFileSync(path.join(projectRoot, "src/features/chat/components/MessageList.tsx"), "utf8")
+  assert.match(messageListSource, /normalizeWebDocumentHtml\(htmlContent\)/)
+  assert.match(messageListSource, /extractWebDocumentCopyText\(htmlContent\)/)
+  assert.match(messageListSource, /title=\{copySucceeded \? "已复制" : isImageGeneration \? "复制结果内容" : "复制网页结果"\}/)
+})
+
 
 
 

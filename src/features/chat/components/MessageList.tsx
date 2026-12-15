@@ -47,6 +47,7 @@ import {
   type GeneratedImageResourcePreview,
   type UserVisibleToolResultImageRequestResourcePreview,
 } from "@/features/chat/runtime/userVisibleToolResults"
+import { extractWebDocumentCopyText, normalizeWebDocumentHtml } from "@/features/chat/model/webDocument"
 
 const BOTTOM_VISIBILITY_THRESHOLD_PX = 96
 const USER_UPWARD_INPUT_WINDOW_MS = 650
@@ -1259,6 +1260,15 @@ const MessageItemView = memo(function MessageItemView({
 })
 
 function UserVisibleToolResultBubble({ message }: { message: ChatMessage }) {
+  const [copySucceeded, setCopySucceeded] = useState(false)
+  const copyFeedbackTimeoutRef = useRef<number | null>(null)
+  useEffect(() => {
+    return () => {
+      if (copyFeedbackTimeoutRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimeoutRef.current)
+      }
+    }
+  }, [])
   const result = parseUserVisibleToolResult(message)
   if (!result) return null
   const isImageGeneration = result.resultKind === "image_generation"
@@ -1270,6 +1280,32 @@ function UserVisibleToolResultBubble({ message }: { message: ChatMessage }) {
   const hasImageRequestResources = result.imageRequestResources.length > 0
   const hasImageResultText = isImageGeneration && !hasImageRequestPrompt && !!result.generatedImageResultText
   if (!hasImages && !hasHtml && !hasImageRequestPrompt && !hasImageRequestResources && !hasImageResultText) return null
+  const canCopy = hasHtml || hasImageRequestPrompt || hasImageResultText
+  const handleCopyResult = () => {
+    let copyText = ""
+    if (htmlContent) {
+      copyText = extractWebDocumentCopyText(htmlContent) || message.content.text
+    } else if (isImageGeneration) {
+      copyText = [imageRequestPrompt, hasImageResultText ? result.generatedImageResultText : null]
+        .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+        .join("\n\n")
+    }
+    if (!copyText) return
+    void writeClipboardText(copyText)
+      .then(() => {
+        setCopySucceeded(true)
+        if (copyFeedbackTimeoutRef.current !== null) {
+          window.clearTimeout(copyFeedbackTimeoutRef.current)
+        }
+        copyFeedbackTimeoutRef.current = window.setTimeout(() => {
+          setCopySucceeded(false)
+          copyFeedbackTimeoutRef.current = null
+        }, COPY_FEEDBACK_DURATION_MS)
+      })
+      .catch((error) => {
+        console.warn("[chat] copy tool result failed:", error)
+      })
+  }
   const title = isImageGeneration ? "图片生成结果" : "网页结果"
   const icon = isImageGeneration ? <ImageIcon size={14} className="shrink-0 text-slate-500" /> : <FileText size={14} className="shrink-0 text-slate-500" />
   return (
@@ -1278,6 +1314,21 @@ function UserVisibleToolResultBubble({ message }: { message: ChatMessage }) {
         <div className={CHAT_META_CLASS}>
           <span className={CHAT_META_LABEL_CLASS}>Agent</span>
           <span>{new Date(result.createdAt).toLocaleTimeString()}</span>
+          {canCopy ? (
+            <button
+              type="button"
+              onClick={handleCopyResult}
+              className={`${CHAT_META_BUTTON_BASE_CLASS} ${
+                copySucceeded
+                  ? "bg-app-success-surface text-app-success hover:bg-app-success-surface focus:ring-app-success/30"
+                  : CHAT_META_BUTTON_IDLE_CLASS
+              }`}
+              title={copySucceeded ? "已复制" : isImageGeneration ? "复制结果内容" : "复制网页结果"}
+              aria-label={copySucceeded ? "已复制结果内容" : isImageGeneration ? "复制结果内容" : "复制网页结果"}
+            >
+              {copySucceeded ? <Check size={13} /> : <Copy size={13} />}
+            </button>
+          ) : null}
         </div>
         <article className={AGENT_FLAT_BUBBLE_CLASS}>
           <div className="mb-3 flex min-w-0 items-center gap-2 text-sm font-medium text-slate-800">
@@ -2368,14 +2419,58 @@ function ImagePreviewDialog({
 }
 
 function ToolCallBubble({ message }: { message: ChatMessage }) {
+  const [copySucceeded, setCopySucceeded] = useState(false)
+  const copyFeedbackTimeoutRef = useRef<number | null>(null)
+  useEffect(() => {
+    return () => {
+      if (copyFeedbackTimeoutRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimeoutRef.current)
+      }
+    }
+  }, [])
   const tool = buildLegacyToolDisplay(message)
   if (!hasToolConversationContent(tool)) return null
+  const htmlDocument = getToolHtmlContent(tool)
+  const handleCopyToolHtml = () => {
+    if (!htmlDocument) return
+    const copyText = extractWebDocumentCopyText(htmlDocument) || message.content.text
+    if (!copyText) return
+    void writeClipboardText(copyText)
+      .then(() => {
+        setCopySucceeded(true)
+        if (copyFeedbackTimeoutRef.current !== null) {
+          window.clearTimeout(copyFeedbackTimeoutRef.current)
+        }
+        copyFeedbackTimeoutRef.current = window.setTimeout(() => {
+          setCopySucceeded(false)
+          copyFeedbackTimeoutRef.current = null
+        }, COPY_FEEDBACK_DURATION_MS)
+      })
+      .catch((error) => {
+        console.warn("[chat] copy tool html failed:", error)
+      })
+  }
   return (
     <div className={AGENT_MESSAGE_ROW_CLASS}>
       <div className={AGENT_MESSAGE_GROUP_CLASS}>
         <div className={CHAT_META_CLASS}>
           <span className={CHAT_META_LABEL_CLASS}>Tool</span>
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
+          {htmlDocument ? (
+            <button
+              type="button"
+              onClick={handleCopyToolHtml}
+              className={`${CHAT_META_BUTTON_BASE_CLASS} ${
+                copySucceeded
+                  ? "bg-app-success-surface text-app-success hover:bg-app-success-surface focus:ring-app-success/30"
+                  : CHAT_META_BUTTON_IDLE_CLASS
+              }`}
+              title={copySucceeded ? "已复制" : "复制网页结果"}
+              aria-label={copySucceeded ? "已复制网页结果" : "复制网页结果"}
+            >
+              {copySucceeded ? <Check size={13} /> : <Copy size={13} />}
+            </button>
+          ) : null}
         </div>
         <article className={AGENT_FLAT_BUBBLE_CLASS}>
           <ToolContentProjection tool={tool} />
@@ -2453,7 +2548,8 @@ function ToolCallRow({ tool }: { tool: ToolCallDisplay }) {
 }
 
 function HtmlDocumentResult({ htmlContent }: { htmlContent: string }) {
-  return <HtmlDocumentContent html={htmlContent} className="html-document mt-3 min-w-0 overflow-auto" />
+  const normalizedHtml = useMemo(() => normalizeWebDocumentHtml(htmlContent), [htmlContent])
+  return <HtmlDocumentContent html={normalizedHtml} className="html-document mt-3 min-w-0 overflow-auto" />
 }
 
 function GeneratedImageGrid({ images }: { images: GeneratedImageResourcePreview[] }) {

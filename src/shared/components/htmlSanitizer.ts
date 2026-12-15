@@ -94,6 +94,16 @@ const DROP_WITH_CONTENT_TAGS = new Set([
 const GLOBAL_SAFE_ATTRS = new Set(["class", "dir", "lang", "title"])
 const SAFE_RASTER_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[a-z0-9+/=]+$/i
 const SAFE_HTTP_PROTOCOLS = new Set(["http:", "https:", "mailto:"])
+const SAFE_REFERRER_POLICIES = new Set([
+  "no-referrer",
+  "no-referrer-when-downgrade",
+  "origin",
+  "origin-when-cross-origin",
+  "same-origin",
+  "strict-origin",
+  "strict-origin-when-cross-origin",
+  "unsafe-url",
+])
 
 function decodeEntitiesForSchemeCheck(raw: string): string {
   return raw
@@ -176,6 +186,10 @@ function sanitizeAllowedAttribute(tag: string, name: string, value: string): str
   if (tag === "img") {
     if (attr === "src") return isSafeHtmlImageSrc(value) ? value.trim() : null
     if (attr === "alt" || attr === "loading") return value
+    if (attr === "referrerpolicy") {
+      const normalized = value.trim().toLowerCase()
+      return SAFE_REFERRER_POLICIES.has(normalized) ? normalized : null
+    }
     if ((attr === "width" || attr === "height") && /^\d{1,5}(?:px|%)?$/i.test(value.trim())) {
       return value.trim()
     }
