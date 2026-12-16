@@ -221,7 +221,11 @@ Spread AI Console 是一个以 Chat UI 浅色工作区为品牌基底的 AgentRu
 应用壳层与导航遵循统一、克制的浅色视觉原则：背景贴近 Chat 主面板的 mist gray / soft ivory 中性色，边界使用低对比 slate 分隔线；顶部一级导航与局部辅助侧栏的图标、文字、hover 和 active 状态使用蓝灰或深靛蓝小面积强调，保证可读和可点击，避免形成突兀的深色竖条或重色块。虽然应用级全局左 rail 已移除，但该浅色、低对比、克制的导航视觉原则继续适用于顶部导航与仍存在的局部辅助区域，不改动主题设计系统。
 
 ## Chat Conversation Visual System
-Chat 对话区必须保持同一产品和功能结构，只做视觉层级收敛：顶部栏、场景 Tab、左侧工作目录树、中间消息流、右侧终端入口、右侧时间线和底部 Composer 都应保留原信息架构。页面底色使用 refined soft ivory 与 mist gray neutrals，例如 `#F6F8FB`、`#F8FAFC`、`#EEF2F6`；主消息卡片使用白色或近白色半透明表面，配合 1px 低对比边框、柔和圆角和轻阴影，不使用重边框、大面积渐变或高饱和装饰。用户消息气泡使用低饱和深靛蓝 / blue-gray，例如 `#263A63`，白色文字，允许轻微深度但不使用强烈霓虹、强渐变或亮蓝紫。Agent 回复、工具调用、诊断、附件和场景选择卡片使用高级浅色卡片体系，token、耗时、ID、retry、时间戳等调试元信息必须保留但降低对比度，成为清晰可读的二级信息。Agent 普通回复、local_agent 子 Agent 和 remote_agent 远程 Agent 的结构化正文（HTML/Markdown）必须复用同一套 document 内容样式，避免同一消息流里 HTML 与 Markdown 出现两套标题、列表、表格或代码块视觉；普通用户深色气泡保持用户消息自身样式。状态图标和右侧 dotted timeline 使用低饱和 teal / blue-gray，运行、成功、失败仍需可辨识，但不能抢占主视觉。底部输入区应呈现为 refined floating composer：柔和边框、细腻阴影、muted placeholder、克制发送按钮，保持附件、@、上传、发送和中断能力不变。
+Chat 对话区必须保持同一产品和功能结构，只做视觉层级收敛：顶部栏、场景 Tab、左侧工作目录树、中间消息流、右侧终端入口、右侧时间线和底部 Composer 都应保留原信息架构。页面底色使用 refined soft ivory 与 mist gray neutrals，例如 `#F6F8FB`、`#F8FAFC`、`#EEF2F6`。
+
+只有用户消息保留独立气泡，使用低饱和深靛蓝 / blue-gray，例如 `#263A63`，白色文字，允许轻微深度但不使用强烈霓虹、强渐变或亮蓝紫。所有非用户消息（含协作消息和工具结果）共用阅读栏，正文不按来源套卡片。消息排版和表格例外以工作区 `.agent/03-ui-current-state/pages/page-chat.md` 第 1 节为准。
+
+诊断、附件和场景选择等辅助卡片使用白色或近白色半透明表面，配合 1px 低对比边框、柔和圆角和轻阴影，不使用重边框、大面积渐变或高饱和装饰。token、耗时、ID、retry、时间戳等调试元信息必须保留但降低对比度，成为清晰可读的二级信息。状态图标和右侧 dotted timeline 使用低饱和 teal / blue-gray，运行、成功、失败仍需可辨识，但不能抢占主视觉。底部输入区应呈现为 refined floating composer：柔和边框、细腻阴影、muted placeholder、克制发送按钮，保持附件、@、上传、发送和中断能力不变。
 
 多 Agent Chat 场景的布局归属必须保持清晰：顶部 Agent 实例标签列表属于当前 scene 的共享导航区域，用于在同一 scene 内切换 root/subagent/远程协作 Agent；消息流、底部 Composer、执行监控投影和右侧/移动端终端入口属于当前选中 agentInstanceId 的私有工作区。某个 Agent 创建终端或产生执行输出时，只能影响该 Agent 自己的对话区域、终端区域和移动端终端入口，不能让同一 scene 下其它无终端 Agent 出现空的右侧终端栏或被挤占布局。
 顶部 Agent 实例标签列表在桌面端和移动端都应呈现为轻量文字导航：选中态使用加粗主文字与小面积底部强调线/折角指示表达，不使用圆角边框、白底阴影卡片或厚重按钮外观；未选中态保持低对比文字导航，只保留必要 hover/focus 反馈。
