@@ -5,14 +5,12 @@ import { sendAgentInstanceMessage } from "@/features/chat/api/agentRuntimeApi"
 import { attachmentToRequest, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 import { getAgentRuntimeState, useChatStore } from "@/features/chat/model/chatStore"
 import { validStatus } from "@/features/chat/model/instanceStatus.rules"
-import { listChatBubblePersistenceSnapshots } from "@/features/chat/runtime/chatBubblePersistenceOutbox"
 import type { InteractionSelection, QueuedUserMessage } from "@/features/chat/model/chatTypes"
 import { decrementPendingOperationCount, incrementPendingOperationCount, type PendingOperationCounts } from "@/features/chat/model/pendingOperationCounts"
 import { chatEventCoordinator } from "@/features/chat/runtime/chatEventCoordinator"
 
 type SendChatMessageOptions = {
   activeAgentInstanceId: string | null
-  enqueueInteractionAnsweredPatch: (sceneId: string, agentInstanceId: string, selection: InteractionSelection) => void
   recordMobileChatDebugLog: (label: string, payload?: unknown) => void
   rootAgentInstanceId: string | null
   showMobileSendDiagnostic: (message: string | null) => void
@@ -20,7 +18,6 @@ type SendChatMessageOptions = {
 
 export function useSendChatMessage({
   activeAgentInstanceId,
-  enqueueInteractionAnsweredPatch,
   recordMobileChatDebugLog,
   showMobileSendDiagnostic,
 }: SendChatMessageOptions) {
@@ -59,11 +56,6 @@ export function useSendChatMessage({
           || (selection.interactionId && selection.interactionId !== pending.interaction_id)
           || instance.status_version !== pending.status_version || validStatus(instance)?.waiting_reason !== "user_input") {
           throw new Error("问题状态已变化，请同步后重试。")
-        }
-        const original = ledger.messages.find((m) => m.id === pending.eventId)
-        if (!original?.content.metadata?.chat_bubble_sort_order && !listChatBubblePersistenceSnapshots(args.sceneId)
-          .some((item) => item.bubbleId === pending.eventId && item.body.agent_instance_id === args.instanceId)) {
-          throw new Error("问题卡片尚未保存，请稍后重试。")
         }
       }
       return sendAgentInstanceMessage(args.instanceId, {
@@ -146,7 +138,6 @@ export function useSendChatMessage({
         chatEventCoordinator.refreshInventory(variables.sceneId, true)
         return
       }
-      if (confirmed) enqueueInteractionAnsweredPatch(variables.sceneId, variables.instanceId, confirmed)
       chatEventCoordinator.dispatchOptimisticUserMessage(
         variables.sceneId,
         variables.instanceId,

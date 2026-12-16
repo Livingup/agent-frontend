@@ -849,6 +849,37 @@ export function deleteSceneTerminal(
   )
 }
 
+export type BubbleCheckpoint = { cursor: string; storage_id: string }
+export type BubbleChanges = BubbleCheckpoint & {
+  scene_id: string
+  messages: ChatBubbleMessageDto[]
+  deleted: { agent_instance_id: string; bubble_id: string }[]
+  has_more: boolean
+  reset: boolean
+}
+
+export async function getBubbleChanges(sceneId: string, after: BubbleCheckpoint | null, signal: AbortSignal) {
+  const query = after ? `?${new URLSearchParams({ after: after.cursor, storage_id: after.storage_id })}` : ""
+  const page = await withBoot<BubbleChanges>(
+    `/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/chat-bubble-changes${query}`,
+    { signal, timeoutMs: SCENE_ATTACH_TIMEOUT_MS },
+  )
+  if (page.scene_id !== sceneId || typeof page.cursor !== "string" || !/^(0|[1-9]\d{0,18})$/.test(page.cursor)
+    || typeof page.storage_id !== "string" || !/^[a-f0-9]{32}$/.test(page.storage_id)
+    || typeof page.reset !== "boolean" || typeof page.has_more !== "boolean"
+    || !Array.isArray(page.messages) || !Array.isArray(page.deleted)
+    || page.messages.length + page.deleted.length > 100
+    || page.messages.some((item) => item.scene_id !== sceneId || !item.agent_instance_id?.trim()
+      || !item.bubble_id?.trim() || !Number.isSafeInteger(item.sort_order) || item.sort_order <= 0
+      || typeof item.text !== "string" || !Array.isArray(item.interaction_options))
+    || page.deleted.some((item) => !item.agent_instance_id?.trim() || !item.bubble_id?.trim())
+    || (after && !page.reset && (after.storage_id !== page.storage_id || BigInt(page.cursor) < BigInt(after.cursor)
+      || (page.has_more && page.cursor === after.cursor)))) {
+    throw new Error("Invalid chat change page")
+  }
+  return page
+}
+
 export function listSceneChatBubbles(
   sceneId: string,
   query: { limit?: number; before_sort_order?: number | null; agent_instance_id: string },
@@ -867,34 +898,6 @@ export function listSceneChatBubbles(
     timeoutMs: options.timeoutMs,
     signal: options.signal,
   })
-}
-
-export function createSceneChatBubble(
-  sceneId: string,
-  body: CreateChatBubbleMessageRequest,
-  options: { signal?: AbortSignal } = {},
-) {
-  return withBoot<ChatBubbleMessageDto>(`/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/chat-bubbles`, {
-    method: "POST",
-    body,
-    signal: options.signal,
-  })
-}
-
-export function patchSceneChatBubble(
-  sceneId: string,
-  bubbleId: string,
-  body: PatchChatBubbleMessageRequest,
-  options: { signal?: AbortSignal } = {},
-) {
-  return withBoot<ChatBubbleMessageDto>(
-    `/api/agent-runtime/scenes/${encodeURIComponent(sceneId)}/chat-bubbles/${encodeURIComponent(bubbleId)}`,
-    {
-      method: "PATCH",
-      body,
-      signal: options.signal,
-    },
-  )
 }
 
 export function deleteSceneChatBubble(sceneId: string, bubbleId: string) {

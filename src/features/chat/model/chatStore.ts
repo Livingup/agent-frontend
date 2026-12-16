@@ -20,7 +20,6 @@ import type {
   TokenUsage,
   SubagentCreatedPayload,
   SubagentReleasedPayload,
-  UserMessageAcceptedPayload,
 } from "@/features/chat/model/agentEvents"
 import type { ChatMessage, ChatMessageRole, InteractionSelection, PendingInteraction, QueuedUserMessage, TerminalSession } from "@/features/chat/model/chatTypes"
 import { buildInteractionSuccessorMessages, mergeStableMessageSlots } from "@/features/chat/model/conversationProjection"
@@ -170,6 +169,7 @@ export type ChatStore = {
   resetSceneTransportState: (sceneId: string, streamId?: string) => void
   hydrateScene: (sceneId: string, events: AgentEvent[]) => void
   hydrateSceneFromBubbles: (sceneId: string, bubbles: ChatBubbleMessageDto[], options?: ChatBubbleHydrationOptions) => void
+  removeDurableBubbles: (sceneId: string, owner: string, id: string | null) => void
   hydrateSceneFromAgentBubbles: (sceneId: string, batches: AgentScopedChatBubbleHydration[], options?: ChatBubbleHydrationOptions) => void
   hydrateTerminalSessions: (sceneId: string, sessions: TerminalSession[]) => void
   removeTerminalSessions: (sceneId: string, agentInstanceId: string, terminalId: string) => void
@@ -408,7 +408,7 @@ export const useChatStore = create<ChatStore>((set) => ({
     set((state) =>
       patchSlice(state, sceneId, (slice) => {
         if (agentHasClientMessage(slice, agentInstanceId, clientMessageId)) {
-          return touchSceneActivity(finalizeUserSubmission(slice, agentInstanceId, interactionSelection))
+          return touchSceneActivity(slice)
         }
         const appended = appendMessage(slice, {
           id: `user-${clientMessageId}`,
@@ -426,7 +426,7 @@ export const useChatStore = create<ChatStore>((set) => ({
           clientMessageId,
           agentInstanceId,
         })
-        return touchSceneActivity(finalizeUserSubmission(appended, agentInstanceId, interactionSelection))
+        return touchSceneActivity(appended)
       }),
     ),
   enqueueUserMessage: (sceneId, message, interactionSelection) =>
@@ -446,8 +446,8 @@ export const useChatStore = create<ChatStore>((set) => ({
         }
         return touchSceneActivity(updateAgentLedger(slice, ownerId, (agentState) => {
           const matchesQueuedMessage = (queued: QueuedUserMessage) => (
-            queued.pendingMessageId === message.pendingMessageId
-            || queued.clientMessageId === message.clientMessageId
+            (!!message.pendingMessageId && queued.pendingMessageId === message.pendingMessageId)
+            || (!!message.clientMessageId && queued.clientMessageId === message.clientMessageId)
           )
           const duplicated = agentState.queuedUserMessages.some(matchesQueuedMessage)
           const queuedUserMessages = duplicated
@@ -587,6 +587,25 @@ export const useChatStore = create<ChatStore>((set) => ({
           [sceneId]: hydrateSceneWithScopedBubbles(existing, batches, options?.mode ?? "baseline"),
         },
       }
+    }),
+  removeDurableBubbles: (sceneId, owner, id) =>
+    set((state) => {
+      const scene = state.scenes[sceneId]
+      if (!scene) return state
+      const scope = chatAgentRuntimeScopeId(sceneId, owner, scene.rootAgentInstanceId)
+      const ledger = scene.agentRuntimeStates[scope]
+      if (!ledger) return state
+      const messages = ledger.messages.filter((m) => id === null ? durableBubbleSortOrder(m) === 0 : m.id !== id)
+      const removed = ledger.messages.length - messages.length
+      if (id !== null && !removed && ledger.latestTimelineMessage?.id !== id) return state
+      const updated = {
+        ...ledger, messages, retainedMessageCount: messages.length,
+        messageCount: id === null ? messages.length : Math.max(messages.length, ledger.messageCount - removed),
+        latestTimelineMessage: latestTimelineMessageFrom(messages),
+      }
+      return { scenes: { ...state.scenes, [sceneId]: {
+        ...scene, agentRuntimeStates: { ...scene.agentRuntimeStates, [scope]: updated },
+      } } }
     }),
   hydrateSceneFromAgentBubbles: (sceneId, batches, options) =>
     set((state) => {
@@ -914,7 +933,7 @@ function hydrateSceneWithScopedBubbles(
     }
     const invalidBubble = batch.bubbles.find((bubble) => {
       const bubbleOwnerId = typeof bubble.agent_instance_id === "string" ? bubble.agent_instance_id.trim() : ""
-      return bubbleOwnerId !== agentInstanceId
+      return bubble.scene_id !== existing.sceneId || bubbleOwnerId !== agentInstanceId
     })
     if (invalidBubble) {
       const bubbleOwnerId = typeof invalidBubble.agent_instance_id === "string"
@@ -941,18 +960,15 @@ function hydrateSceneWithScopedBubbles(
       queuedUserMessages: reconcileQueuedUserMessages(currentState.queuedUserMessages, mergedMessages),
       messageCount: mode === "baseline" ? mergedMessages.length : Math.max(currentState.messageCount, mergedMessages.length),
       retainedMessageCount: mergedMessages.length,
-      hydrationState: "ready",
-      lastHydratedAt: now,
+      hydrationState: mode === "baseline" ? "ready" : currentState.hydrationState,
+      lastHydratedAt: mode === "baseline" ? now : currentState.lastHydratedAt,
       latestTimelineMessage: latestTimelineMessageFrom(mergedMessages),
     }
   }
 
   const hydrated: SceneSlice = {
     ...next,
-    lastHydratedAt: now,
-    isDirty: false,
-    isRestoring: false,
-    restoreReason: null,
+    ...(mode === "baseline" ? { lastHydratedAt: now, isDirty: false, isRestoring: false, restoreReason: null } : {}),
     agentRuntimeStates: nextAgentRuntimeStates,
   }
   return normalizeAgentLedgers(hydrated, { owners: dirtyOwners, previous: existing })
@@ -1277,23 +1293,6 @@ export const selectOpenedScenes = (state: ChatStore): SceneSlice[] =>
 export const useOpenedScenes = (): SceneSlice[] =>
   useChatStore(useShallow(selectOpenedScenes))
 
-/** Returns the canonical accepted message produced for a user.message.accepted event. */
-export function findAcceptedMessageForEvent(
-  scene: Pick<SceneSlice, "sceneId" | "rootAgentInstanceId" | "agentRuntimeStates"> | null | undefined,
-  event: Pick<AgentEvent, "message_id" | "payload">,
-  agentInstanceId: string,
-): ChatMessage | null {
-  const agentState = resolveAgentRuntimeState(scene, agentInstanceId)
-  if (!agentState) return null
-  const payload = event.payload as { pending_message_id?: string | null; client_message_id?: string | null; user_message_id?: string | null }
-  return agentState.messages.find((message) =>
-    message.id === event.message_id
-    || (payload.client_message_id && message.clientMessageId === payload.client_message_id)
-    || (payload.user_message_id && message.backendMessageId === payload.user_message_id)
-    || (payload.pending_message_id && message.content.metadata?.chat_bubble_pending_message_id === payload.pending_message_id),
-  ) ?? null
-}
-
 function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
   if (event.seq <= state.lastSeq) return state
   const rawLimit = rawEventLimitForTier(state.cacheTier)
@@ -1327,6 +1326,10 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
         agent_instance_id: p.agent_instance_id, task_id: p.task_id, status_version: p.status_version } : undefined }
     return { ...baseState, ...mergeStatus(state, instance, event.type === "agent.instance.removed" ? "remove" : "change") }
   }
+
+  const boundTask = eventAgentInstanceId && state.agentInstances[eventAgentInstanceId]?.task_id
+  if (boundTask && event.metadata?.task_id && event.metadata.task_id !== boundTask
+      && (event.type.startsWith("agent.task.") || event.type === "agent.execution.interrupted")) return baseState
 
   if (event.type.startsWith("agent.task.") && (!eventAgentInstanceId || eventAgentInstanceId === state.selectedAgentInstanceId)) {
     const phase = event.type.slice("agent.task.".length)
@@ -1363,15 +1366,9 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
     return eventAgentInstanceId === state.selectedAgentInstanceId ? { ...baseState, runStatus: "ready" } : baseState
   }
 
-  if (event.type === "user.message.accepted") {
-    const payload = event.payload as UserMessageAcceptedPayload
-    return confirmUserMessage(baseState, payload, event)
-  }
-
-  if (event.type === "agent.lifecycle.message") {
-    // Coordinator materializes the lifecycle DTO after canonical event reduction.
-    return baseState
-  }
+  // Raw transport activity is not proof that a display row was committed.
+  // Both baseline and live snapshots reconcile the queue in the same hydration path.
+  if (event.type === "user.message.accepted" || event.type === "agent.lifecycle.message") return baseState
 
   if (event.type === "agent.interaction.requested") {
     const payload = event.payload as AskUserRequestedPayload
@@ -1383,7 +1380,7 @@ function reduceAgentEvent(state: SceneSlice, event: AgentEvent): SceneSlice {
     return baseState
   }
 
-  // Coordinator 聚合 LLM / tool 的 execution_process metadata，并统一提交持久化队列。
+  // Runtime supplies committed execution snapshots. Raw usage and terminal events remain independent.
   // chatStore 不再在内存里单独维护 ExecutionBlock / ToolActivity 体系，避免与气泡成为双重源。
   // 保留 scene 级 token usage 累加用于历史兼容；Agent tab header 的 TokenMeter 读取实例级 context_usage。
   if (event.type === "llm.response.completed") {
@@ -1653,6 +1650,7 @@ export function liveEventRequiresAgentOwner(event: Pick<AgentEvent, "type">): bo
 }
 
 function compactRawEvent(event: AgentEvent): AgentEvent {
+  if (event.type === "chat.bubble.upserted") return { ...event, payload: { bubble_id: event.metadata?.bubble_id } }
   if (event.type === "terminal.output.delta") {
     const payload = event.payload as TerminalOutputDeltaPayload
     return { ...event, payload: { ...payload, chunk: "" } }
@@ -1772,19 +1770,12 @@ export function mergeHydratedMessages(
     return messages
   }
 
-  const firstAnswer = new Map<string, number>()
-  existingMessages.forEach((message, index) => {
-    if (message.interactionState !== "answered") return
-    for (const key of messageIdentityKeys(message)) if (!firstAnswer.has(key)) firstAnswer.set(key, index)
+  const currentById = new Map(existingMessages.map((message) => [message.id, message]))
+  const snapshots = collapsedHydratedMessages.map((message) => {
+    const current = currentById.get(message.id)
+    return current ? mergeHydratedMessageSnapshot(current, message) : message
   })
-  const withAnswers = collapsedHydratedMessages.map((message): ChatMessage => {
-    let index = Infinity
-    for (const key of messageIdentityKeys(message)) index = Math.min(index, firstAnswer.get(key) ?? Infinity)
-    return Number.isFinite(index)
-      ? { ...message, interactionState: "answered", selectedOptionId: existingMessages[index].selectedOptionId ?? message.selectedOptionId }
-      : message
-  })
-  return restoreExecutionRounds(withAnswers.sort(compareDurableBubbleBaselineOrder))
+  return restoreExecutionRounds(snapshots.sort(compareDurableBubbleBaselineOrder))
 }
 
 function mergeIncrementalMessageAtStableOccurrence(
@@ -1794,15 +1785,14 @@ function mergeIncrementalMessageAtStableOccurrence(
   const hydratedIdentityKeys = new Set(messageIdentityKeys(hydratedMessage))
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     if (!messageIdentityKeys(messages[index]).some((key) => hydratedIdentityKeys.has(key))) continue
-    const nextMessages = messages.slice()
-    const currentMessage = nextMessages[index]
+    const currentMessage = messages[index]
     const mergedMessage = mergeHydratedMessageSnapshot(currentMessage, hydratedMessage)
+    if (mergedMessage === currentMessage) return messages
+    const nextMessages = messages.slice()
     nextMessages[index] = mergedMessage
     const previousSortOrder = durableBubbleSortOrder(currentMessage)
     const nextSortOrder = durableBubbleSortOrder(mergedMessage)
     if (previousSortOrder > 0 && nextSortOrder > 0 && nextSortOrder !== previousSortOrder) {
-      // Repair an already-numbered item whose authoritative order changed (including legacy seq/sort confusion).
-      // A 0 -> durable ACK deliberately keeps its stable slot among other unassigned optimistic messages.
       nextMessages.splice(index, 1)
       return insertIncrementalMessageAtStableOrder(nextMessages, mergedMessage)
     }
@@ -1830,11 +1820,14 @@ function insertIncrementalMessageAtStableOrder(
 }
 
 export function reconcileQueuedUserMessages(queued: QueuedUserMessage[], messages: ChatMessage[]): QueuedUserMessage[] {
-  return queued.filter((item) => !messages.some((message) =>
-    message.status !== "sending" && message.status !== "failed"
-    && (message.clientMessageId === item.clientMessageId
-      || message.content.metadata?.chat_bubble_pending_message_id === item.pendingMessageId),
-  ))
+  if (!queued.length) return queued
+  return queued.filter((item) => !messages.some((message) => {
+    if (message.status !== "accepted" && !(message.status === "failed" && message.content.metadata?.undelivered === true)) return false
+    if (item.agentInstanceId && message.agentInstanceId !== item.agentInstanceId) return false
+    const pending = message.content.metadata?.chat_bubble_pending_message_id
+    if (pending && item.pendingMessageId) return pending === item.pendingMessageId
+    return !!item.clientMessageId && message.clientMessageId === item.clientMessageId
+  }))
 }
 
 function restoreExecutionRounds(messages: ChatMessage[]): ChatMessage[] {
@@ -1882,39 +1875,27 @@ function collapseMessageAliases(messages: ChatMessage[]): ChatMessage[] {
 }
 
 function mergeHydratedMessageSnapshot(current: ChatMessage, incoming: ChatMessage): ChatMessage {
-  const currentSeq = messageCommunicationSeq(current)
-  const incomingSeq = messageCommunicationSeq(incoming)
   const currentSortOrder = durableBubbleSortOrder(current)
   const incomingSortOrder = durableBubbleSortOrder(incoming)
-  const incomingIsStale = currentSeq > 0 && incomingSeq < currentSeq
-  const durableSortOrder = incomingIsStale
-    ? currentSortOrder
-    : incomingSortOrder > 0 ? incomingSortOrder : currentSortOrder
   const currentMetadata = current.content.metadata ?? {}
   const incomingMetadata = incoming.content.metadata ?? {}
-
-  if (incomingIsStale) {
-    return {
-      ...current,
-      clientMessageId: current.clientMessageId ?? incoming.clientMessageId,
-      backendMessageId: current.backendMessageId ?? incoming.backendMessageId,
-      content: {
-        ...current.content,
-        metadata: {
-          ...incomingMetadata,
-          ...currentMetadata,
-          ...(durableSortOrder > 0 ? { chat_bubble_sort_order: durableSortOrder } : {}),
-          communication_seq: currentSeq,
-        },
-      },
-    }
+  const currentRevision = positiveRound(currentMetadata.bubble_revision) ?? 0
+  const incomingRevision = positiveRound(incomingMetadata.bubble_revision) ?? 0
+  if (currentSortOrder > 0 && incomingSortOrder === 0) return current
+  if (current.id === incoming.id && currentSortOrder > 0) {
+    if (currentRevision > 0 && incomingRevision <= currentRevision) return current
+    if (incomingRevision > 0) return incoming
+    if (incomingRevision === currentRevision && (
+      currentMetadata.interaction_resolution === "superseded"
+      || (current.interactionState === "answered" && incoming.interactionState === "pending")
+      || (current.status !== "streaming" && incoming.status === "streaming")
+    )) return current
   }
-
-  const communicationSeq = Math.max(currentSeq, incomingSeq)
+  const durableSortOrder = incomingSortOrder || currentSortOrder
   return {
     ...current,
     ...incoming,
-    createdAt: current.createdAt,
+    createdAt: incomingSortOrder > 0 ? incoming.createdAt : current.createdAt,
     clientMessageId: incoming.clientMessageId ?? current.clientMessageId,
     backendMessageId: incoming.backendMessageId ?? current.backendMessageId,
     interactionState: current.interactionState === "answered" ? "answered" : incoming.interactionState ?? current.interactionState,
@@ -1926,7 +1907,6 @@ function mergeHydratedMessageSnapshot(current: ChatMessage, incoming: ChatMessag
         ...currentMetadata,
         ...incomingMetadata,
         ...(durableSortOrder > 0 ? { chat_bubble_sort_order: durableSortOrder } : {}),
-        ...(communicationSeq > 0 ? { communication_seq: communicationSeq } : {}),
       },
     },
   }
@@ -1944,59 +1924,6 @@ export function compareDurableBubbleBaselineOrder(left: ChatMessage, right: Chat
 export function durableBubbleSortOrder(message: ChatMessage): number {
   const sortOrder = message.content.metadata?.chat_bubble_sort_order
   return typeof sortOrder === "number" && Number.isFinite(sortOrder) && sortOrder > 0 ? sortOrder : 0
-}
-
-function messageCommunicationSeq(message: ChatMessage): number {
-  const communicationSeq = message.content.metadata?.communication_seq
-  return typeof communicationSeq === "number" && Number.isFinite(communicationSeq) && communicationSeq > 0
-    ? communicationSeq
-    : 0
-}
-
-/**
- * Outbox replay must still upload every snapshot. This policy only controls pre-ACK UI projection:
- * an unknown, unsorted execution snapshot older than the current tail waits for the server's sort_order.
- */
-export function shouldHydrateLocalOutboxSnapshot(
-  messages: ChatMessage[],
-  bubble: ChatBubbleMessageDto,
-): boolean {
-  const localMessage = chatBubbleToMessage(bubble)
-  const current = messages.find((message) =>
-    message.id === localMessage.id || message.backendMessageId === localMessage.id,
-  )
-  if (current) return true
-  return shouldProjectUnknownLocalMessage(messages, localMessage)
-}
-
-function shouldProjectUnknownLocalMessage(messages: ChatMessage[], localMessage: ChatMessage): boolean {
-  if (durableBubbleSortOrder(localMessage) > 0) return true
-
-  const communicationSeq = messageCommunicationSeq(localMessage)
-  if (communicationSeq === 0 && localMessage.role === "user") return true
-
-  // A restart may legitimately restart communication seq at 1 while durable history keeps old high seqs.
-  // Server event created_at is monotonic in the incident path and distinguishes that new stream from old Outbox work.
-  const createdAt = Date.parse(localMessage.createdAt)
-  if (Number.isFinite(createdAt)) {
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      const latestCreatedAt = Date.parse(messages[index].createdAt)
-      if (!Number.isFinite(latestCreatedAt)) continue
-      if (createdAt !== latestCreatedAt) return createdAt > latestCreatedAt
-      break
-    }
-  }
-
-  // Timestamp ties/unknown values fall back to sequence comparison; optimistic local users were handled above.
-  if (communicationSeq > 0) {
-    let latestCommunicationSeq = 0
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      latestCommunicationSeq = messageCommunicationSeq(messages[index])
-      if (latestCommunicationSeq > 0) break
-    }
-    return communicationSeq >= latestCommunicationSeq
-  }
-  return true
 }
 
 function messageIdentityScope(message: ChatMessage): string {
@@ -2140,17 +2067,26 @@ export function chatBubbleToMessage(bubble: ChatBubbleMessageDto): ChatMessage {
 function currentInteraction(instance: AgentRuntimeInstance | undefined, messages: ChatMessage[]): PendingInteraction | null {
   if (validStatus(instance)?.waiting_reason !== "user_input" || !instance?.interaction_id) return null
   const active = instance.activeInteraction
-  const pending = active
-    ? derivePendingInteraction(messages.filter((message) => message.id === active.bubble_id
-      && (!message.content.metadata?.task_id || message.content.metadata.task_id === active.task_id)
-      && (!message.content.metadata?.status_version || message.content.metadata.status_version === active.status_version)
-      && (!message.content.metadata?.interaction_id || message.content.metadata.interaction_id === active.interaction_id)))
-    : restorePendingInteractionFromMessages(messages)
-  if (pending && (active ? active.bubble_id === pending.eventId : pending.interaction_id === instance.interaction_id
-    && pending.status_version === instance.status_version)) {
-    return { ...pending, interaction_id: instance.interaction_id, status_version: instance.status_version }
+  if (active) {
+    if (active.agent_instance_id !== instance.instance_id || active.task_id !== instance.task_id
+        || active.interaction_id !== instance.interaction_id || active.status_version !== instance.status_version) return null
+    const card = messages.find((message) => message.id === active.bubble_id)
+    const metadata = card?.content.metadata
+    if (card && (!isAgentResponseRole(card.role) || card.interactionState === "answered" || card.selectedOptionId
+        || metadata?.interaction_resolution === "superseded"
+        || (metadata?.task_id && metadata.task_id !== active.task_id)
+        || (metadata?.status_version && metadata.status_version !== active.status_version)
+        || (metadata?.interaction_id && metadata.interaction_id !== active.interaction_id))) return null
+    return {
+      eventId: active.bubble_id, interaction_id: active.interaction_id, status_version: active.status_version,
+      question: { text: active.question.text, text_format: normalizeMessageTextFormat(active.question.text_format) },
+      options: active.options.map((item) => ({ ...item, description: item.description ?? undefined })),
+      allow_free_text: active.allow_free_text, requires_user_response: true,
+      interaction_state: "pending", loop_control: { decision: "pause" },
+    }
   }
-  return null
+  const pending = restorePendingInteractionFromMessages(messages)
+  return pending?.interaction_id === instance.interaction_id && pending.status_version === instance.status_version ? pending : null
 }
 
 const pendingByMessages = new WeakMap<ChatMessage[], PendingInteraction | null>()
@@ -2168,7 +2104,8 @@ function derivePendingInteraction(messages: ChatMessage[]): PendingInteraction |
   const message = interactionSuccessorMessages[interactionSuccessorMessages.length - 1]
   if (!message || !isAgentResponseRole(message.role)) return null
   const hasInteraction = message.interactionState === "pending" || (message.interactionOptions?.length ?? 0) > 0
-  if (!hasInteraction || message.selectedOptionId || message.interactionState === "answered") return null
+  if (!hasInteraction || message.selectedOptionId || message.interactionState === "answered"
+      || message.content.metadata?.interaction_resolution === "superseded") return null
 
   const metadata = message.content.metadata ?? {}
   const interactionId = typeof metadata.interaction_id === "string" && metadata.interaction_id
@@ -2188,42 +2125,6 @@ function derivePendingInteraction(messages: ChatMessage[]): PendingInteraction |
     interaction_state: "pending",
     loop_control: { decision: "pause" },
   }
-}
-
-function finalizeUserSubmission(
-  state: SceneSlice,
-  agentInstanceId: string,
-  interactionSelection?: InteractionSelection,
-): SceneSlice {
-  const interactionMessageId = interactionSelection?.interactionMessageId
-  if (!interactionMessageId || !interactionSelection?.confirmed) return state
-  const currentAgentState = resolveAgentRuntimeState(state, agentInstanceId)
-  const resolvesInteraction = Boolean(
-    currentAgentState?.pendingInteraction?.eventId === interactionMessageId
-    || currentAgentState?.messages.some((message) => message.id === interactionMessageId),
-  )
-  if (!resolvesInteraction) return state
-  const updated = updateAgentLedger(state, agentInstanceId, (agentState) => {
-    const messages = agentState.messages.map((message) => {
-      if (message.id !== interactionMessageId) return message
-      return {
-        ...message,
-        interactionState: "answered" as const,
-        selectedOptionId: interactionSelection?.optionId ?? message.selectedOptionId,
-      }
-    })
-    return {
-      ...agentState,
-      messages,
-      pendingInteraction: agentState.pendingInteraction?.eventId === interactionMessageId
-        ? null
-        : agentState.pendingInteraction,
-    }
-  })
-  const selectedAgentInstanceId = updated.selectedAgentInstanceId ?? updated.rootAgentInstanceId
-  return selectedAgentInstanceId === agentInstanceId && updated.runStatus === "paused"
-    ? { ...updated, runStatus: resumedRunStatus(updated) }
-    : updated
 }
 
 function accumulateTokenUsage(totals: TokenUsageTotals, usage: TokenUsage): TokenUsageTotals {
@@ -2301,82 +2202,8 @@ function isAgentResponseRole(role: ChatMessageRole): boolean {
   return role === "agent" || role === "assistant"
 }
 
-function findQueuedMessageInAgent(
-  state: SceneSlice,
-  agentInstanceId: string,
-  pendingMessageId?: string,
-  clientMessageId?: string,
-): QueuedUserMessage | undefined {
-  return resolveAgentRuntimeState(state, agentInstanceId)?.queuedUserMessages.find((message) =>
-    (pendingMessageId && message.pendingMessageId === pendingMessageId)
-    || (clientMessageId && message.clientMessageId === clientMessageId),
+function agentHasClientMessage(state: SceneSlice, agentInstanceId: string, clientMessageId: string): boolean {
+  return !!clientMessageId && !!resolveAgentRuntimeState(state, agentInstanceId)?.messages.some(
+    (message) => message.role === "user" && message.clientMessageId === clientMessageId,
   )
 }
-
-function agentHasClientMessage(state: SceneSlice, agentInstanceId: string, clientMessageId: string): boolean {
-  return resolveAgentRuntimeState(state, agentInstanceId)?.messages.some(
-    (message) => message.clientMessageId === clientMessageId,
-  ) ?? false
-}
-
-function confirmUserMessage(state: SceneSlice, payload: UserMessageAcceptedPayload, event: AgentEvent): SceneSlice {
-  const pendingMessageId = payload.pending_message_id ?? undefined
-  const payloadClientMessageId = payload.client_message_id ?? undefined
-  const messageMetadata = payload.metadata ?? {}
-  const messageChannel = payload.channel ?? "web"
-  const acceptedRole = normalizeMessageRole("user", messageMetadata, messageChannel)
-  const acceptedTextFormat = acceptedRole === "user" ? "plain_text" : normalizeMessageTextFormat(messageMetadata.text_format ?? "markdown")
-  const acceptedText = typeof messageMetadata.display_text === "string" && messageMetadata.display_text.length > 0
-    ? messageMetadata.display_text
-    : payload.text
-  const ensured = state
-  const ownerId = liveEventAgentInstanceId(event)
-  if (!ownerId) {
-    console.warn("[chatStore] drop user.message.accepted: missing agent owner", event.message_id)
-    return ensured
-  }
-  const queuedMessage = findQueuedMessageInAgent(ensured, ownerId, pendingMessageId, payloadClientMessageId)
-  const clientMessageId = payloadClientMessageId ?? queuedMessage?.clientMessageId
-  const acceptedMessage: ChatMessage = {
-    id: event.message_id,
-    role: acceptedRole,
-    createdAt: event.created_at,
-    status: "accepted",
-    content: {
-      text: acceptedText || queuedMessage?.text || "",
-      text_format: acceptedTextFormat,
-      channel: messageChannel,
-      metadata: {
-        ...event.metadata,
-        ...messageMetadata,
-        agent_instance_id: ownerId,
-        communication_message_id: event.message_id,
-        communication_seq: event.seq,
-        ...(pendingMessageId ? { chat_bubble_pending_message_id: pendingMessageId } : {}),
-      },
-    },
-    attachments: payload.attachments?.map(requestAttachmentToUiAttachment) ?? queuedMessage?.attachments ?? [],
-    clientMessageId,
-    backendMessageId: payload.user_message_id ?? null,
-    agentInstanceId: ownerId,
-  }
-  const next = updateAgentLedger(ensured, ownerId, (agentState) => {
-    const messages = mergeHydratedMessages(agentState.messages, [acceptedMessage], "incremental")
-    const queuedUserMessages = agentState.queuedUserMessages.filter((message) =>
-      !((pendingMessageId && message.pendingMessageId === pendingMessageId)
-        || (clientMessageId && message.clientMessageId === clientMessageId)),
-    )
-    return {
-      ...agentState,
-      messages,
-      queuedUserMessages,
-      messageCount: Math.max(agentState.messageCount, messages.length),
-      retainedMessageCount: messages.length,
-    }
-  })
-  return next
-}
-
-
-
-

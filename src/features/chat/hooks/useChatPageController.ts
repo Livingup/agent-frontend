@@ -8,7 +8,6 @@ import { useInterruptAgent } from "@/features/chat/hooks/useInterruptAgent"
 import { useRecallQueuedChatMessage } from "@/features/chat/hooks/useRecallQueuedChatMessage"
 import { useSendChatMessage } from "@/features/chat/hooks/useSendChatMessage"
 import { useSwitchAgentPolicy } from "@/features/chat/hooks/useSwitchAgentPolicy"
-import type { InteractionSelection } from "@/features/chat/model/chatTypes"
 
 type ChatPageControllerOptions = {
   activeAgentInstanceId: string | null
@@ -16,7 +15,6 @@ type ChatPageControllerOptions = {
   activeSceneId: string | null
   composerTextAreaRef: RefObject<HTMLTextAreaElement | null>
   currentWorkspacePath: string | null
-  enqueueInteractionAnsweredPatch: (sceneId: string, agentInstanceId: string, selection: InteractionSelection) => void
   isMobileLayout: boolean
   isRootAgentPanel: boolean
   onBeforeWorkspaceOpen: () => void
@@ -46,7 +44,6 @@ export function useChatPageController(options: ChatPageControllerOptions) {
   })
   const send = useSendChatMessage({
     activeAgentInstanceId: options.activeAgentInstanceId,
-    enqueueInteractionAnsweredPatch: options.enqueueInteractionAnsweredPatch,
     recordMobileChatDebugLog: options.recordMobileChatDebugLog,
     rootAgentInstanceId: options.rootAgentInstanceId,
     showMobileSendDiagnostic: options.showMobileSendDiagnostic,

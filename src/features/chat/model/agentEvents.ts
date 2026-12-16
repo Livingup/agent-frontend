@@ -9,6 +9,8 @@ export type InteractionState = "none" | "pending" | "answered"
 export const COMMUNICATION_SSE_EVENT_TYPE = "communication.message"
 
 export const KNOWN_AGENT_EVENT_TYPES = [
+  "chat.bubble.upserted",
+  "chat.bubble.resync",
   "user.message.accepted",
   "agent.task.started",
   "agent.task.paused",
