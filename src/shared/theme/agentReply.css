@@ -1,5 +1,5 @@
-/* One reading surface for normal, local and remote replies. Keep the shared
-   document defaults for tool results, summaries and the message hub. */
+/* MessageList scopes this reading surface to non-user rows, irrespective of
+   source or delivery mode. Other document consumers keep their defaults. */
 .chat-agent-reply {
   --app-reply-ink: 36 52 72;
   --app-reply-title: 14 33 57;
@@ -11,17 +11,14 @@
   font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
 }
 
-.chat-agent-reply[data-reply-format="plain_text"] article > pre {
+.chat-agent-reply .chat-reply-plain,
+.chat-agent-reply[data-reply-format="plain_text"] .chat-reply-body > pre {
   padding: 0;
   background: none;
-  color: rgb(var(--app-reply-ink));
-  font-family: inherit;
-  font-size: 1rem;
-  line-height: 1.75;
-  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
-.chat-agent-reply:is([data-reply-format="diff"], [data-reply-format="json"]) article > pre {
+.chat-agent-reply:is([data-reply-format="diff"], [data-reply-format="json"]) .chat-reply-body > pre {
   font: 0.875rem/1.65 Consolas, "SFMono-Regular", monospace;
   color: rgb(var(--app-reply-ink));
   background: rgb(var(--app-reply-tint));
@@ -42,16 +39,35 @@
   color: rgb(var(--app-reply-secondary));
 }
 
-.chat-agent-reply .html-document {
-  --paragraph-gap: 12px;
-  --heading-gap: 30px;
-  container-type: inline-size;
+.chat-agent-reply :is(.chat-reply-body, .chat-reply-plain, .html-document),
+.chat-agent-reply[data-reply-format="plain_text"] .chat-reply-body > pre {
   color: rgb(var(--app-reply-ink));
   font-family: inherit;
   font-size: 1rem;
   line-height: 1.75;
   line-break: strict;
   overflow-wrap: anywhere;
+}
+
+.chat-agent-reply .chat-reply-media {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  align-items: start;
+  gap: 12px;
+}
+
+.chat-agent-reply .chat-reply-preview {
+  display: block;
+  margin-inline: auto;
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
+}
+
+.chat-agent-reply .html-document {
+  --paragraph-gap: 12px;
+  --heading-gap: 30px;
+  container-type: inline-size;
 }
 
 /* A single leading gap per block, including blocks inside HTML wrappers.
@@ -76,6 +92,7 @@
 }
 
 .chat-agent-reply .html-document :is(p, li, dd) { text-wrap: pretty; }
+.chat-agent-reply .chat-reply-subtitle,
 .chat-agent-reply .html-document :is(h1, h2, h3, h4, h5, h6) {
   color: rgb(var(--app-reply-title));
   font-weight: 700;
@@ -256,49 +273,40 @@
   letter-spacing: normal;
 }
 
-/* Let the browser share column widths across header, body and totals. */
+/* Keep the shared document's rounded, fit-content table and local scrollport.
+   Center the box, not the surrounding paragraphs or the data cells. */
 .chat-agent-reply .html-document table {
-  display: table;
-  width: 100%;
-  border: 0;
-  border-block: 1.5px solid rgb(var(--app-reply-rule) / 0.8);
-  border-radius: 0;
+  margin-inline: auto;
   font-size: 0.90625rem;
   line-height: 1.4375rem;
   font-variant-numeric: tabular-nums lining-nums;
 }
 
 .chat-agent-reply .html-document table:not(:first-child) { margin-top: 18px; }
-.chat-agent-reply .html-document caption { padding-bottom: 6px; }
-.chat-agent-reply .html-document :is(th, td) {
-  padding: 10px;
-  border-bottom: 1px solid rgb(var(--app-border) / 0.7);
-  color: inherit;
-  text-align: end;
-  background: transparent;
-}
+.chat-agent-reply .html-document caption { padding: 6px 12px; }
+.chat-agent-reply .html-document td { color: inherit; text-align: end; }
+.chat-agent-reply .html-document td:where(:first-child) { text-align: start; }
+.chat-agent-reply .html-document td:where([align=left]) { text-align: left; }
+.chat-agent-reply .html-document td:where([align=center]) { text-align: center; }
+.chat-agent-reply .html-document td:where([align=right]) { text-align: right; }
+.chat-agent-reply .html-document td:where([align=justify]) { text-align: justify; }
 
-.chat-agent-reply .html-document th {
-  font-size: 0.84375rem;
-  border-bottom-color: rgb(var(--app-reply-rule) / 0.5);
+.chat-agent-reply .html-document th,
+.chat-agent-reply .html-document thead > tr > td {
+  background: rgb(var(--app-surface-hover));
   color: rgb(var(--app-reply-secondary));
+  font-size: 0.84375rem;
   font-weight: 700;
+  text-align: center;
+  vertical-align: middle;
 }
 
-.chat-agent-reply .html-document tr > :first-child { padding-inline-start: 0; text-align: start; }
-.chat-agent-reply .html-document tr > :last-child { padding-inline-end: 0; }
-.chat-agent-reply .html-document tr > [align=left] { text-align: left; }
-.chat-agent-reply .html-document tr > [align=center] { text-align: center; }
-.chat-agent-reply .html-document tr > [align=right] { text-align: right; }
-.chat-agent-reply .html-document tr > [align=justify] { text-align: justify; }
-.chat-agent-reply .html-document thead tr:last-child > :is(th, td) { border-bottom: 1px solid rgb(var(--app-reply-rule) / 0.5); }
+.chat-agent-reply .html-document thead tr:last-child > :is(th, td) { border-bottom: 1px solid rgb(var(--app-border)); }
 .chat-agent-reply .html-document tfoot { font-weight: 600; }
 .chat-agent-reply .html-document tfoot tr:first-child > * { border-top: 1px solid rgb(var(--app-border-strong)); }
 
-.chat-agent-reply .html-document table:has(> * > tr > :nth-child(7)) { display: block; overflow-x: auto; }
 .chat-agent-reply .html-document table:has(> * > tr > :nth-child(7)) :is(th, td) { min-width: 7em; }
 @container (max-width: 40rem) {
-  .chat-agent-reply .html-document table { display: block; overflow-x: auto; }
   .chat-agent-reply .html-document :is(th, td) { min-width: 6em; padding: 8px; }
   .chat-agent-reply .html-document :is(ol, ul) { padding-inline-start: 1.25em; }
 }

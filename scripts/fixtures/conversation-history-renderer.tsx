@@ -363,10 +363,79 @@ test("Agent document: equivalent HTML and Markdown read alike across roles", asy
       assert(!reference || reference === layout, `${role} ${format}: ${layout} vs ${reference}`)
       reference = layout
       assert(style("td:last-child").textAlign === "right", "respect column alignment")
-      assert(Math.abs(doc.querySelector("table")!.getBoundingClientRect().width - doc.clientWidth) < 1, "full table")
+      checkCompactTable(doc)
       assert(document.querySelectorAll(".chat-agent-reply").length === 1, "user message not restyled")
       assert(doc.closest("[data-message-identity]")!.querySelector('button[aria-label="复制消息内容"]'), "copy still available")
     }
+  }
+})
+
+function checkCompactTable(doc: HTMLElement) {
+  const table = doc.querySelector("table")!
+  const bounds = doc.getBoundingClientRect(), box = table.getBoundingClientRect()
+  const frame = getComputedStyle(table)
+  assert(box.width < bounds.width - 1, "short table keeps its natural width")
+  assert(Math.abs((box.left - bounds.left) - (bounds.right - box.right)) < 1, "table centered in document")
+  assert(parseFloat(frame.borderTopLeftRadius) > 0 && parseFloat(frame.borderLeftWidth) > 0, "rounded frame")
+  const headers = table.querySelectorAll("th")
+  assert(headers.length === 2, "both column titles rendered")
+  for (const th of headers) {
+    const style = getComputedStyle(th)
+    assert(style.textAlign === "center" && style.backgroundColor !== "rgba(0, 0, 0, 0)", "center each shaded header independently")
+  }
+  assert(getComputedStyle(table.querySelector("td:last-child")!).textAlign === "right", "data alignment remains independent")
+}
+
+test("Agent document: mixed tool, message and collaboration rows share one reading column", async () => {
+  const prompt = "清晨的山谷，保留原有光影。\n保留原文 **加粗标记** 和 <标签>。"
+  const table = '<table><thead><tr><th align="left">项目</th><th align="right">价格</th></tr></thead><tbody><tr><td>文字搜索</td><td align="right">5 元</td></tr><tr><td>网页读取</td><td align="right">3 元</td></tr></tbody></table>'
+  const html = `<article><section><h2>用量示例</h2><div class="web-doc-markdown"><p>按调用次数计量，详见<a href="https://example.org/">计费说明</a>。</p>${table}</div></section></article>`
+  const web = (order: number, tool: string, legacy = false) => ({
+    ...bubble(order, { bubble_kind: legacy ? "tool_call" : "user_visible_tool_result", result_kind: "web_document",
+      tool_name: tool, tool_call_id: `web-${order}`, ui_preview: { ui_kind: "web_tools", html_content: html } }),
+    role: "agent", text: tool,
+  })
+  const image = { ...bubble(4, { bubble_kind: "user_visible_tool_result", result_kind: "image_generation",
+    tool_name: "generate_image", image_request: { prompt } }), role: "agent", text: "图片生成结果" }
+  const local = { ...bubble(5, { local_agent: { name: "排版检查" } }), role: "local_agent", text: "已核对第一组示例。" }
+  const remote = { ...bubble(6, { remote_agent: { name: "数据复核" } }), role: "remote_agent", text_format: "markdown", text: "已核对 **第二组示例**。" }
+  const reply = { ...bubble(7), role: "agent", text_format: "html", text: "<p>两组示例使用相同的计量单位。</p>" }
+  for (const width of [960, 390]) {
+    const user = { ...bubble(1), text: "请比较两种计费方式。" }
+    await setup([user, web(2, "web_search"), web(3, "read_url_context"), image, local, remote, reply], { layout: true, width, height: 1650 })
+    await waitFor(() => document.querySelectorAll("[data-message-identity] table").length === 2 && document.querySelector(".html-document strong"), "mixed documents rendered")
+    await settleReveal()
+    const scroller = document.querySelector<HTMLElement>('[data-testid="virtuoso-scroller"]')!
+    const [userRow, ...others] = scroller.querySelectorAll<HTMLElement>("[data-message-identity]")
+    assert(!userRow.matches(".chat-agent-reply") && !userRow.querySelector(".chat-agent-reply"), "user is not a reply")
+    assert(getComputedStyle(userRow.querySelector("article")!).color === "rgb(255, 255, 255)", "user keeps inverted foreground")
+    assert(others.length === 6, `expected six non-user messages at ${width}`)
+    const reference = others[5].querySelector("p")!
+    const typography = (el: Element) => {
+      const style = getComputedStyle(el)
+      return [style.fontFamily, style.fontSize, style.lineHeight, style.color].join("/")
+    }
+    for (const row of others) {
+      const body = row.querySelector<HTMLElement>(".chat-reply-plain, .html-document p, article > pre")!
+      const meta = row.querySelector<HTMLElement>(".chat-reply-meta")!
+      const rect = row.getBoundingClientRect()
+      const gutter = Math.max(16, Math.min(80, rect.width * 0.05))
+      assert(body && meta && meta.querySelector("button"), `body, metadata and copy at ${width}: ${row.textContent?.slice(0, 50)}`)
+      assert(typography(body) === typography(reference), `different body typography: ${typography(body)}`)
+      for (const part of [body, meta]) {
+        assert(Math.abs(part.getBoundingClientRect().left - rect.left - gutter) < 1, `unexpected inset at ${width}`)
+      }
+      assert(row.scrollWidth <= row.clientWidth + 1, `no row overflow at ${width}`)
+    }
+    assert(others[2].querySelector(".chat-reply-plain")?.textContent === prompt, "image prompt remains literal text")
+    assert(scroller.scrollWidth <= scroller.clientWidth + 1, "no message list overflow")
+    for (const row of others.slice(0, 2)) checkCompactTable(row.querySelector<HTMLElement>(".html-document")!)
+    // The same component must also handle rows appended after initial hydration.
+    useConversationUiStore.getState().appendMessages(scopeId, sceneId, agentId, [chatBubbleToMessage(web(8, "read_url_context", true))])
+    await waitFor(() => scroller.querySelectorAll("table").length === 3, "legacy tool result appended")
+    const legacy = scroller.querySelector<HTMLElement>('[data-message-identity]:last-child .html-document')!
+    assert(typography(legacy.querySelector("p")!) === typography(reference), "legacy tool shares the document style")
+    checkCompactTable(legacy)
   }
 })
 

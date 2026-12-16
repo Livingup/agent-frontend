@@ -54,14 +54,12 @@ const USER_UPWARD_INPUT_WINDOW_MS = 650
 const VIRTUOSO_INCREASE_VIEWPORT_BY = { top: 400, bottom: 600 }
 const COPY_FEEDBACK_DURATION_MS = 1200
 const INITIAL_TOP_INDEX = 100_000
-const CHAT_SURFACE_CARD_CLASS = "min-w-0 rounded-2xl border border-slate-200/80 bg-white/[0.88] text-slate-950 shadow-[0_14px_38px_rgba(15,23,42,0.07)] backdrop-blur"
-const AGENT_FLAT_BUBBLE_CLASS = "min-w-0 text-slate-950"
-const AGENT_MESSAGE_ROW_CLASS = "flex justify-start px-6 py-4"
-const AGENT_REPLY_ROW_CLASS = "chat-agent-reply flex justify-start py-4"
-const AGENT_REPLY_META_CLASS = "chat-reply-meta flex min-w-0 flex-wrap items-center"
+const AGENT_FLAT_BUBBLE_CLASS = "chat-reply-body min-w-0"
+const AGENT_MESSAGE_ROW_CLASS = "flex min-w-0 justify-start py-4"
 const AGENT_MESSAGE_GROUP_CLASS = "flex w-full min-w-0 flex-col items-stretch"
-const CHAT_META_CLASS = "mb-1.5 flex min-w-0 items-center gap-2 text-[12px] font-medium leading-5 text-slate-600"
-const CHAT_META_LABEL_CLASS = "font-semibold text-slate-950"
+const CHAT_META_CLASS = "chat-reply-meta flex min-w-0 flex-wrap items-center"
+const CHAT_META_LABEL_CLASS = "chat-reply-label"
+const USER_META_CLASS = "mb-1.5 flex min-w-0 items-center gap-2 text-[12px] font-medium leading-5 text-slate-600"
 const CHAT_META_BUTTON_BASE_CLASS = "inline-flex size-6 items-center justify-center rounded-md transition focus:outline-none focus:ring-2"
 const CHAT_META_BUTTON_IDLE_CLASS = "text-slate-600 hover:bg-slate-200/70 hover:text-slate-950 focus:ring-[#4f6f96]/30"
 type ToolParameterTab = "request" | "response"
@@ -301,7 +299,16 @@ const MessageListEmptyPlaceholder = memo(function MessageListEmptyPlaceholder({
 const ConversationListItem = memo(function ConversationListItem({
   item, context: _context, ...props
 }: ItemProps<ChatMessage> & { context?: MessageListContext }) {
-  return <div {...props} data-message-identity={conversationProjectionMessageIdentity(item)} />
+  // Scope typography before dispatching to the individual content renderers.
+  const isUser = item.role === "user"
+  return (
+    <div
+      {...props}
+      className={isUser ? undefined : "chat-agent-reply"}
+      data-reply-format={isUser ? undefined : item.content.text_format}
+      data-message-identity={conversationProjectionMessageIdentity(item)}
+    />
+  )
 })
 
 const VIRTUOSO_COMPONENTS_WITH_HEADER = {
@@ -1333,17 +1340,17 @@ function UserVisibleToolResultBubble({ message }: { message: ChatMessage }) {
           ) : null}
         </div>
         <article className={AGENT_FLAT_BUBBLE_CLASS}>
-          <div className="mb-3 flex min-w-0 items-center gap-2 text-sm font-medium text-slate-800">
+          <div className="mb-3 flex min-w-0 items-center gap-2 text-sm font-medium text-app-secondary">
             {icon}
-            <span>{title}</span>
-            <span className="min-w-0 truncate font-mono text-xs font-normal text-slate-500">{result.toolName}</span>
+            <span className="shrink-0">{title}</span>
+            <span className="min-w-0 truncate font-mono text-xs font-normal text-app-secondary">{result.toolName}</span>
           </div>
           <div className="min-w-0 space-y-4">
             {isImageGeneration ? (
               <>
                 {hasImageRequestPrompt ? (
                   <UserVisibleToolResultSection title="请求提示词">
-                    <div className="whitespace-pre-wrap text-sm leading-6 text-slate-700">{imageRequestPrompt}</div>
+                    <div className="chat-reply-plain">{imageRequestPrompt}</div>
                   </UserVisibleToolResultSection>
                 ) : null}
                 {hasImageRequestResources ? (
@@ -1358,7 +1365,7 @@ function UserVisibleToolResultBubble({ message }: { message: ChatMessage }) {
                 ) : null}
                 {hasImageResultText ? (
                   <UserVisibleToolResultSection title="结果文本">
-                    <div className="whitespace-pre-wrap text-sm leading-6 text-slate-700">{result.generatedImageResultText}</div>
+                    <div className="chat-reply-plain">{result.generatedImageResultText}</div>
                   </UserVisibleToolResultSection>
                 ) : null}
               </>
@@ -1377,7 +1384,7 @@ function UserVisibleToolResultBubble({ message }: { message: ChatMessage }) {
 function UserVisibleToolResultSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="min-w-0 space-y-2">
-      <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</div>
+      <h4 className="chat-reply-subtitle">{title}</h4>
       <div className="min-w-0">{children}</div>
     </section>
   )
@@ -1385,7 +1392,7 @@ function UserVisibleToolResultSection({ title, children }: { title: string; chil
 
 function UserVisibleToolResultImageRequestResources({ resources }: { resources: UserVisibleToolResultImageRequestResourcePreview[] }) {
   return (
-    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="chat-reply-media">
       {resources.map((resource, index) => (
         <UserVisibleToolResultImageRequestResourceCard key={`${resource.field}:${index}:${resource.value}`} resource={resource} />
       ))}
@@ -1398,7 +1405,7 @@ function UserVisibleToolResultImageRequestResourceCard({ resource }: { resource:
   return (
     <article className="overflow-hidden rounded-xl border border-slate-200 bg-white">
       {hasPreviewImage ? (
-        <CopyablePreviewImage src={resource.displayUrl ?? resource.value} alt={resource.label} className="h-40 w-full object-cover" />
+        <CopyablePreviewImage src={resource.displayUrl ?? resource.value} alt={resource.label} className="chat-reply-preview" />
       ) : (
         <div className="flex h-40 items-center justify-center bg-slate-50 text-slate-400">
           <FileText size={18} />
@@ -1423,7 +1430,7 @@ function TaskBoundaryBubble({ message }: { message: ChatMessage }) {
       ? "cancelled"
       : "success"
   return (
-    <div className="px-6 py-3" role="separator" aria-label={boundary.label}>
+    <div className="py-3" role="separator" aria-label={boundary.label}>
       <div className="flex items-center gap-3 text-xs text-app-muted">
         <div className={`h-px flex-1 ${boundaryTone === "danger" ? "bg-app-danger-border" : boundaryTone === "cancelled" ? "bg-app-border" : "bg-app-success-border"}`} />
         <div className={`inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1.5 shadow-sm ${
@@ -1461,7 +1468,7 @@ function ToolContentProjection({ tool }: { tool: ToolCallDisplay }) {
   if (!generatedImageResultText && generatedImages.length === 0 && !htmlDocument) return null
   return (
     <div className="min-w-0">
-      {generatedImageResultText ? <div className="whitespace-pre-wrap text-sm leading-6 text-slate-700">{generatedImageResultText}</div> : null}
+      {generatedImageResultText ? <div className="chat-reply-plain">{generatedImageResultText}</div> : null}
       {generatedImages.length > 0 ? <GeneratedImageGrid images={generatedImages} /> : null}
       {htmlDocument ? <HtmlDocumentResult htmlContent={htmlDocument} /> : null}
     </div>
@@ -1549,9 +1556,7 @@ function ContextCompressionBubble({
         {compression ? (
           <ContextCompressionStageBubble compression={compression} markdownCacheScopeId={markdownCacheScopeId} />
         ) : (
-          <article className={`${CHAT_SURFACE_CARD_CLASS} p-4`}>
-            <div className="text-sm text-slate-600">{message.content.text}</div>
-          </article>
+          <article className="chat-reply-plain">{message.content.text}</article>
         )}
       </div>
     </div>
@@ -1995,10 +2000,10 @@ function RemoteAgentBubble({
       })
   }
   return (
-    <div className={AGENT_REPLY_ROW_CLASS} data-reply-format={message.content.text_format}>
+    <div className={AGENT_MESSAGE_ROW_CLASS}>
       <div className={AGENT_MESSAGE_GROUP_CLASS}>
-        <div className={AGENT_REPLY_META_CLASS}>
-          <span className="rounded-full bg-app-selected px-2 py-0.5 font-semibold text-app-accent">Remote Agent</span>
+        <div className={CHAT_META_CLASS}>
+          <span className={CHAT_META_LABEL_CLASS}>Remote Agent</span>
           <span className="max-w-40 truncate font-semibold text-slate-900" title={name}>{name}</span>
           {instanceId ? <span className="max-w-36 truncate text-slate-600" title={instanceId}>{instanceId}</span> : null}
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
@@ -2073,10 +2078,10 @@ function LocalAgentBubble({
       })
   }
   return (
-    <div className={AGENT_REPLY_ROW_CLASS} data-reply-format={message.content.text_format}>
+    <div className={AGENT_MESSAGE_ROW_CLASS}>
       <div className={AGENT_MESSAGE_GROUP_CLASS}>
-        <div className={AGENT_REPLY_META_CLASS}>
-          <span className="rounded-full bg-app-success-surface px-2 py-0.5 font-semibold text-app-success">本地 Agent</span>
+        <div className={CHAT_META_CLASS}>
+          <span className={CHAT_META_LABEL_CLASS}>本地 Agent</span>
           <span className="max-w-40 truncate font-semibold text-slate-900" title={name}>{name}</span>
           {agentDefinitionId ? <span className="max-w-36 truncate text-slate-600" title={agentDefinitionId}>{agentDefinitionId}</span> : null}
           {instanceId ? <span className="max-w-36 truncate text-slate-600" title={instanceId}>{instanceId}</span> : null}
@@ -2169,13 +2174,12 @@ function ChatBubble({
   const bubbleClassName = isUser
     ? "min-w-0 w-fit max-w-full rounded-2xl border border-[#304875] bg-[#304875] p-4 text-white shadow-[0_12px_28px_rgba(48,72,117,0.18)]"
     : AGENT_FLAT_BUBBLE_CLASS
-  const isAgentReply = !isUser && message.role !== "system"
-  const messageRowClassName = isUser ? "flex justify-end px-6 py-3" : isAgentReply ? AGENT_REPLY_ROW_CLASS : AGENT_MESSAGE_ROW_CLASS
+  const messageRowClassName = isUser ? "flex justify-end px-6 py-3" : AGENT_MESSAGE_ROW_CLASS
   return (
-    <div className={messageRowClassName} data-reply-format={isAgentReply ? message.content.text_format : undefined}>
+    <div className={messageRowClassName}>
       <div className={bubbleContainerClassName}>
-        <div className={isAgentReply ? AGENT_REPLY_META_CLASS : CHAT_META_CLASS}>
-          {!isUser ? <span className={isAgentReply ? "chat-reply-label" : CHAT_META_LABEL_CLASS}>Agent</span> : null}
+        <div className={isUser ? USER_META_CLASS : CHAT_META_CLASS}>
+          {!isUser ? <span className={CHAT_META_LABEL_CLASS}>Agent</span> : null}
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
           {message.status === "sending" ? <span>发送中</span> : null}
           {message.status === "accepted" ? <span>已接收</span> : null}
@@ -2552,12 +2556,12 @@ function ToolCallRow({ tool }: { tool: ToolCallDisplay }) {
 
 function HtmlDocumentResult({ htmlContent }: { htmlContent: string }) {
   const normalizedHtml = useMemo(() => normalizeWebDocumentHtml(htmlContent), [htmlContent])
-  return <HtmlDocumentContent html={normalizedHtml} className="html-document mt-3 min-w-0 overflow-auto" />
+  return <HtmlDocumentContent html={normalizedHtml} className="html-document mt-3 min-w-0" />
 }
 
 function GeneratedImageGrid({ images }: { images: GeneratedImageResourcePreview[] }) {
   return (
-    <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="chat-reply-media mt-3">
       {images.map((image, index) => (
         <GeneratedImageCard key={`${image.resourceId}:${index}`} image={image} index={index} />
       ))}
@@ -2576,7 +2580,7 @@ function GeneratedImageCard({ image, index }: { image: GeneratedImageResourcePre
         onClick={() => setPreviewOpen(true)}
         className="overflow-hidden rounded-xl border border-slate-200 bg-white text-left transition hover:border-slate-300 hover:bg-slate-50"
       >
-        <img src={fileResourceContentUrl(image.resourceId)} alt={title} className="h-40 w-full object-cover" />
+        <img src={fileResourceContentUrl(image.resourceId)} alt={title} className="chat-reply-preview" />
         <div className="flex items-center gap-2 px-3 py-2 text-xs text-slate-700">
           <ImageIcon size={14} />
           <span className="min-w-0 flex-1 truncate">{image.revisedPrompt || title}</span>
