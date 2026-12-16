@@ -284,9 +284,7 @@
 
 .chat-agent-reply .html-document table:not(:first-child) { margin-top: 18px; }
 .chat-agent-reply .html-document caption { padding: 6px 12px; }
-.chat-agent-reply .html-document td { color: inherit; text-align: end; }
-.chat-agent-reply .html-document td:where(:first-child) { text-align: start; }
-.chat-agent-reply .html-document td:where([align=left]) { text-align: left; }
+.chat-agent-reply .html-document td { color: inherit; text-align: left; }
 .chat-agent-reply .html-document td:where([align=center]) { text-align: center; }
 .chat-agent-reply .html-document td:where([align=right]) { text-align: right; }
 .chat-agent-reply .html-document td:where([align=justify]) { text-align: justify; }

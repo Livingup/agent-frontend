@@ -370,6 +370,34 @@ test("Agent document: equivalent HTML and Markdown read alike across roles", asy
   }
 })
 
+test("Agent document: unmarked columns and wrapped lines start at the left edge", async () => {
+  const record = "已收到请求，正在核对各项记录。核对完成后，表格中的时间和说明会一起更新。"
+  const documents = {
+    html: `<table><thead><tr><th>本机时间</th><th>查到的记录</th></tr></thead><tbody>
+      <tr><td>06:53:42</td><td>消息已接收。</td></tr><tr><td>06:54:04</td><td>${record}</td></tr></tbody></table>`,
+    markdown: `|本机时间|查到的记录|\n|---|---|\n|06:53:42|消息已接收。|\n|06:54:04|${record}|`,
+  }
+  for (const [text_format, text] of Object.entries(documents)) {
+    for (const width of [960, 390]) {
+      await setup([{ ...bubble(1), role: "agent", text_format, text }], { layout: true, width, height: 600 })
+      await waitFor(() => document.querySelector(".chat-agent-reply tbody td"), `${text_format} table rendered`)
+      await settleReveal()
+      const table = document.querySelector<HTMLTableElement>(".chat-agent-reply table")!
+      const cells = table.querySelectorAll("tbody td")
+      assert(cells.length === 4 && cells[3].textContent === record, "both records preserved")
+      for (const th of table.querySelectorAll("th")) assert(getComputedStyle(th).textAlign === "center", "centered header")
+      for (const td of cells) assert(getComputedStyle(td).textAlign === "left", `${text_format} default column alignment at ${width}`)
+      const range = document.createRange()
+      range.selectNodeContents(cells[1])
+      const start = range.getBoundingClientRect().left
+      range.selectNodeContents(cells[3])
+      const lines = [...range.getClientRects()]
+      if (width === 390) assert(lines.length > 1, "long record wraps on narrow panels")
+      assert(lines.every(line => Math.abs(line.left - start) < 1), "each wrapped line starts below the short record")
+    }
+  }
+})
+
 function checkCompactTable(doc: HTMLElement) {
   const table = doc.querySelector("table")!
   const bounds = doc.getBoundingClientRect(), box = table.getBoundingClientRect()
