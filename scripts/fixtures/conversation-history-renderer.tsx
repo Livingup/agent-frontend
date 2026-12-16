@@ -345,6 +345,62 @@ test("A2 DOM: genuinely oversized empty-state content remains scrollable",async(
   assert(getComputedStyle(scroller).overflowY==="auto","normal scrolling remains enabled")
 })
 
+test("Agent document: equivalent HTML and Markdown read alike across roles", async () => {
+  const md = "导语\n\n## 结果\n\n[来源](https://example.org) 与 **结论**\n\n下一段\n\n> 说明\n\n|方式|数值|\n|:---|---:|\n|甲|45.5%|"
+  const html = '<article><p>导语</p><h2>结果</h2><p><a href="https://example.org">来源</a> 与 <strong>结论</strong></p><p>下一段</p><blockquote><p>说明</p></blockquote><table><thead><tr><th align="left">方式</th><th align="right">数值</th></tr></thead><tbody><tr><td align="left">甲</td><td align="right">45.5%</td></tr></tbody></table></article>'
+  let reference = ""
+  for (const role of ["agent", "local_agent", "remote_agent"]) {
+    for (const format of ["html", "markdown"]) {
+      const reply = { ...bubble(2), role, text_format: format, text: format === "html" ? html : md }
+      await setup([bubble(1), reply], {layout:true, width:960, height:850})
+      await waitFor(() => document.querySelector(".chat-agent-reply td"), `${role} ${format} rendered`)
+      const doc = document.querySelector<HTMLElement>(".chat-agent-reply .html-document")!
+      const style = (selector:string) => getComputedStyle(doc.querySelector(selector)!)
+      const layout = [getComputedStyle(doc).fontSize, style("p").lineHeight, style("h2").fontSize,
+        style("h2").lineHeight, style("h2").marginTop, style("h2 + p").marginTop, style("p + p").marginTop,
+        style("a").textDecorationLine, style("blockquote").backgroundColor, style("td:last-child").textAlign].join("/")
+      assert(layout.startsWith("16px/28px/20px/30px/30px/8px/12px/underline/"), layout)
+      assert(!reference || reference === layout, `${role} ${format}: ${layout} vs ${reference}`)
+      reference = layout
+      assert(style("td:last-child").textAlign === "right", "respect column alignment")
+      assert(Math.abs(doc.querySelector("table")!.getBoundingClientRect().width - doc.clientWidth) < 1, "full table")
+      assert(document.querySelectorAll(".chat-agent-reply").length === 1, "user message not restyled")
+      assert(doc.closest("[data-message-identity]")!.querySelector('button[aria-label="复制消息内容"]'), "copy still available")
+    }
+  }
+})
+
+test("Agent document: panel-relative gutters and nested content without page overflow", async () => {
+  const long = "path_segment".repeat(35)
+  const text = `<h1>目录</h1><section><h2>说明</h2><dl><dt>概念</dt><dd>一段解释</dd></dl>
+    <details><summary>展开示例</summary><ol><li>引用<blockquote><p>说明</p><ul><li><kbd>Tab</kbd> 与 <code>${long}</code></li></ul></blockquote></li></ol>
+    <pre><code>${long}</code></pre><figure><img width="12" alt="示例" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="><figcaption>图注</figcaption></figure>
+    <table><caption>比较</caption><tbody><tr>${"<td>数值</td>".repeat(8)}<td><a href="https://example.org">${long}</a></td></tr></tbody></table>
+    <p>公式 H<sub>2</sub>O，出处<sup><a href="#note">1</a></sup></p></details></section>`
+  for (const width of [300, 390, 960, 1568, 1920]) {
+    await setup([{ ...bubble(3), role:"agent", text_format:"html", text }], {layout:true, width, height:750})
+    const doc = document.querySelector<HTMLElement>(".chat-agent-reply .html-document")!
+    const row = doc.closest<HTMLElement>("[data-message-identity]")!
+    const summary = doc.querySelector("summary")!
+    summary.click()
+    await nextFrame()
+    assert(summary.parentElement!.hasAttribute("open"), "expand details")
+    const box = doc.getBoundingClientRect(), bounds = row.getBoundingClientRect()
+    const gap = Math.max(16, Math.min(bounds.width * 0.05, 80))
+    assert(Math.abs(box.left - bounds.left - gap) < 1 && Math.abs(bounds.right - box.right - gap) < 1, `double inset at ${width}`)
+    assert(doc.scrollWidth <= doc.clientWidth + 1 && row.scrollWidth <= row.clientWidth + 1, `horizontal leak at ${width}`)
+    assert(doc.querySelector("img")!.clientWidth === 12, "avoid enlarging small images")
+    assert(getComputedStyle(doc.querySelector("h1")!).marginTop === "0px", "no blank lead")
+    assert(getComputedStyle(doc.querySelector("pre")!).overflowX === "auto", "long code scrolls locally")
+    if (width < 600) {
+      const table = doc.querySelector("table")!
+      assert(table.scrollWidth > table.clientWidth && getComputedStyle(table).overflowX === "auto", "wide table scrolls locally")
+    }
+    summary.click()
+    assert(!summary.parentElement!.hasAttribute("open"), "collapse details")
+  }
+})
+
 async function run() {
   const results=[]
   for(const [name,fn] of tests){

@@ -57,6 +57,8 @@ const INITIAL_TOP_INDEX = 100_000
 const CHAT_SURFACE_CARD_CLASS = "min-w-0 rounded-2xl border border-slate-200/80 bg-white/[0.88] text-slate-950 shadow-[0_14px_38px_rgba(15,23,42,0.07)] backdrop-blur"
 const AGENT_FLAT_BUBBLE_CLASS = "min-w-0 text-slate-950"
 const AGENT_MESSAGE_ROW_CLASS = "flex justify-start px-6 py-4"
+const AGENT_REPLY_ROW_CLASS = "chat-agent-reply flex justify-start py-4"
+const AGENT_REPLY_META_CLASS = "chat-reply-meta flex min-w-0 flex-wrap items-center"
 const AGENT_MESSAGE_GROUP_CLASS = "flex w-full min-w-0 flex-col items-stretch"
 const CHAT_META_CLASS = "mb-1.5 flex min-w-0 items-center gap-2 text-[12px] font-medium leading-5 text-slate-600"
 const CHAT_META_LABEL_CLASS = "font-semibold text-slate-950"
@@ -1993,10 +1995,10 @@ function RemoteAgentBubble({
       })
   }
   return (
-    <div className={AGENT_MESSAGE_ROW_CLASS}>
+    <div className={AGENT_REPLY_ROW_CLASS} data-reply-format={message.content.text_format}>
       <div className={AGENT_MESSAGE_GROUP_CLASS}>
-        <div className={CHAT_META_CLASS}>
-          <span className="rounded-full bg-[#e5eef5] px-2 py-0.5 font-semibold text-[#263a63]">Remote Agent</span>
+        <div className={AGENT_REPLY_META_CLASS}>
+          <span className="rounded-full bg-app-selected px-2 py-0.5 font-semibold text-app-accent">Remote Agent</span>
           <span className="max-w-40 truncate font-semibold text-slate-900" title={name}>{name}</span>
           {instanceId ? <span className="max-w-36 truncate text-slate-600" title={instanceId}>{instanceId}</span> : null}
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
@@ -2071,10 +2073,10 @@ function LocalAgentBubble({
       })
   }
   return (
-    <div className={AGENT_MESSAGE_ROW_CLASS}>
+    <div className={AGENT_REPLY_ROW_CLASS} data-reply-format={message.content.text_format}>
       <div className={AGENT_MESSAGE_GROUP_CLASS}>
-        <div className={CHAT_META_CLASS}>
-          <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">本地 Agent</span>
+        <div className={AGENT_REPLY_META_CLASS}>
+          <span className="rounded-full bg-app-success-surface px-2 py-0.5 font-semibold text-app-success">本地 Agent</span>
           <span className="max-w-40 truncate font-semibold text-slate-900" title={name}>{name}</span>
           {agentDefinitionId ? <span className="max-w-36 truncate text-slate-600" title={agentDefinitionId}>{agentDefinitionId}</span> : null}
           {instanceId ? <span className="max-w-36 truncate text-slate-600" title={instanceId}>{instanceId}</span> : null}
@@ -2167,12 +2169,13 @@ function ChatBubble({
   const bubbleClassName = isUser
     ? "min-w-0 w-fit max-w-full rounded-2xl border border-[#304875] bg-[#304875] p-4 text-white shadow-[0_12px_28px_rgba(48,72,117,0.18)]"
     : AGENT_FLAT_BUBBLE_CLASS
-  const messageRowClassName = isUser ? "flex justify-end px-6 py-3" : AGENT_MESSAGE_ROW_CLASS
+  const isAgentReply = !isUser && message.role !== "system"
+  const messageRowClassName = isUser ? "flex justify-end px-6 py-3" : isAgentReply ? AGENT_REPLY_ROW_CLASS : AGENT_MESSAGE_ROW_CLASS
   return (
-    <div className={messageRowClassName}>
+    <div className={messageRowClassName} data-reply-format={isAgentReply ? message.content.text_format : undefined}>
       <div className={bubbleContainerClassName}>
-        <div className={CHAT_META_CLASS}>
-          {!isUser ? <span className={CHAT_META_LABEL_CLASS}>Agent</span> : null}
+        <div className={isAgentReply ? AGENT_REPLY_META_CLASS : CHAT_META_CLASS}>
+          {!isUser ? <span className={isAgentReply ? "chat-reply-label" : CHAT_META_LABEL_CLASS}>Agent</span> : null}
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
           {message.status === "sending" ? <span>发送中</span> : null}
           {message.status === "accepted" ? <span>已接收</span> : null}

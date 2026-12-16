@@ -1,0 +1,309 @@
+/* One reading surface for normal, local and remote replies. Keep the shared
+   document defaults for tool results, summaries and the message hub. */
+.chat-agent-reply {
+  --app-reply-ink: 36 52 72;
+  --app-reply-title: 14 33 57;
+  --app-reply-secondary: 51 75 99;
+  --app-reply-link: 36 91 140;
+  --app-reply-rule: 122 153 183;
+  --app-reply-tint: 234 240 246;
+  padding-inline: clamp(16px, 5%, 80px);
+  font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+.chat-agent-reply[data-reply-format="plain_text"] article > pre {
+  padding: 0;
+  background: none;
+  color: rgb(var(--app-reply-ink));
+  font-family: inherit;
+  font-size: 1rem;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.chat-agent-reply:is([data-reply-format="diff"], [data-reply-format="json"]) article > pre {
+  font: 0.875rem/1.65 Consolas, "SFMono-Regular", monospace;
+  color: rgb(var(--app-reply-ink));
+  background: rgb(var(--app-reply-tint));
+  overflow-wrap: anywhere;
+}
+
+.chat-agent-reply .chat-reply-meta {
+  gap: 4px 9px;
+  margin-bottom: 15px;
+  font-size: 0.8125rem;
+  line-height: 1.5rem;
+  color: rgb(var(--app-text-secondary));
+}
+
+.chat-agent-reply .chat-reply-label {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: rgb(var(--app-reply-secondary));
+}
+
+.chat-agent-reply .html-document {
+  --paragraph-gap: 12px;
+  --heading-gap: 30px;
+  container-type: inline-size;
+  color: rgb(var(--app-reply-ink));
+  font-family: inherit;
+  font-size: 1rem;
+  line-height: 1.75;
+  line-break: strict;
+  overflow-wrap: anywhere;
+}
+
+/* A single leading gap per block, including blocks inside HTML wrappers.
+   Nested examples and definitions are tighter than adjacent sections. */
+.chat-agent-reply .html-document :is(article, main, section, header, footer, nav) {
+  padding: 0;
+  border: 0;
+  font: inherit;
+}
+
+.chat-agent-reply .html-document :is(article, main, section, header, footer, nav, div, p, ol, ul, dl, details, pre, blockquote, aside, figure, table, hr, h1, h2, h3, h4, h5, h6) {
+  margin: 0;
+}
+
+.chat-agent-reply .html-document :is(article, main, section, header, footer, nav, div, p, ol, ul, dl, details, pre, blockquote, aside, figure, table, hr):where(:not(:first-child)) {
+  margin-top: var(--paragraph-gap);
+}
+
+.chat-agent-reply .html-document :is(li, dd, th, td, blockquote, aside, details) {
+  --paragraph-gap: 6px;
+  --heading-gap: 16px;
+}
+
+.chat-agent-reply .html-document :is(p, li, dd) { text-wrap: pretty; }
+.chat-agent-reply .html-document :is(h1, h2, h3, h4, h5, h6) {
+  color: rgb(var(--app-reply-title));
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+  text-wrap: balance;
+}
+
+.chat-agent-reply .html-document h1 { font-size: 1.5rem; line-height: 1.4; }
+.chat-agent-reply .html-document h2 { font-size: 1.25rem; }
+.chat-agent-reply .html-document h3 { font-size: 1.125rem; }
+.chat-agent-reply .html-document h4 { font-size: 1rem; }
+.chat-agent-reply .html-document h5 { font-size: 0.9375rem; }
+.chat-agent-reply .html-document h6 { font-size: 0.875rem; color: rgb(var(--app-reply-secondary)); }
+
+.chat-agent-reply .html-document :is(h1, h2, h3, h4, h5, h6):not(:first-child),
+.chat-agent-reply .html-document :is(article, section, div):not(:first-child):has(> :is(h1, h2, h3, h4, h5, h6):first-child) {
+  margin-top: var(--heading-gap);
+}
+
+/* Inline emphasis must not change the line box. */
+.chat-agent-reply .html-document :is(strong, b) { color: rgb(var(--app-reply-title)); font-weight: 700; }
+.chat-agent-reply .html-document a {
+  color: rgb(var(--app-reply-link));
+  text-decoration: underline 1px rgb(var(--app-reply-rule));
+  text-underline-offset: 0.25em;
+}
+
+.chat-agent-reply .html-document a:hover { color: rgb(var(--app-accent)); text-decoration-color: currentColor; }
+.chat-agent-reply .html-document a :is(strong, b, code) { color: inherit; }
+.chat-agent-reply .html-document :is(a, summary):focus-visible {
+  outline: 2px solid rgb(var(--app-accent-muted));
+  outline-offset: 3px;
+}
+
+.chat-agent-reply .html-document :is(small, cite, time, del, s) { color: rgb(var(--app-text-secondary)); }
+.chat-agent-reply .html-document small { font-size: 0.875em; }
+.chat-agent-reply .html-document mark { color: inherit; background: rgb(var(--app-warning-border) / 0.5); }
+.chat-agent-reply .html-document ins { text-decoration-color: rgb(var(--app-success)); }
+.chat-agent-reply .html-document abbr[title] { text-decoration: underline dotted; cursor: help; }
+.chat-agent-reply .html-document :is(sub, sup) {
+  display: inline;
+  margin: 0;
+  font-size: 0.75em;
+  line-height: 0;
+  vertical-align: baseline;
+}
+
+.chat-agent-reply .html-document sup :is(a, span) {
+  display: inline;
+  font: inherit;
+  background: none;
+  color: rgb(var(--app-reply-link));
+}
+
+.chat-agent-reply .html-document sup a { text-decoration: underline; }
+
+.chat-agent-reply .html-document :is(code, kbd, samp, var) {
+  font-family: Consolas, "SFMono-Regular", monospace;
+  font-size: 0.9em;
+  line-height: inherit;
+  font-weight: 500;
+  color: rgb(var(--app-reply-secondary));
+  background: rgb(var(--app-reply-tint));
+  border-radius: 4px;
+  padding: 0.08em 0.3em;
+  box-decoration-break: clone;
+}
+
+.chat-agent-reply .html-document kbd { border: 1px solid rgb(var(--app-border)); border-bottom-width: 2px; }
+.chat-agent-reply .html-document var { font-style: italic; background: none; padding: 0; }
+
+/* Ordered, unordered, task and definition lists keep real markers. */
+.chat-agent-reply .html-document :is(ol, ul) { padding-inline-start: 1.55em; }
+.chat-agent-reply .html-document ol { list-style-type: decimal; }
+.chat-agent-reply .html-document ol ol { list-style-type: lower-alpha; }
+.chat-agent-reply .html-document ol ol ol { list-style-type: lower-roman; }
+.chat-agent-reply .html-document li + li { margin-top: 6px; }
+.chat-agent-reply .html-document li::marker { color: rgb(var(--app-accent-muted)); font-weight: 600; }
+.chat-agent-reply .html-document li > :is(ol, ul) { margin-top: 4px; }
+.chat-agent-reply .html-document li:has(> input[type=checkbox]:first-child) { list-style: none; }
+.chat-agent-reply .html-document li > input[type=checkbox]:first-child {
+  margin-inline: -1.4em 0.4em;
+  width: 1em;
+  accent-color: rgb(var(--app-accent));
+}
+
+.chat-agent-reply .html-document dt {
+  margin: 0;
+  font-size: 1em;
+  font-weight: 600;
+  color: rgb(var(--app-reply-title));
+  text-transform: none;
+}
+
+.chat-agent-reply .html-document dd { margin: 2px 0 0; padding-inline-start: 1.25em; color: inherit; }
+.chat-agent-reply .html-document dd + dt { margin-top: 12px; }
+
+/* Explanations use a pale rule, without making every illustration a card. */
+.chat-agent-reply .html-document :is(blockquote, aside, figure:not(:has(img, table, pre)), pre:not(:has(> code))) {
+  padding: 12px clamp(10px, 3%, 18px);
+  border-inline-start: 3px solid rgb(var(--app-reply-rule));
+  border-radius: 0 5px 5px 0;
+  background: rgb(var(--app-reply-tint));
+  color: rgb(var(--app-reply-secondary));
+  font-size: 0.9375rem;
+  line-height: 1.75rem;
+}
+
+.chat-agent-reply .html-document :is(blockquote, aside, figure, pre):not(:first-child) { margin-top: 15px; }
+.chat-agent-reply .html-document :is(blockquote, aside) :is(blockquote, aside, figure) {
+  border: 0;
+  padding: 0;
+  background: none;
+}
+
+.chat-agent-reply .html-document :is(blockquote, aside, li, dd, details, td) :is(blockquote, aside, figure, table, pre, p):not(:first-child) {
+  margin-top: var(--paragraph-gap);
+}
+.chat-agent-reply .html-document figure > div + div { margin-top: 0; }
+.chat-agent-reply .html-document figure > div > span + em:has(+ span) {
+  font-style: normal;
+  color: rgb(var(--app-accent-muted));
+}
+@container (min-width: 42rem) {
+  .chat-agent-reply .html-document figure > div:has(> span:first-child + em + span) {
+    display: flex;
+    align-items: baseline;
+    gap: 13px;
+  }
+  .chat-agent-reply .html-document figure > div > span:first-child:has(+ em + span) { flex: 0 0 12rem; }
+}
+
+.chat-agent-reply .html-document :is(figure, blockquote, aside, pre, table) + p { margin-top: 14px; }
+.chat-agent-reply .html-document img {
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
+  border-radius: 5px;
+}
+
+.chat-agent-reply .html-document :is(figcaption, caption, footer) {
+  color: rgb(var(--app-text-secondary));
+  font-size: 0.875rem;
+  line-height: 1.55;
+  text-align: start;
+}
+
+.chat-agent-reply .html-document figcaption:not(:first-child) { margin-top: 5px; }
+.chat-agent-reply .html-document figcaption:first-child { margin-bottom: 5px; }
+.chat-agent-reply .html-document summary {
+  display: list-item;
+  cursor: pointer;
+  color: rgb(var(--app-reply-secondary));
+  font-weight: 600;
+}
+
+.chat-agent-reply .html-document summary::marker { color: rgb(var(--app-accent-muted)); }
+.chat-agent-reply .html-document hr:not(:first-child) { margin-top: 24px; }
+.chat-agent-reply .html-document hr { border-top: 1px solid rgb(var(--app-border)); }
+
+.chat-agent-reply .html-document pre {
+  max-width: 100%;
+  overflow-x: auto;
+  tab-size: 4;
+  padding: 14px 18px;
+  border-radius: 6px;
+  font: 0.875rem/1.65 Consolas, "SFMono-Regular", monospace;
+}
+
+.chat-agent-reply .html-document pre:not(:has(> code)) { white-space: pre-wrap; }
+.chat-agent-reply .html-document pre :is(strong, b, a) { color: inherit; }
+.chat-agent-reply .html-document pre :is(code, samp, kbd, var) {
+  font: inherit;
+  color: inherit;
+  background: none;
+  padding: 0;
+  letter-spacing: normal;
+}
+
+/* Let the browser share column widths across header, body and totals. */
+.chat-agent-reply .html-document table {
+  display: table;
+  width: 100%;
+  border: 0;
+  border-block: 1.5px solid rgb(var(--app-reply-rule) / 0.8);
+  border-radius: 0;
+  font-size: 0.90625rem;
+  line-height: 1.4375rem;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.chat-agent-reply .html-document table:not(:first-child) { margin-top: 18px; }
+.chat-agent-reply .html-document caption { padding-bottom: 6px; }
+.chat-agent-reply .html-document :is(th, td) {
+  padding: 10px;
+  border-bottom: 1px solid rgb(var(--app-border) / 0.7);
+  color: inherit;
+  text-align: end;
+  background: transparent;
+}
+
+.chat-agent-reply .html-document th {
+  font-size: 0.84375rem;
+  border-bottom-color: rgb(var(--app-reply-rule) / 0.5);
+  color: rgb(var(--app-reply-secondary));
+  font-weight: 700;
+}
+
+.chat-agent-reply .html-document tr > :first-child { padding-inline-start: 0; text-align: start; }
+.chat-agent-reply .html-document tr > :last-child { padding-inline-end: 0; }
+.chat-agent-reply .html-document tr > [align=left] { text-align: left; }
+.chat-agent-reply .html-document tr > [align=center] { text-align: center; }
+.chat-agent-reply .html-document tr > [align=right] { text-align: right; }
+.chat-agent-reply .html-document tr > [align=justify] { text-align: justify; }
+.chat-agent-reply .html-document thead tr:last-child > :is(th, td) { border-bottom: 1px solid rgb(var(--app-reply-rule) / 0.5); }
+.chat-agent-reply .html-document tfoot { font-weight: 600; }
+.chat-agent-reply .html-document tfoot tr:first-child > * { border-top: 1px solid rgb(var(--app-border-strong)); }
+
+.chat-agent-reply .html-document table:has(> * > tr > :nth-child(7)) { display: block; overflow-x: auto; }
+.chat-agent-reply .html-document table:has(> * > tr > :nth-child(7)) :is(th, td) { min-width: 7em; }
+@container (max-width: 40rem) {
+  .chat-agent-reply .html-document table { display: block; overflow-x: auto; }
+  .chat-agent-reply .html-document :is(th, td) { min-width: 6em; padding: 8px; }
+  .chat-agent-reply .html-document :is(ol, ul) { padding-inline-start: 1.25em; }
+}
+
+/* Separation belongs above the heading, not between it and its content. */
+.chat-agent-reply .html-document :is(h1, h2, h3, h4, h5, h6) + :not(:first-child) {
+  margin-top: 8px;
+}
