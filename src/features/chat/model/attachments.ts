@@ -89,25 +89,6 @@ export function attachmentTransportBadge(
   return null
 }
 
-export function summarizeMediaDegradationNotices(metadata?: Record<string, unknown> | null): string | null {
-  if (!metadata || typeof metadata !== "object") return null
-  const rawNotices = metadata.media_degradation_notices
-  if (!Array.isArray(rawNotices) || rawNotices.length === 0) return null
-  const reasons = new Set<string>()
-  for (const item of rawNotices) {
-    if (!item || typeof item !== "object") continue
-    const reason = (item as Record<string, unknown>).reason_code
-    if (reason === "user_switch_off" || reason === "oss_url_missing" || reason === "url_unavailable") {
-      reasons.add(reason === "url_unavailable" ? "oss_url_missing" : reason)
-    }
-  }
-  if (reasons.size === 0) return null
-  const parts: string[] = []
-  if (reasons.has("user_switch_off")) parts.push("已关闭 OSS URL 替换")
-  if (reasons.has("oss_url_missing")) parts.push("附件无可用 OSS URL")
-  return `本次媒体按本地 Base64 发送（原因：${parts.join(" / ")}）`
-}
-
 function textValue(value: unknown): string | null {
   if (typeof value !== "string") return null
   return value.length > 0 ? value : null

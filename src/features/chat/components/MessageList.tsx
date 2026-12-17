@@ -11,7 +11,6 @@ import { prewarmMarkdownRenderCache } from "@/shared/runtime/markdownRenderWorke
 import { MAX_CONVERSATION_VISIBLE_MESSAGES } from "@/features/chat/runtime/runtimeConfig"
 import { fileResourceContentUrl, type UserMessageAttachment } from "@/features/chat/api/fileResourceApi"
 import { ResourceLocatorPanel, useResourceLocatorDetails } from "@/features/chat/components/ResourceLocatorPanel"
-import { summarizeMediaDegradationNotices } from "@/features/chat/model/attachments"
 import type { ChatMessage, InteractionSelection, QueuedUserMessage } from "@/features/chat/model/chatTypes"
 import { useAgentConversationProjection } from "@/features/chat/hooks/useAgentUiProjection"
 import { useConversationHistory } from "@/features/chat/hooks/useConversationHistory"
@@ -2133,7 +2132,6 @@ function ChatBubble({
   submitDisabled: boolean
 }) {
   const isUser = message.role === "user"
-  const mediaDegradationSummary = !isUser ? summarizeMediaDegradationNotices(message.content.metadata) : null
   const options = !isUser ? message.interactionOptions ?? [] : []
   const selectedOptionId = interactionSelectedOptionId ?? message.selectedOptionId
   const resolvedInteraction = interactionResolution ?? (selectedOptionId ? "selected"
@@ -2183,11 +2181,6 @@ function ChatBubble({
           <span>{new Date(message.createdAt).toLocaleTimeString()}</span>
           {message.status === "sending" ? <span>发送中</span> : null}
           {message.status === "accepted" ? <span>已接收</span> : null}
-          {mediaDegradationSummary ? (
-            <span className="truncate text-[11px] font-normal text-slate-500" title={mediaDegradationSummary}>
-              · {mediaDegradationSummary}
-            </span>
-          ) : null}
           <button
             type="button"
             onClick={handleCopyMessage}

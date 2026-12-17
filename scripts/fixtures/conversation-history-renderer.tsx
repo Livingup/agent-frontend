@@ -345,6 +345,31 @@ test("A2 DOM: genuinely oversized empty-state content remains scrollable",async(
   assert(getComputedStyle(scroller).overflowY==="auto","normal scrolling remains enabled")
 })
 
+test("Agent replies: media diagnostics stay out of restored and incoming message headers", async () => {
+  const reply = (order: number, reason?: string) => ({
+    ...bubble(order, reason ? { media_degradation_notices: [{
+      resource_id: `r${order}`, kind: "image", target_protocol: "openai_responses", reason_code: reason, inline_bytes: 100,
+    }] } : {}),
+    role: "agent",
+  })
+  for (const width of [960, 390]) {
+    await setup([reply(1), reply(2, "oss_url_missing")], { layout: true, width, height: 800 })
+    chatEventCoordinator.dispatchIncrementalBubbles(sceneId, [{
+      agentInstanceId: agentId, bubbles: [reply(3, "user_switch_off"), reply(4, "url_unavailable")],
+    }], agentId)
+    const rows = () => [...document.querySelectorAll<HTMLElement>("[data-message-identity]")]
+    await waitFor(() => rows().length === 4, `restored and incoming replies at ${width}`)
+    const time = new Date(bubble(1).created_at).toLocaleTimeString()
+    for (const [index, row] of rows().entries()) {
+      assert(row.querySelector("article")?.textContent === `history-${index + 1}`, "reply body preserved")
+      const header = row.querySelector(".chat-reply-meta")
+      assert(header && header.textContent === `Agent${time}`, `unexpected header at ${width}: ${header?.textContent}`)
+      assert(header.querySelector('button[aria-label="复制消息内容"]'), "copy preserved")
+      assert(!header.querySelector('[title*="Base64"], [title*="OSS"]'), "no transport tooltip")
+    }
+  }
+})
+
 test("Agent document: equivalent HTML and Markdown read alike across roles", async () => {
   const md = "导语\n\n## 结果\n\n[来源](https://example.org) 与 **结论**\n\n下一段\n\n> 说明\n\n|方式|数值|\n|:---|---:|\n|甲|45.5%|"
   const html = '<article><p>导语</p><h2>结果</h2><p><a href="https://example.org">来源</a> 与 <strong>结论</strong></p><p>下一段</p><blockquote><p>说明</p></blockquote><table><thead><tr><th align="left">方式</th><th align="right">数值</th></tr></thead><tbody><tr><td align="left">甲</td><td align="right">45.5%</td></tr></tbody></table></article>'

@@ -62,33 +62,29 @@ test("attachmentTransportBadge maps skipped/failed without blocking succeeded at
   assert.equal(attachmentsModel.attachmentTransportBadge({}), null)
 })
 
-test("summarizeMediaDegradationNotices formats user_switch_off and oss_url_missing while ignoring protocol_not_support_url", () => {
-  assert.equal(attachmentsModel.summarizeMediaDegradationNotices(null), null)
-  assert.equal(
-    attachmentsModel.summarizeMediaDegradationNotices({
-      media_degradation_notices: [
-        { resource_id: "r1", kind: "image", target_protocol: "gemini_generate_content", reason_code: "protocol_not_support_url", inline_bytes: 100 },
-      ],
-    }),
-    null,
-  )
-  const switchOff = attachmentsModel.summarizeMediaDegradationNotices({
-    media_degradation_notices: [
-      { resource_id: "r1", kind: "image", target_protocol: "openai_responses", reason_code: "user_switch_off", inline_bytes: 100 },
-    ],
-  })
-  assert.equal(switchOff, "本次媒体按本地 Base64 发送（原因：已关闭 OSS URL 替换）")
-
-  const both = attachmentsModel.summarizeMediaDegradationNotices({
-    media_degradation_notices: [
-      { resource_id: "r1", kind: "image", target_protocol: "openai_responses", reason_code: "user_switch_off", inline_bytes: 100 },
-      { resource_id: "r2", kind: "pdf", target_protocol: "openai_responses", reason_code: "oss_url_missing", inline_bytes: 200 },
-    ],
-  })
-  assert.equal(both, "本次媒体按本地 Base64 发送（原因：已关闭 OSS URL 替换 / 附件无可用 OSS URL）")
+test("media transport diagnostics do not change the LLM timeline", async () => {
+  const execution = await viteServer.ssrLoadModule("/src/features/chat/runtime/executionProcess.ts")
+  const payload = { llm_call_id: "call-1", llm_request_id: "req-1", model_alias: "test-model" }
+  function timeline(extra) {
+    let metadata = execution.normalizeExecutionProcessMetadata({})
+    metadata = execution.reduceExecutionProcessMetadata(metadata, {
+      type: "llm.request.started", seq: 1, message_id: "start", created_at: "2026-01-01T00:00:01Z", payload,
+    })
+    metadata = execution.reduceExecutionProcessMetadata(metadata, {
+      type: "llm.response.completed", seq: 2, message_id: "end", created_at: "2026-01-01T00:00:02Z",
+      payload: { ...payload, attempt_count: 1, assistant_part_count: 1, ...extra },
+    })
+    return execution.parseExecutionProcessIterations(metadata)
+  }
+  const baseline = timeline({})
+  assert.equal(baseline.length, 1)
+  for (const reason_code of ["oss_url_missing", "user_switch_off", "url_unavailable"]) {
+    const notice = { resource_id: "r1", kind: "image", target_protocol: "openai_responses", reason_code, inline_bytes: 100 }
+    assert.deepEqual(timeline({ media_degradation_notices: [notice] }), baseline)
+  }
 })
 
-test("SettingsPage, RuntimeAuthGate, Composer, and MessageList wire OSS switch and non-blocking UX", () => {
+test("SettingsPage, RuntimeAuthGate and Composer wire OSS switch and non-blocking upload UX", () => {
   const settingsPage = readFileSync(path.join(projectRoot, "src/features/settings/SettingsPage.tsx"), "utf8")
   assert.ok(settingsPage.includes("replaceBase64WithUrl"))
   assert.ok(settingsPage.includes('role="switch"'))
@@ -101,7 +97,4 @@ test("SettingsPage, RuntimeAuthGate, Composer, and MessageList wire OSS switch a
   const composer = readFileSync(path.join(projectRoot, "src/features/chat/components/Composer.tsx"), "utf8")
   assert.ok(composer.includes("attachmentTransportBadge"))
   assert.ok(composer.includes("部分附件 OSS 上传失败"))
-
-  const messageList = readFileSync(path.join(projectRoot, "src/features/chat/components/MessageList.tsx"), "utf8")
-  assert.ok(messageList.includes("summarizeMediaDegradationNotices"))
 })
