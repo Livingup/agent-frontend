@@ -996,11 +996,13 @@ export type IncomingComposerFileMeta = {
 export type ClassifiedIncomingComposerFiles = {
   uploadableIndices: number[]
   pathFallbackIndices: number[]
+  quotaExceededIndices: number[]
+  unsupportedIndices: number[]
   fallbackReason: "unsupported_or_oversized" | null
 }
 
-const SUPPORTED_IMAGE_MIME_RE = /^image\/(?:png|jpeg|jpg|gif|webp)$/i
-const SUPPORTED_IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp)$/i
+const SUPPORTED_IMAGE_MIME_RE = /^image\/(?:png|jpeg|jpg|webp)$/i
+const SUPPORTED_IMAGE_EXT_RE = /\.(?:png|jpe?g|webp)$/i
 
 function isSupportedHubAttachmentFile(file: IncomingComposerFileMeta): boolean {
   const mime = (file.type || "").split(";")[0].trim().toLowerCase()
@@ -1011,16 +1013,12 @@ function isSupportedHubAttachmentFile(file: IncomingComposerFileMeta): boolean {
   if (SUPPORTED_IMAGE_MIME_RE.test(mime) || (!mime && SUPPORTED_IMAGE_EXT_RE.test(lowerName))) {
     return true
   }
-  // 浏览器或桌面剪贴板截图可能带通用 image/*，若为常见可渲染位图扩展或无扩展截图一律允许上传（后端仍做魔数校验）
-  if (mime.startsWith("image/") && !mime.includes("svg")) {
-    return true
-  }
   return false
 }
 
 /**
  * 将粘贴/拖拽/选择进输入框的文件拆分为两路：
- * - 图片与 <= 剩余配额的 PDF 走附件上传（最多 maxAttachments、总计 <= maxAttachmentTotalBytes）；
+ * - PNG/JPEG/WebP 图片与 <= 剩余配额的 PDF 走附件上传（最多 maxAttachments、总计 <= maxAttachmentTotalBytes）；
  * - 不支持的文件类型、超大 PDF 或超出附件配额的文件，平滑退化为路径文本插入，不再报错阻断。
  */
 export function classifyComposerIncomingFiles(
@@ -1034,28 +1032,34 @@ export function classifyComposerIncomingFiles(
 ): ClassifiedIncomingComposerFiles {
   const uploadableIndices: number[] = []
   const pathFallbackIndices: number[] = []
+  const quotaExceededIndices: number[] = []
+  const unsupportedIndices: number[] = []
   let count = Math.max(0, options.currentAttachmentCount)
   let totalBytes = Math.max(0, options.currentAttachmentBytes)
 
   for (let i = 0; i < files.length; i++) {
     const file = files[i]
-    const canUpload =
-      isSupportedHubAttachmentFile(file)
-      && file.size > 0
-      && count < options.maxAttachments
-      && totalBytes + file.size <= options.maxAttachmentTotalBytes
-    if (canUpload) {
+    const supported = isSupportedHubAttachmentFile(file) && file.size > 0
+    if (!supported) {
+      pathFallbackIndices.push(i)
+      unsupportedIndices.push(i)
+      continue
+    }
+    if (count < options.maxAttachments && totalBytes + file.size <= options.maxAttachmentTotalBytes) {
       uploadableIndices.push(i)
       count += 1
       totalBytes += file.size
     } else {
       pathFallbackIndices.push(i)
+      quotaExceededIndices.push(i)
     }
   }
 
   return {
     uploadableIndices,
     pathFallbackIndices,
+    quotaExceededIndices,
+    unsupportedIndices,
     fallbackReason: pathFallbackIndices.length > 0 ? "unsupported_or_oversized" : null,
   }
 }

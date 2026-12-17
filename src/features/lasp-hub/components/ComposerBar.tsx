@@ -277,12 +277,15 @@ export function ComposerBar({
       )
       setText(next.text)
       textRef.current = next.text
+      const hasQuotaExceeded = plan.quotaExceededIndices.length > 0
       const hasFallbackNameOnly = resolvedRefs.some((ref) => !ref.isAbsolutePath)
-      showNotice(
-        hasFallbackNameOnly
-          ? "部分文件不支持直传（或超出大小/数量上限），浏览器环境无法读取绝对路径，已插入文件名。"
-          : "非图片/PDF 或超出大小/数量上限的文件已转为本地路径插入输入框。",
-      )
+      if (hasQuotaExceeded && hasFallbackNameOnly) {
+        showNotice("部分图片/PDF 超出附件数量或大小上限，浏览器环境无法读取绝对路径，已插入文件名。")
+      } else if (hasQuotaExceeded) {
+        showNotice("部分图片/PDF 超出附件数量或大小上限，已转为本地路径插入输入框。")
+      } else if (hasFallbackNameOnly) {
+        showNotice("浏览器环境无法读取本机绝对路径，已插入文件名。")
+      }
       window.requestAnimationFrame(() => {
         textareaRef.current?.focus()
         textareaRef.current?.setSelectionRange(next.cursorPosition, next.cursorPosition)
@@ -556,7 +559,11 @@ export function ComposerBar({
           <div className={mobile ? "px-2 py-1.5" : "px-3.5 pb-2.5 pt-2.5"}>
           <div className={mobile ? "max-h-[clamp(34px,calc((var(--hub-height)-180px)*0.42),150px)] overflow-y-auto overscroll-contain break-words" : undefined}>
           {errorMsg && <div className={cn(themeClassNames.state.dangerAlert, "mb-2")}>{errorMsg}</div>}
-          {noticeMsg && <div className={cn(themeClassNames.state.warningAlert, "mb-2")}>{noticeMsg}</div>}
+          {noticeMsg && (
+            <div className="mb-2 rounded-lg border border-app-border bg-app-shell px-3 py-2 text-xs text-app-secondary">
+              {noticeMsg}
+            </div>
+          )}
 
           {attachments.length > 0 && (
             <div className="mb-2.5 flex flex-wrap gap-1.5">
@@ -629,7 +636,7 @@ export function ComposerBar({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploading || sending}
-                title="添加图片或 PDF 附件（最多 4 个，合计不超过 2 MiB；其他或超大文件将插入路径）"
+                title="添加 PNG/JPEG/WebP 图片或 PDF 附件（最多 4 个，合计不超过 2 MiB；其他或超大文件将插入路径）"
                 aria-label="添加图片、PDF 或文件路径"
                 className={cn("inline-flex shrink-0 items-center justify-center rounded-md text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary disabled:cursor-not-allowed disabled:opacity-45", mobile ? "size-11" : "size-7")}
               >

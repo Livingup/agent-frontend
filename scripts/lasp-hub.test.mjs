@@ -1285,7 +1285,8 @@ test("Composer incoming file classification, cursor path insertion, Hub PDF view
       { name: "huge.pdf", type: "application/pdf", size: 3 * 1024 * 1024 },
       { name: "second.webp", type: "image/webp", size: 100 * 1024 },
       { name: "third.jpg", type: "image/jpeg", size: 100 * 1024 },
-      { name: "fourth.gif", type: "image/gif", size: 100 * 1024 },
+      { name: "fourth.png", type: "image/png", size: 100 * 1024 },
+      { name: "anim.gif", type: "image/gif", size: 50 * 1024 },
     ],
     {
       currentAttachmentCount: 0,
@@ -1295,8 +1296,26 @@ test("Composer incoming file classification, cursor path insertion, Hub PDF view
     },
   )
   assert.deepEqual(plan.uploadableIndices, [0, 1, 4, 5])
-  assert.deepEqual(plan.pathFallbackIndices, [2, 3, 6])
+  assert.deepEqual(plan.pathFallbackIndices, [2, 3, 6, 7])
+  assert.deepEqual(plan.unsupportedIndices, [2, 7])
+  assert.deepEqual(plan.quotaExceededIndices, [3, 6])
   assert.equal(plan.fallbackReason, "unsupported_or_oversized")
+
+  const unsupportedOnlyPlan = rulesMod.classifyComposerIncomingFiles(
+    [
+      { name: "anim.gif", type: "image/gif", size: 10 * 1024 },
+      { name: "readme.txt", type: "text/plain", size: 512 },
+    ],
+    {
+      currentAttachmentCount: 0,
+      currentAttachmentBytes: 0,
+      maxAttachments: 4,
+      maxAttachmentTotalBytes: 2 * 1024 * 1024,
+    },
+  )
+  assert.deepEqual(unsupportedOnlyPlan.uploadableIndices, [])
+  assert.deepEqual(unsupportedOnlyPlan.unsupportedIndices, [0, 1])
+  assert.deepEqual(unsupportedOnlyPlan.quotaExceededIndices, [])
 
   const insStart = rulesMod.insertComposerTextAtRange("查看文件", "G:\\a\\b.py", 0, 0)
   assert.equal(insStart.text, "G:\\a\\b.py\n查看文件")
@@ -1318,6 +1337,8 @@ test("Composer incoming file classification, cursor path insertion, Hub PDF view
   assert.match(composerSrc, /onPaste=\{handlePaste\}/)
   assert.match(composerSrc, /onDrop=\{handleDrop\}/)
   assert.match(composerSrc, /getFilePath/)
+  assert.match(composerSrc, /quotaExceededIndices/)
+  assert.doesNotMatch(composerSrc, /noticeMsg\s*&&[\s\S]*warningAlert/)
 
   const bubbleSrc = readFileSync(path.join(projectRoot, "src/features/lasp-hub/components/MessageBubbleCard.tsx"), "utf8")
   assert.match(bubbleSrc, /buildHubPdfViewerPath/)
