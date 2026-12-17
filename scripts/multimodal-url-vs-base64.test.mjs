@@ -84,12 +84,25 @@ test("media transport diagnostics do not change the LLM timeline", async () => {
   }
 })
 
-test("SettingsPage, RuntimeAuthGate and Composer wire OSS switch and non-blocking upload UX", () => {
+test("SettingsPage, RuntimeAuthGate and Composer wire OSS switch and non-blocking upload UX", async () => {
   const settingsPage = readFileSync(path.join(projectRoot, "src/features/settings/SettingsPage.tsx"), "utf8")
   assert.ok(settingsPage.includes("replaceBase64WithUrl"))
   assert.ok(settingsPage.includes('role="switch"'))
   assert.ok(settingsPage.includes("请求 LLM 时使用 OSS URL 替换 Base64"))
   assert.ok(settingsPage.includes("replace_base64_with_url: replaceBase64WithUrl"))
+  assert.ok(settingsPage.includes("ObjectStorageVendorReferenceSection"))
+
+  const vendorRefSection = readFileSync(
+    path.join(projectRoot, "src/features/settings/components/ObjectStorageVendorReferenceSection.tsx"),
+    "utf8",
+  )
+  assert.equal(/#[0-9a-fA-F]{3,8}/.test(vendorRefSection), false, "No hardcoded hex colors in ObjectStorageVendorReferenceSection")
+  assert.ok(vendorRefSection.includes("核对时间："))
+  assert.ok(vendorRefSection.includes("系统不在本地校验图片或文件的大小与数量限制"))
+
+  const vendorRefModel = await viteServer.ssrLoadModule("/src/features/settings/model/objectStorageVendorReference.ts")
+  assert.equal(vendorRefModel.OBJECT_STORAGE_VENDOR_REFERENCE_VERIFIED_DATE, "2026-12-17")
+  assert.equal(vendorRefModel.OBJECT_STORAGE_VENDOR_REFERENCES.length, 6)
 
   const authGate = readFileSync(path.join(projectRoot, "src/shared/runtime/RuntimeAuthGate.tsx"), "utf8")
   assert.ok(authGate.includes("本地 Base64 完成多模态对话"))
@@ -97,4 +110,5 @@ test("SettingsPage, RuntimeAuthGate and Composer wire OSS switch and non-blockin
   const composer = readFileSync(path.join(projectRoot, "src/features/chat/components/Composer.tsx"), "utf8")
   assert.ok(composer.includes("attachmentTransportBadge"))
   assert.ok(composer.includes("部分附件 OSS 上传失败"))
+  assert.doesNotMatch(composer, /getAgentInstanceFileInputState|validatePredictedFileInput/)
 })

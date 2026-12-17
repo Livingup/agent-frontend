@@ -292,10 +292,7 @@ export type LaspHubSnapshot = {
   messages: HubGroupMessage[]
   message_page?: HubGroupMessagePageMeta
   dispatches?: HubPendingDispatch[]
-  limits: {
-    max_attachments_per_message: number
-    max_attachment_total_bytes: number
-  }
+  limits?: Record<string, number>
 }
 
 export type LaspClientSettings = {

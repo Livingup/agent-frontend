@@ -45,8 +45,6 @@ type ComposerBarProps = {
   pinnedTargetInstanceId: string | null
   policies: Array<{ policy_group_id: string; name?: string | null }>
   routerPolicyGroupId: string
-  maxAttachments: number
-  maxAttachmentTotalBytes: number
   sending: boolean
   flushTop?: boolean
   draftRestore?: (HubComposerDraftRestore & { nonce: number }) | null
@@ -131,8 +129,6 @@ export function ComposerBar({
   pinnedTargetInstanceId,
   policies,
   routerPolicyGroupId,
-  maxAttachments,
-  maxAttachmentTotalBytes,
   sending,
   flushTop = false,
   draftRestore,
@@ -225,7 +221,6 @@ export function ComposerBar({
       setAttachments((prev) => {
         const merged = [...prev]
         for (const att of draftRestore.attachments) {
-          if (merged.length >= maxAttachments) break
           if (
             att.attachment_id
             && merged.some((existing) => existing.attachment_id === att.attachment_id)
@@ -239,7 +234,7 @@ export function ComposerBar({
     }
     onConsumeDraftRestore?.()
     textareaRef.current?.focus()
-  }, [draftRestore, maxAttachments, onConsumeDraftRestore, textareaRef])
+  }, [draftRestore, onConsumeDraftRestore, textareaRef])
 
   function handleSelectCandidate(inst: ManagedLaspInstance) {
     onPinTarget(inst.instance_id)
@@ -251,14 +246,7 @@ export function ComposerBar({
   async function processIncomingFiles(files: File[]) {
     if (files.length === 0) return
     setErrorMsg(null)
-    const currentAtts = attachmentsRef.current
-    const existingBytes = currentAtts.reduce((sum, a) => sum + (a.size_bytes ?? 0), 0)
-    const plan = classifyComposerIncomingFiles(files, {
-      currentAttachmentCount: currentAtts.length,
-      currentAttachmentBytes: existingBytes,
-      maxAttachments,
-      maxAttachmentTotalBytes,
-    })
+    const plan = classifyComposerIncomingFiles(files)
 
     if (plan.pathFallbackIndices.length > 0) {
       const initialDraft = textRef.current
@@ -277,13 +265,8 @@ export function ComposerBar({
       )
       setText(next.text)
       textRef.current = next.text
-      const hasQuotaExceeded = plan.quotaExceededIndices.length > 0
       const hasFallbackNameOnly = resolvedRefs.some((ref) => !ref.isAbsolutePath)
-      if (hasQuotaExceeded && hasFallbackNameOnly) {
-        showNotice("部分图片/PDF 超出附件数量或大小上限，浏览器环境无法读取绝对路径，已插入文件名。")
-      } else if (hasQuotaExceeded) {
-        showNotice("部分图片/PDF 超出附件数量或大小上限，已转为本地路径插入输入框。")
-      } else if (hasFallbackNameOnly) {
+      if (hasFallbackNameOnly) {
         showNotice("浏览器环境无法读取本机绝对路径，已插入文件名。")
       }
       window.requestAnimationFrame(() => {
@@ -636,7 +619,7 @@ export function ComposerBar({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploading || sending}
-                title="添加 PNG/JPEG/WebP 图片或 PDF 附件（最多 4 个，合计不超过 2 MiB；其他或超大文件将插入路径）"
+                title="添加 PNG/JPEG/WebP 图片或 PDF 附件（其他文件将插入路径）"
                 aria-label="添加图片、PDF 或文件路径"
                 className={cn("inline-flex shrink-0 items-center justify-center rounded-md text-app-muted transition hover:bg-app-surface-hover hover:text-app-primary disabled:cursor-not-allowed disabled:opacity-45", mobile ? "size-11" : "size-7")}
               >

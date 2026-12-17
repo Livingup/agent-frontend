@@ -2,7 +2,6 @@ import { CircleStop, FileText, ImageIcon, Loader2, Paperclip, Send, X, XCircle }
 import { memo, useCallback, useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent, type MutableRefObject } from "react"
 import { Link } from "react-router-dom"
 
-import { getAgentInstanceFileInputState, type FileInputLimits, type FileInputStats } from "@/features/chat/api/agentRuntimeApi"
 import {
   cancelFileResourceUploadTask,
   createFileResourceUploadTask,
@@ -91,7 +90,6 @@ export const Composer = memo(function Composer({
   const [attachmentsByScopeId, setAttachmentsByScopeId] = useState<Record<string, ComposerAttachment[]>>({})
   const attachmentsByScopeIdRef = useRef<Record<string, ComposerAttachment[]>>({})
   const attachmentsRef = useRef<ComposerAttachment[]>([])
-  const fileValidationChainRef = useRef<Promise<void>>(Promise.resolve())
   const [noticeByScopeId, setNoticeByScopeId] = useState<Record<string, string | null>>({})
   const [imagePreviewByScopeId, setImagePreviewByScopeId] = useState<Record<string, ImagePreview | null>>({})
   const uploadCleanupByLocalIdRef = useRef<Map<string, () => void>>(new Map())
@@ -275,41 +273,11 @@ export const Composer = memo(function Composer({
     if (isMobilePresentation) {
       onDiagnostic?.(`开始上传 ${supported.length} 个附件…`)
     }
-    fileValidationChainRef.current = fileValidationChainRef.current.then(
-      () => validateAndUploadFiles(supported),
-      () => validateAndUploadFiles(supported),
-    )
-    void fileValidationChainRef.current
-  }
-
-  const validateAndUploadFiles = async (files: File[]) => {
     if (!agentInstanceId) {
       showNotice("当前 Agent 实例未就绪，无法上传文件。")
       return
     }
-    try {
-      const inputState = await getAgentInstanceFileInputState(agentInstanceId)
-      const candidates = files.map(toCandidateFileInput)
-      const composerStats = statsFromAttachments(attachmentsRef.current)
-      const candidateStats = statsFromCandidates(candidates)
-      const predictedStats = mergeFileInputStats(
-        inputState.next_request_file_stats,
-        composerStats,
-        candidateStats,
-      )
-      const rejection = validatePredictedFileInput(
-        inputState.limits,
-        predictedStats,
-        candidates,
-      )
-      if (rejection) {
-        showNotice(rejection)
-        return
-      }
-      void uploadFiles(files, candidates)
-    } catch (error) {
-      showNotice(error instanceof Error ? error.message : "文件限制检测失败，已取消上传。")
-    }
+    void uploadFiles(supported, supported.map(toCandidateFileInput))
   }
 
   const uploadFiles = async (files: File[], candidates: CandidateFileInput[]) => {
@@ -915,88 +883,6 @@ function toCandidateFileInput(file: File): CandidateFileInput {
     sizeInBytes: file.size,
     pageCount: null,
   }
-}
-
-function statsFromAttachments(attachments: ComposerAttachment[]): FileInputStats {
-  const stats = emptyFileInputStats()
-  for (const attachment of attachments) {
-    if (attachment.status === "failed" || attachment.status === "cancelled") continue
-    addFileInputStats(stats, attachment.kind, attachment.sizeInBytes ?? 0, attachment.pageCount ?? 0)
-  }
-  return stats
-}
-
-function statsFromCandidates(candidates: CandidateFileInput[]): FileInputStats {
-  const stats = emptyFileInputStats()
-  for (const candidate of candidates) {
-    addFileInputStats(stats, candidate.kind, candidate.sizeInBytes, candidate.pageCount ?? 0)
-  }
-  return stats
-}
-
-function emptyFileInputStats(): FileInputStats {
-  return {
-    file_count: 0,
-    total_file_bytes: 0,
-    pdf_file_count: 0,
-    image_file_count: 0,
-    total_pdf_pages: 0,
-    total_image_bytes: 0,
-    total_input_file_bytes: 0,
-  }
-}
-
-function addFileInputStats(
-  stats: FileInputStats,
-  kind: "image" | "pdf",
-  sizeInBytes: number,
-  pageCount: number,
-) {
-  const safeSize = Math.max(0, sizeInBytes)
-  stats.file_count += 1
-  stats.total_file_bytes += safeSize
-  if (kind === "pdf") {
-    stats.pdf_file_count += 1
-    stats.total_pdf_pages += Math.max(0, pageCount)
-    stats.total_input_file_bytes += safeSize
-    return
-  }
-  stats.image_file_count += 1
-  stats.total_image_bytes += safeSize
-}
-
-function mergeFileInputStats(...items: FileInputStats[]): FileInputStats {
-  return items.reduce((merged, item) => ({
-    file_count: merged.file_count + item.file_count,
-    total_file_bytes: merged.total_file_bytes + item.total_file_bytes,
-    pdf_file_count: merged.pdf_file_count + item.pdf_file_count,
-    image_file_count: merged.image_file_count + item.image_file_count,
-    total_pdf_pages: merged.total_pdf_pages + item.total_pdf_pages,
-    total_image_bytes: merged.total_image_bytes + item.total_image_bytes,
-    total_input_file_bytes: merged.total_input_file_bytes + item.total_input_file_bytes,
-  }), emptyFileInputStats())
-}
-
-function validatePredictedFileInput(
-  limits: FileInputLimits,
-  predictedStats: FileInputStats,
-  candidates: CandidateFileInput[],
-): string | null {
-  for (const candidate of candidates) {
-    if (candidate.kind === "pdf" && candidate.sizeInBytes >= limits.max_single_input_file_bytes) {
-      return `无法上传：${candidate.name} 大小为 ${formatBytes(candidate.sizeInBytes)}，单个 PDF/文件必须小于 ${formatBytes(limits.max_single_input_file_bytes)}。`
-    }
-  }
-  if (predictedStats.image_file_count > limits.max_image_inputs_per_request) {
-    return `无法上传：当前请求将包含 ${predictedStats.image_file_count} 张图片，超过上限 ${limits.max_image_inputs_per_request} 张。`
-  }
-  if (predictedStats.total_image_bytes > limits.max_total_image_bytes_per_request) {
-    return `无法上传：当前请求图片总大小 ${formatBytes(predictedStats.total_image_bytes)}，超过上限 ${formatBytes(limits.max_total_image_bytes_per_request)}。`
-  }
-  if (predictedStats.total_input_file_bytes > limits.max_total_input_file_bytes_per_request) {
-    return `无法上传：当前请求 PDF/文件总大小 ${formatBytes(predictedStats.total_input_file_bytes)}，超过上限 ${formatBytes(limits.max_total_input_file_bytes_per_request)}。`
-  }
-  return null
 }
 
 function isSupportedAttachmentFile(file: File): boolean {

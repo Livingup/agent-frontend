@@ -996,9 +996,8 @@ export type IncomingComposerFileMeta = {
 export type ClassifiedIncomingComposerFiles = {
   uploadableIndices: number[]
   pathFallbackIndices: number[]
-  quotaExceededIndices: number[]
   unsupportedIndices: number[]
-  fallbackReason: "unsupported_or_oversized" | null
+  fallbackReason: "unsupported" | null
 }
 
 const SUPPORTED_IMAGE_MIME_RE = /^image\/(?:png|jpeg|jpg|webp)$/i
@@ -1018,24 +1017,15 @@ function isSupportedHubAttachmentFile(file: IncomingComposerFileMeta): boolean {
 
 /**
  * 将粘贴/拖拽/选择进输入框的文件拆分为两路：
- * - PNG/JPEG/WebP 图片与 <= 剩余配额的 PDF 走附件上传（最多 maxAttachments、总计 <= maxAttachmentTotalBytes）；
- * - 不支持的文件类型、超大 PDF 或超出附件配额的文件，平滑退化为路径文本插入，不再报错阻断。
+ * - PNG/JPEG/WebP 图片与 PDF 走附件上传；
+ * - 不支持的文件类型或空文件平滑退化为路径文本插入，不再报错阻断。
  */
 export function classifyComposerIncomingFiles(
   files: readonly IncomingComposerFileMeta[],
-  options: {
-    currentAttachmentCount: number
-    currentAttachmentBytes: number
-    maxAttachments: number
-    maxAttachmentTotalBytes: number
-  },
 ): ClassifiedIncomingComposerFiles {
   const uploadableIndices: number[] = []
   const pathFallbackIndices: number[] = []
-  const quotaExceededIndices: number[] = []
   const unsupportedIndices: number[] = []
-  let count = Math.max(0, options.currentAttachmentCount)
-  let totalBytes = Math.max(0, options.currentAttachmentBytes)
 
   for (let i = 0; i < files.length; i++) {
     const file = files[i]
@@ -1045,22 +1035,14 @@ export function classifyComposerIncomingFiles(
       unsupportedIndices.push(i)
       continue
     }
-    if (count < options.maxAttachments && totalBytes + file.size <= options.maxAttachmentTotalBytes) {
-      uploadableIndices.push(i)
-      count += 1
-      totalBytes += file.size
-    } else {
-      pathFallbackIndices.push(i)
-      quotaExceededIndices.push(i)
-    }
+    uploadableIndices.push(i)
   }
 
   return {
     uploadableIndices,
     pathFallbackIndices,
-    quotaExceededIndices,
     unsupportedIndices,
-    fallbackReason: pathFallbackIndices.length > 0 ? "unsupported_or_oversized" : null,
+    fallbackReason: pathFallbackIndices.length > 0 ? "unsupported" : null,
   }
 }
 

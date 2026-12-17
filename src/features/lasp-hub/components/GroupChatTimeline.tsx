@@ -83,8 +83,6 @@ type GroupChatTimelineProps = {
   routerPolicyGroupId: string
   filterInstanceId: string | null
   pinnedTargetInstanceId: string | null
-  maxAttachments: number
-  maxAttachmentTotalBytes: number
   sending: boolean
   onSelectFilter: (instanceId: string | null) => void
   onViewingHistoryChange: (viewing: boolean) => void
@@ -273,8 +271,6 @@ export function GroupChatTimeline({
   routerPolicyGroupId,
   filterInstanceId,
   pinnedTargetInstanceId,
-  maxAttachments,
-  maxAttachmentTotalBytes,
   sending,
   onSelectFilter,
   onViewingHistoryChange,
@@ -686,8 +682,6 @@ export function GroupChatTimeline({
             pinnedTargetInstanceId={pinnedTargetInstanceId}
             policies={policies}
             routerPolicyGroupId={routerPolicyGroupId}
-            maxAttachments={maxAttachments}
-            maxAttachmentTotalBytes={maxAttachmentTotalBytes}
             sending={sending}
             flushTop={waitingDispatches.length > 0}
             draftRestore={draftRestore}

@@ -105,7 +105,6 @@ export function useLaspHubController() {
   const systemErrors = useLaspHubStore((s) => s.systemErrors)
   const interactionSubmissions = useLaspHubStore((s) => s.interactionSubmissions)
   const draftRestore = useLaspHubStore((s) => s.draftRestore)
-  const limits = useLaspHubStore((s) => s.limits)
   const filterInstanceId = useLaspHubStore((s) => s.filterInstanceId)
   const highlightedInstanceId = useLaspHubStore((s) => s.highlightedInstanceId)
   const pinnedTargetInstanceId = useLaspHubStore((s) => s.pinnedTargetInstanceId)
@@ -657,7 +656,6 @@ export function useLaspHubController() {
     interactionSubmissions,
     draftRestore,
     busyDispatchIds,
-    limits,
     policies,
     filterInstanceId,
     highlightedInstanceId,

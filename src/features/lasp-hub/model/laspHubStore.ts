@@ -51,10 +51,6 @@ export type LaspHubStoreState = {
   systemErrors: HubSystemErrorNotice[]
   interactionSubmissions: Record<string, InteractionSubmissionState>
   draftRestore: (HubComposerDraftRestore & { nonce: number }) | null
-  limits: {
-    max_attachments_per_message: number
-    max_attachment_total_bytes: number
-  }
   filterInstanceId: string | null
   highlightedInstanceId: string | null
   pinnedTargetInstanceId: string | null
@@ -106,11 +102,6 @@ const DEFAULT_SETTINGS: LaspHubSettings = {
   api_key_configured: false,
   api_key_preview: "",
   require_api_key_on_loopback: false,
-}
-
-const DEFAULT_LIMITS = {
-  max_attachments_per_message: 4,
-  max_attachment_total_bytes: 2 * 1024 * 1024,
 }
 
 export const LASP_HUB_MESSAGE_PAGE_SIZE = 50
@@ -276,7 +267,6 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
   systemErrors: [],
   interactionSubmissions: {},
   draftRestore: null,
-  limits: DEFAULT_LIMITS,
   filterInstanceId: null,
   highlightedInstanceId: null,
   pinnedTargetInstanceId: null,
@@ -331,7 +321,6 @@ export const useLaspHubStore = create<LaspHubStoreState>((set, get) => ({
         dispatches: nextDispatches,
         // 系统错误仅保留仍对应存活失败/待重发队列项的内存提示；刷新或重启天然清空
         systemErrors: state.systemErrors.filter((e) => activeIds.has(e.dispatch_id)),
-        limits: snapshot.limits ?? DEFAULT_LIMITS,
       }
 
       if (options?.preserveHistoryIfViewing && state.isViewingHistory && state.messages.length > 0) {

@@ -180,8 +180,6 @@ export function LaspHubPage() {
             routerPolicyGroupId={ctrl.settings.router_llm_policy_group_id ?? ""}
             filterInstanceId={ctrl.filterInstanceId}
             pinnedTargetInstanceId={ctrl.pinnedTargetInstanceId}
-            maxAttachments={ctrl.limits.max_attachments_per_message}
-            maxAttachmentTotalBytes={ctrl.limits.max_attachment_total_bytes}
             sending={ctrl.sending}
             onSelectFilter={ctrl.setFilterInstanceId}
             onViewingHistoryChange={ctrl.setViewingHistory}

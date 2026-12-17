@@ -16,7 +16,6 @@ const instances = Array.from({ length: 25 }, (_, i) => ({
 const snapshot = {
   stream_id: "lasp-hub-global", event_stream_url: "/api/communication/streams/lasp-hub-global/events",
   clients, instances, latest_seq: 1, settings: { router_llm_policy_group_id: "demo-policy" },
-  limits: { max_attachments_per_message: 4, max_attachment_total_bytes: 2097152 },
   message_page: { has_more: false }, dispatches: [],
   messages: [{
     entry_id: "uplink:test-0:1:1", instance_id: "test-0", epoch: 1, seq: 1, kind: "message",

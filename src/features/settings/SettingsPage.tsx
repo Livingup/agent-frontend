@@ -44,6 +44,7 @@ import {
   restartRuntimeFromDesktop,
 } from "@/shared/api/runtimeAccess"
 import { LanAccessCard } from "@/features/settings/components/LanAccessCard"
+import { ObjectStorageVendorReferenceSection } from "@/features/settings/components/ObjectStorageVendorReferenceSection"
 import { useAppConfirm } from "@/shared/interaction/AppInteractionProvider"
 import { cn } from "@/shared/theme/classes"
 
@@ -613,7 +614,7 @@ function CloudUserConfigDatabaseSettingsCard({
   }
 
   return (
-    <section className="rounded-2xl border border-app-border/80 bg-app-surface/80">
+    <section className="overflow-hidden rounded-2xl border border-app-border/80 bg-app-surface/80">
       <div className="flex flex-col gap-3 border-b border-app-border/80 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <h2 className="text-lg font-semibold text-app-primary">用户通用数据 PostgreSQL</h2>
@@ -835,7 +836,7 @@ function ObjectStorageSettingsCard({
   if (error || !settings) return <ErrorCard title="OSS 设置加载失败" error={error} />
 
   return (
-    <section className="rounded-2xl border border-app-border/80 bg-app-surface/80">
+    <section className="overflow-hidden rounded-2xl border border-app-border/80 bg-app-surface/80">
       <div className="flex items-start justify-between gap-4 border-b border-app-border/80 px-5 py-4">
         <div>
           <h2 className="text-lg font-semibold text-app-primary">对象存储用户设置</h2>
@@ -927,6 +928,7 @@ function ObjectStorageSettingsCard({
           replace_base64_with_url: replaceBase64WithUrl,
         })}
       />
+      <ObjectStorageVendorReferenceSection />
     </section>
   )
 }
@@ -1447,7 +1449,7 @@ function LlmClientRuntimeSettingsCard({
   }
 
   return (
-    <section className="rounded-2xl border border-app-border/80 bg-app-surface/80">
+    <section className="overflow-hidden rounded-2xl border border-app-border/80 bg-app-surface/80">
       <div className="flex items-start justify-between gap-4 border-b border-app-border/80 px-5 py-4">
         <div>
           <h2 className="text-lg font-semibold text-app-primary">LLM 请求通用运行设置</h2>
