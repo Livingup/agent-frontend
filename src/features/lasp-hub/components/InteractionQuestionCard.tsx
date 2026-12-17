@@ -18,6 +18,7 @@ import {
   isInteractionTimedOut,
   normalizeHubTextFormat,
   resolveInteractionQuestions,
+  shouldShowSettledInteractionSummary,
   toggleQuestionSkip,
 } from "../model/laspHubRules"
 import type {
@@ -175,6 +176,17 @@ export function InteractionQuestionCard({
   const settledAnswerMap = useMemo(
     () => new Map((message.interaction_answers ?? []).map((a) => [a.question_id, a])),
     [message.interaction_answers],
+  )
+  const showSettledSummary = useMemo(
+    () =>
+      shouldShowSettledInteractionSummary(
+        effResolution,
+        questions,
+        message.interaction_answers,
+        message.interaction_resolved_summary,
+        timedOut,
+      ),
+    [effResolution, message.interaction_answers, message.interaction_resolved_summary, questions, timedOut],
   )
 
   function handleOptionClick(questionId: string, optionId: string) {
@@ -409,9 +421,11 @@ export function InteractionQuestionCard({
                 />
               </div>
             )}
-            <div className="mt-2.5 rounded-lg bg-app-surface-muted px-3 py-2 text-xs leading-relaxed text-app-secondary">
-              {settledMeta.summaryText}
-            </div>
+            {showSettledSummary && (
+              <div className="mt-2.5 rounded-lg bg-app-surface-muted px-3 py-2 text-xs leading-relaxed text-app-secondary">
+                {settledMeta.summaryText}
+              </div>
+            )}
           </div>
         ) : (
           <div>

@@ -481,6 +481,7 @@ test("Shell header, Electron main singleton, redesigned UI boundaries, and route
   assert.match(questionCardSource, /computeInteractionDeadlineMs/)
   assert.match(questionCardSource, /interaction_answers/)
   assert.match(questionCardSource, /已超时作废|describeInteractionResolution/)
+  assert.match(questionCardSource, /shouldShowSettledInteractionSummary/)
   assert.match(questionCardSource, /重新确认提交/)
   assert.match(questionCardSource, /跳过本题/)
 })
@@ -616,6 +617,72 @@ test("structured interaction rules enforce single-select XOR write-in, dual-gran
   assert.equal(rulesMod.formatCountdownDuration(45_000), "00:45")
   assert.equal(rulesMod.describeInteractionResolution(null, null, true).statusLabel, "已超时作废")
   assert.equal(rulesMod.describeInteractionResolution("expired", "已过期").statusLabel, "已超时作废")
+
+  // Settled summary footer is hidden when submitted answers are already shown inline
+  const settledQuestions = [
+    {
+      question_id: "q1",
+      prompt: "单选测试",
+      is_multi_select: false,
+      allow_write_in: true,
+      allow_skip: true,
+      options: [{ option_id: "1", label: "选项一" }],
+    },
+  ]
+  assert.equal(
+    rulesMod.shouldShowSettledInteractionSummary(
+      "submitted",
+      settledQuestions,
+      [{ question_id: "q1", selected_option_ids: ["1"], write_in_text: null, skipped: false }],
+      "选项一",
+      false,
+    ),
+    false,
+  )
+  assert.equal(
+    rulesMod.shouldShowSettledInteractionSummary(
+      "submitted",
+      settledQuestions,
+      [{ question_id: "q1", selected_option_ids: [], write_in_text: "自定义回答", skipped: false }],
+      "自定义回答",
+      false,
+    ),
+    false,
+  )
+  assert.equal(
+    rulesMod.shouldShowSettledInteractionSummary(
+      "submitted",
+      settledQuestions,
+      [{ question_id: "q1", selected_option_ids: [], write_in_text: null, skipped: true }],
+      "已跳过",
+      false,
+    ),
+    false,
+  )
+  assert.equal(
+    rulesMod.shouldShowSettledInteractionSummary("submitted", settledQuestions, [], "", false),
+    false,
+  )
+  assert.equal(
+    rulesMod.shouldShowSettledInteractionSummary("submitted", settledQuestions, [], "历史摘要", false),
+    true,
+  )
+  assert.equal(
+    rulesMod.shouldShowSettledInteractionSummary("skipped", settledQuestions, [], "已跳过", false),
+    true,
+  )
+  assert.equal(
+    rulesMod.shouldShowSettledInteractionSummary("external", settledQuestions, [], "原端已处理", false),
+    true,
+  )
+  assert.equal(
+    rulesMod.shouldShowSettledInteractionSummary("expired", settledQuestions, [], "已超时", true),
+    true,
+  )
+  assert.equal(
+    rulesMod.shouldShowSettledInteractionSummary(null, settledQuestions, [], null, true),
+    true,
+  )
 })
 
 test("global timeline upward pagination, delete cleanup, filtered outbound scoping, and no-error-message UI", () => {

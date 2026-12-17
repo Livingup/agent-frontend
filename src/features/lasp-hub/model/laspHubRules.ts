@@ -776,6 +776,33 @@ export function describeInteractionResolution(
   }
 }
 
+export function shouldShowSettledInteractionSummary(
+  resolution: HubInteractionResolution | null | undefined,
+  questions: readonly HubInteractionQuestion[],
+  answers: readonly HubInteractionAnswerPayload[] | null | undefined,
+  resolvedSummary: string | null | undefined,
+  expired = false,
+): boolean {
+  if (resolution === "expired" || (!resolution && expired)) {
+    return true
+  }
+  if (resolution === "skipped" || resolution === "external") {
+    return true
+  }
+  const answerMap = new Map((answers ?? []).map((a) => [a.question_id, a]))
+  const hasInlineSubmittedAnswer = questions.some((q) => {
+    const ans = answerMap.get(q.question_id)
+    if (!ans) return false
+    if (ans.skipped) return true
+    if (Boolean(ans.write_in_text?.trim())) return true
+    return q.options.some((opt) => ans.selected_option_ids.includes(opt.option_id))
+  })
+  if (hasInlineSubmittedAnswer) {
+    return false
+  }
+  return Boolean((resolvedSummary ?? "").trim())
+}
+
 export function computeInteractionDeadlineMs(
   message: Pick<
     HubGroupMessage,
